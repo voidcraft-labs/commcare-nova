@@ -4133,6 +4133,36 @@
 		}
 	},
 	{
+		"id": "hq-advanced/opening-value-reads-the-companion-lookup-counts",
+		"base": "hq-advanced",
+		"entry": "expressions-and-data/companion-lookup-counts",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/1/forms/0/arbitrary_datums",
+			"value": [
+				{
+					"doc_type": "ArbitraryDatum",
+					"datum_id": "lookup_results",
+					"datum_function": "count(instance('commcaresession')/session/data/fingerprintquery)"
+				}
+			]
+		},
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [1, 0]
+					}
+				],
+				"pointer": "/computedDatums/0/value/via",
+				"value": {
+					"kind": "case-list-lookup-counts"
+				}
+			}
+		]
+	},
+	{
 		"id": "hq-advanced/product-details",
 		"base": "hq-advanced",
 		"entry": "menus-and-case-lists/advancedmodule-product-details-differing-from-the-default",
@@ -7886,6 +7916,22 @@
 		}
 	},
 	{
+		"id": "hq-case-lists/case-list-filter-reads-the-companion-lookup-counts",
+		"base": "hq-case-lists",
+		"entry": "expressions-and-data/session-data-fingerprintquery",
+		"standing": "not-yet",
+		"place": {
+			"kind": "case-list",
+			"menu": 0,
+			"name": "Patients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/case_details/short/filter",
+			"value": "count(instance('commcaresession')/session/data/fingerprintquery) >= 0"
+		}
+	},
+	{
 		"id": "hq-case-lists/case-list-deep-link-on-display-only-menu",
 		"base": "hq-case-lists",
 		"entry": "menus-and-case-lists/case-list-session-endpoint-id-on-a-put-in-root-module",
@@ -11031,6 +11077,17 @@
 			"value": "case_short"
 		},
 		"holds": []
+	},
+	{
+		"id": "hq-case-lists/generated-case-image-override-holding-a-nul",
+		"base": "hq-case-lists",
+		"entry": "application-and-settings/translations-generated-key-anything-else",
+		"standing": "not-yet",
+		"place": { "kind": "app" },
+		"change": {
+			"op": "named",
+			"name": "case_list_image_override_holding_a_nul"
+		}
 	},
 	{
 		"id": "hq-case-lists/generated-case-image-override",
@@ -28562,6 +28619,38 @@
 		]
 	},
 	{
+		"id": "hq-media/translation-overrides-a-menu-icon-with-a-pruned-map-key",
+		"base": "hq-media",
+		"entry": "application-and-settings/translations-generated-navigation-unresolved-icon-address",
+		"change": {
+			"op": "named",
+			"name": "menu_icon_override_naming_a_pruned_map_key"
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/mediaByLanguage/eng/iconAddressOverride",
+				"value": "commcare/image/data/animal_name.png"
+			}
+		]
+	},
+	{
+		"id": "hq-media/translation-names-a-menu-icon-holding-a-nul",
+		"base": "hq-media",
+		"entry": "application-and-settings/translations-generated-navigation-file-not-packaged",
+		"standing": "not-yet",
+		"place": { "kind": "app" },
+		"change": {
+			"op": "set-json",
+			"pointer": "/translations",
+			"value": {
+				"en": {
+					"modules.m0.icon": "jr://file/commcare/image/data/animal\u0000name.png"
+				}
+			}
+		}
+	},
+	{
 		"id": "hq-media/translation-overrides-a-form-recording-with-an-unmapped-local-path",
 		"base": "hq-media",
 		"entry": "application-and-settings/translations-generated-navigation-local-address-without-file",
@@ -28696,7 +28785,7 @@
 		"holds": [
 			{
 				"key": ["module", { "$menu": 0 }],
-				"pointer": "/mediaByLanguage/eng/ordinaryAudioAddress",
+				"pointer": "/mediaByLanguage/eng/audioAddressOverride",
 				"value": "not-an-installation-file"
 			}
 		]
@@ -32191,6 +32280,30 @@
 			"pointer": "/modules/2/lazy_load_case_list_fields",
 			"value": true
 		}
+	},
+	{
+		"id": "hq-menus/link-reads-the-companion-lookup-counts",
+		"base": "hq-menus",
+		"entry": "expressions-and-data/companion-lookup-counts",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/1/forms/0/form_links/0/xpath",
+			"value": "count(instance('commcaresession')/session/data/fingerprintquery) > 0"
+		},
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [1, 0]
+					}
+				],
+				"pointer": "/formLinks/0/condition/left/via",
+				"value": {
+					"kind": "case-list-lookup-counts"
+				}
+			}
+		]
 	},
 	{
 		"id": "hq-menus/link-datum-named-otherwise",
@@ -54361,5 +54474,110 @@
 				"value": "standing"
 			}
 		]
+	},
+	{
+		"id": "hq-search/translation-overrides-a-submit-notification-label",
+		"base": "hq-search",
+		"entry": "application-and-settings/translations-generated-key-with-no-effect",
+		"change": {
+			"op": "set-json",
+			"pointer": "/translations",
+			"value": {
+				"en": {
+					"forms.m0f0.submit_notification_label": "Your visit was saved"
+				}
+			}
+		},
+		"holds": []
+	},
+	{
+		"id": "hq-search/translation-overrides-the-search-again-label",
+		"base": "hq-search",
+		"entry": "application-and-settings/translations-generated-key-with-no-effect",
+		"change": {
+			"op": "set-json",
+			"pointer": "/translations",
+			"value": {
+				"en": {
+					"case_search.m0.again": "Look again"
+				}
+			}
+		},
+		"holds": []
+	},
+	{
+		"id": "hq-search/translation-overrides-the-search-command",
+		"base": "hq-search",
+		"entry": "application-and-settings/translations-generated-key-with-no-effect",
+		"change": {
+			"op": "set-json",
+			"pointer": "/translations",
+			"value": {
+				"en": {
+					"search_command.m0": "Search clients"
+				}
+			}
+		},
+		"holds": []
+	},
+	{
+		"id": "hq-search/translation-overrides-a-case-list-title-key",
+		"base": "hq-search",
+		"entry": "application-and-settings/translations-generated-key-with-no-effect",
+		"change": {
+			"op": "set-json",
+			"pointer": "/translations",
+			"value": {
+				"en": {
+					"m0.case_short.title": "Clients on file"
+				}
+			}
+		},
+		"holds": []
+	},
+	{
+		"id": "hq-search/translation-overrides-the-referral-strings",
+		"base": "hq-search",
+		"entry": "application-and-settings/translations-generated-key-with-no-effect",
+		"change": {
+			"op": "set-json",
+			"pointer": "/translations",
+			"value": {
+				"en": {
+					"cchq.referral": "Referral"
+				}
+			}
+		},
+		"holds": []
+	},
+	{
+		"id": "hq-search/translation-overrides-a-referral-list",
+		"base": "hq-search",
+		"entry": "application-and-settings/translations-generated-key-with-no-effect",
+		"change": {
+			"op": "set-json",
+			"pointer": "/translations",
+			"value": {
+				"en": {
+					"referral_lists.m0": "Referrals"
+				}
+			}
+		},
+		"holds": []
+	},
+	{
+		"id": "hq-search/translation-overrides-the-report-menu",
+		"base": "hq-search",
+		"entry": "application-and-settings/translations-generated-key-with-no-effect",
+		"change": {
+			"op": "set-json",
+			"pointer": "/translations",
+			"value": {
+				"en": {
+					"cchq.report_menu": "Reports"
+				}
+			}
+		},
+		"holds": []
 	}
 ]

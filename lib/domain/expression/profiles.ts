@@ -53,6 +53,12 @@ export interface SlotProfile {
 	/** The `case-list-search-text` arm: a form's questions and Connect
 	 * settings, which Core evaluates with the entry's session data. */
 	readonly caseListSearchText: boolean;
+	/** The ordered companion lookup counts (`case-list-lookup-counts`): a
+	 * form's own logic and the session expressions its entry runs on the same
+	 * frame, its opening values and its links (Core
+	 * `SessionInstanceBuilder.addUserQueryData` writes one node per frame step
+	 * holding a callout result, whatever the expression reading the session). */
+	readonly caseListLookupCounts: boolean;
 	/** HQ binds the detail locale variable only when it builds a calculated column. */
 	readonly detailLanguage: boolean;
 	/** `window_width`: only a slot CommCare evaluates while a menu or a list
@@ -82,6 +88,7 @@ export function slotProfile(
 			| "ownerValues"
 			| "actingUser"
 			| "caseListSearchText"
+			| "caseListLookupCounts"
 			| "detailLanguage"
 			| "windowWidth"
 			| "captureLinkWholeValue"
@@ -100,6 +107,7 @@ export function slotProfile(
 		ownerValues: false,
 		actingUser: false,
 		caseListSearchText: false,
+		caseListLookupCounts: false,
 		detailLanguage: false,
 		windowWidth: false,
 		captureLinkWholeValue: false,

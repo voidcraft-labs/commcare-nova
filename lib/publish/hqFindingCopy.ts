@@ -617,6 +617,12 @@ export const FIX_IN_HQ_ENTRY_SENTENCES: Readonly<Record<string, string>> = {
 };
 
 const NOT_YET_ENTRY_SENTENCES: Readonly<Record<string, string>> = {
+	"expressions-and-data/session-data-fingerprintquery":
+		"This reads how many results an Android companion lookup returned in a place Nova can't hold yet: a case list, a later selection, a display condition, or an opening value in a form that keeps one named fingerprintquery. Nova holds the read in a form, its other opening values and its links.",
+	"application-and-settings/translations-generated-key-anything-else":
+		"In one language, the app's translations name a case list image whose address holds a NUL character, which Nova can't hold yet.",
+	"application-and-settings/translations-generated-navigation-file-not-packaged":
+		"In one language, the app's translations name an icon or recording here that Nova can't hold yet. Its address holds a NUL character, or the item's own file is one Nova leaves out of the app.",
 	"forms-and-case-writes/update-key-whose-index-segments-include-user-each-parent-host-or":
 		"This change follows a case link named user that starts at, or reaches, a record CommCare keeps for case claims or case ownership. Nova can’t save through that link yet. In CommCare HQ, you can save the change from a form that opens the linked case itself. If the change belongs on the worker’s own case, use the worker record action.",
 	"forms-and-case-writes/index-path-through-a-case-type-the-app-does-not-fix":

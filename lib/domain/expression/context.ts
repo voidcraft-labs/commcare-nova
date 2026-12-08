@@ -1882,6 +1882,19 @@ export function slotContext(
 		// The case list's search text is session data a form's questions and
 		// Connect settings read; a record slot has no spelling of it.
 		caseListSearchText: profile.ruleSet === "form" && profile.scope === "form",
+		// The companion lookup counts are nodes of the session instance Core
+		// builds from the entry's frame (`SessionInstanceBuilder.addUserQueryData`),
+		// so every expression evaluated on that frame reads them: the form's own
+		// logic, its opening values as the session computes them
+		// (`CommCareSession.setComputedDatum`) and its links after it submits
+		// (`CommCareSession.finishExecuteAndPop`).
+		caseListLookupCounts:
+			profile.ruleSet === "form" &&
+			(profile.scope === "form" ||
+				(slot.entity === "form" &&
+					(slot.slot === "form_entry_value" ||
+						slot.slot === "form_link_condition" ||
+						slot.slot === "form_link_datum_xpath"))),
 		// The window width reaches only a request that loads a menu or a list:
 		// every module slot and a form's display condition, never a slot a form
 		// evaluates (questions, Connect, case operations, links, choice filters).

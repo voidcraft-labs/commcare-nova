@@ -87,7 +87,12 @@ import {
 	type TranslationUnit,
 	translationRoleRequiresNonblank,
 } from "@/lib/domain/translationUnits";
-import type { Finding, HqPlace } from "@/lib/publish/hqFindings";
+import {
+	circumstanceFinding,
+	type Finding,
+	type HqPlace,
+} from "@/lib/publish/hqFindings";
+import { generatedAppStringPattern } from "../appStringKeys";
 import { emissionPlan, syntheticModuleUuid } from "../emissionPlan";
 import { expandAppShell } from "../expander";
 import {
@@ -1992,9 +1997,28 @@ function decideGeneratedKeys(
 	const movedLocales = new Set<string>();
 	const accountedImages = new Set<HeldTranslationKey>();
 	for (const { held, target } of left) {
-		if (typeof held.value !== "string" || !readWhole(ctx, held.key, target))
+		if (typeof held.value !== "string")
+			throw new Error(
+				`The reader was given a value of the translation key ${held.key} that is no text. The app source parse admits only text there (\`lib/commcare/hq/appSource.ts::isStringBagByLanguage\`), so check the caller that built the reader's input.`,
+			);
+		if (!readWhole(ctx, held.key, target)) {
+			verdicts.set(`${held.language}\u0000${held.key}`, {
+				kind: "unworded",
+				pattern: generatedAppStringPattern(held.key) ?? "",
+			});
 			continue;
-		if (accountCaseImageOverride(ctx, held, imageLocales.get(held.key))) {
+		}
+		const imageLocale = imageLocales.get(held.key);
+		if (imageLocale !== undefined && held.value.includes("\u0000")) {
+			// A screen reads this image, and Postgres text holds no NUL, so Nova has no
+			// spelling of its address yet.
+			held.json.refuse(held.key, CLAIMS.generatedAnythingElse, {
+				name: held.key,
+			});
+			accountedImages.add(held);
+			continue;
+		}
+		if (accountCaseImageOverride(ctx, held, imageLocale)) {
 			accountedImages.add(held);
 			continue;
 		}
@@ -2065,9 +2089,11 @@ function decideGeneratedKeys(
 				});
 			continue;
 		}
-		const verdict = verdicts.get(`${held.language}\u0000${held.key}`) ?? {
-			kind: "not-yet",
-		};
+		const verdict = verdicts.get(`${held.language}\u0000${held.key}`);
+		if (verdict === undefined)
+			throw new Error(
+				`The reader left the generated translation key ${held.key} without a verdict. Every key that reaches the classifier gets one; check \`decideGeneratedKeys\` for a path that skips it.`,
+			);
 		const tag = languages.tagOf.get(held.language);
 		const wordingUnit =
 			verdict.kind === "wording" ? units.get(verdict.unit) : undefined;
@@ -2153,7 +2179,25 @@ function decideGeneratedKeys(
 			);
 			continue;
 		}
-		// A value whose rest after a carriage return defines another app string never reaches here:
+		if (verdict.kind === "unworded") {
+			// Nova's build writes no generated string without its wording
+			// (`generatedStringProducers.ts`), so this is the reader's to fix: the key stands
+			// under the defect's one finding.
+			const place = held.json.place;
+			const name = "schema:Application.translations";
+			ctx.accounting.defect(
+				place,
+				name,
+				readerDefect.generatedStringUnworded(place, verdict.pattern),
+			);
+			ctx.accounting.cover(
+				{ json: held.json, key: held.key },
+				circumstanceFinding("unrecognized", place, { name }),
+			);
+			continue;
+		}
+		// A file key whose override shows a different file than the app's own map. A value whose
+		// rest after a carriage return defines another app string never reaches here:
 		// `appShell.ts::readTranslations` refuses it at its key, whatever the key names.
 		held.json.refuse(held.key, CLAIMS.generatedAnythingElse, {
 			name: held.key,

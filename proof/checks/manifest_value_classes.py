@@ -2685,6 +2685,17 @@ def _generated_media_locale_address(value):
             .replace("\\#", "#").replace("\\n", "\n"))
 
 
+def _requested_by_an_ordinary_carrier(at, path):
+    """Whether the full build keeps a mapped path: an ordinary carrier or a logo requests it.
+    HQ's build prunes every other key (`ApplicationMediaMixin.remove_unused_mappings`)."""
+    raw = at.app.doc
+    ordinary = json.dumps({key: value for key, value in raw.items()
+                           if key not in ("translations", "multimedia_map", "_attachments")})
+    return path in ordinary or any(
+        path in etree.tostring(form.root, encoding="unicode") for form in at.app.forms.values()
+    )
+
+
 def _generated_navigation_address(use, locale_role, media_role, accepts, *, allow_mapped=False):
     at = _json(use)
     if at is None or at.key != "translations" or not isinstance(at.value, dict):
@@ -2718,7 +2729,10 @@ def _generated_navigation_address(use, locale_role, media_role, accepts, *, allo
             address = _generated_media_locale_address(value)
             if address is None or not accepts(address):
                 continue
-            if not allow_mapped and {address, value} & (document.get("multimedia_map") or {}).keys():
+            mapped = (document.get("multimedia_map") or {}).keys()
+            if not allow_mapped and any(
+                path in mapped and _requested_by_an_ordinary_carrier(at, path) for path in {address, value}
+            ):
                 continue
             ordinary = carrier.get(media_role)
             shared = carrier.get(f"use_default_{'image' if locale_role == 'icon' else 'audio'}_for_all")
@@ -12283,8 +12297,48 @@ def fingerprintquery_as_opening_value(use, manifest):
     )
 
 
+def _entry_frame_session_read(use):
+    """Whether a use sits in a session expression Core evaluates on a form entry's frame, beside the form's own
+    logic: an opening value (an advanced form's ``arbitrary_datums`` function, a suite entry's computed
+    ``<datum function>``, ``CommCareSession.setComputedDatum``) or a form link (its ``xpath`` and its datums'
+    ``xpath``, a suite stack operation's ``if`` and its ``<datum value>``, ``CommCareSession.finishExecuteAndPop``).
+    Core builds the session instance of each from that frame (``SessionInstanceBuilder.addUserQueryData``). A form
+    whose entry also computes an opening value named ``fingerprintquery`` is outside: that value joins the companion
+    slot only once Core computes it."""
+    at = use.at
+    if isinstance(at, JsonAt):
+        form = at.nearest(*FORMS)
+        if form is None or any(
+            isinstance(datum, dict) and datum.get("datum_id") == "fingerprintquery"
+            for datum in form.get("arbitrary_datums") or ()
+        ):
+            return False
+        if at.key == "datum_function":
+            return at.nearest("ArbitraryDatum") is not None
+        return at.key == "xpath" and at.nearest("FormLink") is not None
+    if not isinstance(at, XmlAt) or at.attribute is None or isinstance(at.document, Form):
+        return False
+    element = at.element
+    entry = next((each for each in element.iterancestors() if _local(each) == "entry"), None)
+    if entry is None or any(
+        key == "fingerprintquery" and datum.get("function") is not None for key, datum in _session_ids(entry)
+    ):
+        return False
+    parent = element.getparent()
+    if _local(element) == "datum" and at.attribute == "function":
+        return parent is not None and _local(parent) == "session"
+    operation = element if _local(element) in ("create", "push") else parent
+    if operation is None or _local(operation) not in ("create", "push"):
+        return False
+    stack = operation.getparent()
+    return (stack is not None and _local(stack) == "stack" and stack.getparent() is entry
+            and ((element is operation and at.attribute == "if")
+                 or (_local(element) == "datum" and at.attribute == "value")))
+
+
 def ordered_lookup_counts(use, manifest):
-    """Count the returned nodes or read a position under a proven count guard."""
+    """Count the returned nodes or read a position under a proven count guard, in a form or in a session expression
+    its entry evaluates on the same frame (``_entry_frame_session_read``)."""
     document, text = _expression_at(use)
     if text is None:
         return None
@@ -12292,11 +12346,17 @@ def ordered_lookup_counts(use, manifest):
     if tree is None:
         return None
     if not isinstance(document, Form):
-        return False
+        return _entry_frame_session_read(use) and _guarded_lookup_reads(tree)
     if (_opens_with_value_and_companion(document) is True
             or fingerprintquery_as_opening_value(use, manifest) is True
             or guarded_lookup_count_in_one_frame(use, manifest) is True):
         return False
+    return _guarded_lookup_reads(tree)
+
+
+def _guarded_lookup_reads(tree):
+    """Whether every read of the companion counts in ``tree`` counts them, or reads a position under a count guard
+    that proves it present, and ``tree`` reads them at all."""
     path = expression_tree("instance('commcaresession')/session/data/fingerprintquery")
     cardinality = ["call", "count", [path]]
 

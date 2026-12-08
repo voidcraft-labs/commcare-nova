@@ -401,7 +401,7 @@ function menuStrings(doc: BlueprintDoc): AppStringTable {
 }
 
 describe("a generated key in the assembly", () => {
-	it("refuses an override of a string no wording writes, and folds it into nothing", async () => {
+	it("reads an override of a string Nova writes with no wording as the reader's defect, and folds it into nothing", async () => {
 		const input = readerInput(
 			await sourceFromBody(shellWithMenu({ "modules.m0": "Patients" })),
 		);
@@ -412,9 +412,11 @@ describe("a generated key in the assembly", () => {
 		const records = [...outcome.claims.records()].filter((record) =>
 			record.entry.includes("translations-generated-key"),
 		);
-		expect(records.map((record) => record.entry)).toEqual([
-			"application-and-settings/translations-generated-key-anything-else",
-		]);
+		expect(records).toEqual([]);
+		expect(outcome.defects).toHaveLength(1);
+		expect(outcome.defects[0]?.why).toContain(
+			"override of a generated string under modules.m#,",
+		);
 		expect(outcome.kind).toBe("account");
 	});
 

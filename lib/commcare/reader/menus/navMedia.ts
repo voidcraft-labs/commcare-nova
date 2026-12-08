@@ -412,6 +412,8 @@ type AcceptedOverride = {
 	path: string;
 	place: HqPlace;
 	carrierClass: string;
+	/** The carrier's ordinary map went whole to the media plan, which leaves its file out. */
+	ordinaryLeftOut?: true;
 	repeatsStrictAsset?: true;
 	iconPackagedByLogo?: true;
 	address?: true;
@@ -1165,6 +1167,7 @@ export function withReadNavigationMediaFiles(
 	const app = effectiveAppLocalization(doc.localization);
 	for (const held of applicationReading(ctx)?.generatedKeys ?? []) {
 		const override = acceptedOverrides.get(held);
+		if (override?.ordinaryLeftOut) continue;
 		const local = override?.local;
 		const translated =
 			override && installedAndroidMediaPath(ctx, override.path);
@@ -1270,6 +1273,10 @@ export function accountNavigationMediaOverride(
 ): boolean {
 	const override = acceptedOverrides.get(held);
 	if (override === undefined) return false;
+	if (override.ordinaryLeftOut) {
+		held.json.refuse(held.key, generatedMediaNotPackaged, { name: held.key });
+		return true;
+	}
 	if (override.address && override.pending === undefined) {
 		const carrier = adoptedNavigationCarrier(ctx, doc, override);
 		const audio = override.role === "audioLabel";
@@ -1397,8 +1404,12 @@ function readOverrides(
 					isRelativeNavigationIconAddress(path) ||
 					isUnresolvedNavigationIconAddress(path) ||
 					(path.includes("\r") && isRetainedNavigationIconAddress(path));
+		// HQ's build prunes a mapped path no ordinary carrier or logo requests
+		// (`ApplicationMediaMixin.remove_unused_mappings`), so a worker meets
+		// the locale value as an address without a file, mapped or not.
 		if (
-			resolution.kind === "no-entry" &&
+			(resolution.kind === "no-entry" ||
+				!(iconPackagedByLogo || sourceBuildCarriesPath(ctx, path))) &&
 			retainsAddress &&
 			!installedAlias &&
 			!local
@@ -1604,6 +1615,17 @@ function readMap(
 		 * paths it shows, as the map of one file or of a file a language. */
 		const paths = new Set(Object.values(shown).filter(Boolean));
 		node.take(key, paths.size > 1 ? differs : same, () => undefined).value;
+		// Without the ordinary file no language reads the generated key after a
+		// publish (`NavMenuItemMediaMixin.uses_image`), so no override stands.
+		for (const held of applicationReading(ctx)?.generatedKeys ?? []) {
+			const override = acceptedOverrides.get(held);
+			if (
+				override?.place === place &&
+				override.carrierClass === node.cls &&
+				override.role === (mediaKind === "image" ? "icon" : "audioLabel")
+			)
+				override.ordinaryLeftOut = true;
+		}
 		return {};
 	}
 	const asset =
