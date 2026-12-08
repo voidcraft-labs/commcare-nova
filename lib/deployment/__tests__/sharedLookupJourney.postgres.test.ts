@@ -2045,8 +2045,18 @@ it.each(["copy-restored-case", "copy-restored-case-hidden"])(
 		] as const) {
 			const run = crypto.randomUUID(),
 				entry = testUuid(crypto.randomUUID());
+			// Preview's form screen opens and submits with the worker history
+			// protocol (`FormEntryScreen.tsx`, `FormScreen.tsx`).
 			const opened = await readFormOpeningAction(
-				{ app: appId, module, form, run, entry, blueprintDigest },
+				{
+					app: appId,
+					module,
+					form,
+					run,
+					entry,
+					blueprintDigest,
+					workerHistoryProtocol: true,
+				},
 				device,
 			);
 			if (opened.kind !== "opening" || !opened.projection.complete)
@@ -2089,6 +2099,7 @@ it.each(["copy-restored-case", "copy-restored-case-hidden"])(
 				const saved = await submitFormAction(
 					{
 						...ready.mutation,
+						workerHistoryProtocol: true,
 						formOpening: { run, module, evidence: opened.evidence },
 					},
 					appId,
