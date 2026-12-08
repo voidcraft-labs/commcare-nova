@@ -69,6 +69,108 @@ const stepSchema = z.object({
 	observation: z.record(z.string(), z.unknown()),
 });
 
+it("compares Save only if changed against the record this App Test form opened with", async () => {
+	const doc = buildDoc({
+		caseTypes: [
+			{ name: "person", properties: [{ name: "code", label: "Code" }] },
+		],
+		modules: [
+			{
+				name: "People",
+				caseType: "person",
+				caseListConfig: caseListConfig([
+					{ field: "case_name", header: "Name" },
+				]),
+				forms: [
+					{
+						name: "Review code",
+						type: "followup",
+						fields: [
+							f({
+								kind: "text",
+								id: "code",
+								caseWrite: { caseType: "person", property: "code" },
+							}),
+						],
+					},
+				],
+			},
+		],
+	});
+	const moduleUuid = doc.moduleOrder[0];
+	const [formUuid] = doc.formOrder[moduleUuid];
+	doc.forms[formUuid].caseOperations = doc.forms[formUuid].caseOperations?.map(
+		(operation) => ({
+			...operation,
+			writes: operation.writes?.map((write) => ({
+				...write,
+				onlyIfChanged: true,
+			})),
+		}),
+	);
+	const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+	if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+	await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
+	await h.seedAppWithBlueprint(verdict.nextDoc, {
+		id: scope.appId,
+		owner: scope.actorUserId,
+		projectId: scope.projectId,
+	});
+	let current = await startAppTest(scope, {
+		requestId: "start-held-change-only",
+		expectedBlueprintSeq: 0,
+		input: {
+			purpose:
+				"Preserve a changed record when there is no change from the open form",
+			scenario: {
+				records: [
+					{
+						id: "person-1",
+						caseType: "person",
+						name: "Person",
+						properties: { code: "007" },
+					},
+				],
+			},
+		},
+	});
+	const step = async (action: AppTestAction) => {
+		current = await continueAppTest(scope, {
+			testId: current.testId,
+			requestId: `step-${current.step}`,
+			expectedStep: current.step,
+			action,
+		});
+		expect(current.observation.error).toBeUndefined();
+		return current.observation;
+	};
+	await step({ kind: "sync" });
+	await step({ kind: "menu", moduleUuid });
+	if (current.observation.screen === "menu")
+		await step({ kind: "form", formUuid });
+	if (current.observation.screen === "browse")
+		await step({ kind: "select", caseIds: ["person-1"] });
+	if (current.observation.screen === "details")
+		await step({ kind: "continue" });
+	if (current.observation.screen === "menu")
+		await step({ kind: "form", formUuid });
+	expect(current.observation.screen).toBe("form");
+	await step({ kind: "answer", answers: [{ path: "code", value: "007" }] });
+
+	const records = sql.id(appTestNamespace(current.testId), "cases");
+	// An independent write landed while the form stayed open. Its isolated
+	// Postgres row changes; the retained form's opening does not.
+	await sql`UPDATE ${records} SET properties = '{"code":"blue"}'::jsonb WHERE case_id = 'person-1'`.execute(
+		h.db(),
+	);
+	expect(await step({ kind: "submit" })).toMatchObject({ savedInTest: true });
+	const held = await sql<{ properties: unknown }>`
+		SELECT properties FROM ${records} WHERE case_id = 'person-1'
+	`.execute(h.db());
+	expect(held.rows).toEqual([{ properties: { code: "blue" } }]);
+	await step({ kind: "finish" });
+});
+
 it("keeps the exact ID set when an App Test form opens after its answer changes", {
 	timeout: 15_000,
 }, async () => {

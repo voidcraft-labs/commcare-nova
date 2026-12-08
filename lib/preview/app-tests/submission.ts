@@ -1,6 +1,10 @@
 import { workerLookupSchemas } from "@/lib/case-store/sql/compileLookup";
 import type { AppTestScope } from "@/lib/db/appTests";
-import { formContentUuid, type Uuid } from "@/lib/domain";
+import {
+	formContentUuid,
+	operationSavesOnlyChanged,
+	type Uuid,
+} from "@/lib/domain";
 import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
 import { isParentUserWritePath } from "@/lib/domain/caseWriteViews";
 import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
@@ -115,6 +119,7 @@ export async function submitAppTest(
 		form?.caseOperations?.some(
 			(operation) =>
 				operation.ownerAfterCreate !== undefined ||
+				operationSavesOnlyChanged(operation) ||
 				(operation.action === "create" &&
 					operation.target.kind === "new" &&
 					operation.target.expr !== undefined) ||
