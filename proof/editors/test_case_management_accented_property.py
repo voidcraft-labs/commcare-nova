@@ -205,7 +205,7 @@ def test_installed_android_submits_the_accented_case_property_to_hq(hq, monkeypa
     pytest.param("aあ", False, id="hiragana"),
     pytest.param("aЖ١", False, id="mixed-letter-digit"),
     # Formplayer's lexer reads the letter and Android's API 23 one does not
-    # (`proof/android/BasicCaseIndexDeviceTest.java`): no worker writes it.
+    # (`proof/android/lookup_names/runtimes.json`): no worker writes it.
     pytest.param("aა", False, id="georgian"),
     pytest.param(ASCII_NEIGHBOR, True, id="ascii"),
 ])

@@ -3832,7 +3832,7 @@
 		"reasons": [
 			{
 				"kind": "broken-at-runtime",
-				"named": "Formplayer serializes the form instance as US-ASCII (`FormSession.java::getInstanceXml`), so a non-ASCII case element stops the form with SAXParseException, and the pinned Core lexer on Android API 23 rejects the bind or preload path naming the property (`proof/android/BasicCaseIndexDeviceTest.java`). A preload of a name outside both pinned lexer tables fails to parse on both workers."
+				"named": "Formplayer serializes the form instance as US-ASCII (`FormSession.java::getInstanceXml`), so a non-ASCII case element stops the form with SAXParseException, and the pinned Core lexer on Android API 23, whose complete name table the API 23 probe records (`proof/android/lookup_names/runtimes.json`, where it rejects `აhome` and `中home` in a generated bind), rejects the bind or preload path naming the property. A preload of a name outside both pinned lexer tables fails to parse on both workers."
 			}
 		],
 		"platforms": {
@@ -7574,7 +7574,7 @@
 		"reasons": [
 			{
 				"kind": "broken-at-runtime",
-				"named": "Pinned Formplayer stops the form with SAXParseException even when the open condition is never (`proof/formplayer/test_advanced_index_unicode.py::test_formplayer_refuses_conditional_georgian_index_before_the_answer`), and the pinned Core lexer on Android API 23 rejects the generated index bind (`proof/android/BasicCaseIndexDeviceTest.java`)."
+				"named": "Pinned Formplayer stops the form with SAXParseException even when the open condition is never (`proof/formplayer/test_advanced_index_unicode.py::test_formplayer_refuses_conditional_georgian_index_before_the_answer`), and the pinned Core lexer on Android API 23 rejects the generated index bind (`proof/android/lookup_names/runtimes.json`: `აhome` is false among the API 23 case bindings)."
 			}
 		],
 		"platforms": {

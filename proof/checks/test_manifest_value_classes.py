@@ -8781,17 +8781,20 @@ def _held_new():
             refused("app", child_update("größe"), child_map, children),
             refused("app", child_update("notaЖ"), child_map, children),
             accepted("app", child_update("note"), child_map, children, standing=manifest_usage.HELD),
-            accepted("app", child_update("n名字"), child_map, children),
+            # A Han letter is outside both lexer tables: the key is the refused non-ASCII row's.
+            accepted("app", child_update("n名字"), child_map, children, standing=manifest_usage.REFUSED),
         ),
         "forms-and-case-writes/advanced-case-property-unicode-name": (
             refused("app", advanced_unicode_update("aЖ١"), "schema:LoadUpdateAction.case_properties",
                     f"{loads}/0/case_properties"),
             refused("app", advanced_unicode_update("aéΩ"), "schema:LoadUpdateAction.case_properties",
                     f"{loads}/0/case_properties"),
+            # Android API 23's lexer reads neither a Roman numeral nor a Han letter, and Web Apps saves no
+            # non-ASCII element: each key is the refused non-ASCII row's.
             accepted("app", advanced_unicode_update("aéⅣ"), "schema:LoadUpdateAction.case_properties",
-                     f"{loads}/0/case_properties"),
+                     f"{loads}/0/case_properties", standing=manifest_usage.REFUSED),
             accepted("app", advanced_unicode_update("a中"), "schema:LoadUpdateAction.case_properties",
-                     f"{loads}/0/case_properties"),
+                     f"{loads}/0/case_properties", standing=manifest_usage.REFUSED),
         ),
         "forms-and-case-writes/update-key-holding-a-non-ascii-core-name-character": (
             accepted("app", own_update("größe"), update_map, updates),
