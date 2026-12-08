@@ -48,7 +48,10 @@ import type { FormOpeningProjection } from "../formOpeningSnapshot";
 import type { FormWorkerHistory } from "../formWorkerHistory";
 import { previewAsMe } from "../identity";
 import type { PreviewDevice } from "../previewDevice";
-import { submissionReplayLimitMs } from "../submissionReplayLimit";
+import {
+	replayAllowedMs,
+	submissionReplayAllowance,
+} from "../submissionReplayLimit";
 import { androidDevice, webAppsDevice } from "./fixtures/previewDevices";
 
 const ENTRY = "11111111-1111-4111-8111-111111111111";
@@ -1264,106 +1267,115 @@ it("refuses to check a submission in a time zone the server cannot read", async 
 	).rejects.toThrow(unknownDeviceTimeZoneMessage("Nowhere/Land"));
 });
 
-/* The replay of a long entry in a heavy Web Apps form, where every answer
- * reruns each calculation, condition and check. Its cost per recorded action
- * is what the replay's allowance per action is measured against. */
-it("replays a long entry in a heavy Web Apps form well inside its allowance", async () => {
-	const heavyForm = testUuid("replay-heavy-form");
-	const level = testUuid("replay-heavy-level");
-	const heavyScore = testUuid("replay-heavy-score");
-	const heavyDoc = buildDoc(
-		{
-			appId: "worker-history-heavy",
-			caseTypes: [
-				{
-					name: "patient",
-					properties: [{ name: "score", label: "Score", data_type: "int" }],
-				},
+/* A measurement, not a contract, so it runs only when asked
+ * (`NOVA_REPLAY_BENCHMARK=1`): the replay of a long entry in a heavy Web Apps
+ * form, where every answer reruns each calculation, condition and check. Its
+ * cost per recorded action is what the replay's allowance per action
+ * (`submissionReplayLimit.ts`) is measured against; a machine's speed is no
+ * pass or fail for the required suite. */
+it.runIf(process.env.NOVA_REPLAY_BENCHMARK === "1")(
+	"measures the replay of a long entry in a heavy Web Apps form",
+	async () => {
+		const heavyForm = testUuid("replay-heavy-form");
+		const level = testUuid("replay-heavy-level");
+		const heavyScore = testUuid("replay-heavy-score");
+		const heavyDoc = buildDoc(
+			{
+				appId: "worker-history-heavy",
+				caseTypes: [
+					{
+						name: "patient",
+						properties: [{ name: "score", label: "Score", data_type: "int" }],
+					},
+				],
+				modules: [
+					{
+						name: "Visits",
+						forms: [
+							{
+								uuid: heavyForm,
+								name: "Long interview",
+								type: "survey",
+								fields: [
+									{ uuid: level, kind: "int", id: "level", label: "Level" },
+									...Array.from({ length: 120 }, (_, index) => ({
+										kind: "text" as const,
+										id: `note_${index}`,
+										label: `Note ${index}`,
+										relevant: gt(formField(level), literal(index % 7)),
+									})),
+									...Array.from({ length: 180 }, (_, index) => ({
+										kind: "hidden" as const,
+										id: `step_${index}`,
+										calculate: arith(
+											"+",
+											term(formField(level)),
+											term(literal(index)),
+										),
+									})),
+									{
+										uuid: heavyScore,
+										kind: "hidden",
+										id: "score",
+										calculate: term(formField(level)),
+									},
+								],
+							},
+						],
+					},
+				],
+			},
+			(draft) => {
+				draft.forms[heavyForm].caseOperations = [
+					{
+						uuid: testUuid("replay-heavy-create"),
+						id: "heavy_visit",
+						action: "create",
+						caseType: "patient",
+						target: { kind: "new" },
+						name: term(literal("Interview")),
+						writes: [{ property: "score", value: term(formField(heavyScore)) }],
+					},
+				];
+			},
+		);
+		const recorded = await recordEntry(
+			webAppsDevice(),
+			async (controller) => {
+				expect(await controller.setValueAtAsync("/data/level", "3")).toBe(true);
+			},
+			heavyDoc,
+			heavyForm,
+		);
+		const edits = 400;
+		const long = withHistory(recorded, (history) => ({
+			...history,
+			actions: [
+				...Array.from({ length: edits }, (_, index) => ({
+					kind: "answers" as const,
+					answers: [{ path: "/data/level", value: String((index % 6) + 1) }],
+				})),
+				...history.actions,
 			],
-			modules: [
-				{
-					name: "Visits",
-					forms: [
-						{
-							uuid: heavyForm,
-							name: "Long interview",
-							type: "survey",
-							fields: [
-								{ uuid: level, kind: "int", id: "level", label: "Level" },
-								...Array.from({ length: 120 }, (_, index) => ({
-									kind: "text" as const,
-									id: `note_${index}`,
-									label: `Note ${index}`,
-									relevant: gt(formField(level), literal(index % 7)),
-								})),
-								...Array.from({ length: 180 }, (_, index) => ({
-									kind: "hidden" as const,
-									id: `step_${index}`,
-									calculate: arith(
-										"+",
-										term(formField(level)),
-										term(literal(index)),
-									),
-								})),
-								{
-									uuid: heavyScore,
-									kind: "hidden",
-									id: "score",
-									calculate: term(formField(level)),
-								},
-							],
-						},
-					],
-				},
-			],
-		},
-		(draft) => {
-			draft.forms[heavyForm].caseOperations = [
-				{
-					uuid: testUuid("replay-heavy-create"),
-					id: "heavy_visit",
-					action: "create",
-					caseType: "patient",
-					target: { kind: "new" },
-					name: term(literal("Interview")),
-					writes: [{ property: "score", value: term(formField(heavyScore)) }],
-				},
-			];
-		},
-	);
-	const recorded = await recordEntry(
-		webAppsDevice(),
-		async (controller) => {
-			expect(await controller.setValueAtAsync("/data/level", "3")).toBe(true);
-		},
-		heavyDoc,
-		heavyForm,
-	);
-	const edits = 400;
-	const long = withHistory(recorded, (history) => ({
-		...history,
-		actions: [
-			...Array.from({ length: edits }, (_, index) => ({
-				kind: "answers" as const,
-				answers: [{ path: "/data/level", value: String((index % 6) + 1) }],
+			reads: history.reads.map((read) => ({
+				...read,
+				step: read.step + edits,
 			})),
-			...history.actions,
-		],
-		reads: history.reads.map((read) => ({ ...read, step: read.step + edits })),
-		widgetClocks: history.widgetClocks?.map((clock) => ({
-			...clock,
-			step: clock.step + edits,
-		})),
-	}));
-	const actionCount = long.operationAnswers?.workerHistory?.actions.length ?? 0;
-	const started = performance.now();
-	expect(
-		(await submitted(webAppsDevice(), long, heavyDoc)).program,
-	).toBeDefined();
-	const elapsed = performance.now() - started;
-	console.log(
-		`Heavy Web Apps replay: ${actionCount} actions in ${Math.round(elapsed)} ms, ${(elapsed / actionCount).toFixed(2)} ms per action; allowance ${submissionReplayLimitMs(actionCount)} ms.`,
-	);
-	// A wide margin under the allowance, so a slower server still fits.
-	expect(elapsed * 5).toBeLessThan(submissionReplayLimitMs(actionCount));
-}, 120_000);
+			widgetClocks: history.widgetClocks?.map((clock) => ({
+				...clock,
+				step: clock.step + edits,
+			})),
+		}));
+		const actionCount =
+			long.operationAnswers?.workerHistory?.actions.length ?? 0;
+		const started = performance.now();
+		expect(
+			(await submitted(webAppsDevice(), long, heavyDoc)).program,
+		).toBeDefined();
+		const elapsed = performance.now() - started;
+		console.log(
+			`Heavy Web Apps replay: ${actionCount} actions in ${Math.round(elapsed)} ms, ${(elapsed / actionCount).toFixed(2)} ms per action; allowance ${replayAllowedMs(submissionReplayAllowance(), actionCount)} ms.`,
+		);
+	},
+	120_000,
+);

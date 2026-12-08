@@ -32,7 +32,11 @@ import { restoreOpeningCases } from "../formOpeningSnapshot";
 import type { FormWorkerHistory } from "../formWorkerHistory";
 import { resolveAuthorizedPreviewContext } from "../previewAuthorization";
 import type { PreviewDevice } from "../previewDevice";
-import { SUBMISSION_CHECK_TOO_LONG_MESSAGE } from "../submissionReplayLimit";
+import {
+	REPLAY_CEILING_MS,
+	SUBMISSION_CHECK_TOO_LONG_MESSAGE,
+	type SubmissionReplayAllowance,
+} from "../submissionReplayLimit";
 import { packSubmissionWorkerHistory } from "../workerHistoryTransport";
 import { androidDevice, webAppsDevice } from "./fixtures/previewDevices";
 
@@ -65,6 +69,19 @@ vi.mock("@/lib/runtimeCapabilities", async (original) => {
 		},
 	};
 });
+/* The replay's allowance, from `submissionReplayLimit.ts` in production. One
+ * test shortens its base and step to see a stall end one step after it. */
+const replayAllowance = vi.hoisted(() => ({
+	value: undefined as SubmissionReplayAllowance | undefined,
+}));
+vi.mock("../submissionReplayLimit", async (original) => {
+	const actual = await original<typeof import("../submissionReplayLimit")>();
+	return {
+		...actual,
+		submissionReplayAllowance: () =>
+			replayAllowance.value ?? actual.submissionReplayAllowance(),
+	};
+});
 const h = setupAppStateTestDb("submission_request_", {
 	authSchema: "migrated",
 	poolMax: 4,
@@ -73,6 +90,7 @@ const project = "submission-request-project";
 afterEach(() => {
 	vi.unstubAllEnvs();
 	requestSeconds.value = undefined;
+	replayAllowance.value = undefined;
 	member.id = "submission-request-member";
 });
 
@@ -415,6 +433,45 @@ it("names a device time zone the server cannot read, at opening and at submissio
 	expect(await savedScores(app)).toEqual([]);
 });
 
+/* The same entry with one more answer ahead of the rest, whose check
+ * backtracks for far longer than any limit here, and `padding` actions that
+ * change nothing after it. */
+async function stallingSubmission(
+	request: { mutation: SubmissionMutation; archive?: string },
+	padding = 0,
+) {
+	const unpacked = recordedHistory(request);
+	const shift = 1 + padding;
+	return packSubmissionWorkerHistory({
+		...request.mutation,
+		operationAnswers: request.mutation.operationAnswers && {
+			...request.mutation.operationAnswers,
+			workerHistory: {
+				...unpacked,
+				actions: [
+					{
+						kind: "answers",
+						answers: [{ path: "/data/code", value: `${"a".repeat(32)}b` }],
+					},
+					...Array.from({ length: padding }, () => ({
+						kind: "screen-answers-saved" as const,
+					})),
+					...unpacked.actions,
+				],
+				// Readings taken while the entry opened stay at step 0.
+				reads: unpacked.reads.map((read) => ({
+					...read,
+					step: read.step > 0 ? read.step + shift : 0,
+				})),
+				widgetClocks: unpacked.widgetClocks?.map((clock) => ({
+					...clock,
+					step: clock.step > 0 ? clock.step + shift : 0,
+				})),
+			},
+		},
+	});
+}
+
 /* A check that outlasts the request's time ends with the request, tells the
  * worker plainly that nothing was saved, and pages no one: it is an outcome,
  * not a fault. Cloud Run's limit here leaves the request one second. */
@@ -427,40 +484,44 @@ it("tells the worker plainly when checking the entry outlasts the request", asyn
 	const request = await withEntry(visit, device, (controller) =>
 		pressSubmit(controller, visit),
 	);
-	/* The same entry with one more answer, whose check backtracks for far
-	 * longer than a second, ahead of the rest. */
-	const unpacked = recordedHistory(request);
-	const slow = await packSubmissionWorkerHistory({
-		...request.mutation,
-		operationAnswers: request.mutation.operationAnswers && {
-			...request.mutation.operationAnswers,
-			workerHistory: {
-				...unpacked,
-				actions: [
-					{
-						kind: "answers",
-						answers: [{ path: "/data/code", value: `${"a".repeat(32)}b` }],
-					},
-					...unpacked.actions,
-				],
-				// Readings taken while the entry opened stay at step 0.
-				reads: unpacked.reads.map((read) => ({
-					...read,
-					step: read.step > 0 ? read.step + 1 : 0,
-				})),
-				widgetClocks: unpacked.widgetClocks?.map((clock) => ({
-					...clock,
-					step: clock.step > 0 ? clock.step + 1 : 0,
-				})),
-			},
-		},
-	});
+	const slow = await stallingSubmission(request);
 	requestSeconds.value = 31;
 	const started = performance.now();
 	expect(
 		await send(app, visit, device, {
 			mutation: slow.mutation,
 			archive: slow.historyData,
+		}),
+	).toEqual({ kind: "error", message: SUBMISSION_CHECK_TOO_LONG_MESSAGE });
+	expect(performance.now() - started).toBeLessThan(10_000);
+	expect(log.error).not.toHaveBeenCalled();
+	expect(log.critical).not.toHaveBeenCalled();
+	expect(await savedScores(app)).toEqual([]);
+}, 30_000);
+
+/* The replay earns its time one action at a time. A history padded with
+ * thousands of actions after one that stalls claims nothing for them: the
+ * replay ends one step after the last action that finished, under Cloud
+ * Run's real request limit. Here the base is one second and a step half a
+ * second; the padding alone would have claimed 20,000 steps. */
+it("ends a stalled replay one step after its last finished action, however long its history", async () => {
+	const app = "check-padded-history";
+	const device = androidDevice();
+	const visit = await openVisit(app, device);
+	const request = await withEntry(visit, device, (controller) =>
+		pressSubmit(controller, visit),
+	);
+	const padded = await stallingSubmission(request, 20_000);
+	replayAllowance.value = {
+		baseMs: 1_000,
+		stepMs: 500,
+		ceilingMs: REPLAY_CEILING_MS,
+	};
+	const started = performance.now();
+	expect(
+		await send(app, visit, device, {
+			mutation: padded.mutation,
+			archive: padded.historyData,
 		}),
 	).toEqual({ kind: "error", message: SUBMISSION_CHECK_TOO_LONG_MESSAGE });
 	expect(performance.now() - started).toBeLessThan(10_000);

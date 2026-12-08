@@ -43,7 +43,11 @@ import type { ResolvedPreviewIdentity } from "./identity";
 import { openingCaseAssignments } from "./openingCaseAssignments";
 import { openingSearchAnswers } from "./openingSearchAnswers";
 import type { PreviewDevice } from "./previewDevice";
-import { SubmissionCheckTooLongError } from "./submissionReplayLimit";
+import {
+	replayAllowedMs,
+	SubmissionCheckTooLongError,
+	type SubmissionReplayAllowance,
+} from "./submissionReplayLimit";
 import type { CompletedFormSearch } from "./xpathInstances";
 
 /** A calculated case value may keep its original string even when the
@@ -211,7 +215,9 @@ export function requireNoCaseCalculations(
  * the one the worker's form saw. */
 export async function verifyCaseCalculationAnswersAsync(
 	args: CaseCalculationVerification,
-	limitMs: number,
+	allowance: SubmissionReplayAllowance,
+	/** Called with the number of actions replayed, after each one. */
+	onProgress?: (replayed: number) => void,
 ): Promise<
 	ReadonlyMap<SubmissionAnswerEntry, "number" | "string"> | undefined
 > {
@@ -222,7 +228,7 @@ export async function verifyCaseCalculationAnswersAsync(
 			unknownDeviceTimeZoneMessage(args.viewerTimeZone ?? ""),
 		);
 	return evaluateInIsolatedDeviceZone(zone, () =>
-		replaySubmission(args, zone, limitMs),
+		replaySubmission(args, zone, allowance, onProgress),
 	);
 }
 
@@ -232,7 +238,8 @@ export async function verifyCaseCalculationAnswersAsync(
 async function replaySubmission(
 	args: CaseCalculationVerification,
 	zone: string,
-	limitMs: number,
+	allowance: SubmissionReplayAllowance,
+	onProgress: ((replayed: number) => void) | undefined,
 ) {
 	const invalid = () =>
 		new CaptureSubmissionRejectedError(
@@ -256,7 +263,23 @@ async function replaySubmission(
 		return reading.value;
 	});
 	if (!engine) throw invalid();
-	const signal = AbortSignal.timeout(limitMs);
+	/* The replay earns its time as it moves (`replayAllowedMs`); an action
+	 * that outlasts the time earned so far ends the replay. */
+	const started = performance.now();
+	const deadline = new AbortController();
+	const signal = deadline.signal;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const allowUntil = (replayed: number) => {
+		clearTimeout(timer);
+		timer = setTimeout(
+			() => deadline.abort(),
+			Math.max(
+				0,
+				started + replayAllowedMs(allowance, replayed) - performance.now(),
+			),
+		);
+	};
+	allowUntil(0);
 	const evaluate = (async (source, path, mode = "scalar", state) => {
 		const context = engine.workerReplayContext(path, state);
 		const candidate = reads[nextReading];
@@ -294,10 +317,14 @@ async function replaySubmission(
 			step++;
 			const valid = await engine.replayWorkerAction(action, evaluate);
 			if (step === actions.length && valid !== true) throw invalid();
+			allowUntil(step);
+			onProgress?.(step);
 		}
 	} catch (error) {
 		if (signal.aborted) throw new SubmissionCheckTooLongError();
 		throw error;
+	} finally {
+		clearTimeout(timer);
 	}
 	if (nextReading !== reads.length || nextWidget !== widgetClocks.length)
 		throw invalid();

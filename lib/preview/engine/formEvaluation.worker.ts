@@ -17,6 +17,7 @@ import { previewLookupData } from "./lookupEvaluation";
 import { openingSearchAnswers } from "./openingSearchAnswers";
 import { evaluatePostSubmissionSnapshot } from "./postSubmissionEvaluation";
 import { evaluateSearchSnapshot } from "./searchEvaluation";
+import type { SubmissionReplayAllowance } from "./submissionReplayLimit";
 import { dataRefusalTransfer } from "./surfacedDataRefusal";
 import {
 	type CaseCalculationVerification,
@@ -26,10 +27,16 @@ import {
 
 async function verifiedCalculationIndexes(
 	input: CaseCalculationVerification,
-	limitMs: number,
+	allowance: SubmissionReplayAllowance,
 ) {
 	const entries = submissionCalculationEntries(input.answers);
-	const verified = await verifyCaseCalculationAnswersAsync(input, limitMs);
+	/* Each replayed action is reported, so the request earns the replay its
+	 * next step (`evaluateForm.ts::runEvaluationWorker`). */
+	const verified = await verifyCaseCalculationAnswersAsync(
+		input,
+		allowance,
+		(replayed) => parentPort?.postMessage({ progress: replayed }),
+	);
 	return entries.flatMap((entry, index) => {
 		const held = verified?.get(entry);
 		return held === undefined ? [] : [[index, held] as const];
@@ -45,7 +52,7 @@ try {
 				: evaluateFormSnapshot;
 	const result =
 		workerData.kind === "verify-submission"
-			? await verifiedCalculationIndexes(workerData.input, workerData.limitMs)
+			? await verifiedCalculationIndexes(workerData.input, workerData.allowance)
 			: workerData.kind === "opening-search-answers"
 				? evaluateInDeviceZone(
 						resolveDeviceTimeZone(workerData.input.viewerTimeZone) ?? "UTC",

@@ -30,8 +30,9 @@ import type {
 	SearchEvaluationInput,
 } from "./searchEvaluation";
 import {
+	replayAllowedMs,
 	SubmissionCheckTooLongError,
-	submissionReplayLimitMs,
+	submissionReplayAllowance,
 } from "./submissionReplayLimit";
 import {
 	type DataRefusalTransfer,
@@ -61,6 +62,10 @@ type WorkerResult<T> =
 			refusal?: FormRefusalDetails;
 			dataRefusal?: DataRefusalTransfer;
 	  };
+/** A worker's report that it finished `progress` units of its work. */
+interface WorkerProgress {
+	readonly progress: number;
+}
 
 /** A read-only form run owns one bounded thread, including FormEngine and its
  * XPath evaluator. Join termination on every outcome before releasing the call. */
@@ -122,16 +127,16 @@ export async function verifySubmissionCaseCalculations(
 ) {
 	if (!hasCaseCalculationsToVerify(input)) return undefined;
 	const entries = submissionCalculationEntries(input.answers);
-	// The replay parses the history itself; a malformed one counts as none.
-	const actions: unknown = input.answers.workerHistory?.actions;
-	const limitMs = submissionReplayLimitMs(
-		Array.isArray(actions) ? actions.length : 0,
-	);
+	const allowance = submissionReplayAllowance();
 	const matched = await runEvaluationWorker<
 		readonly [number, "number" | "string"][]
 	>(
-		{ kind: "verify-submission", input, limitMs },
-		{ ms: limitMs, error: () => new SubmissionCheckTooLongError() },
+		{ kind: "verify-submission", input, allowance },
+		{
+			ms: replayAllowedMs(allowance, 0),
+			earned: (replayed) => replayAllowedMs(allowance, replayed),
+			error: () => new SubmissionCheckTooLongError(),
+		},
 	);
 	return new Map(matched.map(([index, value]) => [entries[index], value]));
 }
@@ -167,9 +172,14 @@ function transferableLookupData(lookup: FormEvaluationContext["lookup"]) {
 }
 
 /** An evaluation's own limit, and what reaching it means. The request's
- * deadline, when it comes first, ends the evaluation as that deadline. */
+ * deadline, when it comes first, ends the evaluation as that deadline. An
+ * evaluation that reports its progress (`{ progress: n }` from the worker)
+ * earns more time with it: `earned(n)` is its whole allowance, from its
+ * start, once it has reported `n`. A worker that stalls reports nothing, so
+ * its limit stays where its last report left it. */
 interface EvaluationLimit {
 	readonly ms: number;
+	readonly earned?: (progress: number) => number;
 	readonly error: () => Error;
 }
 
@@ -193,14 +203,29 @@ async function runEvaluationWorker<T>(
 	);
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	try {
-		const remaining = remainingEvaluationTime();
-		const limitedByCall = remaining <= limit.ms;
+		const started = performance.now();
 		return await new Promise<T>((accept, reject) => {
-			timer = setTimeout(
-				() =>
-					reject(limitedByCall ? new EvaluationDeadlineError() : limit.error()),
-				Math.min(limit.ms, remaining),
-			);
+			const limitAt = (allowedMs: number) => {
+				clearTimeout(timer);
+				let remaining: number;
+				try {
+					remaining = remainingEvaluationTime();
+				} catch (error) {
+					reject(error);
+					return;
+				}
+				const ownMs = started + allowedMs - performance.now();
+				timer = setTimeout(
+					() =>
+						reject(
+							remaining <= ownMs
+								? new EvaluationDeadlineError()
+								: limit.error(),
+						),
+					Math.max(0, Math.min(ownMs, remaining)),
+				);
+			};
+			limitAt(limit.ms);
 			worker.once("error", reject);
 			worker.once("exit", (code) =>
 				reject(
@@ -209,7 +234,11 @@ async function runEvaluationWorker<T>(
 					),
 				),
 			);
-			worker.once("message", (message: WorkerResult<T>) => {
+			worker.on("message", (message: WorkerResult<T> | WorkerProgress) => {
+				if ("progress" in message) {
+					if (limit.earned) limitAt(limit.earned(message.progress));
+					return;
+				}
 				if (message.ok) {
 					try {
 						remainingEvaluationTime();
