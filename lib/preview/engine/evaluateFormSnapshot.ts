@@ -148,7 +148,7 @@ function dataRefusalSentence(
 	return `${copy.title}. ${copy.body}`;
 }
 
-interface AuthorizedOpening {
+export interface AuthorizedOpening {
 	readonly includeActivity: boolean;
 	readonly entryKey: string;
 	readonly session: import("./entrySessionData").EntrySessionData;

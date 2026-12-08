@@ -651,17 +651,19 @@ async function readOpening(
 		const primaryCaseIds = ownCaseId ? [ownCaseId] : bound;
 		const calculationSearches =
 			previous?.calculationSearches ?? args.calculationSearches;
-		if (calculationSearches?.length && !args.restore)
-			await readSubmissionSearchFrames({
-				doc,
-				appId: args.app,
-				formUuid: args.form,
-				moduleUuid: args.module,
-				device,
-				personaUuid: args.persona,
-				references: calculationSearches,
-				openedCases: { ...parentChoices, [args.module]: primaryCaseIds },
-			});
+		const openingSearches =
+			calculationSearches?.length && !args.restore
+				? await readSubmissionSearchFrames({
+						doc,
+						appId: args.app,
+						formUuid: args.form,
+						moduleUuid: args.module,
+						device,
+						personaUuid: args.persona,
+						references: calculationSearches,
+						openedCases: { ...parentChoices, [args.module]: primaryCaseIds },
+					})
+				: undefined;
 		const actions =
 			!reached.nextSelection && !args.restore
 				? await evaluateFormOpeningActions({
@@ -673,6 +675,7 @@ async function readOpening(
 						caseIds: primaryCaseIds,
 						cases: snapshot,
 						lookup: lookupData,
+						searches: openingSearches,
 					})
 				: undefined;
 		const activity = actions?.activity;
