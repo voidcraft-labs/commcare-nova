@@ -245,7 +245,12 @@ The requests (`Reader.java`):
     declining another row reaches the form's end with no screen left, and
     Android shows the question before the dialog again
     (`showNextView`, `refreshCurrentView`), so no worker leaves it, on HQ's
-    build and Nova's alike. The reader's own bound is no end: a form that
+    build and Nova's alike. A screen Android draws again because Next
+    reached the form's end is the form's end when its saved answers leave
+    nothing after it (`FormNavigationController.calculateNavigationStatus`,
+    `isFormDone`): the worker is shown the finish button there, so the walk
+    finishes the form (`redrawn` on that screen), as with a counted repeat
+    after the last question whose count is 0. The reader's own bound is no end: a form that
     shows four hundred screens (`Forms.MAX_SCREENS`, Formplayer's count)
     with neither fails the request by name, so no record holds a form cut
     short; each question

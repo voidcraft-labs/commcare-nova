@@ -228,6 +228,14 @@ final class Forms {
                 continue;
             }
             if (now.equals(before)) {
+                if (done(activity)) {
+                    // Next reached the form's end, and Android drew the screen before it again
+                    // (FormEntryActivityUIController.showNextView, refreshCurrentView at EVENT_END_OF_FORM): the
+                    // answers it saved leave nothing after this screen, so the worker is shown the finish button.
+                    screen.put("redrawn", true);
+                    ended = "end";
+                    break;
+                }
                 screen.put("held", true);
                 ended = "held";
                 break;
