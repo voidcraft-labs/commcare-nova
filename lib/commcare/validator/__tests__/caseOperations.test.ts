@@ -206,7 +206,7 @@ describe("a positioned case change beside a Case Management action", () => {
 				positioned,
 				basicOwn({
 					name: term(formField(TEXT)),
-					owner: term(literal("managed-owner")),
+					owner: term(formField(TEXT)),
 				}),
 			);
 			expect(validateCandidate(doc)).toEqual([]);
@@ -215,6 +215,7 @@ describe("a positioned case change beside a Case Management action", () => {
 
 	it("refuses a positioned update of the child case Basic creates after it", () => {
 		const child = create({
+			name: term(formField(TEXT)),
 			placement: { kind: "basic", slot: "subcase", index: 0 },
 			links: [
 				{
