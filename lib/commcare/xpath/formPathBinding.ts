@@ -1231,7 +1231,9 @@ function instancePath(
 		const table = tables[0];
 		const anyChildRow =
 			rowsStep !== undefined &&
-			isQueriedChoiceSlot(context.slot.slot) &&
+			(isQueriedChoiceSlot(context.slot.slot) ||
+				isSearchPromptDeviceExpression(context.slot.slot) ||
+				serverOnlySearchSlot(context.profile)) &&
 			anyChild(rowsStep.node);
 		if (
 			!plain(steps[0], `${tag}_list`) ||

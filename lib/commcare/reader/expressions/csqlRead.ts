@@ -3095,8 +3095,30 @@ function readParsedSearchFilterRow(
 			);
 			// The typed lookup or positional case read supplies at most one
 			// named value. Its print adds the guards missing in the source.
+			// A named first-row lookup inserts a true() identity even when it
+			// is nested inside a scalar call. Compare the full worker expression
+			// after omitting that identity. Keep every other rewrite withheld.
+			const withoutFilterIdentities = () =>
+				tableReads.size === 0
+					? undefined
+					: guards(
+							row,
+							emitCsqlTree(bound, {
+								...withheld,
+								rewrites: {
+									...withheld.rewrites,
+									withhold: new Set(
+										[...DEVICE_REWRITES].filter(
+											(id) => id !== "filter-identities-dropped",
+										),
+									),
+								},
+							}),
+							prefix,
+						);
 			const level =
 				guards(row, tree, prefix) ??
+				withoutFilterIdentities() ??
 				(positionedReads.size > 0
 					? guards(row, tree, prefix, positionedReads)
 					: undefined);

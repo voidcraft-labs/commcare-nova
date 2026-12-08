@@ -2662,6 +2662,44 @@ describe("a Search field Nova cannot hold", () => {
 			);
 		});
 
+		it.each(["string-length", "upper-case", "lower-case"])(
+			"holds %s around a lookup value used in a Search request",
+			async (fn) => {
+				const outcome = await readDeviceFilterValue(
+					`${fn}(instance('item-list:t')/t_list/t[1]/code)`,
+				);
+				if (outcome.kind !== "read")
+					throw new Error(JSON.stringify(outcome.findings));
+				const { doc } = outcome.draft;
+				const config = doc.modules[doc.moduleOrder[0]].caseListConfig;
+				expect(config?.searchCondition).toMatchObject({
+					kind: "eq",
+					right: {
+						kind: "call",
+						fn,
+						args: [{ kind: "table-lookup", tableId: TABLE_T.id }],
+					},
+				});
+			},
+		);
+
+		it("counts all physical lookup rows selected by a wildcard before sending Search", async () => {
+			const outcome = await readDeviceFilterValue(
+				"count(instance('item-list:t')/t_list/*)",
+			);
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
+			const { doc } = outcome.draft;
+			const config = doc.modules[doc.moduleOrder[0]].caseListConfig;
+			expect(config?.searchCondition).toMatchObject({
+				kind: "eq",
+				right: {
+					kind: "count",
+					via: { kind: "table-rows", tableId: TABLE_T.id, anyChildRow: true },
+				},
+			});
+		});
+
 		it("keeps the first restored case name across types as a Search filter value", async () => {
 			const read = "instance('casedb')/casedb/case[1]/case_name";
 			const outcome = await readDeviceFilterValue(read);
