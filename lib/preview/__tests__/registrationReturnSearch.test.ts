@@ -48,6 +48,20 @@ const starting: Extract<RegistrationReturnSearch, { kind: "ready" }> = {
 	csqlRuntime: undefined,
 };
 
+function withWorkflow(doc: BlueprintDoc, workflow: "skipToResults") {
+	const host = doc.modules[HOST_MODULE];
+	return {
+		...doc,
+		modules: {
+			...doc.modules,
+			[HOST_MODULE]: {
+				...host,
+				caseSearchConfig: { ...host.caseSearchConfig, workflow },
+			},
+		},
+	};
+}
+
 function frames(
 	doc: BlueprintDoc,
 	search: PreviewSearchState,
@@ -139,9 +153,21 @@ describe("a form opened past a Web Apps registration return", () => {
 	});
 
 	it("sends the starting values, never the answers the worker typed", () => {
-		expect(startingSearchRequest(HOST_MODULE, starting)).toEqual({
+		expect(startingSearchRequest(doc, HOST_MODULE, starting)).toEqual({
 			inputValues: { patient_name: "Nobody registered" },
 			startingSearch: { menu: HOST_MODULE },
+		});
+		// A menu that skips to results runs its query as its default search.
+		expect(
+			startingSearchRequest(
+				withWorkflow(doc, "skipToResults"),
+				HOST_MODULE,
+				starting,
+			),
+		).toEqual({
+			inputValues: { patient_name: "Nobody registered" },
+			startingSearch: { menu: HOST_MODULE },
+			defaultSearch: true,
 		});
 	});
 

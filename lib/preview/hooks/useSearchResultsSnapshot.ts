@@ -340,7 +340,7 @@ export function useSearchResultsSnapshot(args: {
 						resultReceipt: input.keptFrame.resultReceipt,
 					}
 				: returned
-					? startingSearchRequest(input.moduleUuid, returned)
+					? startingSearchRequest(input.doc, input.moduleUuid, returned)
 					: search.registeredCaseId === undefined
 						? {
 								inputValues: { ...search.answers },

@@ -457,7 +457,7 @@ function ConfiguredFormEntry({
 									caseListConfig: mod.caseListConfig,
 									excludedOwnerIdsExpression:
 										mod.caseSearchConfig?.excludedOwnerIds,
-									...startingSearchRequest(menu, starting),
+									...startingSearchRequest(doc, menu, starting),
 									parentCase: parentCaseConstraint(
 										doc,
 										menu,

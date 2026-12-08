@@ -15,7 +15,11 @@
  * passes it (`handleQueryScreen`, `replay`): every Search field holds its
  * starting value and every hidden field its value
  * (`RemoteQuerySessionManager.initUserAnswers`), and the form reads what
- * that search finds and those answers. The registration's
+ * that search finds and those answers. On a menu whose query is its default
+ * search (`default_search`, skip to results), the replay runs it as one
+ * (`doQuery` with `isDefaultSearch`): no prompt's answer is sent
+ * (`RemoteQuerySessionManager.getRawQueryParams(true)`), the hidden values
+ * still read them, and a prompt's error stops nothing. The registration's
  * commit cleared the selections Formplayer held as confirmed
  * (`RestoreFactory.commit`), so it looks the chosen case up in what the run
  * finds, and a case the run lacks fails the step
@@ -25,6 +29,10 @@
  */
 
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
+import {
+	moduleSearchWorkflow,
+	searchWorkflowRunsDefaultSearch,
+} from "@/lib/domain/modules";
 import type { Platform } from "@/lib/domain/platforms";
 import type { PreviewSearchState } from "@/lib/session/types";
 import type { PreviewDataRefusalReason } from "./engine/dataRefusal";
@@ -54,6 +62,18 @@ export function registrationReturnSearchesFromStart(args: {
 	readonly listed: boolean;
 }): boolean {
 	return args.platform === "web-apps" && args.created && args.listed;
+}
+
+/** Whether the search a form runs past a registration's return is the
+ *  menu's default search, which sends no prompt's answer and runs past a
+ *  prompt's error. */
+export function startingSearchIsDefaultSearch(
+	module: Parameters<typeof moduleSearchWorkflow>[0] | undefined,
+): boolean {
+	return (
+		module !== undefined &&
+		searchWorkflowRunsDefaultSearch(moduleSearchWorkflow(module))
+	);
 }
 
 /** Whether the search a form ran past a registration's return found the
@@ -93,14 +113,19 @@ export type RegistrationReturnSearch =
 	  };
 
 /** The search's request: its starting and hidden values, kept for the
- *  form's opening as a run of `menu` from its start. */
+ *  form's opening as a run of `menu` from its start, sent as the menu's
+ *  default search where its query is one. */
 export function startingSearchRequest(
+	doc: Pick<BlueprintDoc, "modules">,
 	menu: Uuid,
 	run: Extract<RegistrationReturnSearch, { kind: "ready" }>,
 ) {
 	return {
 		inputValues: searchInputValuesToWire(run.answers),
 		startingSearch: { menu },
+		...(startingSearchIsDefaultSearch(doc.modules[menu]) && {
+			defaultSearch: true as const,
+		}),
 		...(run.csqlRuntime && { csqlRuntime: run.csqlRuntime }),
 	};
 }

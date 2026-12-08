@@ -102,6 +102,7 @@ import {
 	caseListSortChoiceSchema,
 } from "../caseListSortMenu";
 import { previewPlatformRules } from "../platform";
+import { startingSearchIsDefaultSearch } from "../registrationReturnSearch";
 import { validateCaptureSubmissionProjection } from "./captureSubmissionValidation";
 import {
 	mapFilterPreviewError,
@@ -206,6 +207,7 @@ import {
 import {
 	searchFindsNothing,
 	searchInputRuntimeGlobalError,
+	searchInputRuntimeQuoteErrors,
 	searchInputSubmissionErrors,
 } from "./searchInputValidation";
 import {
@@ -695,16 +697,30 @@ async function prepareRunningCaseRead(
 					restoreScope: context.restoreScope,
 				})
 			: undefined;
-		const runtimeErrors = searchInputSubmissionErrors(
-			rules,
-			args.caseListConfig,
-			args.caseType,
-			inputValues,
-			searchSession,
+		const environment =
 			searchCases === undefined
 				? validationEnvironment
-				: { ...validationEnvironment, caseDatabase: searchCases },
-		);
+				: { ...validationEnvironment, caseDatabase: searchCases };
+		/* The menu's default search sends no prompt's answer and runs past a
+		 * prompt's error (Formplayer's `doQuery` with `isDefaultSearch`); a
+		 * hidden value's own rejection of what it reads still stops it. */
+		const runtimeErrors =
+			args.defaultSearch === true
+				? searchInputRuntimeQuoteErrors(
+						args.caseListConfig,
+						args.caseType,
+						inputValues,
+						searchSession,
+						environment,
+					)
+				: searchInputSubmissionErrors(
+						rules,
+						args.caseListConfig,
+						args.caseType,
+						inputValues,
+						searchSession,
+						environment,
+					);
 		const firstError = runtimeErrors.values().next().value;
 		if (firstError !== undefined) {
 			return {
@@ -1220,7 +1236,12 @@ export async function loadSearchResultsSnapshotAction(
 				prepared.context.device.platform !== "web-apps" ||
 				!environment ||
 				environment.doc.modules[menu]?.caseType !== caseType ||
-				!moduleFormsReadSearch(environment.doc.modules[menu])
+				!moduleFormsReadSearch(environment.doc.modules[menu]) ||
+				/* A run from the start is the menu's default search exactly
+				 * where its query is one. */
+				(starting !== undefined &&
+					(args.defaultSearch === true) !==
+						startingSearchIsDefaultSearch(environment.doc.modules[menu]))
 			)
 				return rerunRefused;
 			if (replay?.data !== undefined) {
