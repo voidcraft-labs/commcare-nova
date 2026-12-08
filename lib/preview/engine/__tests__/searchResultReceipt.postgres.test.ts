@@ -12,7 +12,6 @@ import { createBlueprintDocStore } from "@/lib/doc/store";
 import {
 	type BlueprintDoc,
 	calculatedColumn,
-	type PersistableDoc,
 	proseText,
 	simpleSearchInputDef,
 } from "@/lib/domain";
@@ -1794,11 +1793,16 @@ it("opens a form only on a Search run on the saved app", async () => {
 			kind: "autosave",
 			guard: { mutations: [rename] },
 		});
-		const savedRow = await h.readAppRow(APP);
+		const saved = await resolveAuthorizedPreviewContext({
+			appId: APP,
+			required: "view",
+			loadBlueprint: true,
+			device,
+		});
+		if (saved.kind !== "ready" || !saved.blueprint)
+			throw new Error("Expected the saved app.");
 		expect(
-			await blueprintRevisionDigest(
-				hydratePersistedBlueprint(savedRow?.blueprint as PersistableDoc),
-			),
+			await blueprintRevisionDigest(hydratePersistedBlueprint(saved.blueprint)),
 		).toBe(editedDigest);
 		expect(await open(ahead.frame, editedDigest)).toMatchObject({
 			kind: "opening",
