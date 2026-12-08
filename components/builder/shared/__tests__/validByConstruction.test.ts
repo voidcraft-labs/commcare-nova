@@ -641,7 +641,10 @@ describe("valid by construction — a function", () => {
 				ctx,
 				ANY_CONSTRAINT,
 				"value",
-				(next) => ({ admitted: admits(next) }) as const,
+				(next) =>
+					admits(next)
+						? { admitted: true }
+						: { admitted: false, reason: "refused here" },
 			);
 			expect(seed.kind, carrier).toBe("call");
 			expect(admits(seed), carrier).toBe(true);
