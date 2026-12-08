@@ -4,3 +4,4 @@ scripts/__tests__/lookupTableBytes.postgres.test.ts
 lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts
 e2e/lib/smokeSeedFactory.postgres.test.ts
 e2e/lib/formsReadSearchSeed.test.ts
+lib/preview/engine/__tests__/serverDataRefusal.test.ts lib/preview/__tests__/entryPointLaunchAction.test.ts
