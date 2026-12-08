@@ -20204,6 +20204,28 @@
 		}
 	},
 	{
+		"id": "hq-case-management/datetime-saved-straight-as-the-case-location",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/a-date-and-time-saved-straight-in-no-shape-nova-keeps",
+		"standing": "not-yet",
+		"place": {
+			"kind": "form",
+			"menu": 0,
+			"form": 3,
+			"menuName": "Households",
+			"name": "Followup"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/forms/3/actions/update_case/update/location_id",
+			"value": {
+				"question_path": "/data/seen_at",
+				"update_mode": "always",
+				"doc_type": "ConditionalCaseUpdate"
+			}
+		}
+	},
+	{
 		"id": "hq-case-management/datetime-saved-straight-as-the-case-category",
 		"base": "hq-case-management",
 		"entry": "forms-and-case-writes/a-datetime-question-s-day-as-the-case-category",
