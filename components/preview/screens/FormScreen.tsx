@@ -1008,7 +1008,7 @@ function ReadyFormScreen({
 			return undefined;
 		if (endpointSearch)
 			return { kind: "read", value: new Map(endpointSearch.answers) } as const;
-		if (opening?.projection.startingSearchAnswers)
+		if (opening?.projection.startingSearchAnswers && noMatchesAdmission.kind === "not-applicable")
 			return {
 				kind: "read" as const,
 				value: new Map(opening.projection.startingSearchAnswers),
@@ -3419,6 +3419,7 @@ function ReadyFormScreen({
 				return await submitFormAction(
 					{
 						...packed.mutation,
+						workerHistoryProtocol: true,
 						...(opening?.projection.calculationSearches === undefined &&
 							calculationSearches.length > 0 && { calculationSearches }),
 						...(entrySupplies && { entrySupplies }),

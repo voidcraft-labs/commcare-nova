@@ -971,12 +971,17 @@ describe("a completed search's snapshot", () => {
 			});
 		const found = await read("No!rth");
 		expect(found.rows.map((row) => row.case_id)).toEqual(["nested"]);
-		expect(await read("Missing")).toEqual({ rows: [], totalMatches: 0 });
+		expect(await read("Missing")).toEqual({
+			rows: [],
+			primaryIds: [],
+			totalMatches: 0,
+		});
 		expect(
 			(await read("east west", stops)).rows.map((row) => row.case_id),
 		).toEqual(["nested"]);
 		expect(await read("west east", stops)).toEqual({
 			rows: [],
+			primaryIds: [],
 			totalMatches: 0,
 		});
 
@@ -1557,7 +1562,7 @@ describe("a completed search's snapshot", () => {
 
 	it("is empty for a search that finds nothing", async () => {
 		const snapshot = await readSearchResultsSnapshot(storeAs(WORKER), SEARCH);
-		expect(snapshot).toEqual({ rows: [], totalMatches: 0 });
+		expect(snapshot).toEqual({ rows: [], primaryIds: [], totalMatches: 0 });
 	});
 	it("keeps request-only primary records, dynamically related records and the terminal of a closed path distinct", async () => {
 		const store = storeAs(WORKER);

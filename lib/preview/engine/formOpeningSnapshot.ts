@@ -280,10 +280,12 @@ export function formReadsStartingTime(
 export function formNeedsOpeningEvidence(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
+	options?: { readonly legacyClient?: boolean },
 ): boolean {
 	const form = doc.forms[formUuid];
 	if (!form) return false;
-	if (formNeedsWorkerHistory(doc, formUuid)) return true;
+	if (!options?.legacyClient && formNeedsWorkerHistory(doc, formUuid))
+		return true;
 	if (
 		form.shadowOf !== undefined ||
 		form.activityKeyText !== undefined ||

@@ -97,9 +97,9 @@ it("packs a long form history below the action limit and restores the same recei
 	);
 	const packed = await packSubmissionWorkerHistory(mutation);
 	expect(packed.mutation.operationAnswers?.workerHistory).toBeUndefined();
-	const archive = packed.historyData?.get("history");
-	expect(archive).toBeInstanceOf(Blob);
-	expect((archive as Blob).size).toBeLessThan(64 * 1024);
+	const archive = packed.historyData;
+	expect(archive).toEqual(expect.any(String));
+	expect(archive?.length).toBeLessThan(64 * 1024);
 	expect(
 		await unpackSubmissionWorkerHistory(packed.mutation, packed.historyData),
 	).toEqual(mutation);

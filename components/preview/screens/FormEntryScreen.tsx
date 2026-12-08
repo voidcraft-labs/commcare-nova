@@ -422,6 +422,7 @@ function ConfiguredFormEntry({
 							blueprintDigest,
 							persona,
 							viewerTimeZone: viewerTimeZone(),
+							workerHistoryProtocol: true,
 							...(stored
 								? { previous: stored.binding.evidence, restore: true as const }
 								: {
@@ -592,6 +593,8 @@ function ConfiguredFormEntry({
 						entry: opening.entry,
 						blueprintDigest: opening.blueprintDigest,
 						persona,
+						viewerTimeZone: viewerTimeZone(),
+						workerHistoryProtocol: true,
 						previous: opening.binding.evidence,
 						choice: {
 							selection: next.selectionUuid,
