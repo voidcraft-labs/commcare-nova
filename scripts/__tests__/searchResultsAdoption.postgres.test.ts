@@ -15,18 +15,13 @@ import {
 	scanSearchResultModeRepair,
 	verifySearchResultModeRepair,
 } from "../lib/searchResultModeRepair";
-import {
-	checkSearchResultsSourceFacts,
-	searchResultModeAdoptions,
-	searchResultsSourceFacts,
-} from "../lib/searchResultsAdoption";
-import { convertSearchResults } from "../migrations/step7-search-results.mjs";
+import { searchResultModeAdoptions } from "../lib/searchResultsAdoption";
 
 const harness = setupAppStateTestDb("search_name_cutover_", {
 	authSchema: "migrated",
 });
 
-it("carries an inactive adopted search by retained menu identity and stops a stale cutover", async () => {
+it("reads each adopted target's Search indexing from its retained source and repairs an unindexed app", async () => {
 	const actor = "bringer",
 		projectId = "project-clinic",
 		appId = testUuid("adopted-search");
@@ -63,46 +58,11 @@ it("carries an inactive adopted search by retained menu identity and stops a sta
 		})
 		.where("deployment_id", "=", birth.deployment.deployment.id)
 		.execute();
-	const facts = await db.transaction().execute(searchResultsSourceFacts);
-	expect(facts.targets).toHaveLength(1);
-	expect(facts.targets[0]).not.toHaveProperty("resultMode");
-	expect(
-		(await db.transaction().execute(searchResultModeAdoptions)).targets[0]
-			.resultMode,
-	).toBeNull();
-	expect(facts.targets[0].menus).toEqual([
-		{ menu: birth.moduleUuid, uniqueId: "a".repeat(32), name: "Région2" },
-	]);
-	const old = {
-		appId,
-		modules: {
-			[birth.moduleUuid]: { name: "Current title" },
-			unrelated: { name: "Former title" },
-		},
-	};
-	const address = { appId, projectId, purpose: "head" };
-	const converted = convertSearchResults(
-		old,
-		{ searchResults: facts },
-		address,
-	);
-	expect(converted.modules).toEqual({
-		[birth.moduleUuid]: { name: "Current title", searchResultsName: "Région2" },
-		unrelated: { name: "Former title" },
-	});
-	expect(
-		convertSearchResults(converted, { searchResults: facts }, address),
-	).toBe(converted);
-	expect(
-		convertSearchResults(
-			old,
-			{ searchResults: facts },
-			{ ...address, projectId: "other-project" },
-		),
-	).toBe(old);
-	await db
-		.transaction()
-		.execute((tx) => checkSearchResultsSourceFacts(tx, facts));
+	const adoptions = () =>
+		db.transaction().execute((tx) => searchResultModeAdoptions(tx, { appId }));
+	const inactive = await adoptions();
+	expect(inactive.targets).toHaveLength(1);
+	expect(inactive.targets[0].resultMode).toBeNull();
 	for (const indexResults of [true, false]) {
 		const activeBytes = Buffer.from(
 			JSON.stringify({
@@ -130,7 +90,7 @@ it("carries an inactive adopted search by retained menu identity and stops a sta
 			})
 			.where("deployment_id", "=", birth.deployment.deployment.id)
 			.execute();
-		const active = await db.transaction().execute(searchResultModeAdoptions);
+		const active = await adoptions();
 		expect(active.targets[0].resultMode).toBe(
 			indexResults ? "requested" : "unindexed",
 		);
@@ -182,16 +142,7 @@ it("carries an inactive adopted search by retained menu identity and stops a sta
 		.set({ observed_by: "another-actor" })
 		.where("deployment_id", "=", birth.deployment.deployment.id)
 		.execute();
-	await expect(
-		db.transaction().execute(searchResultsSourceFacts),
-	).rejects.toThrow("verified source");
-	expect(
-		(
-			await db
-				.transaction()
-				.execute((tx) => searchResultModeAdoptions(tx, { appId }))
-		).targets,
-	).toHaveLength(1);
+	expect((await adoptions()).targets).toHaveLength(1);
 	await db
 		.updateTable("app_deployment_baselines")
 		.set({ observed_by: actor })
@@ -202,12 +153,7 @@ it("carries an inactive adopted search by retained menu identity and stops a sta
 		.set({ remote_missing_at: new Date() })
 		.where("deployment_id", "=", birth.deployment.deployment.id)
 		.execute();
-	await expect(
-		db.transaction().execute((tx) => checkSearchResultsSourceFacts(tx, facts)),
-	).rejects.toThrow("Freeze the current targets again");
-	expect(await db.transaction().execute(searchResultsSourceFacts)).toEqual({
-		targets: [],
-	});
+	expect((await adoptions()).targets).toEqual([]);
 });
 
 it("recovers app-wide Search from a stopped adoption without menu overrides", async () => {

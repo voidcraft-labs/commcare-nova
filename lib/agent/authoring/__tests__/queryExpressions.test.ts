@@ -570,8 +570,16 @@ it("identifies unsupported record functions without mistaking their arguments fo
 				held(siteCallCell("replace", site, deviceRecordValue)),
 		),
 	).toEqual([]);
+	// A stored function is read at the table's arity wherever it is
+	// written; the checker refuses it where its cell does, as on every other
+	// surface (`functionDialect.test.ts`).
+	expect(
+		parseQueryValue("concat(replace('Ada', 'A', 'B'), ' Ada')", scope),
+	).toMatchObject({
+		kind: "concat",
+		parts: [{ kind: "call", fn: "replace" }, expect.anything()],
+	});
 	for (const [source, name, parse] of [
-		["concat(replace('Ada', 'A', 'B'), ' Ada')", "replace", parseQueryValue],
 		["regex('Ada', 'A')", "regex", parseQueryPredicate],
 	] as const) {
 		try {

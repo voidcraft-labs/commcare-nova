@@ -41,7 +41,9 @@ describe("expression contextual authorability", () => {
 			expressionContext: source,
 		});
 		expect(isCardValue(position)).toBe(true);
-		expect(isCardValue({ kind: "call", fn: "pi", args: [] })).toBe(false);
+		// Every stored function is edited by the function card, offered where
+		// its cell holds it.
+		expect(isCardValue({ kind: "call", fn: "pi", args: [] })).toBe(true);
 		expect(isAuthorableExpressionKind("call")).toBe(false);
 		expect(
 			isAuthorableExpressionKind("call", { expressionContext: source }),

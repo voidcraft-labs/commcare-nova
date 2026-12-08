@@ -5,7 +5,7 @@ import { walkPropertyRefs } from "./walk";
 /** The sentence a server Search condition reading the saved `name` leaf is
  * refused with. */
 export const SEARCH_NAME_READ_REFUSAL =
-	"Use case_name to search by the case's name. CommCare HQ's search reads name as the case's name.";
+	"This search reads a property called name, which CommCare HQ's search reads as the case's name: no case it searches holds a property called name. You can search by case_name, the case's name.";
 
 /** A read of the saved `name` leaf, which CommCare HQ's case search reads as
  * the case's name (`case_search/const.py::INDEXED_METADATA_BY_KEY`). An

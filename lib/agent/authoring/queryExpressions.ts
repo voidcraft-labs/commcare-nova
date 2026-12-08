@@ -42,6 +42,7 @@ import {
 	valueSchema,
 	workerGroupFieldSchema,
 } from "@/lib/domain/expression/types";
+import { functionRow } from "@/lib/domain/expression/vocabulary/functions";
 import {
 	CASE_BOOLEAN_CALLS,
 	CASE_DATA_CALLS,
@@ -394,6 +395,29 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 		const issue = functionArityIssue(name, args.length, spec);
 		if (issue) throw new AuthoringInputError(issue);
 		return { kind: "call", fn: name, args: args.map(branch) };
+	}
+	/** Any stored function the record dialect has no spelling of its own
+	 *  for, read at the function table's arity: whether it stands where it
+	 *  is written is the checker's verdict, from the same cells every other
+	 *  surface offers (`functionOffers.ts`). An argument the function reads
+	 *  as yes or no is a condition. */
+	function tableCall(name: string, args: readonly Node[], condition = false) {
+		if (QUERY_FUNCTIONS.has(name)) return undefined;
+		const row = functionRow(name);
+		if (row?.call !== true) return undefined;
+		if (condition && row.returnType !== "boolean") return undefined;
+		const issue = functionArityIssue(name, args.length, row);
+		if (issue) throw new AuthoringInputError(issue);
+		return {
+			kind: "call",
+			fn: name,
+			args: args.map((argument, index) =>
+				row.booleanCoercion?.includes(index) ||
+				(name === "cond" && index % 2 === 0 && index < args.length - 1)
+					? testOperand(argument)
+					: branch(argument),
+			),
+		};
 	}
 	function caseBrackets(nodes: readonly Node[], scoped: QueryBindings) {
 		const rows = compiler(scoped, caseNodeTest);
@@ -1296,6 +1320,8 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 			const menu = bindings.chosenCaseMenu(string(args[0]));
 			return chosenCaseProperty(menu.module, menu.caseType, string(args[1]));
 		}
+		const stored = tableCall(name, args);
+		if (stored !== undefined) return stored;
 		return { kind: "term", term: term(node) };
 	}
 	/** A selection value: a literal is one choice as written, anything else a
@@ -1576,6 +1602,8 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 				}),
 			};
 		}
+		const stored = tableCall(name, args, true);
+		if (stored !== undefined) return stored;
 		arity(name, args);
 		throw new AuthoringInputError(
 			`${name}() does not produce a condition. This slot needs a condition, such as #case/age >= 18.`,

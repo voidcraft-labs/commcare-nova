@@ -56,6 +56,8 @@ const NOT_DISPLAY_SETTINGS: Readonly<Record<string, string>> = {
 		"whether CommCare HQ's form designer locks the question, which no worker sees",
 	answerNamespace:
 		"the namespace a receiving service reads a hidden value by, which no control draws",
+	countCarrier:
+		"that a count-bound repeat's submission keeps the count node CommCare HQ calculated, which no control draws",
 };
 
 /** Every string an enum or constant inside a JSON Schema admits. */

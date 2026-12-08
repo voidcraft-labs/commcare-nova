@@ -2679,19 +2679,23 @@ export function classifySearchRows(
 	});
 	const originally = listFilterText(ctx, start, module.uuid);
 	const shared = listFilterText(ctx, combined, module.uuid);
+	const restatedList = withCandidate(doc, (draft) => {
+		const config = draft.modules[module.uuid]?.caseListConfig;
+		if (config) replaceCaseConditions(config, { filter: listNow ?? null });
+	});
 	doc =
 		// Every row restates the list and every clause of the list is restated: the one filter
-		// both send, in the list's own spelling.
+		// both send, in the list's own spelling, where the search reads it as the device does. A
+		// `name` step prints one text to both, which the device reads as the saved `name` leaf and
+		// CommCare HQ's search as the case's name (`case_search/const.py::INDEXED_METADATA_BY_KEY`),
+		// so a list reading the leaf keeps the search's condition apart.
 		requestConditions.length > 0 &&
 		requestConditions.every((one) => one.placement.kind === "B") &&
 		listClauses.length > 0 &&
 		unrestated.length === 0 &&
-		!unread
-			? withCandidate(doc, (draft) => {
-					const config = draft.modules[module.uuid]?.caseListConfig;
-					if (config)
-						replaceCaseConditions(config, { filter: listNow ?? null });
-				})
+		!unread &&
+		typesAsListFilter(restatedList, module.uuid, naming)
+			? restatedList
 			: originally !== undefined &&
 					shared !== undefined &&
 					(originally === shared ||

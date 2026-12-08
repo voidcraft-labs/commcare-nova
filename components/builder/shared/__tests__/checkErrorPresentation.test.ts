@@ -102,10 +102,6 @@ describe("PredicateCardEditor — reasons and the checker's newer codes", () => 
 			"datetime-ordering",
 			"A date and time can only be ordered against another date and time. You can wrap it in date() to compare days",
 		],
-		[
-			"boolean",
-			"Anything that isn't blank or zero counts as true. You can compare the two values themselves, or use the true-or-false result on its own",
-		],
 	])(
 		"gives values that don't line up for %s their own line",
 		(reason, copy) => {

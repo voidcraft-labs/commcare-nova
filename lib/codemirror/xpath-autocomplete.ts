@@ -4,7 +4,8 @@
  * Completion sources, each built from the slot's editor context, so what is
  * offered at a position is what the parser binds and the checker admits
  * there:
- * 1. XPath functions — from FUNCTION_REGISTRY
+ * 1. XPath functions — the names the slot's admission cells hold
+ *    (`ExpressionReads.functions`), each with its table signature
  * 2. Hashtag references — #form/field, #user/property, #<caseType>/property
  * 3. Data paths — /data/... paths from the current form
  * 4. Relative steps — the questions `../` and `./` reach from the slot
@@ -43,7 +44,11 @@ import {
 	caseReferenceText,
 } from "@/lib/domain";
 import { quoteXPathLiteral } from "@/lib/domain/expression/stringLiteral";
-import { FUNCTION_REGISTRY } from "@/lib/domain/expressionFunctions";
+import { FUNCTION_ROWS } from "@/lib/domain/expression/vocabulary/functions";
+import {
+	FUNCTION_REGISTRY,
+	type FunctionSpec,
+} from "@/lib/domain/expressionFunctions";
 import { USER_PROPERTIES } from "@/lib/references/provider";
 import type {
 	ExpressionEditorContext,
@@ -111,10 +116,16 @@ function buildFunctionTemplate(
 	return `${name}(${params.join(", ")})`;
 }
 
-/** Cached function completions — built once at module level. */
+/** Cached function completions — built once at module level: every name
+ *  the form parser reads, and the worker's location, which a slot offers
+ *  where Core installs its handler. */
 const functionCompletions: Completion[] = (() => {
 	const completions: Completion[] = [];
-	for (const [name, spec] of FUNCTION_REGISTRY) {
+	const signatures: [string, FunctionSpec][] = [
+		...FUNCTION_REGISTRY,
+		["here", FUNCTION_ROWS.here],
+	];
+	for (const [name, spec] of signatures) {
 		const template = buildFunctionTemplate(name, spec.minArgs, spec.paramTypes);
 		const arityLabel =
 			spec.maxArgs === -1
@@ -182,21 +193,30 @@ function typedHashtagNamespace(text: string): string | undefined {
 
 // ── Completion sources ─────────────────────────────────────────────────
 
-/** XPath function completions — uses NameTest/FunctionName tree nodes. */
-function functionSource(
+/** XPath function completions — uses NameTest/FunctionName tree nodes.
+ *
+ * Exported for unit testing; production callers consume it through the
+ * `xpathAutocomplete` extension below. */
+export function functionSource(
 	ctx: CompletionContext,
 	reads: ExpressionReads | undefined,
 ): CompletionResult | null {
+	const held =
+		reads === undefined
+			? functionCompletions
+			: functionCompletions.filter((completion) =>
+					reads.functions.has(completion.label),
+				);
 	const options = reads?.openingSupplies?.length
 		? [
-				...functionCompletions,
+				...held,
 				...reads.openingSupplies.map((supply) => ({
 					label: supply.formula,
 					detail: supply.label,
 					type: "variable",
 				})),
 			]
-		: functionCompletions;
+		: held;
 	const node = syntaxTree(ctx.state).resolveInner(ctx.pos, -1);
 	if (is(node, T.NameTest) || is(node, T.FunctionName)) {
 		return { from: node.from, options };
