@@ -218,6 +218,27 @@ function sourceLookupProperty(
 	return held ? { sourceName: name } : undefined;
 }
 
+/** An identity predicate as the row's type inference reads it. An untyped
+ *  restored row in a Search slot binds `@case_id` as the restored record's
+ *  attribute, and that read still names the one case whose id the other side
+ *  gives, so a key equal to the case chosen in a menu types the row as that
+ *  menu's case (`typeChecker.ts::expressionRowScope`). */
+function identityKey(predicate: Expression): Expression {
+	if (predicate.kind !== "eq") return predicate;
+	const key = (side: Expression): Expression =>
+		side.kind === "term" &&
+		side.term.kind === "restored-property" &&
+		side.term.attribute === true &&
+		side.term.name === "case_id"
+			? { kind: "term", term: { kind: "prop", property: "case_id" } }
+			: side;
+	return {
+		...predicate,
+		left: key(predicate.left),
+		right: key(predicate.right),
+	};
+}
+
 function rowValue(
 	binder: FormPathBinder,
 	steps: readonly Step[],
@@ -1159,7 +1180,7 @@ function instancePath(
 				if (!n?.attribute || (n.name !== "case_type" && n.name !== "case_id"))
 					continue;
 				if (n.name === "case_type" && value.kind !== "string") continue;
-				identityPredicates.push(binder.bind(node, neutral));
+				identityPredicates.push(identityKey(binder.bind(node, neutral)));
 				return;
 			}
 		};
