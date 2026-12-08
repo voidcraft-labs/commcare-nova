@@ -2364,6 +2364,9 @@ export async function buildSubmissionOperationProgram(args: {
 	readonly appId: string;
 	readonly committedApp: Pick<AppDoc, "blueprint" | "mutation_seq">;
 	readonly blueprintDigest: string;
+	/** An older Preview entry had no way to record the history. Its existing
+	 * numeric writes still use the destination validator. */
+	readonly legacyWorkerHistoryClient?: boolean;
 	readonly opening?: FormOpeningProjection;
 	readonly searchFrames?: readonly CompletedFormSearch[];
 	readonly testOpening?: AppTestCaseOpening;
@@ -2431,6 +2434,7 @@ export async function buildSubmissionOperationProgram(args: {
 		identity: args.identity,
 		device: args.device,
 		opening: args.opening,
+		legacyWorkerHistoryClient: args.legacyWorkerHistoryClient,
 		searchFrames: args.searchFrames,
 		testOpening: args.testOpening,
 		serverEvaluatedAnswers: args.serverEvaluatedAnswers,
@@ -2661,6 +2665,7 @@ function committedProgramForm(
 interface CaseOperationProgramInput {
 	readonly currentOwnerIds?: readonly string[];
 	readonly blueprint: PersistableDoc;
+	readonly legacyWorkerHistoryClient?: boolean;
 	readonly opening?: FormOpeningProjection;
 	readonly searchFrames?: readonly CompletedFormSearch[];
 	readonly testOpening?: AppTestCaseOpening;
@@ -3100,6 +3105,8 @@ function* deriveCaseOperationProgram(
 	const consumedFields = new Set(
 		[...referencedByScope.values()].flatMap((fields) => [...fields]),
 	);
+	const verifyOpeningCalculations =
+		args.opening !== undefined && !args.legacyWorkerHistoryClient;
 	const { scopes, scopeOrder, effectOrder } = caseOperationAnswerScopes(
 		doc,
 		formUuid,
@@ -3107,7 +3114,7 @@ function* deriveCaseOperationProgram(
 		scheduledOperations,
 		overlap?.appended,
 		consumedFields,
-		args.opening && !args.serverEvaluatedAnswers
+		verifyOpeningCalculations && !args.serverEvaluatedAnswers
 			? yield {
 					doc,
 					formUuid,
@@ -3121,7 +3128,7 @@ function* deriveCaseOperationProgram(
 					viewerTimeZone: args.viewerTimeZone,
 				}
 			: undefined,
-		args.opening !== undefined,
+		verifyOpeningCalculations,
 		args.serverEvaluatedAnswers,
 	);
 

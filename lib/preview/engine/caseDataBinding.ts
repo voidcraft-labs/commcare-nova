@@ -2698,6 +2698,10 @@ export async function submitFormAction(
 				: undefined;
 		const built = await buildSubmissionOperationProgram({
 			opening,
+			legacyWorkerHistoryClient:
+				normalizedMutation.workerHistoryProtocol !== true &&
+				!opening?.workerHistoryRequired &&
+				normalizedMutation.operationAnswers?.workerHistory === undefined,
 			searchFrames,
 			appId,
 			committedApp: authorized.app,

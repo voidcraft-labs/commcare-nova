@@ -30,7 +30,7 @@ import {
 	formContentUuid,
 } from "@/lib/domain/formEntryCases";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
-import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
+import { effectivePostSubmit, moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import { uuidSchema } from "@/lib/domain/uuid";
 import { getLookupDefinitions } from "@/lib/lookup/service";
 import type { PreviewMenuCaseSelection } from "@/lib/session/types";
@@ -49,7 +49,10 @@ import {
 	entryWalksChoices,
 } from "./entrySessionData";
 import { evaluateOpeningSearchAnswers } from "./evaluateForm";
-import { appReadsPlaces } from "./expressionCaseReads";
+import {
+	appReadsPlaces,
+	fieldReadsCaseOutsideExpression,
+} from "./expressionCaseReads";
 import { FormEvaluationInputError } from "./formEvaluationTypes";
 import {
 	type FormOpeningAudience,
@@ -438,11 +441,20 @@ async function readOpening(
 				doc.forms[formContentUuid(doc, args.form)]?.activityKeyText
 					? Date.now()
 					: undefined;
+			const content = formContentUuid(doc, args.form);
+			const landing = effectivePostSubmit(doc, args.form);
 			const historyOnly =
 				args.workerHistoryProtocol &&
 				formNeedsWorkerHistory(doc, args.form) &&
 				!CASE_LOADING_FORM_TYPES.has(doc.forms[args.form].type) &&
 				!formNeedsOpeningEvidence(doc, args.form, { legacyClient: true }) &&
+				![...(formStructure(doc, content)?.fields.keys() ?? [])].some((uuid) =>
+					fieldReadsCaseOutsideExpression(doc.fields[uuid], doc),
+				) &&
+				doc.forms[content].formLinks === undefined &&
+				landing !== "previous" &&
+				landing !== "parentMenu" &&
+				landing !== "module" &&
 				!args.bound?.length &&
 				!args.carried?.length &&
 				Object.keys(args.parentChoices ?? {}).length === 0 &&

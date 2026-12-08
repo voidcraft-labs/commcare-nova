@@ -3,6 +3,7 @@ import "server-only";
 import { CaptureSubmissionRejectedError } from "@/lib/case-store/errors";
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
+import { afterEmptySearchRegistrationFormOf } from "@/lib/domain/menuForms";
 import { formSearchFrameReferencesSchema } from "./formOpeningSnapshot";
 import { resolveAuthorizedPreviewContext } from "./previewAuthorization";
 import type { PreviewDevice } from "./previewDevice";
@@ -60,6 +61,14 @@ export async function readSubmissionSearchFrames(args: {
 		if (
 			!snapshot ||
 			(read.readsAnswers && snapshot.formSearchAnswers === undefined)
+		)
+			throw invalid();
+		// Only a Search with no matches offers this registration. A genuine
+		// receipt with matches is not evidence for that launch.
+		if (
+			menu === args.moduleUuid &&
+			afterEmptySearchRegistrationFormOf(args.doc, menu) === args.formUuid &&
+			snapshot.totalMatches !== 0
 		)
 			throw invalid();
 		const selected = args.openedCases?.[menu];
