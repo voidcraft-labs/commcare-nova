@@ -859,6 +859,35 @@ describe("a case write's siblings, proposed for the case management stage", () =
 		});
 	});
 
+	it("leaves a link a Save to Case row reads to the case management stage, and keeps one a question reads", async () => {
+		// A several-case form writes its captures' links in the shared update of
+		// every selected case, a Save to Case block whose group condition and rows
+		// name each link.
+		const doc = caseCaptureFixture("multiple");
+		const source = sourceHolding(doc, "nova_url_thepicture");
+		expect(source).toContain('calculate="/data/details/nova_url_thepicture"');
+		for (const name of ["nova_url_thepicture", "nova_url_scan"])
+			expect(await roleAt(source, name)).toMatchObject({
+				kind: "generated-candidate",
+				purpose: "url",
+			});
+		// A question's own logic reading the link observes its name: the node
+		// stays the person's Hidden Value.
+		const observed = bindEdited(
+			source,
+			"/data/show",
+			"relevant",
+			"/data/details/nova_url_thepicture = ''",
+		);
+		expect(await roleAt(observed, "nova_url_thepicture")).toMatchObject({
+			kind: "field",
+		});
+		expect(await roleAt(observed, "nova_url_scan")).toMatchObject({
+			kind: "generated-candidate",
+			purpose: "url",
+		});
+	});
+
 	it("proposes an advanced open action's owner node, and settles a candidate left open as a field", async () => {
 		const doc = extensionCaseFixture("registration");
 		const source = sourceHolding(doc, "nova_owner_episode");
