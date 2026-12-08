@@ -2486,6 +2486,9 @@ export const NON_REFERENCE_FIELD_PATHS: Readonly<
 	"androidApp.send[].name": "config",
 	"androidApp.receive[].name": "config",
 	repeat_mode: "discriminator",
+	// That a count-bound repeat keeps HQ's calculated count node in its
+	// submission: one literal, naming nothing.
+	countCarrier: "config",
 	// A query repeat's held placement: a closed enum, naming nothing.
 	placement: "config",
 	// A query repeat's chosen row timing and a Hidden Value's chosen answer
@@ -2821,6 +2824,14 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseListRegistrationForm.sharedMediaInAllLanguages.icon": "config",
 	"caseListRegistrationForm.sharedMediaInAllLanguages.audioLabel": "config",
 	"caseListRegistrationForm.afterSubmit": "config",
+	// A saved Register block kept for its files while the action itself is
+	// suppressed. `modules.ts::dormantRegistrationMedia` reads the block only
+	// while its form exists, so a removed form leaves it inert and no edit
+	// follows the form's UUID; its return is a closed enum and its files are
+	// media.
+	"dormantRegistrationMedia.formUuid": "config",
+	"dormantRegistrationMedia.postSubmit": "config",
+	"dormantRegistrationMedia.filesByCode": "media",
 	// The two Results/Details sequences are lists of column uuids — identity,
 	// not a reference a rename or a case-type retirement would follow.
 	"caseListConfig.listColumnOrder[]": "identity",
@@ -3035,6 +3046,10 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseListConfig.searchFilters[].uuid": "identity",
 	"caseSearchConfig.relatedRecords": "config",
 	"caseListConfig.searchFilters[].target.kind": "discriminator",
+	// A date range sent under its request key alone, and the key a Search
+	// request sends the value under: a flag and a CommCare request name.
+	"caseListConfig.searchFilters[].target.literalRangeOnly": "config",
+	"caseListConfig.searchFilters[].target.requestKey": "wire-token",
 	"caseListConfig.searchFilters[].target.attribute": "config",
 	"caseListConfig.searchFilters[].target.identifier": "config",
 	"caseListConfig.searchFilters[].target.ancestors[].identifier": "config",
