@@ -16,12 +16,12 @@ export function submissionRequestBudgetMs(): number {
 
 /** The replay's fixed allowance, for rebuilding the entry from its opening. */
 const REPLAY_BASE_MS = 30_000;
-/** The replay's allowance for each recorded worker action. The hosted check
- * measures the replay of a Web Apps form with a few hundred calculations,
- * conditions and checks at about REPLAY_MEASURED_STEP_MS per action
- * (`workerHistoryReplay.test.ts`); the allowance keeps a wide margin above
- * that for slower forms and a busier server. */
-const REPLAY_STEP_MS = 50;
+/** The replay's allowance for each recorded worker action. On a hosted
+ * runner, a Web Apps form with 300 calculations and conditions replays at
+ * about 50 ms per action, since each answer reruns every one of them
+ * (`workerHistoryReplay.test.ts`); the allowance is ten times that, for
+ * heavier forms and a busier server. */
+const REPLAY_STEP_MS = 500;
 
 /** How long the server may spend replaying a recorded history: an allowance
  * that grows with each action the worker took, so a long honest entry is
