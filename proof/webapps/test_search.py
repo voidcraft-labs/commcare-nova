@@ -1067,13 +1067,14 @@ def test_a_stored_search_choice_reads_open_cases_from_the_worker_restore(
     "date-restored-hidden-default", "guarded-case-name-required",
     "timestamps-swapped-on-same-restore-order",
     "first-property-position", "first-property-value", "first-property-parent",
-    "count-filtered-property",
+    "count-filtered-property", "text-function-required", "text-function-default",
 ])
 def test_search_required_and_default_values_read_the_current_case_restore(
     hq, formplayer_runner, editor_driver, webapps_documents, evidence, kind,
 ):
     from corehq.apps.app_manager.models.case_search import DefaultCaseSearchProperty
 
+    from proof.formplayer.test_restored_case_name_search import _republish_search
     from proof.hq import operations
     from proof.observe.search_address import save_search_prompts
 
@@ -1103,10 +1104,12 @@ def test_search_required_and_default_values_read_the_current_case_restore(
         "zero-case-position": f"count({rows}) > 0 and count({rows}[0]/case_name) = 0",
         "calculated-case-position": f"count({rows}[position() mod 2][1]/case_name) = 1",
         "guarded-case-name-required": f"if(count({rows}) = 1, {rows}/case_name = 'Amina', false())",
+        "text-function-required": f"substring-before(concat({rows}[1]/case_name, '-'), '-') = 'Amina'",
     }
     default = f"""concat("case_name = '", {rows}[1]/case_name, "'")"""
     scalar_defaults = {
         "count-restored-default": (f"count({rows}[1]/case_name)", ("1", "0")),
+        "text-function-default": (f"substring-after(concat('Clinic: ', {rows}[1]/case_name), ': ')", ("Amina", "")),
         "first-property-position": (f"{rows}[1]/case_name[1]", ("Amina", "")),
         "first-property-value": (f"{rows}[1]/case_name[. = 'Amina']", ("Amina", "")),
         "first-property-parent": (f"{rows}[1]/case_name[../@case_type = 'client']", ("Amina", "")),
@@ -1209,6 +1212,43 @@ def test_search_required_and_default_values_read_the_current_case_restore(
                     else:
                         assert release.hq.searches, run.screens
         evidence("search-reading-restored-cases", observations)
+        if kind.startswith("text-function-"):
+            original_module = operations.held_app(project.unit, project.app_id).get_module_by_unique_id(menu_id)
+            title = "Clients for follow-up"
+            prompt = observations["True"]["stored"]["properties"][0]["name"]
+            _republish_search(
+                project.unit, editor_driver, project.app_id, original_module, 0, title,
+                evidence=evidence, review_prompt=prompt,
+            )
+            for configured, names in cases:
+                database = dataclasses.replace(seed, cases=tuple(
+                    dataclasses.replace(sample, case_id=f"restore-{index}", name=name, indices=())
+                    for index, name in enumerate(names)
+                ))
+                with project.released(
+                    formplayer_runner, database=database, driver=editor_driver,
+                    saves=((pages.CASE_SEARCH, menu_id),), label=f"{kind}-reopened-{configured}",
+                ) as release:
+                    run = Session(release, editor_driver).run([
+                        *steps.open_app("Client search"), *steps.choose(title), *steps.choose("Followup Form"),
+                        *steps.arrive(any_screen=True), steps.SCREEN,
+                        *steps.run_search(), *steps.arrive(any_screen=True), steps.SCREEN,
+                    ])
+                    evidence(f"{kind}-reopened-{configured}", {
+                        "screens": run.screens, "requests": _menu_requests(run), "errors": run.page_errors,
+                    })
+                    assert not run.page_errors and not run.dialogs, run.screens
+                    if kind == "text-function-required":
+                        assert bool(release.hq.searches) is not configured
+                        if configured:
+                            assert run.screens[-1]["query"]["prompts"][0]["error"] == "A restored case requires a name."
+                    else:
+                        sent = [entry["inputs"].get(prompt)
+                                for request in _menu_requests(run) if request["searched"]
+                                for entry in request["queryData"].values()
+                                if isinstance(entry, dict) and entry.get("execute")]
+                        assert len(sent) == 1 and (sent[0] or "") == (names[0] if names else ""), run.screens
+
 
 
 CHECKED_REGIONS = """() => [...document.querySelectorAll("fieldset.query-field input[type=checkbox]")].map(box =>
@@ -4020,13 +4060,14 @@ def test_inline_case_list_position_reads_the_delivered_search_roster(
             evidence("inline-search-case-position", {"clause": clause, "delivered": delivered, "rows": rows})
 
 
+@pytest.mark.parametrize("long_tabs", [False, True], ids=["prompt-value", "result-with-long-tabs"])
 def test_inline_list_directly_reads_the_prompt_answer_after_search(
-    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, long_tabs,
 ):
     """The short list keeps the standalone Search branch and its empty-answer disclosure."""
     from proof.formplayer.test_restored_case_name_search import _republish_search
     from proof.hq import operations
-    from proof.matrix import registry
+    from proof.matrix import ops, registry
     from proof.matrix.authoring import Authoring
     from proof.matrix.variants.expressions_and_data import INLINE_VILLAGE_ANSWER
 
@@ -4042,11 +4083,19 @@ def test_inline_list_directly_reads_the_prompt_answer_after_search(
         unit, app_id = project.unit, project.app_id
         author = Authoring(unit, {}, document.id, operation=unit.operation)
         registry.named_change("visits_list_shows_a_search_field")(author, app_id)
+        if long_tabs:
+            registry.named_change("visits_list_reads_the_inline_results")(author, app_id)
+            ops.set_json(author, app_id, "/modules/2/case_details/long/tabs", [{
+                "doc_type": "DetailTab", "starting_index": 0, "isTab": True,
+                "has_nodeset": False, "header": {"en": "Visit details"},
+            }])
         app = operations.held_app(unit, app_id)
         app.cloudcare_enabled = True
         app.save()
         menu = app.modules[2]
         sections = [(page, menu.unique_id) for page in (pages.CASE_SEARCH, pages.CASE_LIST)]
+        if long_tabs:
+            sections.append((pages.CASE_DETAIL, menu.unique_id))
 
         def worker(release, stage, title):
             for answer in ("north", ""):
@@ -4069,19 +4118,29 @@ def test_inline_list_directly_reads_the_prompt_answer_after_search(
                 assert search["screen"] == "entities", observed
                 [row] = run.screens[-1]["list"]["rows"]
                 assert row["id"] == f"row-{client.case_id}", observed
-                assert row["cells"][1]["text"] == answer, observed
+                assert row["cells"][1]["text"] == ("north" if long_tabs else answer), observed
 
         with project.released(formplayer_runner, database=data, driver=editor_driver,
                               saves=sections, label="plain-inline-answer-source") as release:
-            [column] = [row for row in release.doc["modules"][2]["case_details"]["short"]["columns"]
-                        if row["header"].get("en") == "Village searched"]
-            assert column["field"] == INLINE_VILLAGE_ANSWER
+            details = release.doc["modules"][2]["case_details"]
+            [column] = [row for row in details["short"]["columns"]
+                        if row["header"].get("en") == ("Found in" if long_tabs else "Village searched")]
+            if long_tabs:
+                assert column["field"] == (
+                    "instance('results:inline')/results/case[not(commcare_is_related_case = true())]"
+                    "[@case_id = current()/@case_id]/village"
+                )
+                assert details["long"]["tabs"][0]["header"]["en"] == "Visit details"
+            else:
+                assert column["field"] == INLINE_VILLAGE_ANSWER
             worker(release, "source", "Visits")
         title = "Visits by village"
         _republish_search(unit, editor_driver, app_id, menu, 2, title, evidence=evidence, review_prompt="village")
         with project.released(formplayer_runner, database=data, driver=editor_driver,
                               saves=sections, label="plain-inline-answer-republished") as release:
             worker(release, "reopened", title)
+            if long_tabs:
+                assert release.doc["modules"][2]["case_details"]["long"]["tabs"][0]["header"]["en"] == "Visit details"
 
 
 @pytest.mark.parametrize(("key", "dates"), [

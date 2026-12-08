@@ -540,6 +540,11 @@ export function compileExpression(
 					submissionCaseLeafOperand(expr) ?? submittedAnswerOperand(expr);
 				if (answer !== undefined)
 					return eb.fn.coalesce(compileTerm(answer, ctx), eb.val(""));
+				const value = expr.args[0];
+				const spelling = isNumericOperand(value, ctx)
+					? caseScalarText(value, ctx)
+					: compileDeviceTextExpression(value, ctx);
+				return sql<string>`coalesce((${spelling})::text, '')`;
 			}
 			if (
 				expr.kind === "call" &&

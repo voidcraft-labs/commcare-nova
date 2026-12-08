@@ -1594,6 +1594,12 @@ function admission(
 
 	if (ctx.ruleSet === "record") {
 		if (
+			ctx.slot.slot === "case_list_column_expression" &&
+			expression.kind === "call" &&
+			expression.fn === "string"
+		)
+			return undefined;
+		if (
 			ctx.slot.entity === "module" &&
 			ctx.slot.slot === "case_list_column_expression" &&
 			ctx.slot.member.branch === "search-result" &&

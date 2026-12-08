@@ -126,105 +126,124 @@ describe("a list column that reads a search's results", () => {
 		);
 	});
 
-	it("keeps an inline primary result row matched by its own ID as a typed text property", async () => {
-		const outcome = readHqApp(
-			await inputFor(withColumn(app(true), INLINE_OWN_PROPERTY)),
-		);
-		expect(outcome.defects).toEqual([]);
-		if (outcome.kind !== "read")
-			throw new Error(JSON.stringify(outcome.findings));
-		const doc: BlueprintDoc = {
-			...outcome.draft.doc,
-			appSettings: { ...outcome.draft.doc.appSettings, runsOnlyOn: "web-apps" },
-		};
-		assertAdmittedDoc(doc);
-		const menu = doc.modules[doc.moduleOrder[0]];
-		expect(menu.caseListConfig?.columns[0]).toMatchObject({
-			kind: "calculated",
-			inlineResultProperty: true,
-			expression: {
-				kind: "term",
-				term: { kind: "prop", caseType: "client", property: "village" },
-			},
-		});
-		const wire = exportedBody(doc);
-		const menuWire = (
-			wire.modules as Array<{
-				case_details: { short: { columns: Array<{ field: string }> } };
-			}>
-		)[0];
-		expect(menuWire.case_details.short.columns[0].field).toBe(
-			INLINE_OWN_PROPERTY,
-		);
-
-		const options = {
-			runtimeTarget: {
-				server: "production",
-				domain: "inline-result-test",
-				appId: "inline-result-test",
-			},
-		} as const;
-		const archive = new AdmZip(
-			compileCcz(expandDoc(doc, options), doc.appName, doc, options),
-		);
-		const suite = parseDocument(archive.readAsText("suite.xml"), {
-			xmlMode: true,
-		});
-		const detail = findAll(
-			(node) => node.name === "detail" && node.attribs.id === "m0_case_short",
-			suite.children,
-		);
-		expect(detail).toHaveLength(1);
-		expect(
-			findAll((node) => node.name === "xpath", detail[0].children).map(
-				(variable) => variable.attribs.function,
-			),
-		).toContain(INLINE_OWN_PROPERTY);
-		const selector = findAll(
-			(node) =>
-				node.name === "datum" &&
-				node.attribs["detail-select"] === "m0_case_short",
-			suite.children,
-		);
-		expect(selector).toHaveLength(1);
-		let previous = selector[0].prev;
-		while (previous !== null && !isTag(previous)) previous = previous.prev;
-		expect(previous).toMatchObject({
-			name: "query",
-			attribs: { "storage-instance": "results:inline" },
-		});
-
-		const config = menu.caseListConfig;
-		if (!config) throw new Error("The case list did not read.");
-		const cases: Array<Partial<Module>> = [
-			{ caseSearchConfig: {} },
-			{ searchResultsName: "another" },
-			{
-				caseListConfig: {
-					...config,
-					columns: config.columns.map((column) =>
-						column.kind === "calculated"
-							? { ...column, visibleInDetail: true }
-							: column,
-					),
+	it.each([false, true])(
+		"keeps the inline result column when the long detail has tabs (%s)",
+		async (tabs) => {
+			const body = withColumn(app(true), INLINE_OWN_PROPERTY);
+			if (tabs) {
+				const module = (body.modules as JsonObject[])[0];
+				const details = module.case_details as { long: JsonObject };
+				details.long.tabs = [
+					{
+						doc_type: "DetailTab",
+						header: { en: "Case details" },
+						starting_index: 0,
+						isTab: true,
+						has_nodeset: false,
+					},
+				];
+			}
+			const outcome = readHqApp(await inputFor(body));
+			expect(outcome.defects).toEqual([]);
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
+			const doc: BlueprintDoc = {
+				...outcome.draft.doc,
+				appSettings: {
+					...outcome.draft.doc.appSettings,
+					runsOnlyOn: "web-apps",
 				},
-			},
-		];
-		for (const change of cases) {
-			const changed = { ...menu, ...change };
-			const candidate = {
-				...doc,
-				modules: { ...doc.modules, [menu.uuid]: changed },
 			};
-			expect(
-				calculatedColumnTypeCheck(changed, menu.uuid, candidate),
-			).toContainEqual(
-				expect.objectContaining({
-					code: "CASE_LIST_CALCULATED_COLUMN_TYPE_ERROR",
-				}),
+			assertAdmittedDoc(doc);
+			const menu = doc.modules[doc.moduleOrder[0]];
+			if (tabs) expect(menu.caseListConfig?.detailTabs).toHaveLength(1);
+			expect(menu.caseListConfig?.columns[0]).toMatchObject({
+				kind: "calculated",
+				inlineResultProperty: true,
+				expression: {
+					kind: "term",
+					term: { kind: "prop", caseType: "client", property: "village" },
+				},
+			});
+			const wire = exportedBody(doc);
+			const menuWire = (
+				wire.modules as Array<{
+					case_details: { short: { columns: Array<{ field: string }> } };
+				}>
+			)[0];
+			expect(menuWire.case_details.short.columns[0].field).toBe(
+				INLINE_OWN_PROPERTY,
 			);
-		}
-	});
+
+			const options = {
+				runtimeTarget: {
+					server: "production",
+					domain: "inline-result-test",
+					appId: "inline-result-test",
+				},
+			} as const;
+			const archive = new AdmZip(
+				compileCcz(expandDoc(doc, options), doc.appName, doc, options),
+			);
+			const suite = parseDocument(archive.readAsText("suite.xml"), {
+				xmlMode: true,
+			});
+			const detail = findAll(
+				(node) => node.name === "detail" && node.attribs.id === "m0_case_short",
+				suite.children,
+			);
+			expect(detail).toHaveLength(1);
+			expect(
+				findAll((node) => node.name === "xpath", detail[0].children).map(
+					(variable) => variable.attribs.function,
+				),
+			).toContain(INLINE_OWN_PROPERTY);
+			const selector = findAll(
+				(node) =>
+					node.name === "datum" &&
+					node.attribs["detail-select"] === "m0_case_short",
+				suite.children,
+			);
+			expect(selector).toHaveLength(1);
+			let previous = selector[0].prev;
+			while (previous !== null && !isTag(previous)) previous = previous.prev;
+			expect(previous).toMatchObject({
+				name: "query",
+				attribs: { "storage-instance": "results:inline" },
+			});
+
+			const config = menu.caseListConfig;
+			if (!config) throw new Error("The case list did not read.");
+			const cases: Array<Partial<Module>> = [
+				{ caseSearchConfig: {} },
+				{ searchResultsName: "another" },
+				{
+					caseListConfig: {
+						...config,
+						columns: config.columns.map((column) =>
+							column.kind === "calculated"
+								? { ...column, visibleInDetail: true }
+								: column,
+						),
+					},
+				},
+			];
+			for (const change of cases) {
+				const changed = { ...menu, ...change };
+				const candidate = {
+					...doc,
+					modules: { ...doc.modules, [menu.uuid]: changed },
+				};
+				expect(
+					calculatedColumnTypeCheck(changed, menu.uuid, candidate),
+				).toContainEqual(
+					expect.objectContaining({
+						code: "CASE_LIST_CALCULATED_COLUMN_TYPE_ERROR",
+					}),
+				);
+			}
+		},
+	);
 
 	it("keeps the inline case identity and status filter in the same calculation", async () => {
 		const formula =
@@ -296,11 +315,23 @@ describe("a list column that reads a search's results", () => {
 		},
 	);
 
-	it("keeps the calculated-column refusal when the same call wraps ordinary text", async () => {
-		const outcome = await read(withColumn(app(false), "string(village)"));
-		expect(
-			outcome.findings.map(({ code, detail }) => [code, detail?.reason]),
-		).toEqual([[COLUMN, "call:string"]]);
+	it("keeps an explicit text conversion of the listed case property", async () => {
+		const outcome = readHqApp(
+			await inputFor(withColumn(app(false), "string(village)")),
+		);
+		expect(outcome.defects).toEqual([]);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		const doc = outcome.draft.doc;
+		const menu = doc.modules[doc.moduleOrder[0]];
+		expect(menu.caseListConfig?.columns[0]).toMatchObject({
+			kind: "calculated",
+			expression: { kind: "call", fn: "string" },
+		});
+		const wire = exportedBody(doc).modules as Array<{
+			case_details: { short: { columns: Array<{ field: string }> } };
+		}>;
+		expect(wire[0].case_details.short.columns[0].field).toBe("string(village)");
 	});
 
 	it("keeps a Long expression held because an ordinary Details route can open without Search", async () => {
