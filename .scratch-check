@@ -19,3 +19,4 @@ lib/deployment/reading/__tests__/readBack.test.ts
 lib/deployment/hqChanges/__tests__/readings.test.ts
 lib/deployment/hqChanges/__tests__/plan.test.ts
 lib/case-store/migrations/__tests__/caseModifier.postgres.test.ts
+lib/case-store/postgres/__tests__/store.postgres.test.ts -t "retype|retyp|decimal|conversionImpact|convert"

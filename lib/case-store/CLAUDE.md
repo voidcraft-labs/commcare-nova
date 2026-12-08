@@ -665,7 +665,12 @@ execute` command after a production scan.
      changing, string→integer, array→date, numeric→array): each
      row's value attempts `tryCastValue` into the new type; an
      uncastable value PARKS (`parked_case_values`) with its key
-     dropped, and the row STAYS. Identity widenings
+     dropped, and the row STAYS. A value the cast keeps keeps the text a
+     worker reads: a string target stores the restored text of the old
+     declaration (a decimal's `43` becomes `"43.0"`, its `1e7` `"1.0E7"`),
+     and text that reads as a number keeps its spelling under a decimal
+     declaration, held as a retained decimal leaf. An integer target
+     stores the whole number, so `"7.0"` reads `7` there. Identity widenings
      (temporal/geopoint→text OR →single_select, int→decimal,
      text⇄single_select — the select's authored type survives via
      the schema generator's required `x-novaDataType` annotation)
