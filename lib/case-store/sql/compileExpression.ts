@@ -631,6 +631,19 @@ export function compileExpression(
 				ctx.caseDatumPosition !== undefined
 			)
 				return eb.cast<number>(ctx.caseDatumPosition, "float8");
+			if (
+				expr.kind === "call" &&
+				expr.fn === "distinct-values" &&
+				ctx.reading !== "search"
+			) {
+				// A sequence read as one value: a device shows a column as
+				// `string(...)` of it (`Text.java::ensureCacheIsParsed`), and
+				// `FunctionUtils.java::toString` fails on a sequence, whatever it
+				// holds. A consumer of the sequence (`join`, `index-of`) reads it
+				// through `compileCaseSequence` and never reaches here.
+				const sequence = compileCaseSequence(expr, ctx);
+				return sql<string>`public.nova_device_text_argument(to_jsonb((${sequence})::text[]), 'string')`;
+			}
 			const repeat = formPositionField(expr)?.uuid;
 			const position =
 				repeat === undefined
