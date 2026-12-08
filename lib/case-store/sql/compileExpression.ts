@@ -107,6 +107,7 @@ import {
 	submittedAnswerOperand,
 } from "@/lib/domain/expression/types";
 import {
+	CASE_BOOLEAN_CALLS,
 	CASE_DATUM_NUMERIC_CALLS,
 	CASE_MATH_FUNCTIONS,
 	CASE_SELECTION_CALLS,
@@ -485,6 +486,12 @@ export function compileExpression(
 		case "case-list-lookup-count":
 		case "case-list-lookup-counts":
 		case "call": {
+			if (
+				expr.kind === "call" &&
+				ctx.reading !== "search" &&
+				CASE_BOOLEAN_CALLS.has(expr.fn)
+			)
+				return compileCaseBooleanCall(expr.fn, expr.args, ctx);
 			if (
 				expr.kind === "call" &&
 				expr.fn === "index-of" &&
@@ -1142,6 +1149,25 @@ function compileCaseIndexOf(
 		from unnest(${sequence}) with ordinality as tokens(token, position)
 		where token = ${key} order by position limit 1
 	), to_jsonb(''::text))`;
+}
+
+function compileCaseBooleanCall(
+	fn: string,
+	args: readonly DomainExpression[],
+	ctx: ExpressionCompileContext,
+): RawBuilder<SqlBool> {
+	const [first, second] = args;
+	if (fn === "boolean") return compileCaseNodeTestTruth(first, ctx);
+	const text = sql`coalesce(${compileCaseUtf16Value(first, ctx)}, ''::bytea)`;
+	if (fn === "boolean-from-string")
+		return sql<SqlBool>`(select translate(public.nova_device_utf16_text(source), 'TRUE', 'true') in ('true', '1')
+			from (select coalesce(${text}, ''::bytea) as source offset 0) as boolean_text)`;
+	const other = sql`coalesce(${compileCaseUtf16Value(second, ctx)}, ''::bytea)`;
+	if (fn === "contains")
+		return sql<SqlBool>`public.nova_device_utf16_index(${text}, ${other}) >= 0`;
+	return sql<SqlBool>`(select case when octet_length(source) < octet_length(suffix) then false
+			else substring(source from octet_length(source) - octet_length(suffix) + 1) = suffix end
+		from (select ${text} as source, ${other} as suffix offset 0) as checked)`;
 }
 
 function compileCaseJoin(

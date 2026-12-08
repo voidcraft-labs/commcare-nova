@@ -2174,6 +2174,10 @@ def test_case_views_evaluate_numeric_functions_on_the_restored_case_value(
         "join('/', distinct-values(concat('before  ', phone_number, ' after before')))",
         "index-of(distinct-values('b a b c'), 'c')",
         "index-of('b a', 'missing')",
+        "boolean(phone_number)",
+        "boolean-from-string(concat('TR', 'UE'))",
+        "contains(phone_number, '0')",
+        "ends-with(concat(phone_number, '😀'), '😀')",
     )
     fields = ", '|', ".join((*[f"{function}(phone_number)" for function in calculations], *extended, *text))
     with webapps_hq.authored_project(webapps_documents["hq-advanced"], "A", configure=enable_web_apps) as project:
@@ -2208,7 +2212,12 @@ def test_case_views_evaluate_numeric_functions_on_the_restored_case_value(
                     details = run.screens[0]["detail"]
                     observed[label] = {"list": listed, "details": details}
                     unique = f"before/{source}/after" if source else "before/after"
-                    values = f"{expected}|{derived}|{rewritten}|😀||2|{source or ''}|b b a c|😀/AB|{unique}|2|"
+                    as_boolean = "true" if source else "false"
+                    has_zero = "true" if source and "0" in source else "false"
+                    values = (
+                        f"{expected}|{derived}|{rewritten}|😀||2|{source or ''}|b b a c|😀/AB|{unique}|2|"
+                        f"|{as_boolean}|true|{has_zero}|true"
+                    )
                     assert f"List: {values}" in listed, listed
                     assert any(cell["value"] == f"Details: {values}" for cell in details["rows"]), details
                 evidence(stage, observed)

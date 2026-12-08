@@ -20,6 +20,7 @@ import { caseDataTypeForFieldKind } from "../caseTypes";
 import { reachedPropertyType } from "../columnRelation";
 import { COMMCARE_DATE_PATTERN_REGEX } from "../commCareDatePattern";
 import {
+	CASE_BOOLEAN_CALLS,
 	CASE_DATUM_NUMERIC_CALLS,
 	CASE_SELECTION_CALLS,
 	CASE_SEQUENCE_CALLS,
@@ -1629,6 +1630,7 @@ function admission(
 			expression.kind === "call" &&
 			(expression.fn === "string" ||
 				expression.fn === "join" ||
+				CASE_BOOLEAN_CALLS.has(expression.fn) ||
 				expression.fn === "substr" ||
 				CASE_SELECTION_CALLS.has(expression.fn) ||
 				CASE_SEQUENCE_CALLS.has(expression.fn) ||
@@ -1655,7 +1657,7 @@ function admission(
 				expression.fn === "cond") ||
 				(position === "case-node-test" &&
 					(expression.fn === "cond" ||
-						expression.fn === "boolean" ||
+						CASE_BOOLEAN_CALLS.has(expression.fn) ||
 						CASE_DATUM_NUMERIC_CALLS.has(expression.fn))))
 		)
 			return undefined;

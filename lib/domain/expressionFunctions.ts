@@ -116,7 +116,7 @@ export const FUNCTION_REGISTRY: ReadonlyMap<string, FunctionSpec> = new Map<
 	["format-date-for-calendar", str(2, 3, ["number", "string"])],
 
 	// ── Type conversion ───────────────────────────────────────────────
-	["boolean", bool(1, 1)], // any → boolean (explicit cast)
+	["boolean", { ...bool(1, 1), booleanCoercion: [0] }], // any → boolean (explicit cast)
 	// XPathNumberFunc: FunctionUtils.toNumeric of its argument.
 	["number", { ...num(1, 1), integralOverIntegers: true }], // any → number (explicit cast)
 	// XPathIntFunc: FunctionUtils.toInt truncates through long.
@@ -409,6 +409,14 @@ export const CASE_SEQUENCE_CALLS: ReadonlySet<string> = new Set([
 	"index-of",
 ]);
 
+/** Device Boolean results can be composed into text or used in a bracket. */
+export const CASE_BOOLEAN_CALLS: ReadonlySet<string> = new Set([
+	"boolean",
+	"boolean-from-string",
+	"contains",
+	"ends-with",
+]);
+
 /** Pure scalar calls shared by the worker's Search settings and form XPath.
  * Their caller still supplies the slot's scope and cardinality checks. */
 export const WORKER_SEARCH_SCALAR_CALLS: ReadonlySet<string> = new Set([
@@ -462,6 +470,7 @@ export const QUERY_FUNCTIONS: ReadonlyMap<string, FunctionArity> = new Map([
 		"starts-with",
 		...CASE_UTF16_REWRITE_CALLS,
 		...CASE_SELECTION_CALLS,
+		...CASE_BOOLEAN_CALLS,
 		...CASE_SEQUENCE_CALLS,
 	].map((name): [string, FunctionArity] => {
 		const spec = FUNCTION_REGISTRY.get(name);
