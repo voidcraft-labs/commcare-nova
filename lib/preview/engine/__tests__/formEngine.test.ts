@@ -476,7 +476,21 @@ describe("FormEngine", () => {
 					kind: "text",
 					caseWrite: { caseType: "patient", property: "case_name" },
 				},
-				{ id: "physical", kind: "hidden", calculate: "count(/data/*)" },
+				{
+					id: "physical",
+					kind: "hidden",
+					default_value: "string(/data/case/@case_id)",
+				},
+				{
+					id: "current_id",
+					kind: "hidden",
+					calculate: "string(../case/@case_id)",
+				},
+				{
+					id: "current_name",
+					kind: "hidden",
+					calculate: "string(/data/case/create/case_name)",
+				},
 			],
 			"registration",
 			[{ name: "patient", properties: [] }],
@@ -518,18 +532,24 @@ describe("FormEngine", () => {
 		const read = (path: string) =>
 			evaluateAsync(`string(${path})`, "/data/physical");
 		expect(await read("/data/case/@case_id")).toBe(caseId);
+		expect(engine.getState("/data/physical").value).toBe("");
+		expect(engine.getState("/data/current_id").value).toBe(caseId);
 		expect(await read("/data/case/create/case_type")).toBe("patient");
 		expect(await read("/data/case/create/case_name")).toBe("");
+		expect(engine.getState("/data/current_name").value).toBe("");
 		await engine.setValueAsync(
 			"/data/patient_name",
 			"  Patient name  ",
 			evaluateAsync,
 		);
 		expect(await read("/data/case/create/case_name")).toBe("Patient name");
+		expect(engine.getState("/data/current_name").value).toBe("Patient name");
 		expect(await read("/data/case/@case_id")).toBe(caseId);
 		await engine.setValueAsync("/data/register", "no", evaluateAsync);
 		expect(await read("/data/case/@case_id")).toBe("");
 		expect(await read("/data/case/create/case_name")).toBe("");
+		expect(engine.getState("/data/current_id").value).toBe("");
+		expect(engine.getState("/data/current_name").value).toBe("");
 		await engine.setValueAsync("/data/register", "yes", evaluateAsync);
 		expect(await read("/data/case/@case_id")).toBe(caseId);
 		expect(await read("/data/case/create/case_name")).toBe("Patient name");

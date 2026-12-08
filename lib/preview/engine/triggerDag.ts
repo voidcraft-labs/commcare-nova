@@ -279,6 +279,11 @@ export class TriggerDag {
 			this.nodes.set(path, { path, expressions });
 		}
 		for (const [path, parents] of program?.relevanceDependencies ?? []) {
+			// A generated leaf can have an entry value and inherited relevance
+			// without its own bind. Keep it in the ordering between ancestors
+			// that change its visibility and the formulas that read it.
+			if (!this.nodes.has(path))
+				this.nodes.set(path, { path, expressions: [] });
 			this.derivedNodes.set(path, parents);
 			for (const parent of parents) this.addEdge(parent, path);
 		}

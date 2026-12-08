@@ -1,0 +1,203 @@
+import type { BlueprintDoc } from "@/lib/domain";
+import type { FormStructure } from "@/lib/domain/expression/formStructure";
+import {
+	type FormCaseEffectRef,
+	type FormNodeRef,
+	formNodeKey,
+} from "@/lib/domain/expression/types";
+import { inertLookupWireNaming } from "../lookup/naming";
+import {
+	type DevicePrimaryNode,
+	devicePrimaryInstance,
+} from "../xform/devicePrimaryInstance";
+import type { FormPath } from "../xform/formPath";
+import type { FormNodeProjection } from "./formNodeProjection";
+
+type Facet = FormCaseEffectRef["facet"];
+const TRANSACTION_ELEMENTS = new Set([
+	"create",
+	"update",
+	"index",
+	"close",
+	"attachment",
+]);
+
+function elementFacet(parent: Facet, name: string): Facet | undefined {
+	switch (parent.role) {
+		case "transaction":
+			return TRANSACTION_ELEMENTS.has(name)
+				? {
+						role: name as
+							| "create"
+							| "update"
+							| "index"
+							| "close"
+							| "attachment",
+					}
+				: undefined;
+		case "create":
+			switch (name) {
+				case "case_name":
+					return { role: "case-name" };
+				case "case_type":
+					return { role: "case-type" };
+				case "owner_id":
+					return { role: "owner-id" };
+				default:
+					return undefined;
+			}
+		case "update":
+			return { role: "property", name };
+		case "index":
+			return { role: "link", name };
+		case "attachment":
+			return { role: "file", name };
+		default:
+			return undefined;
+	}
+}
+
+function attributeFacet(parent: Facet, name: string): Facet | undefined {
+	if (parent.role === "transaction") {
+		if (name === "case_id") return { role: "case-id" };
+		if (name === "date_modified") return { role: "modified-at" };
+		if (name === "user_id") return { role: "worker-id" };
+	}
+	if (parent.role === "link") {
+		if (name === "case_type") return { role: "link-type", name: parent.name };
+		if (name === "relationship")
+			return { role: "link-relationship", name: parent.name };
+	}
+	return undefined;
+}
+
+interface CaseEffectCoordinate {
+	readonly node: FormCaseEffectRef;
+	readonly path: FormPath;
+	readonly coordinates: readonly FormNodeRef[];
+}
+
+export interface CaseEffectNodes {
+	lookup(node: FormCaseEffectRef): CaseEffectCoordinate | undefined;
+	children(parent: FormPath): readonly FormCaseEffectRef[];
+}
+
+/** Read the case facets from the produced device instance. A discovery
+ * projection can emit the layout even when a form formula reads a case
+ * facet inside that same layout. The discovery expressions are discarded. */
+export function caseEffectNodes(
+	doc: BlueprintDoc,
+	form: FormStructure,
+	base: FormNodeProjection,
+): CaseEffectNodes {
+	const byKey = new Map<string, CaseEffectCoordinate>();
+	const byParent = new Map<string, Map<string, FormCaseEffectRef>>();
+	if (form.caseOperationRepeats?.size) {
+		const device = devicePrimaryInstance(
+			doc,
+			form.formUuid,
+			inertLookupWireNaming(),
+			{ previewAttachmentPrefix: "/preview-attachments/" },
+			{ ...base, discoveringCaseEffects: true },
+		);
+		const known = new Map<string, FormNodeRef>();
+		const visited = new Set<string>();
+		function indexAuthored(node: FormNodeRef): void {
+			const key = formNodeKey(node);
+			if (visited.has(key)) return;
+			visited.add(key);
+			const path = base.path(node);
+			if (path !== undefined) known.set(path.toXPath(), node);
+			for (const child of base.graph.children(node)) indexAuthored(child);
+		}
+		indexAuthored(base.graph.root);
+
+		function record(
+			node: FormCaseEffectRef,
+			path: FormPath,
+			before: readonly FormNodeRef[],
+		): readonly FormNodeRef[] {
+			const coordinates = [...before, node];
+			byKey.set(formNodeKey(node), { node, path, coordinates });
+			const parent = path.parent().toXPath();
+			const child = path.toXPath();
+			let siblings = byParent.get(parent);
+			if (siblings === undefined) {
+				siblings = new Map();
+				byParent.set(parent, siblings);
+			}
+			if (!siblings.has(child)) siblings.set(child, node);
+			return coordinates;
+		}
+		for (const { operation, casePath } of [
+			...device.authoredCaseOperations,
+			...device.managedCaseOperations,
+		]) {
+			const segments = casePath.segments();
+			if (segments.length < 2 || segments[0].name !== device.root.name)
+				continue;
+			let tree: DevicePrimaryNode = device.root;
+			let path = base.path(base.graph.root);
+			if (path === undefined) continue;
+			let coordinates: readonly FormNodeRef[] = [base.graph.root];
+			let found = true;
+			for (const [offset, segment] of segments.slice(1).entries()) {
+				const matching = tree.children.filter(
+					(node) => node.name === segment.name,
+				);
+				if (matching.length !== 1) {
+					found = false;
+					break;
+				}
+				tree = matching[0];
+				path = path.child(segment.name);
+				const field = known.get(path.toXPath());
+				if (field !== undefined) {
+					coordinates = base.graph.path(field) ?? coordinates;
+				} else {
+					const up = segments.length - offset - 2;
+					const facet: Facet =
+						up === 0 ? { role: "transaction" } : { role: "wrapper", up };
+					coordinates = record(
+						{ kind: "form-case-effect", operation, facet },
+						path,
+						coordinates,
+					);
+				}
+			}
+			if (!found || !tree.caseTransaction) continue;
+			function addFacets(
+				parent: DevicePrimaryNode,
+				facet: Facet,
+				parentPath: FormPath,
+				parentCoordinates: readonly FormNodeRef[],
+			): void {
+				for (const [name] of Object.entries(parent.attributes)) {
+					const child = attributeFacet(facet, name);
+					if (child !== undefined)
+						record(
+							{ kind: "form-case-effect", operation, facet: child },
+							parentPath.attr(name),
+							parentCoordinates,
+						);
+				}
+				for (const node of parent.children) {
+					const child = elementFacet(facet, node.name);
+					if (child === undefined) continue;
+					const path = parentPath.child(node.name);
+					const childCoordinates = record(
+						{ kind: "form-case-effect", operation, facet: child },
+						path,
+						parentCoordinates,
+					);
+					addFacets(node, child, path, childCoordinates);
+				}
+			}
+			addFacets(tree, { role: "transaction" }, path, coordinates);
+		}
+	}
+	return {
+		lookup: (node) => byKey.get(formNodeKey(node)),
+		children: (parent) => [...(byParent.get(parent.toXPath())?.values() ?? [])],
+	};
+}

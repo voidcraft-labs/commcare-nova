@@ -433,6 +433,9 @@ export interface BuildXFormOptions {
 	readonly readingComparison?: true;
 	/** The device model uses the same trees for generated trigger dependencies. */
 	readonly observeWire?: WireElementContext["observe"];
+	/** Primary-instance discovery uses the same layout without resolving reads
+	 * of case effects from the tree being discovered. */
+	readonly expressionProjection?: import("../xpath/formNodeProjection").FormNodeProjection;
 	/** Keep case operation identity beside the actual emitted data path. */
 	readonly observeCaseOperations?: (
 		sites: readonly import("./caseOps").CaseOperationSite[],
@@ -810,6 +813,7 @@ export function buildXFormTree(
 			},
 		},
 		opts.expressionDoc,
+		{ projection: opts.expressionProjection },
 	);
 	const itextUnits = formItextUnits(expressions.form);
 	const itextUnitIds = new Map(

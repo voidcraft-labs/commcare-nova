@@ -15,6 +15,7 @@ import {
 	type QueryRepeatNames,
 } from "../xform/queryRepeatNames";
 import { planRepeatCountNames } from "../xform/repeatCountNames";
+import { caseEffectNodes } from "./caseEffectNodes";
 
 /**
  * Which names a projection gives a query repeat's generated nodes.
@@ -35,6 +36,8 @@ export interface FormNodeProjectionOptions {
 
 export interface FormNodeProjection {
 	readonly graph: FormNodeGraph;
+	readonly discoveringCaseEffects?: true;
+	caseEffectChildren?(parent: FormNodeRef): readonly FormNodeRef[];
 	step(node: FormNodeRef): FormNodeStep | undefined;
 	path(node: FormNodeRef): FormPath | undefined;
 }
@@ -45,11 +48,13 @@ export interface FormNodeProjection {
  * canonical one. The graph's coordinates are the same on both surfaces; only
  * the names of a count-placement query repeat's generated nodes differ. */
 export function formNodeProjection(
-	_doc: BlueprintDoc,
+	doc: BlueprintDoc,
 	form: FormStructure,
 	{ surface }: FormNodeProjectionOptions,
 ): FormNodeProjection {
-	const graph = formNodeGraph(form);
+	const authoredGraph = formNodeGraph(form);
+	let caseEffects: ReturnType<typeof caseEffectNodes> | undefined;
+	const effects = () => (caseEffects ??= caseEffectNodes(doc, form, base));
 	let countNames: ReturnType<typeof planRepeatCountNames> | undefined;
 	/** The count placement's names for this repeat on the wire surface, or
 	 * undefined where model iteration's names stand. The authoring surface
@@ -67,7 +72,8 @@ export function formNodeProjection(
 	};
 
 	function step(node: FormNodeRef): FormNodeStep | undefined {
-		if (!graph.has(node)) return undefined;
+		if (!authoredGraph.has(node) || node.kind === "form-case-effect")
+			return undefined;
 		switch (node.kind) {
 			case "form-root":
 				return { name: form.dataRootName ?? "data" };
@@ -155,11 +161,11 @@ export function formNodeProjection(
 					: { name: node.role === "content" ? "task" : node.role };
 		}
 	}
-	return {
-		graph,
+	const base: FormNodeProjection = {
+		graph: authoredGraph,
 		step,
 		path(node) {
-			const coordinates = graph.path(node);
+			const coordinates = authoredGraph.path(node);
 			if (coordinates === undefined) return undefined;
 			let path = FormPath.root(form.dataRootName);
 			for (const coordinate of coordinates.slice(1)) {
@@ -171,5 +177,75 @@ export function formNodeProjection(
 			}
 			return path;
 		},
+	};
+	const caseCoordinate = (node: FormNodeRef) =>
+		node.kind === "form-case-effect" ? effects().lookup(node) : undefined;
+	const readsEffect = (node: FormNodeRef) =>
+		node.kind === "form-case-effect" ||
+		(node.kind === "form-child-path" &&
+			node.anchor.kind === "form-case-effect");
+	const coordinates = (
+		node: FormNodeRef,
+	): readonly FormNodeRef[] | undefined => {
+		if (node.kind === "form-case-effect")
+			return caseCoordinate(node)?.coordinates;
+		if (
+			node.kind === "form-child-path" &&
+			node.anchor.kind === "form-case-effect"
+		) {
+			const anchor = caseCoordinate(node.anchor)?.coordinates;
+			return anchor === undefined
+				? undefined
+				: [
+						...anchor,
+						...node.steps.map(
+							(_, index): FormNodeRef => ({
+								...node,
+								steps: [node.steps[0], ...node.steps.slice(1, index + 1)],
+							}),
+						),
+					];
+		}
+		return authoredGraph.path(node);
+	};
+	const caseChildren = (node: FormNodeRef): readonly FormNodeRef[] => {
+		const path =
+			node.kind === "form-case-effect"
+				? caseCoordinate(node)?.path
+				: base.path(node);
+		return path === undefined ? [] : effects().children(path);
+	};
+	return {
+		graph: {
+			...authoredGraph,
+			has: (node) =>
+				readsEffect(node)
+					? coordinates(node) !== undefined
+					: authoredGraph.has(node),
+			parent: (node) =>
+				readsEffect(node)
+					? coordinates(node)?.at(-2)
+					: authoredGraph.parent(node),
+			children: (node) =>
+				node.kind === "form-case-effect"
+					? caseChildren(node)
+					: authoredGraph.children(node),
+			path: coordinates,
+		},
+		caseEffectChildren: caseChildren,
+		step(node) {
+			if (node.kind !== "form-case-effect") return step(node);
+			const tail = caseCoordinate(node)?.path.segments().at(-1);
+			return tail === undefined
+				? undefined
+				: {
+						name: tail.name,
+						...(tail.kind === "attribute" && { attribute: true }),
+					};
+		},
+		path: (node) =>
+			node.kind === "form-case-effect"
+				? caseCoordinate(node)?.path
+				: base.path(node),
 	};
 }

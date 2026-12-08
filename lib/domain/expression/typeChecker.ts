@@ -4749,6 +4749,13 @@ function inferTerm(
 					several,
 				);
 			}
+			if (term.node.kind === "form-case-effect") {
+				const facet = term.node.facet.role;
+				if (facet === "modified-at")
+					return severalNodes(nodes("datetime", "date"), several);
+				if (facet === "property") return severalNodes(nodes(ANY_TYPE), several);
+				return severalNodes(nodes("text", "string"), several);
+			}
 			if (term.node.kind === "form-child-path")
 				return severalNodes(nodes(ANY_TYPE, "string", "many"), several);
 			if (term.node.kind === "form-meta" && term.node.role !== "container") {

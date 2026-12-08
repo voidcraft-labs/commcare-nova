@@ -37,7 +37,11 @@ export function needsDevicePrimaryTree(
 	function readsPhysicalChildren(expression: Expression): boolean {
 		let found = false;
 		walkExpressionTerms(expression, (term) => {
-			if (term.kind === "form-node" && term.node.kind === "form-child-path")
+			if (
+				term.kind === "form-node" &&
+				(term.node.kind === "form-child-path" ||
+					term.node.kind === "form-case-effect")
+			)
 				found = true;
 		});
 		return found;

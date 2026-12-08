@@ -43,6 +43,8 @@ export function formNodeGraph(form: FormStructure): FormNodeGraph {
 				return node.form === form.formUuid;
 			case "form-child-path":
 				return true;
+			case "form-case-effect":
+				return form.caseOperationRepeats?.has(node.operation) === true;
 			case "form-meta":
 				return (
 					node.form === form.formUuid &&
@@ -89,6 +91,39 @@ export function formNodeGraph(form: FormStructure): FormNodeGraph {
 				return rest.length === 0
 					? node.anchor
 					: { ...node, steps: [first, ...rest.slice(0, -1)] };
+			}
+			case "form-case-effect": {
+				const { facet } = node;
+				switch (facet.role) {
+					case "transaction":
+					case "wrapper": {
+						const repeat = form.caseOperationRepeats?.get(node.operation);
+						return repeat === undefined ? root : fieldNode(repeat);
+					}
+					case "case-id":
+					case "modified-at":
+					case "worker-id":
+					case "create":
+					case "update":
+					case "index":
+					case "close":
+					case "attachment":
+						return { ...node, facet: { role: "transaction" } };
+					case "case-name":
+					case "case-type":
+					case "owner-id":
+						return { ...node, facet: { role: "create" } };
+					case "property":
+						return { ...node, facet: { role: "update" } };
+					case "link":
+						return { ...node, facet: { role: "index" } };
+					case "link-type":
+					case "link-relationship":
+						return { ...node, facet: { role: "link", name: facet.name } };
+					case "file":
+						return { ...node, facet: { role: "attachment" } };
+				}
+				return undefined;
 			}
 			case "form-meta":
 				return node.role === "container"
@@ -236,6 +271,7 @@ export function formNodeGraph(form: FormStructure): FormNodeGraph {
 					: [];
 			case "repeat":
 			case "repeat-row":
+			case "form-case-effect":
 			case "form-child-path":
 				return [];
 		}

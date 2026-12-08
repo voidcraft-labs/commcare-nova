@@ -415,7 +415,10 @@ export function classifyIdentity(
 		property === "caseCreationUuids" ||
 		property === "afterOperationUuid" ||
 		property === "opUuid" ||
-		(property === "operation" && discriminators.includes("new-child-case"))
+		(property === "operation" &&
+			discriminators.some(
+				(kind) => kind === "new-child-case" || kind === "form-case-effect",
+			))
 	) {
 		return "case-operation";
 	}

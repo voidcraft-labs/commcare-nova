@@ -291,6 +291,12 @@ export function formReadToWire(
 	rewrites?: RewriteControl,
 ): WirePath {
 	const target = formReadNode(term);
+	const readsCaseEffect =
+		target.kind === "form-case-effect" ||
+		(target.kind === "form-child-path" &&
+			target.anchor.kind === "form-case-effect");
+	if (readsCaseEffect && projection.discoveringCaseEffects)
+		return w.context([w.self()]);
 	const coordinates = projection.graph.path(target);
 	if (coordinates === undefined)
 		throw new Error(
@@ -350,7 +356,9 @@ export function formReadToWire(
 			coordinates.slice(1).map(step),
 			term.rootWildcard
 				? "wildcard"
-				: target.kind === "form-meta" || target.kind === "form-child-path"
+				: target.kind === "form-meta" ||
+						target.kind === "form-child-path" ||
+						readsCaseEffect
 					? "absolute"
 					: "hashtag",
 			types.form?.dataRootName,

@@ -407,6 +407,7 @@ export function sourceNodeProjection(
 	};
 	return {
 		graph: wire.graph,
+		caseEffectChildren: wire.caseEffectChildren,
 		step,
 		path(node) {
 			const coordinates = wire.graph.path(node);

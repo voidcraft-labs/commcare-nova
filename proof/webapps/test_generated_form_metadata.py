@@ -142,10 +142,12 @@ def test_hq_source_form_reads_its_instance_and_case_effect(
         "case-name": "string(/data/case/create/case_name)",
     }[reference]
     name = "Record under a generated case effect"
+    original_label = "Patient name"
+    edited_label = "Patient name for the case review"
 
     def source(title):
         form = XFormBuilder(title)
-        form.new_question("patient_name", "Patient name", "string")
+        form.new_question("patient_name", original_label, "string")
         form.new_question("observed", None, None, calculate=formula)
         if reference.startswith("case-"):
             form.new_question("opening_observed", None, None, value=formula)
@@ -175,31 +177,46 @@ def test_hq_source_form_reads_its_instance_and_case_effect(
             evidence(f"generated-{reference}-saved-hq-source", {
                 "xform": form.source, "case_actions": form.actions.to_json(),
             })
-        with project.released(formplayer_runner, database=database, label=f"generated-{reference}") as release:
-            with release.run(f"generated-{reference}"):
-                run = Session(release, editor_driver)._run([
-                    *steps.open_app(app.name), *steps.choose(menu.name["en"]), *steps.choose(form.name["en"]),
-                    *steps.arrive(form=True), steps.SCREEN, *steps.answer("0", name),
-                    *steps.submit_and_land(), steps.SCREEN,
-                ], release.acting, deadline=60)
-                evidence(f"generated-{reference}-screens", {"screens": run.screens, "dialogs": run.dialogs})
-                assert not run.page_errors and not run.dialogs, run
-                [submission] = release.hq.submissions
-                xml = etree.fromstring(submission.instance)
-                [case] = xml.xpath("./*[local-name()='case'][*[local-name()='create']]")
-                observed = xml.findtext("{*}observed")
-                expected = {"form-root": "1", "root-children": "1", "case-id": case.get("case_id"), "case-name": name}
-                evidence(f"generated-{reference}-value", {"formula": formula, "actual": observed, "expected": expected[reference]})
-                assert observed == expected[reference]
-                if reference.startswith("case-"):
-                    started = xml.findtext("{*}opening_observed")
-                    saved_case = CommCareCase.objects.get_case(case.get("case_id"), unit.domain)
-                    evidence(f"generated-{reference}-entry-value", {
-                        "opening": started, "final": observed, "case_value": saved_case.case_json["observed_value"],
-                    })
-                    assert started == ""
-                    assert saved_case.name == name
-                    assert saved_case.case_json["observed_value"] == observed
+        def worker(stage, expected_label):
+            with project.released(formplayer_runner, database=database, label=stage) as release:
+                with release.run(stage):
+                    run = Session(release, editor_driver)._run([
+                        *steps.open_app(app.name), *steps.choose(menu.name["en"]), *steps.choose(form.name["en"]),
+                        *steps.arrive(form=True), steps.SCREEN, *steps.answer("0", name),
+                        *steps.submit_and_land(), steps.SCREEN,
+                    ], release.acting, deadline=60)
+                    evidence(f"{stage}-screens", {"screens": run.screens, "dialogs": run.dialogs})
+                    assert not run.page_errors and not run.dialogs, run
+                    assert any(expected_label in question["label"] for question in run.screens[0]["form"]["questions"])
+                    [submission] = release.hq.submissions
+                    xml = etree.fromstring(submission.instance)
+                    [case] = xml.xpath("./*[local-name()='case'][*[local-name()='create']]")
+                    observed = xml.findtext("{*}observed")
+                    expected = {"form-root": "1", "root-children": "1", "case-id": case.get("case_id"), "case-name": name}
+                    evidence(f"{stage}-value", {"formula": formula, "actual": observed, "expected": expected[reference]})
+                    assert observed == expected[reference]
+                    if reference.startswith("case-"):
+                        started = xml.findtext("{*}opening_observed")
+                        saved_case = CommCareCase.objects.get_case(case.get("case_id"), unit.domain)
+                        evidence(f"{stage}-entry-value", {
+                            "opening": started, "final": observed, "case_value": saved_case.case_json["observed_value"],
+                        })
+                        assert started == ""
+                        assert saved_case.name == name
+                        assert saved_case.case_json["observed_value"] == observed
+
+
+        worker(f"generated-{reference}-original", original_label)
+        if reference.startswith("case-"):
+            later = republish_linked_form(
+                author, registry.base(document.id), app_id, 0, 0, "/data/patient_name", f"generated-{reference}",
+                capture_source=lambda source: evidence(f"generated-{reference}-reader-source", source),
+                first_edit=(edited_label, {"label": {"parts": [{"kind": "text", "text": edited_label}]}}),
+            )
+            reopened = pages.fresh_section_save(editor_driver, unit, pages.CASE_MANAGEMENT, app_id, form.unique_id)
+            assert reopened.save and reopened.save.status == 200 and not reopened.refused, reopened
+            worker(f"generated-{reference}-reopened", edited_label)
+            later()
 
 
 def test_hq_repeat_count_remains_readable_after_the_worker_enters_a_smaller_count(

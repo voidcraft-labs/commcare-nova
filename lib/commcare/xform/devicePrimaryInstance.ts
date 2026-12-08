@@ -23,6 +23,7 @@ import type { LookupWireNaming } from "../lookup/naming";
 import type { SessionDatum } from "../session";
 import { derivedFormXmlns } from "../wireIdentity";
 import { splitName } from "../xmlNamespaces";
+import type { FormNodeProjection } from "../xpath/formNodeProjection";
 import type { WireExpr } from "../xpath/wire/tree";
 import { addAdvancedCaseBlocksTo } from "./advancedCaseBlocks";
 import { buildXFormTree } from "./builder";
@@ -80,6 +81,7 @@ export function devicePrimaryInstance(
 	formUuid: Uuid,
 	naming: LookupWireNaming,
 	attachmentTarget?: CaptureUrlTarget,
+	expressionProjection?: FormNodeProjection,
 ): DevicePrimaryInstance {
 	const form = doc.forms[formUuid];
 	const moduleUuid = moduleUuidOfForm(doc, formUuid);
@@ -121,6 +123,7 @@ export function devicePrimaryInstance(
 			lookupNaming: naming,
 			attachmentTarget,
 			observeWire: observe,
+			expressionProjection,
 			observeCaseOperations: (operations) => {
 				authoredCaseOperations = operations;
 			},

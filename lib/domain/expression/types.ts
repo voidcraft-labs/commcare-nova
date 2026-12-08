@@ -274,9 +274,54 @@ export const repeatRowNodeRefSchema = z.strictObject({
 	attribute: z.enum(["id", "index"]),
 });
 export type RepeatRowNodeRef = z.infer<typeof repeatRowNodeRefSchema>;
+/** A transaction and its facets follow the case operation. Raw XForm names
+ * belong to the projection, including its authored or HQ-managed wrappers. */
+const caseEffectFacetSchema = z.discriminatedUnion("role", [
+	z.strictObject({
+		role: z.enum([
+			"transaction",
+			"case-id",
+			"modified-at",
+			"worker-id",
+			"create",
+			"case-name",
+			"case-type",
+			"owner-id",
+			"update",
+			"index",
+			"close",
+			"attachment",
+		]),
+	}),
+	z.strictObject({
+		role: z.enum([
+			"property",
+			"link",
+			"link-type",
+			"link-relationship",
+			"file",
+		]),
+		name: z.string().regex(XML_NCNAME_PATTERN),
+	}),
+	z.strictObject({
+		role: z.literal("wrapper"),
+		/** Distance above the transaction inside its owning form or repeat. */
+		up: z.number().int().positive(),
+	}),
+]);
+const formCaseEffectRefSchema = z.strictObject({
+	kind: z.literal("form-case-effect"),
+	operation: uuidSchema,
+	/** An update through a case link has its own transaction in an HQ build. */
+	via: z.array(z.string().regex(XML_NCNAME_PATTERN)).min(1).optional(),
+	facet: caseEffectFacetSchema,
+});
+export type FormCaseEffectRef = z.infer<typeof formCaseEffectRefSchema>;
+
 const namedFormNodeRefSchema = z.discriminatedUnion("kind", [
 	fieldNodeRefSchema,
 	repeatRowNodeRefSchema,
+	formCaseEffectRefSchema,
 	z.strictObject({ kind: z.literal("form-root"), form: uuidSchema }),
 	z.strictObject({
 		kind: z.literal("form-meta"),
@@ -376,6 +421,8 @@ export function formNodeKey(node: FormNodeRef): string {
 			return `field:${node.uuid}:${node.role ?? "row"}`;
 		case "repeat-row":
 			return `repeat-row:${node.repeat}:${node.attribute}`;
+		case "form-case-effect":
+			return `form-case-effect:${node.operation}:${JSON.stringify([node.via ?? [], node.facet])}`;
 		case "form-root":
 			return `form-root:${node.form}`;
 		case "form-meta":
@@ -512,8 +559,9 @@ export const formNodeTermSchema: z.ZodType<FormNodeTerm> = z
 			v.node.kind === "form-meta" ||
 			v.node.kind === "form-root" ||
 			v.node.kind === "form-child-path" ||
+			v.node.kind === "form-case-effect" ||
 			(v.node.kind === "repeat" && v.node.role === "count-result"),
-		"An absolute generated-node read must name the form root, submission metadata, a repeat count or a positioned activity.",
+		"Use an absolute path to the form root, a submission detail, a case change, a calculated repeat count or a Connect activity.",
 	) as z.ZodType<FormNodeTerm>;
 export type RepeatRowTerm = {
 	kind: "repeat-row";

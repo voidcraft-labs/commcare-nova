@@ -8,6 +8,7 @@ import {
 	type FormType,
 	formBehaviorTextsOf,
 	formLinkEntries,
+	orderedCaseOperations,
 } from "../forms";
 import { capturesDeviceLocation } from "../locationCapture";
 import type { LookupTableId } from "../lookupIds";
@@ -72,6 +73,7 @@ export interface FormStructure extends FormBehaviorTexts {
 	readonly formUuid: Uuid;
 	readonly moduleUuid: Uuid;
 	readonly type: FormType;
+	readonly caseOperationRepeats?: ReadonlyMap<Uuid, Uuid | undefined>;
 	readonly fields: ReadonlyMap<Uuid, FormStructureField>;
 	/** Submitted data order. Worker controls follow controlOrder where it differs. */
 	readonly fieldOrder: ReadonlyMap<Uuid, readonly Uuid[]>;
@@ -201,6 +203,12 @@ export function formStructure(
 	};
 	visit(formUuid);
 	const result: FormStructure = {
+		caseOperationRepeats: new Map(
+			orderedCaseOperations(form).map(({ uuid, forEach }) => [
+				uuid,
+				forEach?.repeat,
+			]),
+		),
 		formUuid,
 		metadataHasLocation: capturesDeviceLocation(doc, form),
 		...(form.dataRootName !== undefined && { dataRootName: form.dataRootName }),

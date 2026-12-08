@@ -1977,6 +1977,17 @@ function bindFormNodePath(
 						Boolean(value.attribute) === named.attribute
 					);
 				});
+			if (matches.length === 0) {
+				matches = (projection.caseEffectChildren?.(current) ?? []).filter(
+					(candidate) => {
+						const value = projection.step(candidate);
+						return (
+							value?.name === named.name &&
+							Boolean(value.attribute) === named.attribute
+						);
+					},
+				);
+			}
 			if (matches.length !== 1)
 				refuse(
 					spelling === undefined || spelling === "absolute"
@@ -2011,7 +2022,11 @@ function bindFormNodePath(
 			});
 		}
 	}
-	if (current.kind === "form-child-path" && spelling === undefined)
+	if (
+		(current.kind === "form-child-path" ||
+			current.kind === "form-case-effect") &&
+		spelling === undefined
+	)
 		spelling = "absolute";
 	const filterProperty =
 		filters.length === 0
@@ -2047,6 +2062,7 @@ function bindFormNodePath(
 				current.kind === "form-meta" ||
 				current.kind === "form-root" ||
 				current.kind === "form-child-path" ||
+				current.kind === "form-case-effect" ||
 				(current.kind === "repeat" && current.role === "count-result"))
 		)
 	)

@@ -290,6 +290,7 @@ function printWith(
 						target.kind === "form-meta" ||
 						target.kind === "form-root" ||
 						target.kind === "form-child-path" ||
+						target.kind === "form-case-effect" ||
 						(target.kind === "repeat" && target.role === "count-result")) &&
 					ctx.step &&
 					graph
