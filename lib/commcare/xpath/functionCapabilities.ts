@@ -21,149 +21,58 @@
  */
 
 import type { SyntaxNode } from "@lezer/common";
+import { csqlFunctionNames } from "@/lib/domain/expression/vocabulary/csqlFunctions";
+import { functionNames } from "@/lib/domain/expression/vocabulary/functions";
+import {
+	CORE_FUNCTION_NAMES,
+	type CoreFunctionName,
+} from "@/lib/domain/expression/vocabulary/names.generated";
 import { parser } from "./parser";
 
 /** Functions constructed directly by commcare-core's parser dispatch. */
-export const JAVAROSA_NATIVE_FUNCTION_NAMES = [
-	"abs",
-	"acos",
-	"asin",
-	"atan",
-	"atan2",
-	"boolean",
-	"boolean-from-string",
-	"ceiling",
-	"checklist",
-	"checksum",
-	"closest-point-on-polygon",
-	"coalesce",
-	"concat",
-	"cond",
-	"contains",
-	"cos",
-	"count",
-	"count-selected",
-	"date",
-	"decrypt-string",
-	"depend",
-	"distance",
-	"distinct-values",
-	"double",
-	"encrypt-string",
-	"ends-with",
-	"exp",
-	"false",
-	"floor",
-	"format-date",
-	"format-date-for-calendar",
-	"id-compress",
-	"if",
-	"index-of",
-	"int",
-	"is-point-inside-polygon",
-	"is-selected",
-	"join",
-	"join-chunked",
-	"json-property",
-	"log",
-	"log10",
-	"lower-case",
-	"max",
-	"min",
-	"not",
-	"now",
-	"number",
-	"pi",
-	"position",
-	"pow",
-	"random",
-	"regex",
-	"replace",
-	"round",
-	"selected",
-	"selected-at",
-	"sin",
-	"sleep",
-	"sort",
-	"sort-by",
-	"sqrt",
-	"starts-with",
-	"string",
-	"string-length",
-	"substr",
-	"substring-after",
-	"substring-before",
-	"sum",
-	"tan",
-	"today",
-	"translate",
-	"true",
-	"upper-case",
-	"uuid",
-	"weighted-checklist",
-] as const;
+export const JAVAROSA_NATIVE_FUNCTION_NAMES = CORE_FUNCTION_NAMES;
 
-export type JavaRosaFunction = (typeof JAVAROSA_NATIVE_FUNCTION_NAMES)[number];
+export type JavaRosaFunction = CoreFunctionName;
 
 export const JAVAROSA_NATIVE_FUNCTIONS: ReadonlySet<string> = new Set(
 	JAVAROSA_NATIVE_FUNCTION_NAMES,
 );
 
 /** Nova spellings with a proven source-to-source JavaRosa lowering. */
-export const JAVAROSA_LOWERED_FUNCTIONS: ReadonlySet<string> = new Set([
-	"device-datetime-default",
-	"normalize-space",
-	"is-blank",
-]);
+export const JAVAROSA_LOWERED_FUNCTIONS: ReadonlySet<string> = new Set(
+	functionNames((row) => row.surface.kind === "lowered"),
+);
 
 /**
  * Parser intrinsics accepted only as the left root of a path. They are not
  * ordinary function calls in Core: XPathPathExpr recognizes them while
  * building the path reference.
  */
-export const JAVAROSA_PATH_INITIALIZERS: ReadonlySet<string> = new Set([
-	"current",
-	"instance",
-]);
+export const JAVAROSA_PATH_INITIALIZERS: ReadonlySet<string> = new Set(
+	functionNames((row) => row.surface.kind === "path-initializer"),
+);
 
 /**
  * Runtime-injected handlers available only in their owning UI context. They
  * are not authorable XForm functions. Android and Formplayer install `here()`
  * while evaluating menu/detail entities, not while evaluating form binds.
  */
-export const JAVAROSA_CONTEXT_FUNCTIONS: ReadonlySet<string> = new Set([
-	"here",
-]);
+export const JAVAROSA_CONTEXT_FUNCTIONS: ReadonlySet<string> = new Set(
+	functionNames(
+		(row) =>
+			row.surface.kind === "handler" && row.surface.installedBy === "entity",
+	),
+);
 
 /** CCHQ functions allowed in a CSQL value position. */
-export const CSQL_VALUE_FUNCTIONS: ReadonlySet<string> = new Set([
-	"date",
-	"date-add",
-	"datetime",
-	"datetime-add",
-	"double",
-	"now",
-	"today",
-	"unwrap-list",
-]);
+export const CSQL_VALUE_FUNCTIONS: ReadonlySet<string> = new Set(
+	csqlFunctionNames("value"),
+);
 
 /** CCHQ functions allowed as CSQL query nodes. */
-export const CSQL_QUERY_FUNCTIONS: ReadonlySet<string> = new Set([
-	"ancestor-exists",
-	"fuzzy-date",
-	"fuzzy-match",
-	"match-all",
-	"match-none",
-	"not",
-	"phonetic-match",
-	"selected",
-	"selected-all",
-	"selected-any",
-	"starts-with",
-	"subcase-count",
-	"subcase-exists",
-	"within-distance",
-]);
+export const CSQL_QUERY_FUNCTIONS: ReadonlySet<string> = new Set(
+	csqlFunctionNames("query"),
+);
 
 export type JavaRosaFunctionCapability =
 	| "native"

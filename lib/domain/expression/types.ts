@@ -35,8 +35,17 @@ import {
 	searchCountThreshold,
 } from "./searchSubcaseCount";
 
+import {
+	CALL_FUNCTIONS,
+	type CallFunction,
+} from "./vocabulary/names.generated";
+
 export { SESSION_USER_FIELD_PATTERN } from "../externalUserProperty";
 export type { DistanceUnit } from "./distance";
+export {
+	CALL_FUNCTIONS,
+	type CallFunction,
+} from "./vocabulary/names.generated";
 
 export type CheckPath = readonly (string | number)[];
 /** CommCare HQ's case type grammar, as its menu page checks it. */
@@ -957,72 +966,7 @@ export const MATCH_MODES = [
 export type MatchMode = (typeof MATCH_MODES)[number];
 export const MULTI_SELECT_QUANTIFIERS = ["any", "all"] as const;
 export type MultiSelectQuantifier = (typeof MULTI_SELECT_QUANTIFIERS)[number];
-export const CALL_FUNCTIONS = [
-	"abs",
-	"acos",
-	"asin",
-	"atan",
-	"atan2",
-	"boolean",
-	"boolean-from-string",
-	"ceiling",
-	"checklist",
-	"checksum",
-	"closest-point-on-polygon",
-	"cond",
-	"contains",
-	"cos",
-	"count-selected",
-	"decrypt-string",
-	"depend",
-	"device-datetime-default",
-	"distance",
-	"distinct-values",
-	"encrypt-string",
-	"ends-with",
-	"exp",
-	"floor",
-	"format-date-for-calendar",
-	"id-compress",
-	"index-of",
-	"int",
-	"is-point-inside-polygon",
-	"is-selected",
-	"join",
-	"join-chunked",
-	"json-property",
-	"log",
-	"log10",
-	"lower-case",
-	"max",
-	"min",
-	"normalize-space",
-	"number",
-	"pi",
-	"position",
-	"pow",
-	"random",
-	"replace",
-	"round",
-	"selected-at",
-	"sin",
-	"sleep",
-	"sort",
-	"sort-by",
-	"sqrt",
-	"string",
-	"string-length",
-	"substr",
-	"substring-after",
-	"substring-before",
-	"sum",
-	"tan",
-	"translate",
-	"upper-case",
-	"uuid",
-	"weighted-checklist",
-] as const;
-export type CallFunction = (typeof CALL_FUNCTIONS)[number];
+
 export type SwitchCase = { when: Literal | Choice; then: Expression };
 export type ConditionArm =
 	| {
