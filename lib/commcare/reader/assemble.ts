@@ -247,10 +247,6 @@ const CLAIMS = defineClaims("assemble", {
 		`${A}/translations-generated-key-anything-else`,
 		TRANSLATIONS,
 	),
-	generatedNotText: refuse(
-		`${A}/translations-generated-key-holding-no-text`,
-		TRANSLATIONS,
-	),
 });
 
 // ── The reader's canonical choices ───────────────────────────────────────
@@ -1951,17 +1947,11 @@ function decideGeneratedKeys(
 	const movedDestinations = new Map<string, SourceWordingRoute>();
 	const movedLocales = new Set<string>();
 	const accountedImages = new Set<HeldTranslationKey>();
-	const notText = new Set<HeldTranslationKey>();
 	for (const { held, target } of left) {
-		if (typeof held.value !== "string") {
-			// HQ's build drops a value Python reads as false (`app_strings.py::non_empty_only`) and
-			// cannot write any other that is no text (`commcare_translations.py::dumps` calls
-			// `val.strip()`), so it builds no app holding one.
-			if (pythonFalsy(held.value))
-				verdicts.set(`${held.language}\u0000${held.key}`, { kind: "inert" });
-			else notText.add(held);
-			continue;
-		}
+		if (typeof held.value !== "string")
+			throw new Error(
+				`The reader was given a value of the translation key ${held.key} that is no text. The app source parse admits only text there (\`lib/commcare/hq/appSource.ts::isStringBagByLanguage\`), so check the caller that built the reader's input.`,
+			);
 		if (!readWhole(ctx, held.key, target)) {
 			verdicts.set(`${held.language}\u0000${held.key}`, {
 				kind: "unworded",
@@ -2025,10 +2015,6 @@ function decideGeneratedKeys(
 	let hasWording = false;
 	for (const { held, target } of left) {
 		if (accountedImages.has(held)) continue;
-		if (notText.has(held)) {
-			held.json.refuse(held.key, CLAIMS.generatedNotText, { name: held.key });
-			continue;
-		}
 		const id =
 			target.position === undefined
 				? held.key
@@ -2160,14 +2146,6 @@ function decideGeneratedKeys(
 	}
 	fillShownWordings(ctx, doc, units, worded);
 	return hasWording;
-}
-
-/** Whether Python reads a JSON value as false: what `non_empty_only` drops. */
-function pythonFalsy(value: unknown): boolean {
-	if (value === null || value === false || value === 0 || value === "")
-		return true;
-	if (Array.isArray(value)) return value.length === 0;
-	return isJsonObject(value) && Object.keys(value).length === 0;
 }
 
 /** The claim of a generated key read as its output's wording: `app.display.name` under the runtime

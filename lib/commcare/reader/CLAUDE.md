@@ -746,11 +746,9 @@ the canonical row `app-name-strings-as-read`). Every generated pattern of HQ's h
 `lib/commcare/generatedStringProducers.ts` naming its producer in `app_strings.py` and where Nova
 holds an override of it: a wording role, a file a media map or an image map writes, a string no
 suite names and no runtime spells (`unread`), a feature the manifest refuses, or the project
-space's own. A key no unit writes is inert where it is blank (a value Python reads as false
-included, which HQ's build drops), only an `unread` or `feature` producer spells it, it names no
-string of the app, or it equals the table's string. A value that is no text and not blank is
-refused under `translations-generated-key-holding-no-text`: HQ's build cannot write it
-(`commcare_translations.py::dumps`). A file key the navigation and case image readings leave is
+space's own. A key no unit writes is inert where it is blank, only an `unread` or `feature`
+producer spells it, it names no string of the app, or it equals the table's string. A file key
+the navigation and case image readings leave is
 not yet held (`translations-generated-key-anything-else`). Nova's build writes no other generated
 string without its wording (`lib/commcare/__tests__/generatedStringOwners.test.ts` holds it over
 the corpus and the generators), so any other key is the reader's defect
