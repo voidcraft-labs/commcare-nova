@@ -9,5 +9,5 @@ lib/agent/authoring/__tests__/dialectReadBack.test.ts lib/agent/authoring/__test
 lib/agent/authoring/__tests__/evaluationContext.postgres.test.ts
 lib/agent/build/__tests__/unifiedOrchestrator.postgres.test.ts
 lib/agent/tools/case-list-config/__tests__
-lib/domain/expression/__tests__/typeCheckerCsql.test.ts lib/domain/expression/__tests__/typeChecker.test.ts
-lib/preview/engine/__tests__/runtimeBindings.test.ts lib/commcare/reader/caseList
+lib/domain/expression/__tests__/typeChecker.test.ts
+lib/preview/engine/__tests__/runtimeBindings.test.ts
