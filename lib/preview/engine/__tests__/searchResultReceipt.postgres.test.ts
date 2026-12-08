@@ -3020,7 +3020,11 @@ it("keeps HQ-authored case column calculations in the signed list and Details af
 	for (const [id, spelling, expected] of cases) {
 		const caseId = `numeric-${id}`;
 		const unique = spelling ? `before/${spelling}/after` : "before/after";
-		const composed = `${expected}|2|${spelling ?? ""}|b b a c|😀/AB|${unique}|2||${Boolean(spelling)}|true|${spelling?.includes("0") ?? false}|true`;
+		const jsonValue = spelling === "007" || spelling === "blue" ? spelling : "";
+		const code = ["AA", "", "", "AD", "AE", "BA"][(spelling ?? "").length];
+		const selectedOnce = !!spelling && !spelling.includes("0");
+		const digit = spelling ? "3" : "0";
+		const composed = `${expected}|2|${spelling ?? ""}|b b a c|😀/AB|${unique}|2||${Boolean(spelling)}|true|${spelling?.includes("0") ?? false}|true|${jsonValue}||${code}|${selectedOnce}|${digit}`;
 		expect(
 			listed.rows.find(({ case_id }) => case_id === caseId)?.calculated[
 				listColumn.uuid

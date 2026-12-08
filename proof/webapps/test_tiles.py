@@ -2178,6 +2178,11 @@ def test_case_views_evaluate_numeric_functions_on_the_restored_case_value(
         "boolean-from-string(concat('TR', 'UE'))",
         "contains(phone_number, '0')",
         "ends-with(concat(phone_number, '😀'), '😀')",
+        "json-property(concat('{value:', if(boolean(phone_number), phone_number, 'null'), '}'), 'value')",
+        "json-property(phone_number, 'value')",
+        "id-compress(string-length(phone_number), 'CD', 'AB', 'ABCDE', 1)",
+        "checklist(1, 1, contains(phone_number, '0'), boolean(phone_number))",
+        "checksum('verhoeff', if(boolean(phone_number), '236', ''))",
     )
     fields = ", '|', ".join((*[f"{function}(phone_number)" for function in calculations], *extended, *text))
     with webapps_hq.authored_project(webapps_documents["hq-advanced"], "A", configure=enable_web_apps) as project:
@@ -2214,9 +2219,14 @@ def test_case_views_evaluate_numeric_functions_on_the_restored_case_value(
                     unique = f"before/{source}/after" if source else "before/after"
                     as_boolean = "true" if source else "false"
                     has_zero = "true" if source and "0" in source else "false"
+
+                    json_value = source if source in ("007", "blue") else ""
+                    code = {0: "AA", 3: "AD", 4: "AE", 5: "BA"}[len(source or "")]
+                    selected_once = "true" if source and "0" not in source else "false"
+                    digit = "3" if source else "0"
                     values = (
                         f"{expected}|{derived}|{rewritten}|😀||2|{source or ''}|b b a c|😀/AB|{unique}|2|"
-                        f"|{as_boolean}|true|{has_zero}|true"
+                        f"|{as_boolean}|true|{has_zero}|true|{json_value}||{code}|{selected_once}|{digit}"
                     )
                     assert f"List: {values}" in listed, listed
                     assert any(cell["value"] == f"Details: {values}" for cell in details["rows"]), details
