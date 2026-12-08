@@ -1,5 +1,6 @@
 """Observe what a form's own calculations can read from HQ's generated metadata."""
 
+import json
 from dataclasses import replace
 
 import pytest
@@ -299,6 +300,112 @@ def test_hq_repeat_count_remains_readable_after_the_worker_enters_a_smaller_coun
         saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_MANAGEMENT, app_id, register.unique_id)
         assert saved.save and saved.save.status == 200 and not saved.refused, saved
         worker("generated-repeat-count-reopened", edited_label)
+        later()
+
+
+def test_hq_calculation_reads_a_generated_update_when_the_answer_changes(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    from corehq.apps.app_manager.form_action_diff import make_multi
+    from corehq.apps.app_manager.xform_builder import XFormBuilder
+    from corehq.form_processor.models import CommCareCase
+
+    property_name = "visit_note"
+    update_path = f"/data/case/update/{property_name}"
+    original_label = "Note from the visit"
+    edited_label = "Note to keep from the visit"
+    original_value = "Previous visit"
+    new_value = "New visit"
+
+    def source(title):
+        form = XFormBuilder(title)
+        form.new_question(property_name, original_label, "string")
+        form.new_question("update_observed", None, None, calculate=(
+            f"concat(count({update_path}), ':', string({update_path}))"
+        ))
+        return form.tostring(xml_declaration=True).decode()
+
+    def configure(config):
+        return replace(
+            config,
+            flags=config.flags | {"SAVE_ONLY_EDITED_FORM_FIELDS"},
+            privileges=config.privileges | {webapps_hq.WEB_APPS_PRIVILEGE},
+        )
+
+    document = webapps_documents["hq-case-lists"]
+    base = registry.base(document.id)
+    initial = casedata.document_case_database(document)
+    template = next(case for case in initial.cases if case.case_type == "patient")
+    same, changed, missing = [
+        replace(
+            template, case_id=f"proof-visit-{scenario}", name=f"Patient with {scenario} note",
+            properties=tuple((key, value) for key, value in template.properties if key != property_name)
+            + (((property_name, original_value),) if scenario != "missing" else ()),
+        )
+        for scenario in ("same", "changed", "missing")
+    ]
+    database = replace(initial, cases=(same, changed, missing))
+    with webapps_hq.authored_project(document, "A", configure=configure) as project:
+        unit, app_id = project.unit, project.app_id
+        author = Authoring(unit, {}, base.id, operation=unit.operation, driver=editor_driver)
+        _pages.turn_web_apps_on(author, app_id)
+        ops.upload_form_source(author, app_id, 0, 1, source, "Read the generated visit-note update")
+        ops.builder_save(author, app_id, 0, 1)
+        app = operations.held_app(unit, app_id)
+        menu, form = app.get_module(0), app.get_module(0).get_form(1)
+        diff = {"update_case": {"add": {
+            property_name: [{"question_path": f"/data/{property_name}", "update_mode": "edit"}],
+            "update_observed": [{"question_path": "/data/update_observed", "update_mode": "always"}],
+        }}}
+        with author.step("build:visit-case-actions", json.dumps(diff).encode()):
+            body, content_type = ops.form_body([
+                ("actions", json.dumps(make_multi(form.actions.to_json()))),
+                ("case_mapping_diff", json.dumps(diff)),
+            ])
+            ops.post(author, "edit_form_actions", [app_id, form.unique_id], body, content_type, "visit case management")
+
+        def worker(stage, label):
+            saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_MANAGEMENT, app_id, form.unique_id)
+            assert saved.save and saved.save.status == 200 and not saved.refused, saved
+            held = operations.held_app(unit, app_id).get_form(form.unique_id)
+            assert held.actions.update_case.update[property_name].update_mode == "edit"
+            observed = {}
+            with project.released(formplayer_runner, database=database, label=stage) as release:
+                for record, answer in ((same, original_value), (changed, new_value), (missing, new_value)):
+                    with release.run(record.case_id):
+                        prior = len(release.hq.submissions)
+                        run = Session(release, editor_driver)._run([
+                            *steps.open_app(app.name), *steps.choose(menu.name["en"]),
+                            *steps.arrive(any_screen=True), *steps.select_case(record.case_id),
+                            *steps.arrive(any_screen=True), *steps.choose(form.name["en"]),
+                            *steps.arrive(form=True), steps.SCREEN, *steps.answer("0", answer),
+                            *steps.submit_and_land(), steps.SCREEN,
+                        ], release.acting, deadline=60)
+                        assert not run.page_errors and not run.dialogs, run
+                        assert any(label in item["label"] for item in run.screens[0]["form"]["questions"])
+                        [submission] = release.hq.submissions[prior:]
+                        xml = etree.fromstring(submission.instance)
+                        [case] = xml.xpath("//*[local-name()='case'][@case_id=$case]", case=record.case_id)
+                        updated = case.findtext(f"{{*}}update/{{*}}{property_name}")
+                        read = xml.findtext("{*}update_observed")
+                        stored = CommCareCase.objects.get_case(record.case_id, unit.domain)
+                        assert stored.case_json["update_observed"] == read
+                        observed[record.case_id] = (updated, read, stored.case_json.get(property_name))
+                        evidence(f"{stage}-{record.case_id}", {
+                            "written": updated, "observed": read, "stored": stored.case_json.get(property_name),
+                        })
+            assert observed[same.case_id][0] is None and observed[same.case_id][2] == original_value
+            assert observed[changed.case_id] == (new_value, f"1:{new_value}", new_value)
+            return observed
+
+        before = worker("update-only-if-changed-source", original_label)
+        later = republish_linked_form(
+            author, replace(base, configuration=configure(base.configuration)), app_id, 0, 1,
+            f"/data/{property_name}", "read-update-only-if-changed",
+            capture_source=lambda held: evidence("read-update-only-if-changed-reader-source", {"input": held}),
+            first_edit=(edited_label, {"label": {"parts": [{"kind": "text", "text": edited_label}]}}),
+        )
+        assert worker("update-only-if-changed-reopened", edited_label) == before
         later()
 
 
