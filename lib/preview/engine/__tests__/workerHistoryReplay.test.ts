@@ -570,6 +570,258 @@ it.each([
 	30_000,
 );
 
+const CALCULATED =
+	"This form’s earlier answers or calculated values no longer match. You can reopen the form and try again.";
+
+/** A household in two sections: rows the worker adds, each with rows of its
+ * own, rows a query fills, and a Hidden Value counting the worker's rows. */
+const pagedForm = testUuid("replay-paged-form");
+const pagedRows = testUuid("replay-paged-rows");
+const pagedScore = testUuid("replay-paged-score");
+const closingPage = testUuid("replay-paged-closing");
+const pagedDoc = buildDoc(
+	{
+		appId: "worker-history-paged",
+		caseTypes: [
+			{
+				name: "patient",
+				properties: [{ name: "score", label: "Score", data_type: "int" }],
+			},
+		],
+		modules: [
+			{
+				name: "Visits",
+				forms: [
+					{
+						uuid: pagedForm,
+						name: "Household pages",
+						type: "survey",
+						fields: [
+							{
+								uuid: testUuid("replay-paged-members"),
+								kind: "section",
+								id: "members",
+								label: "Members",
+								children: [
+									{
+										kind: "repeat",
+										uuid: pagedRows,
+										id: "rows",
+										repeat_mode: "user_controlled",
+										children: [
+											{ kind: "text", id: "note", label: "Note" },
+											{
+												kind: "repeat",
+												uuid: testUuid("replay-paged-inner"),
+												id: "inner",
+												repeat_mode: "user_controlled",
+												children: [{ kind: "text", id: "item", label: "Item" }],
+											},
+										],
+									},
+									{
+										kind: "repeat",
+										uuid: testUuid("replay-paged-generated"),
+										id: "generated",
+										repeat_mode: "query_bound",
+										placement: "count",
+										data_source: { ids_query: term(literal("a b")) },
+										children: [{ kind: "text", id: "slot", label: "Slot" }],
+									},
+									{
+										uuid: pagedScore,
+										kind: "hidden",
+										id: "score",
+										calculate: count(term(formField(pagedRows))),
+									},
+								],
+							},
+							{
+								uuid: closingPage,
+								kind: "section",
+								id: "closing",
+								label: "Closing",
+								children: [{ kind: "text", id: "remark", label: "Remark" }],
+							},
+						],
+					},
+				],
+			},
+		],
+	},
+	(draft) => {
+		draft.forms[pagedForm].caseOperations = [
+			{
+				uuid: testUuid("replay-paged-create"),
+				id: "paged_visit",
+				action: "create",
+				caseType: "patient",
+				target: { kind: "new" },
+				name: term(literal("Household")),
+				writes: [{ property: "score", value: term(formField(pagedScore)) }],
+			},
+		];
+	},
+);
+
+/* A worker adds rows only to a repeat the worker controls, at a row the
+ * entry holds, and moves only to a screen or section the form has. A
+ * history naming any other gesture is refused for it, before the replay's
+ * values are compared, even where replaying past it would change nothing. */
+it.each([
+	["Web Apps", webAppsDevice()],
+	["Android", androidDevice()],
+] as const)(
+	"refuses a recorded gesture the worker had no control to make in %s",
+	async (_platform, device) => {
+		expect(runValidation(pagedDoc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		const mutation = await recordEntry(
+			device,
+			async (controller) => {
+				expect(await controller.addRepeatAsync(pagedRows)).toBe(0);
+				expect(await controller.enterSectionAsync(closingPage)).toBe(true);
+			},
+			pagedDoc,
+			pagedForm,
+		);
+		const actions = mutation.operationAnswers?.workerHistory?.actions ?? [];
+		expect(actions).toContainEqual({
+			kind: "section-opened",
+			section: closingPage,
+		});
+		// The honest history, gestures and moves included, replays.
+		expect((await submitted(device, mutation, pagedDoc)).program).toBeDefined();
+		const forgeries: [string, FormWorkerHistory["actions"][number]][] = [
+			[
+				"a row added to the repeat a query fills",
+				{ kind: "repeat-added", path: "/data/members/generated" },
+			],
+			[
+				"a row removed from the repeat a query fills",
+				{ kind: "repeat-removed", path: "/data/members/generated", index: 0 },
+			],
+			[
+				"a row added inside a row the entry never held",
+				{ kind: "repeat-added", path: "/data/members/rows[4]/inner" },
+			],
+			[
+				"a row added to a question that is no repeat",
+				{ kind: "repeat-added", path: "/data/members/rows[0]/note" },
+			],
+			[
+				"a screen the form does not have",
+				{ kind: "screen-opened", path: "/data/members/nowhere" },
+			],
+			[
+				"a section the form does not have",
+				{ kind: "section-opened", section: pagedScore },
+			],
+		];
+		for (const [name, action] of forgeries) {
+			const forged = withHistory(mutation, (history) =>
+				insertAction(history, history.actions.length - 3, action),
+			);
+			await expect(submitted(device, forged, pagedDoc), name).rejects.toThrow(
+				UNREACHABLE,
+			);
+		}
+	},
+	30_000,
+);
+
+/* Each reading and widget clock belongs to the step, question and
+ * expression that took it, every one is used, and the entry ends by saving
+ * the screen, preparing Submit and checking the form, in that order. */
+it("refuses a history whose readings or closing steps the entry did not take", async () => {
+	const device = webAppsDevice();
+	const mutation = await recordEntry(device, async (controller) => {
+		expect(await controller.setValueAtAsync("/data/amount", "5")).toBe(true);
+	});
+	const recorded = mutation.operationAnswers?.workerHistory;
+	if (!recorded) throw new Error("Expected recorded history.");
+	const reading = recorded.reads.findIndex(
+		({ step, path }) => step === 1 && path === "/data/score",
+	);
+	expect(reading).toBeGreaterThanOrEqual(0);
+	expect((await submitted(device, mutation)).program).toBeDefined();
+	const last = recorded.actions.length;
+	const withReading = (
+		history: FormWorkerHistory,
+		change: Partial<FormWorkerHistory["reads"][number]>,
+	): FormWorkerHistory => ({
+		...history,
+		reads: history.reads.map((read, index) =>
+			index === reading ? { ...read, ...change } : read,
+		),
+	});
+	const forgeries: [
+		string,
+		(history: FormWorkerHistory) => FormWorkerHistory,
+	][] = [
+		[
+			"the screen's save before Submit dropped",
+			(history) => ({
+				...history,
+				actions: history.actions.filter((_action, index) => index !== last - 3),
+			}),
+		],
+		[
+			"the form checked before Submit was prepared",
+			(history) => ({
+				...history,
+				actions: [
+					...history.actions.slice(0, -2),
+					history.actions[last - 1],
+					history.actions[last - 2],
+				],
+			}),
+		],
+		[
+			"a reading no evaluation took",
+			(history) => ({
+				...history,
+				reads: [
+					...history.reads,
+					{
+						step: last,
+						path: "/data/score",
+						source: "random()",
+						values: [{ name: "random", value: 0.5 }],
+					},
+				],
+			}),
+		],
+		[
+			"a widget clock no question took",
+			(history) => ({
+				...history,
+				widgetClocks: [
+					...(history.widgetClocks ?? []),
+					{ step: last, value: 0 },
+				],
+			}),
+		],
+		[
+			"the reading moved to a later step",
+			(history) =>
+				withReading(history, { step: recorded.reads[reading].step + 1 }),
+		],
+		[
+			"the reading credited to another question",
+			(history) => withReading(history, { path: "/data/mode" }),
+		],
+		[
+			"the reading credited to another expression",
+			(history) => withReading(history, { source: "random()" }),
+		],
+	];
+	for (const [name, change] of forgeries)
+		await expect(
+			submitted(device, withHistory(mutation, change)),
+			name,
+		).rejects.toThrow(CALCULATED);
+}, 30_000);
+
 /** A visit with a choice that hides its detail question, another question,
  * and the numeric Hidden Value its case reads. */
 const raceForm = testUuid("replay-race-form");

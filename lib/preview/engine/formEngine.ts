@@ -3992,10 +3992,16 @@ export class FormEngine {
 				}
 				return;
 			}
+			/* The worker moves only to a screen or section the form has as they
+			 * move (`EngineController.enterScreenAsync`, `enterSectionAsync`). */
 			case "screen-opened":
+				if (!this.formScreens().some(({ path }) => path === action.path))
+					throw invalidAction();
 				await this.enterScreenAsync(action.path, evaluate);
 				return;
 			case "section-opened":
+				if (!this.sectionScreens().some(({ uuid }) => uuid === action.section))
+					throw invalidAction();
 				await this.enterSectionAsync(action.section as Uuid, evaluate);
 				return;
 			case "screen-answers-saved":
