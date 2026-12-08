@@ -165,23 +165,24 @@ export function readSearchResultFormula(
 		readonly roster: string;
 		readonly inputInstance: string;
 		readonly searchOnly: boolean;
+		/** Keep an unguarded value only where it reads the answers and never the
+		 *  results themselves: one an ordinary calculation could hold too. */
+		readonly answersOnly?: boolean;
 	},
 ): { readonly result: string; readonly local?: string } | undefined {
 	const parsed = readFormSyntax(source);
 	if (!parsed.ok || !parsed.node) return;
-	const readsSearch = (root: FormSyntax): boolean => {
+	const results = options.inputInstance.slice("search-input:".length);
+	const reads = (root: FormSyntax, id: string): boolean => {
 		let found = false;
 		visitSyntax(root, (node) => {
 			const args = call(node, "instance", 1);
-			const instance = literalText(ungroup(args?.[0]));
-			if (
-				instance === options.inputInstance ||
-				instance === options.inputInstance.slice("search-input:".length)
-			)
-				found = true;
+			if (literalText(ungroup(args?.[0])) === id) found = true;
 		});
 		return found;
 	};
+	const readsSearch = (root: FormSyntax): boolean =>
+		reads(root, options.inputInstance) || reads(root, results);
 	const branches = splitRosterFormula(parsed.node, options.roster);
 	if (branches !== undefined) {
 		const { result, local } = branches;
@@ -191,7 +192,14 @@ export function readSearchResultFormula(
 			local: source.slice(local.from, local.to),
 		};
 	}
-	if (options.searchOnly && readsSearch(parsed.node)) return { result: source };
+	if (
+		options.searchOnly &&
+		(options.answersOnly === true
+			? reads(parsed.node, options.inputInstance) &&
+				!reads(parsed.node, results)
+			: readsSearch(parsed.node))
+	)
+		return { result: source };
 }
 
 function readDetail(node: FormSyntax): ResultDetailTextWire | undefined {

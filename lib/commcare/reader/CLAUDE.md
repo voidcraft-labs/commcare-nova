@@ -1143,6 +1143,16 @@ session datum that uses that detail is supplied by the preceding query from the 
 Long, keyed registration returns, other instances and wider result queries stay held. Running
 Preview projects the marked property only from a completed Search result set.
 
+A calculated column over a menu's Search instances reads as a search-only result calculation on
+the Short detail of a menu whose search launches by itself, and on both details of a standalone
+search (`caseList/columns.ts::readColumn`). The Long detail of a menu whose forms read its search
+can open from another route (a registration's return, another menu's tile or form), so there
+only a formula over the answers alone reads as one, the shape an ordinary calculation would
+print identically; one that reads the results stays held. A column showing that one formula on
+both details joins into one column (`details.ts::sameProposal`), and the
+`search-answer-column-as-result-calculation` canonical choice holds a document's ordinary
+calculation over the answers as the reading does.
+
 The first-publish comparison carries the actual source that a registered change rewrites. A saved-form title uses the same trimmed text Core reads. A dropped default or changed XForm expression uses the reader’s parsed spelling rules. An untranslated slot identifies its field, choice and language. These facts live in the reading and let a second request distinguish another worker-facing change at the same place.
 
 Proof locations describe where an export changes, including the resulting case property. A review binds the source question, case operation and write slot or the earlier date/time row the reader recognized. Native source exports can rekey form attachment IDs on every call. Those IDs and unrelated actions never enter a case consequence. Stored object-valued settings use a fixed-size digest of their recorded operand.

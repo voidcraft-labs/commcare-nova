@@ -74,6 +74,7 @@ import {
 	ownRecordValue,
 	recordFromEntries,
 } from "@/lib/domain/records";
+import { searchAnswerColumnAsResultCalculation } from "@/lib/domain/searchResultDetail";
 import {
 	designerScreenOrder,
 	submissionLayout,
@@ -442,6 +443,34 @@ export const READER_CANONICAL_CHOICES: readonly ReaderCanonicalChoice[] = [
 				for (const field of automatic)
 					delete (draft.fields[field.uuid] as { answerType?: unknown })
 						.answerType;
+			});
+		},
+	},
+	{
+		/** A calculated column over the Search's answers on a menu whose forms read its
+		 *  Search: its ordinary calculation and its search-only result calculation print one
+		 *  wire there, and the reader returns the search-only one, the shape an edit stores
+		 *  (`searchAnswerColumnAsResultCalculation`). */
+		id: "search-answer-column-as-result-calculation",
+		kind: "one-wire",
+		apply: (doc) => {
+			const held = Object.values(doc.modules).flatMap((module) =>
+				(module.caseListConfig?.columns ?? []).flatMap((column, index) => {
+					const canonical = searchAnswerColumnAsResultCalculation(
+						module,
+						column,
+					);
+					return canonical === undefined
+						? []
+						: [{ module: module.uuid, index, canonical }];
+				}),
+			);
+			if (held.length === 0) return doc;
+			return withCandidate(doc, (draft) => {
+				for (const { module, index, canonical } of held) {
+					const config = draft.modules[module]?.caseListConfig;
+					if (config) config.columns[index] = structuredClone(canonical);
+				}
 			});
 		},
 	},

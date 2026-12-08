@@ -126,6 +126,50 @@ describe("a list column that reads a search's results", () => {
 		);
 	});
 
+	it("reads one search-only column where both details of an inline Search show its answer", async () => {
+		const field =
+			"instance('search-input:results:inline')/input/field[@name = 'village']";
+		const body = withColumn(app(true), field);
+		const both = withColumn(app(true), field, "long");
+		const short = (body.modules as JsonObject[])[0] as JsonObject & {
+			case_details: Record<"short" | "long", { columns: JsonObject[] }>;
+		};
+		short.case_details.long = (
+			(both.modules as JsonObject[])[0] as typeof short
+		).case_details.long;
+		body.cloudcare_enabled = true;
+		const outcome = readHqApp(
+			await inputFor(body, { recordDialect: recordDialectRoundTrip }),
+			{ claims: "full" },
+		);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		const doc = outcome.draft.doc;
+		const columns =
+			doc.modules[doc.moduleOrder[0]]?.caseListConfig?.columns ?? [];
+		expect(columns).toHaveLength(1);
+		expect(columns[0]).toMatchObject({
+			kind: "calculated",
+			expression: { kind: "term", term: { kind: "literal", value: "" } },
+			searchResultCalculation: {
+				expression: { kind: "term", term: { kind: "input" } },
+				searchOnly: true,
+			},
+		});
+		expect(columns[0]).not.toHaveProperty("visibleInDetail");
+		expect(columns[0]).not.toHaveProperty("visibleInList");
+		const emitted = exportedBody(doc).modules as Array<{
+			case_details: Record<
+				"short" | "long",
+				{ columns: Array<{ field: string }> }
+			>;
+		}>;
+		// Both details print the one calculation Nova holds.
+		expect(emitted[0].case_details.long.columns[0].field).toBe(
+			emitted[0].case_details.short.columns[0].field,
+		);
+	});
+
 	it.each([false, true])(
 		"keeps the inline result column when the long detail has tabs (%s)",
 		async (tabs) => {
