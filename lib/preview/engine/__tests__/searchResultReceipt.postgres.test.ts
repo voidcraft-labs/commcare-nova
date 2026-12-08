@@ -18,12 +18,15 @@ import {
 	loadCasesAction,
 	loadSearchResultsSnapshotAction,
 } from "../caseDataBinding";
+import { caseRowDisplayValue } from "../caseDataBindingClient";
+import { previewSessionValues } from "../identity";
 import { resolveAuthorizedPreviewContext } from "../previewAuthorization";
 import {
 	keepSearchResultDetail,
 	readKeptSearchResultDetail,
 	SearchDetailFrameTooLarge,
 } from "../searchResultReceipt";
+import { secondaryXPathInstances } from "../xpathInstances";
 import { androidDevice, webAppsDevice } from "./fixtures/previewDevices";
 
 const ACTOR = "search-response-worker";
@@ -197,7 +200,15 @@ it("opens a form on the same search response that supplied Results", async () =>
 	}
 	const doc = buildDoc({
 		appId: APP,
-		caseTypes: [{ name: "patient", properties: [] }],
+		caseTypes: [
+			{
+				name: "patient",
+				properties: [
+					{ name: "recorded_weight", label: "Weight", data_type: "decimal" },
+					{ name: "recorded_count", label: "Count", data_type: "int" },
+				],
+			},
+		],
 		modules: [
 			{
 				name: "Patients",
@@ -271,7 +282,7 @@ it("opens a form on the same search response that supplied Results", async () =>
 			case_id: "served",
 			case_type: "patient",
 			case_name: "Old name",
-			properties: {},
+			properties: { recorded_weight: 7, recorded_count: 7 },
 		},
 	});
 	const results = await loadCasesAction({
@@ -285,6 +296,31 @@ it("opens a form on the same search response that supplied Results", async () =>
 	});
 	if (results.kind !== "rows" || results.resultReceipt === undefined)
 		throw new Error("Search did not issue a response receipt.");
+	expect({
+		row: results.rows[0],
+		kept: await loadSearchResultsSnapshotAction({
+			...request,
+			formUuid: Object.values(doc.forms)[0].uuid,
+			resultReceipt: results.resultReceipt,
+		}),
+	}).toMatchObject({
+		row: { decimalProperties: ["recorded_weight"] },
+		kept: {
+			kind: "data",
+			snapshot: {
+				propertyTypes: {
+					patient: { recorded_weight: "decimal", recorded_count: "int" },
+				},
+			},
+		},
+	});
+
+	expect(
+		caseRowDisplayValue(results.rows[0], "recorded_weight", "results"),
+	).toBe("7.0");
+	expect(
+		caseRowDisplayValue(results.rows[0], "recorded_count", "results"),
+	).toBe("7");
 	await store.update({
 		appId: APP,
 		caseId: "served",
@@ -331,6 +367,40 @@ it("opens a form on the same search response that supplied Results", async () =>
 	const opening = await loadSearchResultsSnapshotAction(form);
 	if (opening.kind !== "data")
 		throw new Error("The original results were lost.");
+	expect(opening.snapshot.propertyTypes?.patient).toMatchObject({
+		recorded_weight: "decimal",
+		recorded_count: "int",
+	});
+	const instances = secondaryXPathInstances({
+		session: previewSessionValues(null, webAppsDevice()),
+		lookupData: null,
+		caseDatabase: null,
+		caseTypes: [
+			{
+				name: "patient",
+				properties: [
+					{
+						name: "recorded_weight",
+						label: proseText("Weight"),
+						data_type: "int",
+					},
+					{
+						name: "recorded_count",
+						label: proseText("Count"),
+						data_type: "decimal",
+					},
+				],
+			},
+		],
+		searchResults: opening.snapshot,
+	});
+	const row = instances
+		.get("results:inline")
+		?.root()
+		.children("results")[0]
+		?.children("case")[0];
+	expect(row?.children("recorded_weight")[0]?.value()).toBe("7.0");
+	expect(row?.children("recorded_count")[0]?.value()).toBe("7");
 	const resolveDetailContext = async () => {
 		const context = await resolveAuthorizedPreviewContext({
 			appId: APP,

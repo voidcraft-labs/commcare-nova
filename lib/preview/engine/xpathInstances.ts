@@ -90,6 +90,10 @@ export interface SearchResultRow {
 export interface SearchResultsSnapshot {
 	readonly rows: readonly SearchResultRow[];
 	readonly totalMatches: number;
+	/** The case declarations that supplied this response. Older receipts may not have them. */
+	readonly propertyTypes?: Readonly<
+		Record<string, Readonly<Record<string, CasePropertyDataType>>>
+	>;
 }
 
 export type LoadSearchResultsSnapshotResult =
@@ -850,6 +854,7 @@ export function searchResultsXPathInstance(
 	rows: readonly SearchResultRow[],
 	catalog: readonly CaseType[],
 	instanceId: string = INLINE_SEARCH_RESULTS_INSTANCE,
+	snapshotTypes?: SearchResultsSnapshot["propertyTypes"],
 ): XPathInstance {
 	const propertyTypes = new Map(
 		catalog.map((caseType) => [
@@ -901,7 +906,12 @@ export function searchResultsXPathInstance(
 					...Object.entries(row.properties).map(
 						([name, value]): ElementSpec => ({
 							name,
-							value: searchResultPropertyText(value, types?.get(name)),
+							value: searchResultPropertyText(
+								value,
+								snapshotTypes === undefined
+									? types?.get(name)
+									: snapshotTypes[row.case_type]?.[name],
+							),
 						}),
 					),
 					...(indices.length === 0
@@ -1084,6 +1094,7 @@ export function secondaryXPathInstances(args: {
 							args.searchResults.rows,
 							args.caseTypes ?? [],
 							ownResults,
+							args.searchResults.propertyTypes,
 						),
 					] as const,
 				]),
@@ -1102,6 +1113,7 @@ export function secondaryXPathInstances(args: {
 						search.results.rows,
 						args.caseTypes ?? [],
 						result,
+						search.results.propertyTypes,
 					),
 				]);
 			return instances;

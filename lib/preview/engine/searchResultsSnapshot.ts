@@ -64,7 +64,7 @@ export async function readSearchResultsSnapshot(
 }
 
 export function searchResultsSnapshotFromInstance(
-	{ rows, indices, primaryIds }: SearchResultInstance,
+	{ rows, indices, primaryIds, propertyTypes }: SearchResultInstance,
 	readsHitScore = false,
 ): SearchResultsSnapshot {
 	if (readsHitScore && primaryIds.length)
@@ -101,5 +101,6 @@ export function searchResultsSnapshotFromInstance(
 			indices: indicesByCase.get(row.case_id) ?? [],
 		})),
 		totalMatches: primaryIds.length,
+		...(propertyTypes !== undefined && { propertyTypes }),
 	};
 }

@@ -2069,7 +2069,7 @@ export class PostgresCaseStore implements CaseStore {
 		rows: T[],
 		reading: QueryArgs["reading"]["columns"],
 	): Promise<T[]> {
-		if (reading !== "casedb") return rows;
+		if (reading === "search") return rows;
 		const types = rows.flatMap((row) =>
 			Object.values(row.properties).some((value) => typeof value === "number")
 				? [row.case_type]
