@@ -1,7 +1,11 @@
 import { hasReceivedCaseTypeSpelling } from "@/lib/case-store/receivedDatetime";
 import { workerLookupSchemas } from "@/lib/case-store/sql/compileLookup";
 import type { AppTestScope } from "@/lib/db/appTests";
-import { formContentUuid, type Uuid } from "@/lib/domain";
+import {
+	formContentUuid,
+	operationSavesOnlyChanged,
+	type Uuid,
+} from "@/lib/domain";
 import { isParentUserWritePath } from "@/lib/domain/caseWriteViews";
 import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
 import { capturesDeviceLocation } from "@/lib/domain/locationCapture";
@@ -125,6 +129,7 @@ export async function submitAppTest(
 		form?.caseOperations?.some(
 			(operation) =>
 				operation.ownerAfterCreate !== undefined ||
+				operationSavesOnlyChanged(operation) ||
 				operation.links?.some(
 					(link) => link.target?.kind === "worker-record",
 				) ||
