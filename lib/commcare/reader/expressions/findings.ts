@@ -39,6 +39,7 @@ import { formOfField } from "@/lib/domain/fieldForm";
 import { isCaptureFieldKind } from "@/lib/domain/fields";
 import { menuScreenOf, screenChoosesCaseFirst } from "@/lib/domain/menuScreens";
 import { moduleFormsReadSearch } from "@/lib/domain/modules";
+import { isPortableName } from "@/lib/domain/portableName";
 import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import { canonicalProseAtom } from "@/lib/domain/proseExpression";
 import { effectiveQueryRepeatPlacement } from "@/lib/domain/queryRepeatPlacement";
@@ -3459,20 +3460,23 @@ const NAME_REASONS = {
 	index: "name:index-identifier",
 } as const;
 
-/** Whether a name holds a character past ASCII, which Core reads in a name
- *  and Nova's property grammar does not. */
-function nonAscii(name: string): boolean {
+/** Whether a name holds a character past ASCII that neither pinned worker's
+ *  XPath lexer reads: Android's API 23 name table is a subset of
+ *  Formplayer's, so a name outside Formplayer's is outside both. */
+function unreadableNonAscii(name: string): boolean {
 	for (let index = 0; index < name.length; index++)
-		if (name.charCodeAt(index) > 0x7f) return true;
+		if (name.charCodeAt(index) > 0x7f)
+			return !isPortableName(name, ["web-apps"]);
 	return false;
 }
 
 /** The refusal of a tree that names a case property outside
  *  the readable case property grammar, or a relation's index identifier
  *  outside `XML_ELEMENT_NAME_PATTERN`, the two grammars Nova keeps such names
- *  in unchanged: a property name that holds a character past ASCII claims the
- *  entry for a key holding one, and every other name the slot's default.
- *  Undefined where every name the tree holds is in its grammar. */
+ *  in unchanged: a property name past ASCII that no worker reads claims the
+ *  entry no worker can run (a key or preload holding one), and every other
+ *  name, one CommCare reads that Nova's grammar does not hold, the slot's
+ *  default. Undefined where every name the tree holds is in its grammar. */
 export function nameGrammarEntry(
 	tree: Expression,
 	slot?: SlotName,
@@ -3498,7 +3502,7 @@ export function nameGrammarEntry(
 				for (const step of term.via.via) index(step.identifier);
 			if (found === undefined && !isReadableCasePropertyName(term.property))
 				found = {
-					entryId: nonAscii(term.property)
+					entryId: unreadableNonAscii(term.property)
 						? C["update-key-holding-a-non-ascii-core-name-character"].entry
 						: "slot-default",
 					reason: NAME_REASONS.property,

@@ -22733,6 +22733,57 @@
 		}
 	},
 	{
+		"id": "hq-case-management/update-key-with-a-letter-older-android-cannot-read",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/update-key-holding-a-non-ascii-core-name-character",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "form",
+			"menu": 1,
+			"form": 0,
+			"menuName": "Members",
+			"name": "Followup Form"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/1/forms/0/actions/update_case/update/aა",
+			"value": {
+				"question_path": "/data/status_note",
+				"update_mode": "always",
+				"doc_type": "ConditionalCaseUpdate"
+			}
+		}
+	},
+	{
+		"id": "hq-case-management/preload-of-a-property-no-worker-reads",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/update-key-holding-a-non-ascii-core-name-character",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "question",
+			"menu": 1,
+			"form": 0,
+			"menuName": "Members",
+			"formName": "Followup Form",
+			"path": "status_note"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/1/forms/0/actions/case_preload",
+			"value": {
+				"preload": { "/data/status_note": "n名字" },
+				"doc_type": "PreloadAction",
+				"condition": {
+					"type": "always",
+					"question": null,
+					"answer": null,
+					"operator": "=",
+					"doc_type": "FormActionCondition"
+				}
+			}
+		}
+	},
+	{
 		"id": "hq-case-management/update-key-with-a-fraction",
 		"base": "hq-case-management",
 		"entry": "forms-and-case-writes/update-key-holding-a-character-validate-property-accepts-that-is",

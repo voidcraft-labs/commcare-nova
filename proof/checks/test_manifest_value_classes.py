@@ -8797,6 +8797,15 @@ def _held_new():
             accepted("app", own_update("größe"), update_map, updates),
             accepted("app", child_update("größe"), child_map, children),
             refused("app", child_update("n名字"), child_map, children),
+            # Formplayer's table reads a Georgian letter and Android's API 23 one does not: Web Apps saves no
+            # non-ASCII element and Android cannot parse the bind, so no worker writes it.
+            refused("app", own_update("aა"), update_map, updates),
+            refused("app", child_update("aა"), child_map, children),
+            # A preload names the property only in XPath: one neither lexer reads, and its readable neighbour.
+            refused("app", _app([_module([_form_json(case_preload={"condition": ALWAYS, "preload": {"/data/q": "n名字"}})])]),
+                    "schema:Form.actions", "/modules/0/forms/0/actions"),
+            accepted("app", _app([_module([_form_json(case_preload={"condition": ALWAYS, "preload": {"/data/q": "nა"}})])]),
+                     "schema:Form.actions", "/modules/0/forms/0/actions"),
             accepted("app", own_update("size"), update_map, updates),
             accepted("app", own_update("estado_é"), update_map, updates),
             accepted("app", own_update("estado_é", mode="edit"), update_map, updates),

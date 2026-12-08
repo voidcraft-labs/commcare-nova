@@ -1764,6 +1764,9 @@ describe("one cause, one finding, at a basic form's case actions", () => {
 	it.each([
 		["n名字", `${F}/basic-update-key-with-an-unaddressable-uncased-letter`],
 		["aⅣ", `${F}/basic-update-key-with-a-roman-numeral`],
+		// Formplayer's lexer reads a Georgian letter, Android API 23's does not, and
+		// Web Apps saves no non-ASCII case element: no worker writes it.
+		["aა", `${F}/update-key-holding-a-non-ascii-core-name-character`],
 		[
 			"note½",
 			`${F}/update-key-holding-a-character-validate-property-accepts-that-is`,

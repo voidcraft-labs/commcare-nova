@@ -10,4 +10,4 @@ test "${#tests[@]}" -eq 1
 adb install -t "${apk[0]}"
 adb install -t "${tests[0]}"
 adb shell am instrument -w -e class org.commcare.BasicCaseIndexDeviceTest   org.commcare.dalvik.debug.test/org.commcare.CommCareJUnitRunner | tee "$dest/instrumentation.txt"
-grep -F 'OK (1 test)' "$dest/instrumentation.txt"
+grep -F 'OK (2 tests)' "$dest/instrumentation.txt"

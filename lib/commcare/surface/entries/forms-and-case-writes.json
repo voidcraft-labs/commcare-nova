@@ -3816,7 +3816,7 @@
 		"id": "forms-and-case-writes/update-key-holding-a-non-ascii-core-name-character",
 		"area": "forms-and-case-writes",
 		"section": "Basic form actions",
-		"item": "update key with a non-ASCII XML name character after the ASCII first, outside the separately refused basic update class",
+		"item": "a case action's write key with a non-ASCII XML name character after the ASCII first that the oldest supported Android cannot read (a Basic update of the form's own case, through an index or of the worker's record, a Basic child case's key, an Advanced load's or open action's key), outside the two separately refused Basic update names; or a case preload of a non-ASCII property name neither worker's XPath reads",
 		"surfaceKeys": [
 			"schema:Form.actions",
 			"schema:FormActions.update_case",
@@ -3826,17 +3826,21 @@
 			"schema:AdvancedOpenCaseAction.case_properties"
 		],
 		"valueClass": "non-ascii-core-name-key",
-		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: other non-ASCII property names and placements outside the separately measured Basic editor and runtime refusals",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: broken at runtime. HQ builds every write key as a case block element and a bind that names it, and every preload as a read that names the property. Web Apps saves a form's instance as ASCII, so it cannot open a form that writes any non-ASCII element, and Android at the supported floor cannot parse a bind or read that holds a letter outside its name table. A preload of a name only Web Apps reads, and a write of a name Android reads, stay held on the platform that runs them.",
 		"subject": "case-property-names",
-		"owner": "forms-and-case-management",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "Formplayer serializes the form instance as US-ASCII (`FormSession.java::getInstanceXml`), so a non-ASCII case element stops the form with SAXParseException, and the pinned Core lexer on Android API 23 rejects the bind or preload path naming the property (`proof/android/BasicCaseIndexDeviceTest.java`). A preload of a name outside both pinned lexer tables fails to parse on both workers."
+			}
+		],
 		"platforms": {
-			"kind": "not-applicable",
-			"cell": "n/a",
-			"note": "Other names and placements need their own editor and runtime evidence."
+			"kind": "none",
+			"cell": "—"
 		},
 		"emission": {
-			"cell": "the key",
+			"cell": "—",
 			"markers": []
 		},
 		"gates": []
