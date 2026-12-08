@@ -48,6 +48,7 @@ import { parentCaseConstraint } from "./caseSelectionNavigation";
 import { readCaseDatabaseSnapshot } from "./engine/caseDataBindingHelpers";
 import { reportUnexpectedActionError } from "./engine/caseDataBindingTelemetry";
 import { inlineSearchResultCondition } from "./engine/completedSearchRequest";
+import type { PreviewDataRefusalReason } from "./engine/dataRefusal";
 import { SearchInputValuesError } from "./engine/dateRangeInputValidation";
 import {
 	entrySelectionsBefore,
@@ -603,6 +604,7 @@ export async function launchEntryPointAction(input: {
 			});
 			await postClaims(result.claimCaseIds, saved);
 			const completed: CompletedFormSearch[] = [];
+			let searchRefusal: PreviewDataRefusalReason | undefined;
 			for (const selection of selections) {
 				const fixture = fixturesBySelection.get(entrySelectionKey(selection));
 				if (!fixture) {
@@ -736,12 +738,11 @@ export async function launchEntryPointAction(input: {
 				if (!language) return argumentsChanged();
 				/* Web Apps rebuilds the link's Search through the menu's query
 				 * step, whose screen reads its starting and hidden values as it
-				 * opens. A refusal there stops the link before the form, and the
-				 * form's place shows it: the form screen opens that same Search
-				 * screen when no completed search comes with the link
-				 * (`caseListRegistration.ts::readFormSearchAnswers`), so this one
-				 * opens it there, with no search of its own. */
-				const worker = await serverRecordsRead(
+				 * opens. A refusal there (data the worker's device lacks) stops
+				 * the link at that step: a form's place shows the refusal and
+				 * the form never opens, and a list's own Search screen shows it
+				 * as it opens. */
+				const read = await serverRecordsRead(
 					{
 						appId: args.appId,
 						projectId: context.scope.projectId,
@@ -766,15 +767,23 @@ export async function launchEntryPointAction(input: {
 						endpointCaseIds: selection.caseIds,
 					},
 					() => new EndpointCaseArgumentsChanged(),
-				).catch((error: unknown) => {
-					if (
-						error instanceof SurfacedDataRefusal &&
-						error.surface === "search"
-					)
-						return undefined;
-					throw error;
-				});
-				if (worker === undefined) continue;
+				).then(
+					(worker) => ({ worker }) as const,
+					(error: unknown) => {
+						if (
+							error instanceof SurfacedDataRefusal &&
+							error.surface === "search"
+						)
+							return { refused: error.refusal.reason } as const;
+						throw error;
+					},
+				);
+				if ("refused" in read) {
+					if (prepared.location.kind !== "form") return resumeAtSearch();
+					searchRefusal = read.refused;
+					break;
+				}
+				const { worker } = read;
 				const readsScore =
 					prepared.location.kind === "form" &&
 					formReadsSearchScore(doc, prepared.location.formUuid);
@@ -856,14 +865,16 @@ export async function launchEntryPointAction(input: {
 					}),
 				);
 			const menuSelections = withSavedArguments(prepared.menuSelections);
+			const location = prepared.location;
 			const formTarget =
-				prepared.location.kind === "form" &&
-				prepared.formTarget &&
-				prepared.location.moduleUuid
+				location.kind === "form" &&
+				(prepared.formTarget || searchRefusal) &&
+				location.moduleUuid
 					? {
-							...prepared.formTarget,
+							...(prepared.formTarget ?? { formUuid: location.formUuid }),
 							recordSelection:
-								menuSelections[prepared.location.moduleUuid]?.recordSelection,
+								menuSelections[location.moduleUuid]?.recordSelection,
+							...(searchRefusal && { searchRefusal }),
 						}
 					: prepared.formTarget;
 			result = {

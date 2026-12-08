@@ -2523,9 +2523,12 @@ background form cannot open. Successful icon opens use the same signed Search
 data, then return to that list on submission. Rebuilding the Search opens its
 screen first, which reads its starting and hidden values as Core's query
 manager does. Where that screen refuses data the worker's device lacks, the
-link carries no Search of its own and opens the form, whose screen opens the
-same Search screen and shows that refusal in the form's place
-(`entryPointLaunchAction.ts`, `caseListRegistration.ts::readFormSearchAnswers`).
+link stops at that query step: a form destination opens with the refusal on
+its target (`PreviewCaseTarget.searchRefusal`), and its place shows it with
+Back to the menu, never opening the form, as the form screen shows the same
+Search screen's refusal for a link with no Search behind it
+(`caseListRegistration.ts::readFormSearchAnswers`); a list destination lands
+on its own Search screen, which refuses as it opens.
 
 The installed Android endpoint stack makes no remote Search request.
 `proof/android/test_navigation.py` holds a form with no Search read, a guarded
