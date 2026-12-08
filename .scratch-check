@@ -1,2 +1,7 @@
 # One line of `vitest run` arguments per selection. Removed before the PR heads.
 lib/commcare/reader/__tests__/zzCoverageProbe.test.ts
+lib/commcare/surface/__tests__/gates.test.ts lib/commcare/surface/__tests__/manifest.test.ts lib/commcare/surface/__tests__/entryCoverage.test.ts lib/commcare/surface/__tests__/platformFeatures.test.ts
+lib/commcare/reader/expressions/__tests__/findings.test.ts lib/commcare/reader/expressions/__tests__/stageClaims.test.ts lib/commcare/reader/__tests__/claimsBindManifest.test.ts lib/commcare/reader/__tests__/claimsCounted.test.ts lib/commcare/reader/__tests__/provisional.test.ts
+lib/domain/__tests__/platformUses.test.ts lib/commcare/validator/__tests__/platformAvailability.test.ts lib/commcare/__tests__/platformQuestionPages.test.ts lib/commcare/suite/case-search/__tests__/searchWireShape.test.ts
+lib/commcare/reader/search/__tests__
+lib/commcare/reader/__tests__/bases.retained.test.ts
