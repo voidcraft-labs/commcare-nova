@@ -3457,6 +3457,7 @@ export function nameCheckAdmitsBothQuotes(input: SearchInputDef): boolean {
 	const rule = input.validation?.rule;
 	if (
 		rule?.kind !== "matches-pattern" ||
+		typeof rule.pattern !== "string" ||
 		rule.left.kind !== "term" ||
 		rule.left.term.kind !== "input"
 	)
