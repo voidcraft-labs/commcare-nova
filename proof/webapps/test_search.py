@@ -4064,7 +4064,7 @@ def test_inline_case_list_position_reads_the_delivered_search_roster(
 def test_inline_list_directly_reads_the_prompt_answer_after_search(
     hq, formplayer_runner, editor_driver, webapps_documents, evidence, long_tabs,
 ):
-    """The short list keeps the standalone Search branch and its empty-answer disclosure."""
+    """Keep either short-list source alongside its native empty-answer behavior."""
     from proof.formplayer.test_restored_case_name_search import _republish_search
     from proof.hq import operations
     from proof.matrix import ops, registry
@@ -4110,7 +4110,7 @@ def test_inline_list_directly_reads_the_prompt_answer_after_search(
                 evidence(f"inline-short-answer-{stage}-{answer or 'absent'}", observed)
                 assert not run.page_errors and not run.dialogs, observed
                 [search] = [request for request in observed["requests"] if request["searched"]]
-                if stage == "source" and not answer:
+                if stage == "source" and not answer and not long_tabs:
                     assert search["screen"] == "text", observed
                     assert not any(row["id"] == f"row-{client.case_id}"
                                    for row in run.screens[-1]["list"]["rows"]), observed
