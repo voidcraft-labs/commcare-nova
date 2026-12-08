@@ -452,7 +452,7 @@ def test_selected_workbook_names_match_hq_for_both_upload_paths(hq, tmp_path):
                 ["UID", "Delete(Y/N)", "field: code", "user 1"],
                 [row.id.hex, "N", "007", "first"],
             ]
-            write_evidence(f"selected-workbook-title-{tag}", {"title": title, "reading": results})
+            write_evidence(f"selected-workbook-title-{tag.encode().hex()}", {"tag": tag, "title": title, "reading": results})
 
 
 def test_large_selected_workbook_keeps_ordered_ids_and_exposes_hq_cell_spelling(hq):
