@@ -164,6 +164,26 @@ test("renders binary64 at the same boundaries as the device number printer", asy
 	);
 });
 
+test("rounds retained fractional seconds before truncating milliseconds", async ({
+	db,
+}) => {
+	const values = [
+		["2024-01-02T01:00:00.00099999999999999999", "001"],
+		["2024-01-02T01:00:00.00099999999999999", "000"],
+	] as const;
+	const ctx = context(db, "UTC");
+	for (const [value, expected] of values) {
+		const formatted = compileExpression(
+			formatDate(dateCoerce(term(literal(value))), "%3"),
+			ctx,
+		);
+		const result = await db
+			.selectNoFrom(formatted.as("millisecond"))
+			.executeTakeFirstOrThrow();
+		expect(result.millisecond).toBe(expected);
+	}
+});
+
 for (const [zone, retained, expected, clock] of [
 	["America/Los_Angeles", "2024-01-02T01:00:00Z", "2024-01-02", "17:00:00"],
 	["Pacific/Kiritimati", "2024-01-02T23:45:00-11:00", "2024-01-02", "00:45:00"],

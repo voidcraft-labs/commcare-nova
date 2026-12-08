@@ -226,6 +226,18 @@ def test_date_formats_retained_clock_and_resolves_a_skipped_day(core_runner, mon
     assert [row["value"] for row in result["values"]] == [expected for _, expected in values]
 
 
+def test_retained_clock_rounds_seconds_before_truncating_milliseconds(core_runner):
+    result = core_runner.evaluate(
+        restoreBase64=restore64(),
+        formBase64=base64.b64encode(number_form("true()")).decode(),
+        expressions=[
+            "format-date(date('2024-01-02T01:00:00.00099999999999999999'), '%3')",
+            "format-date(date('2024-01-02T01:00:00.00099999999999999'), '%3')",
+        ],
+    )
+    assert [row["value"] for row in result["values"]] == ["001", "000"]
+
+
 def test_values_are_cores_comparisons(core_runner, basic_app):
     """Core compares by number, so two times as text are not ordered (defect 6's Core symptom), while 2 < 10."""
     form = read_archive_entry(BASIC_APP, CONSTRAINTS_FORM)
