@@ -277,20 +277,29 @@ def test_android_sends_the_total_each_repeat_row_saw_when_created(hq, editor_dri
     document = corpus_document("hq-questions")
     with hq_check(Configuration(privileges={"VELLUM_SAVE_TO_CASE", "USERCASE"})) as (state, _):
         app_id = publish_hq_app(state, TWO_LANGUAGE_APP)
+        with state.committing():
+            app = operations.held_app(state, app_id)
+            app.build_spec.version = "2.57.0"
+            app.save()
         form = operations.held_app(state, app_id).modules[0].forms[0]
         source = _repeated_worker_form_source(form.xmlns, counted, "created-total", False)
         _patched(state, app_id, form.unique_id, source, "repeat values retained when added")
         saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
         assert saved.loaded and saved.saved, (saved.load_error, saved.save_refusal, saved.form_errors)
         with formplayer.serve(state, document, app_id, platforms={"android"}) as served:
-            sent, stored = [], []
-            observe.app(
-                served, Blobs(), label="repeat-retained-totals",
+            blobs, sent, stored = Blobs(), [], []
+            answer = observe.app(
+                served, blobs, label="repeat-retained-totals",
                 archive=observe.release_archive(served), delivered=True,
                 commands=["m0-f0"], installation_languages=("en",),
                 questions={"/data/count": ["3"]} if counted else {},
-                repeat_additions=0 if counted else 3, sent=sent, stored=stored,
+                repeat_additions=0 if counted else 3, sent=sent, stored=stored, controls=True,
             )
+            proof_name = f"android-repeat-retained-totals-{'count' if counted else 'manual'}"
+            evidence = {"counted": counted, "caseId": served.usercase_id, "walk": blobs.get_json(answer["answer"]),
+                        "requests": blobs.get_json(answer["hq"]), "sent": len(sent), "stored": len(stored)}
+            write_evidence(proof_name, evidence)
+            assert len(sent) == len(stored) == 1, evidence
             (xml,), (kept,) = sent, stored
             instance = etree.fromstring(xml)
             case_id = served.usercase_id
@@ -300,9 +309,8 @@ def test_android_sends_the_total_each_repeat_row_saw_when_created(hq, editor_dri
                 for block in instance.iter(f"{{{CASE}}}case")
             ]
             final = CommCareCase.objects.get_case(case_id, state.domain).case_json
-            evidence = {"counted": counted, "values": values, "writes": writes,
-                        "caseId": case_id, "caseAfter": final, "normal": kept["form"]["normal"]}
-            write_evidence(f"android-repeat-retained-totals-{'count' if counted else 'manual'}", evidence)
+            evidence.update(values=values, writes=writes, caseAfter=final, normal=kept["form"]["normal"])
+            write_evidence(proof_name, evidence)
             assert case_id and kept["form"]["normal"], evidence
             assert values == ["1", "2", "3"], evidence
             assert writes == [(case_id, value) for value in values], evidence
