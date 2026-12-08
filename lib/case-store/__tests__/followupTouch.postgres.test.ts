@@ -386,12 +386,13 @@ describe("a follow-up that writes nothing", () => {
 	});
 
 	it.each([
-		["weight", "007", "replacement"],
-		["external_id", "7", "replacement"],
-		["external_id", "007", "7"],
+		["weight", "007", "replacement", 7, 8],
+		["weight", "007", "replacement", 5, "7"],
+		["external_id", "7", "replacement", 7, 8],
+		["external_id", "007", "7", 7, 8],
 	] as const)(
 		"checks a decimal answer against the node emitted for %s (opening external ID %s)",
-		async (property, openingId, finalId) => {
+		async (property, openingId, finalId, openingWeight, finalWeight) => {
 			const store = makeStore();
 			await seedPatient(store, ALICE, "Alice");
 			const db = dbHandle.db as Kysely<Database>;
@@ -400,7 +401,7 @@ describe("a follow-up that writes nothing", () => {
 			SET properties = properties || jsonb_build_object('weight', ${value}::float8),
 				external_id = ${externalId}
 			WHERE app_id = ${APP_ID} AND case_id = ${ALICE}`.execute(db);
-			await save(7, openingId);
+			await save(openingWeight, openingId);
 			const cases = await store.readDeviceCaseDatabase({
 				appId: APP_ID,
 				restoreScope: { ownerIds: [ACTOR] },
@@ -454,7 +455,14 @@ describe("a follow-up that writes nothing", () => {
 				.select(["properties", "external_id"])
 				.where("case_id", "=", ALICE)
 				.executeTakeFirstOrThrow();
-			expect(row.properties.weight).toBe(8);
+			expect(row.properties.weight).toBe(finalWeight);
+			const next = await store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+			expect(caseRowToFormPreload(next.rows[0]).get("weight")).toBe(
+				typeof finalWeight === "string" ? finalWeight : "8.0",
+			);
 			expect(row.external_id).toBe(finalId);
 		},
 	);

@@ -3038,6 +3038,14 @@ async function resolveOperationProgram(
 					dataType,
 					program.viewerTimeZone ?? "UTC",
 				);
+				// Core writes the calculated number into an untyped case leaf.
+				// Keep the spelling it will return on the next restore.
+				if (
+					dataType === "decimal" &&
+					typeof value === "number" &&
+					Number.isFinite(value)
+				)
+					value = numericAnswerText(value);
 				if (
 					value === undefined &&
 					((dataType === "text" &&

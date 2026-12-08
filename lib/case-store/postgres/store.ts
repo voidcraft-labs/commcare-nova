@@ -1,5 +1,6 @@
 import { recordWebFormActivity } from "@/lib/db/previewWebActivity";
 import { submittedActivityFacts } from "@/lib/domain/connectSubmissionFacts";
+import { numericAnswerText } from "@/lib/domain/expression/numberLiteral";
 import { CaptureSubmissionRejectedError } from "../errors";
 import {
 	FLAT_CLOSE_CASE_BYTES,
@@ -275,6 +276,7 @@ interface ValidatorCacheEntry {
 	validate: ValidateFunction<unknown>;
 	/** Property keys the schema declares — the merged-update strip's allowlist. */
 	declared: ReadonlySet<string>;
+	decimal: ReadonlySet<string>;
 }
 
 /** HQ resolves `parent/...` through every live `parent` identifier, regardless
@@ -2770,6 +2772,7 @@ export class PostgresCaseStore implements CaseStore {
 			parentRelationship?: CaseIndicesTable["relationship"];
 			parentIdentifier?: string;
 			caseIdTaken?: () => never;
+			submitted?: true;
 		},
 	): Promise<string> {
 		const propertiesObject = parseJsonbInput(args.row.properties);
@@ -2778,6 +2781,7 @@ export class PostgresCaseStore implements CaseStore {
 			caseType: args.row.case_type,
 			properties: propertiesObject,
 			executor: trx,
+			submitted: args.submitted,
 		});
 		let parentTargetType: string | undefined;
 		if (
@@ -3168,12 +3172,14 @@ export class PostgresCaseStore implements CaseStore {
 					caseType: a.caseType,
 					properties: a.properties,
 					executor: trx,
+					submitted: true,
 				}),
 			declaredProperties: async (trx, appId, caseType) =>
 				(await this.getValidator(appId, caseType, trx)).declared,
 			insertCase: (trx, a) =>
 				this.insertRowInTransaction(trx, {
 					appId: a.appId,
+					submitted: true,
 					row: {
 						case_type: a.seed.caseType,
 						case_name: a.seed.caseName,
@@ -3466,14 +3472,14 @@ export class PostgresCaseStore implements CaseStore {
 			for (const [key, value] of Object.entries(existing.properties)) {
 				if (validator.declared.has(key)) inherited[key] = value;
 			}
-			mergedProperties = {
-				...inherited,
-				...parseJsonbInput(args.patch.properties),
-			};
+			const patchProperties = parseJsonbInput(args.patch.properties);
+			mergedProperties = { ...inherited, ...patchProperties };
 			this.assertValidProperties(validator, {
 				appId: args.appId,
 				caseType: existing.case_type,
 				properties: mergedProperties,
+				submitted: submitted || undefined,
+				patchProperties,
 			});
 			if (validator.linkedOnly || args.preserveExistingProperties)
 				mergedProperties = { ...existing.properties, ...mergedProperties };
@@ -5833,6 +5839,7 @@ export class PostgresCaseStore implements CaseStore {
 		caseType: string;
 		properties: Record<string, unknown>;
 		executor: Transaction<Database>;
+		submitted?: true;
 	}): Promise<void> {
 		const validator = await this.getValidator(
 			args.appId,
@@ -5855,9 +5862,29 @@ export class PostgresCaseStore implements CaseStore {
 			appId: string;
 			caseType: string;
 			properties: Record<string, unknown>;
+			submitted?: true;
+			patchProperties?: Record<string, unknown>;
 		},
 	): void {
-		const ok = validator.validate(args.properties);
+		// Validate the numeric value recorded by a signed submission and keep
+		// its wire spelling in storage. The ordinary case editor continues
+		// to require numeric input for any value it changes.
+		let projected = args.properties;
+		for (const key of validator.decimal) {
+			if (
+				!args.submitted &&
+				(!args.patchProperties || Object.hasOwn(args.patchProperties, key))
+			)
+				continue;
+			const spelling = args.properties[key];
+			if (typeof spelling !== "string") continue;
+			const number = Number(spelling);
+			if (!Number.isFinite(number) || numericAnswerText(number) !== spelling)
+				continue;
+			if (projected === args.properties) projected = { ...args.properties };
+			projected[key] = number;
+		}
+		const ok = validator.validate(projected);
 		if (!ok) {
 			const failures = (validator.validate.errors ?? []).map(
 				ajvErrorToCaseFailure,
@@ -5935,6 +5962,11 @@ export class PostgresCaseStore implements CaseStore {
 			linkedOnly: row.linked_only,
 			validate,
 			declared: new Set(decoded.dataTypes.keys()),
+			decimal: new Set(
+				[...decoded.dataTypes].flatMap(([key, type]) =>
+					type === "decimal" ? [key] : [],
+				),
+			),
 		};
 		this.validatorCache.set(cacheKey, entry);
 		return entry;
