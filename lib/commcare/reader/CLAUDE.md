@@ -618,6 +618,17 @@ answered `commcare_sort` prompt after the default. Prompts under
 `x_commcare_endpoint_id` or `x_commcare_data_registry` can change the receiving
 endpoint or index. These sources keep the existing unsupported-order finding.
 
+A literal `x_commcare_custom_related_case_property` default filter is the typed
+related record row when Nova's catalog can hold the name. Any other literal (a
+record attribute such as `name`, a spelling such as `date-opened`, a blank, a
+number) stays the filter's value, as a calculated one does, under the
+literal-value entry: HQ follows only an ID a match saved under exactly that
+name (`utils.py::get_expanded_case_results`, `dynamic_only=True`). A literal
+`commcare_sort` the order rows do not spell is that entry's too. Two default
+filters under the related key are refused whatever their values: Core sends
+every value, a blank one included (`ValueQueryData.getValues`), and HQ refuses
+the key sent twice.
+
 `matchingResolver` answers a key the map holds with its UUID and gives any other key a UUID the
 map holds under no key (`identity.ts::freeEntityUuid`): a map holds a renamed entity's UUID, minted
 from its old key, under its new one, so an entity CommCare HQ later adds under the old key must not

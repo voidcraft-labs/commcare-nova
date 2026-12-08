@@ -196,10 +196,9 @@
 			"schema:DefaultCaseSearchProperty.defaultValue"
 		],
 		"valueClass": "request-config-key-literal-value-alone",
-		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: A request-order value outside the supported property, direction and comparison spellings, or another native request setting without a represented behavior. Related record IDs and inclusion use their own held rows.",
-		"subject": "search-default-filters",
-		"owner": "case-search",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: A literal value no typed filter names stays the value the device sends, in its saved position. That is a result order the order filters do not spell (a number, or a comparison only a calculated reset beside it can discard), and a related record property Nova's catalog cannot name: a record attribute such as `name`, a spelling Nova keeps another way such as `date-opened`, a blank, a number, or a name no saved property can carry. HQ follows the ID saved under that exact name among each match's own saved properties (`case_search/utils.py::get_expanded_case_results`, `get_case_property(..., dynamic_only=True)`), so the search adds no record Nova holds. A literal property name, an order Nova spells and an inclusion value use their own held rows.",
+		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
 			"cell": "RUNS / RUNS",
@@ -426,6 +425,38 @@
 		"valueClass": "related-case-property-twice",
 		"disposition": "REFUSED",
 		"dispositionCell": "**REFUSED**: broken at runtime: the key arrives twice and HQ raises \"custom_related_case_property must be a string\" (`case_search/models.py::CaseSearchRequestConfig`)",
+		"subject": "search-setup",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "the key arrives twice and HQ raises \"custom_related_case_property must be a string\" (`case_search/models.py::CaseSearchRequestConfig`)"
+			}
+		],
+		"platforms": {
+			"kind": "none",
+			"cell": "—"
+		},
+		"emission": {
+			"cell": "—",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "case-search/x-commcare-custom-related-case-property-in-two-default-filters",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search configuration",
+		"item": "two `default_properties[]` entries keyed `x_commcare_custom_related_case_property`, whatever their values",
+		"surfaceKeys": [
+			"schema:CaseSearch.default_properties",
+			"schema:DefaultCaseSearchProperty",
+			"schema:DefaultCaseSearchProperty.property",
+			"schema:DefaultCaseSearchProperty.defaultValue"
+		],
+		"valueClass": "related-case-property-in-two-filters",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: broken at runtime: Core sends every default filter's value, a blank one too (`ValueQueryData.getValues`), so the key arrives twice and HQ raises \"custom_related_case_property must be a string\" (`case_search/models.py::CaseSearchRequestConfig`)",
 		"subject": "search-setup",
 		"reasons": [
 			{
