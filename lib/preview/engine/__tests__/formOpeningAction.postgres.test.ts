@@ -5,6 +5,11 @@ import { afterEach, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { PostgresCaseStore } from "@/lib/case-store/postgres/store";
+import {
+	ENDPOINT_FORM,
+	ENDPOINT_MODULE,
+	endpointWireFixture,
+} from "@/lib/commcare/__tests__/endpointWireFixture";
 import { evaluateCommit } from "@/lib/commcare/validator/gate";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import { reclaimExpiredFormOpeningData } from "@/lib/db/formOpeningData";
@@ -57,6 +62,7 @@ import {
 	restoreOpeningCases,
 	restoreOpeningLookup,
 } from "../formOpeningSnapshot";
+import { formNeedsWorkerHistory } from "../formWorkerHistory";
 import { previewAsPersona } from "../identity";
 import { resolveAuthorizedPreviewContext } from "../previewAuthorization";
 import { signFormOpening } from "../signedFormOpening";
@@ -2472,4 +2478,130 @@ it("replays a calculation over the case list's search text the signed opening ho
 		[app],
 	);
 	expect(saved.rows).toEqual([{ typed: "3" }]);
+}, 20_000);
+
+/* A deep link that supplies the new case's ID opens a form whose signed
+ * session names that ID. Its submission creates the case under the ID the
+ * opening signed and no other, whatever else the form's opening needs. */
+it("creates a deep link's case only under the ID its signed opening holds", async () => {
+	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic deep link supplies");
+	const app = "deep-link-supplied-id";
+	const doc = endpointWireFixture("registration-supplied");
+	await h.seedProjectMember(member.id, project, "owner");
+	await h.pool().query(
+		`INSERT INTO auth_session (id, "userId", token, "createdAt", "updatedAt", "expiresAt")
+		VALUES ($1, $2, $1, now(), now(), now() + interval '1 day')`,
+		[member.session, member.id],
+	);
+	await h.seedAppWithBlueprint(doc, {
+		id: app,
+		owner: member.id,
+		projectId: project,
+	});
+	const device = webAppsDevice();
+	const context = await resolveAuthorizedPreviewContext({
+		appId: app,
+		device,
+		loadBlueprint: true,
+		required: "edit",
+	});
+	if (context.kind !== "ready" || !context.blueprint)
+		throw new Error("Expected the committed registration.");
+	const committed = hydratePersistedBlueprint(context.blueprint);
+	// The form records no worker history, so nothing else ties the IDs.
+	expect(formNeedsWorkerHistory(committed, ENDPOINT_FORM)).toBe(false);
+	const blueprintDigest = await blueprintRevisionDigest(committed);
+	const own = committed.forms[ENDPOINT_FORM].caseOperations?.find(
+		(operation) => operation.action === "own",
+	);
+	const entryPointUuid = committed.forms[ENDPOINT_FORM].entryPoint?.uuid;
+	if (!own || !entryPointUuid) throw new Error("Expected the deep link.");
+	const supplies = (caseId: string) => ({
+		entryPointUuid,
+		creations: [{ operationUuid: own.uuid, caseId }],
+	});
+	const run = v7();
+	const entry = v7();
+	const opened = await readFormOpeningAction(
+		{
+			app,
+			module: ENDPOINT_MODULE,
+			form: ENDPOINT_FORM,
+			blueprintDigest,
+			run,
+			entry,
+			entrySupplies: supplies("planned-visit"),
+		},
+		device,
+	);
+	if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
+	expect(opened.projection.entrySupplies).toEqual(supplies("planned-visit"));
+	const store = createBlueprintDocStore();
+	store.getState().load(committed);
+	store.getState().startTracking();
+	const controller = new EngineController(
+		new XPathRuntime({ workerFactory: createInProcessXPathWorkerFactory() }),
+	);
+	let mutation: Parameters<typeof submitFormAction>[0];
+	try {
+		controller.setDocStore(store);
+		controller.setPreviewDevice(device);
+		controller.setPreviewIdentity(context.identity);
+		await controller.activateFormAsync(
+			ENDPOINT_FORM,
+			undefined,
+			restoreOpeningCases(opened.projection.cases),
+			undefined,
+			{
+				appId: app,
+				boundCases: [],
+				menuSelections: {},
+				openedEntryKey: entry,
+				heldEntryValues: opened.projection.resolvedEntries,
+			},
+		);
+		expect(await controller.setValueAtAsync("/data/notes", "Planned")).toBe(
+			true,
+		);
+		const checked = await controller.validateAllAsync();
+		expect(checked.kind).toBe("valid");
+		const submitted = await controller.computeSubmissionMutationAsync(
+			{},
+			entry,
+			checked,
+		);
+		if (!submitted) throw new Error("The validated form could not submit.");
+		mutation = {
+			...submitted.mutation,
+			formOpening: { run, module: ENDPOINT_MODULE, evidence: opened.evidence },
+		};
+	} finally {
+		controller.dispose();
+		await controller.awaitSettled();
+	}
+	const submit = (entrySupplies?: ReturnType<typeof supplies>) =>
+		submitFormAction(
+			{ ...mutation, ...(entrySupplies && { entrySupplies }) },
+			app,
+			blueprintDigest,
+			"UTC",
+			undefined,
+			undefined,
+			device,
+		);
+	const changed = {
+		kind: "error",
+		message:
+			"The deep link values changed. You can open the link again to use its values.",
+	};
+	expect(await submit(supplies("another-visit"))).toEqual(changed);
+	expect(await submit()).toEqual(changed);
+	const accepted = await submit(supplies("planned-visit"));
+	expect(accepted.kind, JSON.stringify(accepted)).not.toBe("error");
+	const saved = await h
+		.pool()
+		.query("SELECT case_id FROM cases WHERE app_id = $1 ORDER BY case_id", [
+			app,
+		]);
+	expect(saved.rows).toEqual([{ case_id: "planned-visit" }]);
 }, 20_000);
