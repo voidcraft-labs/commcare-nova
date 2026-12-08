@@ -1959,7 +1959,17 @@ function decideGeneratedKeys(
 			});
 			continue;
 		}
-		if (accountCaseImageOverride(ctx, held, imageLocales.get(held.key))) {
+		const imageLocale = imageLocales.get(held.key);
+		if (imageLocale !== undefined && held.value.includes("\u0000")) {
+			// A screen reads this image, and Postgres text holds no NUL, so Nova has no
+			// spelling of its address yet.
+			held.json.refuse(held.key, CLAIMS.generatedAnythingElse, {
+				name: held.key,
+			});
+			accountedImages.add(held);
+			continue;
+		}
+		if (accountCaseImageOverride(ctx, held, imageLocale)) {
 			accountedImages.add(held);
 			continue;
 		}
