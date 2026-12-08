@@ -101,6 +101,6 @@ export function searchResultsSnapshotFromInstance(
 			indices: indicesByCase.get(row.case_id) ?? [],
 		})),
 		totalMatches: primaryIds.length,
-		...(propertyTypes !== undefined && { propertyTypes }),
+		...(rows.length > 0 && propertyTypes !== undefined && { propertyTypes }),
 	};
 }
