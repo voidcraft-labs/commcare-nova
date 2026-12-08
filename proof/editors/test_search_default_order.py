@@ -401,3 +401,63 @@ def test_search_computes_an_additional_type_and_the_property_with_a_related_id(
             assert request.values("x_commcare_custom_related_case_property") == ("care_record",)
             assert ids == {primary.case_id, added.case_id, supporting.case_id}
             assert offered == [primary.case_id]
+
+
+@pytest.mark.parametrize(("value", "sent", "follows"), [
+    ("'date-opened'", "date-opened", True),
+    ("'name'", "name", False),
+    ("''", "", False),
+])
+def test_search_follows_a_literal_related_record_property_only_where_the_match_saved_it(
+    hq, core_runner, formplayer_runner, editor_driver, value, sent, follows,
+):
+    """A literal related record property Nova keeps as the value the device sends, through HQ's Case List save
+    and a Web Apps search. HQ follows the ID each match saved under that exact name among its own saved properties
+    (``case_search/utils.py::get_expanded_case_results``, ``get_case_property(..., dynamic_only=True)``): a saved
+    property under a spelling Nova keeps another way is followed, while the record's own name and a blank add no
+    record. The plausible failure: HQ reading the record's name, or a blank value, as a property it follows."""
+    from dataclasses import replace
+
+    from corehq.apps.app_manager.models import DefaultCaseSearchProperty
+    from proof.observe import casedata
+
+    key = "x_commcare_custom_related_case_property"
+    document = corpus_document("targeted-searched-shared-visit")
+    database = casedata.document_case_database(document)
+    primary = next(row for row in database.cases if row.case_type == "household")
+    supporting = replace(
+        primary, case_id="related-only", case_type="support_record", name="Supporting record", properties=(), indices=(),
+    )
+    # The match's own name and its saved `date-opened` both hold the supporting record's ID.
+    primary = replace(
+        primary, name=supporting.case_id, indices=(),
+        properties=(*primary.properties, ("date-opened", supporting.case_id)),
+    )
+    database = replace(database, cases=(primary, supporting))
+    with apps.published(document, core_runner) as published:
+        app = operations.held_app(published.unit, published.app_id)
+        menu = app.modules[0]
+        prompt, = menu.search_config.properties
+        prompt.exclude = True
+        menu.search_config.default_properties = [DefaultCaseSearchProperty(property=key, defaultValue=value)]
+        app.save()
+        saved = pages.fresh_section_save(editor_driver, published.unit, pages.CASE_SEARCH, published.app_id, menu.unique_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved
+        after = operations.held_app(published.unit, published.app_id).modules[0].search_config
+        assert [(row.property, row.defaultValue) for row in after.default_properties] == [(key, value)]
+        with apps.served(published, formplayer_runner, database=database) as served, served.run(f"literal-related-{sent or 'blank'}"):
+            web = apps.web(formplayer_runner, served)
+            served.hq.capture_search_fixtures = True
+            query = web.navigate(["0"])
+            assert screen_kind(query) == "query", query
+            results = web.navigate(["0"], query_data={query["queryKey"]: {"inputs": {}, "execute": True}})
+            request, = served.hq.searches
+            ids = set(etree.fromstring(request.fixture).xpath("case/@case_id"))
+            offered = [row["id"] for row in results.get("entities", [])]
+            write_evidence(f"literal-related-record-property-{sent or 'blank'}", {
+                "editor": saved.save.status, "saved": value, "params": request.params, "fixture": sorted(ids),
+                "offered": offered,
+            })
+            assert request.values(key) == (sent,), request.params
+            assert primary.case_id in ids and (supporting.case_id in ids) is follows, sorted(ids)
+            assert offered == [primary.case_id], offered

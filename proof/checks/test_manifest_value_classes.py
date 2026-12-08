@@ -4382,6 +4382,50 @@ def _search_and_menus():
                 f"{config}/default_properties/0/property",
             ),
         ),
+        "case-search/x-commcare-custom-related-case-property-in-two-default-filters": (
+            *(refused(
+                "app",
+                search(_search_module(default_properties=[
+                    _default("x_commcare_custom_related_case_property", first),
+                    _default("x_commcare_custom_related_case_property", second),
+                ])),
+                "schema:DefaultCaseSearchProperty.property",
+                f"{config}/default_properties/1/property",
+            ) for first, second in (("'care'", "'care'"), ("''", "'care'"), ("'care'", "concat('a', 'b')"))),
+            accepted(
+                "app",
+                search(_search_module(default_properties=[
+                    _default("status", "'open'"),
+                    _default("x_commcare_custom_related_case_property", "'care'"),
+                ])),
+                "schema:DefaultCaseSearchProperty.property",
+                f"{config}/default_properties/1/property",
+            ),
+            # Another default filter beside the two keyed so is in no such class.
+            accepted(
+                "app",
+                search(_search_module(default_properties=[
+                    _default("status", "'open'"),
+                    _default("x_commcare_custom_related_case_property", "'care'"),
+                    _default("x_commcare_custom_related_case_property", "'other'"),
+                ])),
+                "schema:DefaultCaseSearchProperty.property",
+                f"{config}/default_properties/0/property",
+            ),
+            # Beside the dedicated setting the key is the together-with entry's.
+            accepted(
+                "app",
+                search(_search_module(
+                    custom_related_case_property="care",
+                    default_properties=[
+                        _default("x_commcare_custom_related_case_property", "'care'"),
+                        _default("x_commcare_custom_related_case_property", "'other'"),
+                    ],
+                )),
+                "schema:DefaultCaseSearchProperty.property",
+                f"{config}/default_properties/1/property",
+            ),
+        ),
         "case-search/default-properties-entry-keyed-x-commcare-data-registry": (
             refused(
                 "app",
@@ -4621,6 +4665,20 @@ def _search_and_menus():
                 "schema:CaseSearchProperty.appearance",
                 f"{prompts}/appearance",
             ),
+        ),
+        "case-search/address-picker-name-web-apps-cannot-select": (
+            *(refused("app", search(_search_module(properties=[_prompt(name, appearance="address", **fields)])),
+                      "schema:CaseSearchProperty.appearance", f"{prompts}/appearance")
+              for name, fields in (("-1home", {}), ("home.address", {}), ("home address", {}), ("a:b", {}),
+                                   ("home.address", {"input_": "address"}),
+                                   ("home.address", {"receiver_expression": "home-city"}),
+                                   ("home.address", {"itemset": {"doc_type": "Itemset", "nodeset": "x"}}))),
+            # A leading digit, a check and another input are other classes'; a plain identifier holds.
+            *(accepted("app", search(_search_module(properties=[_prompt(name, appearance="address", **fields)])),
+                       "schema:CaseSearchProperty.appearance", f"{prompts}/appearance")
+              for name, fields in (("1home", {}), ("home", {}), ("été", {}), ("-", {}), ("--x", {}),
+                                   ("home.address", {"input_": "select1"}),
+                                   ("home.address", {"validations": [{"doc_type": "Assertion", "test": "true()"}]}))),
         ),
         "case-search/appearance-address-with-required-or-validations": (
             refused(
@@ -5040,10 +5098,14 @@ def _search_and_menus():
                 f"{prompts}/receiver_expression",
             )
             for make, fields in (
-                (refused, {"appearance": "barcode_scan"}),
                 (refused, {"input_": "daterange"}),
-                # the date input HQ's page shows over a stored address appearance
-                (refused, {"appearance": "address", "input_": "date"}),
+                (refused, {"input_": "date"}),
+                # a barcode field with a choice list, whose receiver HQ's build writes
+                (refused, {"appearance": "barcode_scan", "itemset": {"doc_type": "Itemset", "nodeset": "x"}}),
+                # HQ's build writes no receiver beside a stored appearance and no choice list: INERT
+                (accepted, {"appearance": "barcode_scan"}),
+                (accepted, {"appearance": "address", "input_": "date"}),
+                (accepted, {"appearance": "address"}),
                 (accepted, {}),  # a plain text field
                 # a selection's lookup choice shows over a stored barcode appearance
                 (
@@ -8938,27 +9000,51 @@ def _held_new():
             accepted("app", load_indexed("mét·rique"), reference, f"{loads}/1/case_index/reference_id"),
         ),
         "case-search/prompt-key-outside-nova-s-name-grammar": (
-            refused("app", search(name="parent//dob"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
+            # HQ's build writes the label under the name, stripped and on one line of the app strings, and
+            # Core reads a key up to its first ``=`` and before an unescaped ``#``: an excluded field too.
+            *(refused("app", search(name=key, exclude=exclude), "schema:CaseSearchProperty.name", f"{prompts}/name")
+              for key in ("zone=code", "zone ", "zone\u00a0", "zone#code", "zone\ncode", "zone\rcode", "zone\x01")
+              for exclude in (False, True)),
+            accepted("app", search(name="zone\\#code"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
+            accepted("app", search(name=" zone"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
+            accepted("app", search(name="zone\tcode"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
+            # A related key HQ's search cannot read is another class's.
+            accepted("app", search(name="parent//dob"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
             accepted("app", search(name="parent/dob"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
-            accepted("app", search(name="parent/" * 8 + "village",
-                                  label={"en": "Village"}, input_="date"),
-                    "schema:CaseSearchProperty.name", f"{prompts}/name"),
-            accepted("app", search(name="parent/" * 7 + "village",
-                                   label={"en": "Village"}, input_="date"),
-                     "schema:CaseSearchProperty.name", f"{prompts}/name"),
             accepted("app", search(name="_x"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
-            accepted("app", search(name="parent/village", label={"en": "Village"}, input_="date"),
-                     "schema:CaseSearchProperty.name", f"{prompts}/name"),
-            accepted("app", search(name="parent/parent/village", label={"en": "Village"}, input_="date"),
-                     "schema:CaseSearchProperty.name", f"{prompts}/name"),
+            accepted("app", search(name="@status"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
             accepted("app", search(name="dob"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
-            *(accepted("app", search(name=key), "schema:CaseSearchProperty.name", f"{prompts}/name")
-              for key in ("parent/ name", "(parent)/name", "parent/ns:district", "parent/village[1]", "date-opened")),
-            refused("app", search(name="parent/siteÀ"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
-            # Excluded from the search, the prompt names no case property.
             *(accepted("app", search(name=key, exclude=True), "schema:CaseSearchProperty.name", f"{prompts}/name")
               for key in ("_x", "1st_zone", "region.name", "region:name", "region name", "region/name", "région")),
             refused("app", search(name="s=1", exclude=True), "schema:CaseSearchProperty.name", f"{prompts}/name"),
+        ),
+        "case-search/related-prompt-key-hq-s-search-cannot-read": (
+            refused("app", search(name="parent//dob"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
+            refused("app", search(name="parent/siteÀ"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
+            *(refused("app", search(name=key), "schema:CaseSearchProperty.name", f"{prompts}/name")
+              for key in ("/village", "parent/village + 1", "(parent/village or x)", "parent/village < 5")),
+            # A Date Range answer reaches HQ's range matcher by its literal key; a blank beside it does not.
+            refused("app", search(name="parent//dob", input_="daterange", allow_blank_value=True),
+                    "schema:CaseSearchProperty.name", f"{prompts}/name"),
+            accepted("app", search(name="parent//dob", input_="daterange"), "schema:CaseSearchProperty.name",
+                     f"{prompts}/name"),
+            accepted("app", search(name="parent//dob", exclude=True), "schema:CaseSearchProperty.name",
+                     f"{prompts}/name"),
+            accepted("app", search(name="parent/visits > 5 or village"), "schema:CaseSearchProperty.name",
+                     f"{prompts}/name"),
+            *(accepted("app", search(name=key), "schema:CaseSearchProperty.name", f"{prompts}/name")
+              for key in ("parent/dob", "parent/" * 8 + "village", "parent/ name", "(parent)/name", "parent/ns:district",
+                          "parent/village[1]", "parent//host/name", "_x", "zone=code")),
+            accepted("app", search(name="parent/village", label={"en": "Village"}, input_="date"),
+                     "schema:CaseSearchProperty.name", f"{prompts}/name"),
+        ),
+        "case-search/related-prompt-key-hq-reads-as-several-conditions": (
+            *(refused("app", search(name=key), "schema:CaseSearchProperty.name", f"{prompts}/name")
+              for key in ("parent/visits > 5 or village", "parent/visits < 5 and village")),
+            *(accepted("app", search(name=key), "schema:CaseSearchProperty.name", f"{prompts}/name")
+              for key in ("parent//dob", "(parent/village or x)", "parent/dob", "village or x")),
+            accepted("app", search(name="parent/visits > 5 or village", exclude=True),
+                     "schema:CaseSearchProperty.name", f"{prompts}/name"),
         ),
         "case-search/date-range-matching-a-related-case-property": (
             *(Shape("app", search(name=name, input_="daterange"),
@@ -10267,6 +10353,27 @@ def _search_wire_shapes():
                     "csql-key:x_commcare_endpoint_id", "data[1]/@key"),
             accepted("suite", suite('<data key="x_commcare_endpoint_id" ref="17"/>'),
                      "csql-key:x_commcare_endpoint_id", "data[1]/@key", **outside),
+        ),
+        "case-search/default-properties-entry-keyed-commcare-sort-x-commcare-custom": (
+            refused("suite", suite('<data key="commcare_sort" ref="5"/>'),
+                    "csql-key:commcare_sort", "data[1]/@key", standing=manifest_usage.HELD),
+            refused("suite", suite(
+                '<data key="commcare_sort" ref="&apos;+priority:unknown&apos;"/>'
+                '<data key="commcare_sort" ref="concat(&apos;-&apos;, &apos;visit:&apos;)"/>'
+            ), "csql-key:commcare_sort", "data[1]/@key", standing=manifest_usage.HELD),
+            accepted("suite", suite('<data key="commcare_sort" ref="&apos;-visit:date&apos;"/>'),
+                     "csql-key:commcare_sort", "data[1]/@key", standing=manifest_usage.HELD),
+            accepted("suite", suite('<data key="commcare_sort" ref="concat(&apos;-&apos;, &apos;visit&apos;)"/>'),
+                     "csql-key:commcare_sort", "data[1]/@key", standing=manifest_usage.HELD),
+            accepted("suite", suite(
+                '<data key="x_commcare_endpoint_id" ref="&apos;17&apos;"/>'
+                '<data key="commcare_sort" ref="5"/>'
+            ), "csql-key:commcare_sort", "data[2]/@key", standing=manifest_usage.HELD),
+            refused("app", _app([_search_module(default_properties=[_default("commcare_sort", "5")])]),
+                    "schema:CaseSearch.default_properties", "/search_config/default_properties", standing=manifest_usage.HELD),
+            unsettled("app", _app([_search_module(default_properties=[
+                _default("x_commcare_custom_related_case_property", "'name'"),
+            ])]), "schema:CaseSearch.default_properties", "/search_config/default_properties", standing=manifest_usage.HELD),
         ),
         "case-search/default-filter-resets-order-with-index-fallback": (
             refused("suite", suite(

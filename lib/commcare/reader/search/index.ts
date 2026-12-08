@@ -228,8 +228,17 @@ export const SEARCH_CLAIMS = defineClaims("search", {
 		`${S}a-commcare-sort-x-commcare-custom-related-case-property-or-case`,
 		"schema:DefaultCaseSearchProperty.property",
 	),
+	/** A literal request setting no typed filter names, kept as the value the device sends. */
+	literalRequestValue: take(
+		`${S}default-properties-entry-keyed-commcare-sort-x-commcare-custom`,
+		"schema:DefaultCaseSearchProperty.property",
+	),
 	relatedTwice: refuse(
 		`${S}an-x-commcare-custom-related-case-property-entry-together-with`,
+		"schema:DefaultCaseSearchProperty.property",
+	),
+	relatedInTwoFilters: refuse(
+		`${S}x-commcare-custom-related-case-property-in-two-default-filters`,
 		"schema:DefaultCaseSearchProperty.property",
 	),
 	requestRelatedPropertyDeviceOnly: refuse(
@@ -380,18 +389,21 @@ const NAMING_KEYS = new Set([
 ]);
 
 /**
- * The finding for a default filter keyed by anything but a row or a zero-input marker. The two
- * refusals of a request key come before the rows that hold the key: a value computed at runtime,
- * and the related-case property arriving beside `custom_related_case_property`, which HQ's request
+ * The finding for a default filter keyed by anything but a row or a zero-input marker. The
+ * refusals of a request key come before the rows that hold the key: the related-case property
+ * arriving beside `custom_related_case_property`, or in two default filters, which HQ's request
  * then carries twice (`case_search/models.py::CaseSearchRequestConfig`).
  */
 function keyFinding(
 	key: string,
 	ownersExpression: boolean,
 	relatedPropertySet: boolean,
+	relatedFilters: number,
 ) {
 	if (key === "x_commcare_custom_related_case_property" && relatedPropertySet)
 		return C.relatedTwice;
+	if (key === "x_commcare_custom_related_case_property" && relatedFilters > 1)
+		return C.relatedInTwoFilters;
 	if (key === "commcare_blacklisted_owner_ids")
 		return ownersExpression ? C.ownersTwice : undefined;
 	if (
@@ -512,6 +524,11 @@ function readDefaultFilters(
 		"blacklisted_owner_ids_expression",
 	);
 	const relatedPropertySet = holdsText(cursor, "custom_related_case_property");
+	// Core sends every default filter's value, blank or not (`ValueQueryData.getValues`), so two
+	// filters under this key always reach HQ as two values.
+	const relatedFilters = entries.filter(
+		(entry) => entry.property === "x_commcare_custom_related_case_property",
+	).length;
 	const rows: SearchRow[] = [];
 	const requestTypes: string[] = [];
 	let relatedIdProperty: string | undefined;
@@ -662,23 +679,33 @@ function readDefaultFilters(
 				calculatedSetting &&
 				!(
 					property === "x_commcare_custom_related_case_property" &&
-					relatedPropertySet
+					(relatedPropertySet || relatedFilters > 1)
 				)
 					? undefined
 					: unmappedComparison
 						? C.unmappedOrderComparison
-						: keyFinding(property, ownersExpression, relatedPropertySet);
+						: keyFinding(
+								property,
+								ownersExpression,
+								relatedPropertySet,
+								relatedFilters,
+							);
 			if (claim === undefined) {
-				if (
-					!calculatedSetting &&
-					(property === "case_type" ||
-						property === "x_commcare_custom_related_case_property")
-				) {
-					const parsed = readFormSyntax(value);
-					const name =
-						parsed.ok && parsed.node?.kind === "string"
-							? parsed.node.value
-							: undefined;
+				const parsed = readFormSyntax(value);
+				const name =
+					parsed.ok && parsed.node?.kind === "string"
+						? parsed.node.value
+						: undefined;
+				// HQ follows the ID saved under the literal name among each match's own saved
+				// properties (`utils.py::get_expanded_case_results`, `get_case_property(...,
+				// dynamic_only=True)`). A name Nova's catalog can hold is that property; any other
+				// literal stays the value the device sends, which finds no saved ID Nova holds.
+				const relatedName =
+					property === "x_commcare_custom_related_case_property" &&
+					name !== undefined &&
+					(isDeviceOnlyCaseProperty(name) ||
+						authoredCasePropertyNameSchema.safeParse(name).success);
+				if (!calculatedSetting && (property === "case_type" || relatedName)) {
 					if (
 						property === "x_commcare_custom_related_case_property" &&
 						name !== undefined &&
@@ -698,10 +725,7 @@ function readDefaultFilters(
 						property === "case_type" ? C.caseTypeKey : C.requestRelatedProperty;
 					const valid =
 						name !== undefined &&
-						(property === "case_type"
-							? CASE_TYPE_PATTERN.test(name)
-							: authoredCasePropertyNameSchema.safeParse(name).success &&
-								relatedIdProperty === undefined);
+						(property === "case_type" ? CASE_TYPE_PATTERN.test(name) : true);
 					if (!valid || name === undefined) {
 						accounting.circumstance("unrecognized", row.place, {
 							name: "schema:DefaultCaseSearchProperty.defaultValue",
@@ -758,19 +782,25 @@ function readDefaultFilters(
 					ok = false;
 					return;
 				}
-				const claim = calculatedSetting
-					? C.runtimeKey
-					: target.kind === "excluded-owners"
-						? C.ownersKey
-						: target.kind === "include-related-records"
-							? C.requestRelatedRecords
-							: "ancestors" in target && target.ancestors
-								? C.ancestorKey
-								: target.kind === "record-name" ||
-										target.kind === "attribute" ||
-										target.kind === "property"
-									? C.plainKey
-									: C.projectKey;
+				const literalSetting =
+					(property === "commcare_sort" ||
+						property === "x_commcare_custom_related_case_property") &&
+					isLiteralValue(value);
+				const claim = literalSetting
+					? C.literalRequestValue
+					: calculatedSetting
+						? C.runtimeKey
+						: target.kind === "excluded-owners"
+							? C.ownersKey
+							: target.kind === "include-related-records"
+								? C.requestRelatedRecords
+								: "ancestors" in target && target.ancestors
+									? C.ancestorKey
+									: target.kind === "record-name" ||
+											target.kind === "attribute" ||
+											target.kind === "property"
+										? C.plainKey
+										: C.projectKey;
 				row.take("property", claim, String).value;
 				if (target.kind === "result-order") {
 					accounting.claimEntry(

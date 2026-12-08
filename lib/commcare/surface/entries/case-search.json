@@ -193,13 +193,13 @@
 			"schema:CaseSearch.default_properties",
 			"schema:DefaultCaseSearchProperty",
 			"schema:DefaultCaseSearchProperty.property",
-			"schema:DefaultCaseSearchProperty.defaultValue"
+			"schema:DefaultCaseSearchProperty.defaultValue",
+			"csql-key:commcare_sort"
 		],
 		"valueClass": "request-config-key-literal-value-alone",
-		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: A request-order value outside the supported property, direction and comparison spellings, or another native request setting without a represented behavior. Related record IDs and inclusion use their own held rows.",
-		"subject": "search-default-filters",
-		"owner": "case-search",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: A literal value no typed filter names stays the value the device sends, in its saved position. That is a result order the order filters do not spell (a number, or a comparison only a calculated reset beside it can discard), and a related record property Nova's catalog cannot name: a record attribute such as `name`, a spelling Nova keeps another way such as `date-opened`, a blank, a number, or a name no saved property can carry. HQ follows the ID saved under that exact name among each match's own saved properties (`case_search/utils.py::get_expanded_case_results`, `get_case_property(..., dynamic_only=True)`), so the search adds no record Nova holds. A literal property name, an order Nova spells and an inclusion value use their own held rows.",
+		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
 			"cell": "RUNS / RUNS",
@@ -426,6 +426,38 @@
 		"valueClass": "related-case-property-twice",
 		"disposition": "REFUSED",
 		"dispositionCell": "**REFUSED**: broken at runtime: the key arrives twice and HQ raises \"custom_related_case_property must be a string\" (`case_search/models.py::CaseSearchRequestConfig`)",
+		"subject": "search-setup",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "the key arrives twice and HQ raises \"custom_related_case_property must be a string\" (`case_search/models.py::CaseSearchRequestConfig`)"
+			}
+		],
+		"platforms": {
+			"kind": "none",
+			"cell": "—"
+		},
+		"emission": {
+			"cell": "—",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "case-search/x-commcare-custom-related-case-property-in-two-default-filters",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search configuration",
+		"item": "two `default_properties[]` entries keyed `x_commcare_custom_related_case_property`, whatever their values",
+		"surfaceKeys": [
+			"schema:CaseSearch.default_properties",
+			"schema:DefaultCaseSearchProperty",
+			"schema:DefaultCaseSearchProperty.property",
+			"schema:DefaultCaseSearchProperty.defaultValue"
+		],
+		"valueClass": "related-case-property-in-two-filters",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: broken at runtime: Core sends every default filter's value, a blank one too (`ValueQueryData.getValues`), so the key arrives twice and HQ raises \"custom_related_case_property must be a string\" (`case_search/models.py::CaseSearchRequestConfig`)",
 		"subject": "search-setup",
 		"reasons": [
 			{
@@ -2187,7 +2219,7 @@
 		"area": "case-search",
 		"section": "Case search",
 		"subsection": "Search prompts",
-		"item": "`name` (prompt key) matching `^[A-Za-z_][A-Za-z0-9_-]*$`, which, on a prompt without `exclude`, is a case property Nova can name",
+		"item": "`name` (prompt key) Nova reads: a case property Nova can name, or, kept as the exact key the search sends, a property key outside Nova's catalog (`_x`, `1st`, `date-opened`), one of the record's own details HQ's search index keeps under an `@` key (`@case_id`, `@case_type`, `@owner_id`, `@status`; `case_search/const.py::INDEXED_METADATA_BY_KEY`), or a related path HQ's search reads as one property, whatever the field's widget; and, on an excluded field, any key the translation-key grammar and Core's quoted field reference admit",
 		"surfaceKeys": [
 			"schema:CaseSearchProperty.name",
 			"parser:QueryPromptParser/prompt@key",
@@ -2487,15 +2519,74 @@
 		"area": "case-search",
 		"section": "Case search",
 		"subsection": "Search prompts",
-		"item": "`name` (prompt key) holding an unsupported ancestor path, a key that cannot be written as a locale key, or, on a prompt without `exclude`, a case property Nova cannot name (`_x`, `date-opened`, `external-id`)",
+		"item": "`name` (prompt key) of any Search field, an excluded or hidden one too, holding `=`, a `#` with no backslash before it, a line break, a carriage return or another control character than a tab, U+FFFE or U+FFFF, or ending in a space (Python's `str.strip` set, a no-break space too)",
 		"surfaceKeys": [
 			"schema:CaseSearchProperty.name",
 			"parser:QueryPromptParser/prompt@key",
 			"parser:SessionDatumParser/prompt@key"
 		],
 		"valueClass": "key-outside-nova-name-grammar",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: broken at runtime: HQ's build writes the field's label under the key `search_property.m<n>.<name>` (`id_strings.py::search_property_locale`), stripped and on one line of each language's `app_strings.txt` (`commcare_translations.py::dumps`, `key.strip()`), and Core reads a line's key up to its first `=`, drops what follows a `#` with no backslash before it and ends the line at a line break or a carriage return (`LocalizationUtils.parseAndAdd`), so the label's key names no string and the Search screen stops: Web Apps evaluates every field's label (`QueryResponseBean`, `DisplayElement`) and Android each field it draws (`QueryRequestUiController.getLabel`), and `Localizer.getText` raises `NoLocalizedTextException`; not HQ-buildable: a key with no `=` before a `#` or a line break stops the build where HQ reads each language's strings back (`AppStringsBase.create_default_app_strings`, `commcare_translations.py::load` raises on a line holding no `=`), and lxml refuses a control character, U+FFFE or U+FFFF in the suite's `prompt` key",
+		"subject": "search-fields",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "HQ's build writes the label under the field's name stripped, on one line of `app_strings.txt` (`commcare_translations.py::dumps`), and Core reads the key only up to its first `=`, before a `#` and to the end of the line (`LocalizationUtils.parseAndAdd`), so the Search screen raises `NoLocalizedTextException` for the field's label"
+			},
+			{
+				"kind": "not-hq-buildable",
+				"named": "HQ's build reads each language's strings back and stops on a line holding no `=` (`AppStringsBase.create_default_app_strings`, `commcare_translations.py::load`), and lxml refuses a control character, U+FFFE or U+FFFF in the suite's `prompt` key",
+				"condition": "a key with no `=` before a `#` or a line break, or holding a control character other than a tab, a line break or a carriage return, U+FFFE or U+FFFF"
+			}
+		],
+		"platforms": {
+			"kind": "none",
+			"cell": "—"
+		},
+		"emission": {
+			"cell": "—",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "case-search/related-prompt-key-hq-s-search-cannot-read",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "`name` (prompt key) holding `/` on a Search field without `exclude`, outside a project search, that HQ's search cannot read as one related property: `<key> = \"<answer>\"` does not parse, or is one comparison whose left side is no path ending in a property step (`parent//village`, `/village`, `parent/village + 1`); a Date Range field only where it also offers a search for blank",
+		"surfaceKeys": ["schema:CaseSearchProperty.name"],
+		"valueClass": "related-key-hq-cannot-read",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: broken at runtime: for a key holding `/`, HQ compiles `<key> = \"<answer>\"` (`case_search/utils.py::CaseSearchQueryBuilder._get_query`, `SearchCriteria.is_ancestor_query`) and raises for this key (`filter_dsl.py::build_filter_from_xpath`, \"Malformed search query\"; `xpath_functions/comparison.py::property_comparison_query`, \"We didn't understand what you were trying to do\"), so any answer stops the search with an error. A Date Range answer reaches HQ's range matcher under its literal key (`_get_daterange_query`), but a search for blank beside it compiles `<key> = \"\"` (`_get_case_property_or_missing_query`) and raises the same way",
+		"subject": "search-fields",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "HQ compiles `<key> = \"<answer>\"` for a key holding `/` and raises for this key (`case_search/utils.py::CaseSearchQueryBuilder._get_query`, `filter_dsl.py::build_filter_from_xpath`), so any answer stops the search"
+			}
+		],
+		"platforms": {
+			"kind": "none",
+			"cell": "—"
+		},
+		"emission": {
+			"cell": "—",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "case-search/related-prompt-key-hq-reads-as-several-conditions",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "`name` (prompt key) holding `/` on a Search field without `exclude`, outside a project search, that joins conditions with `and` or `or` (`parent/visits > 5 or village`): HQ compiles `<key> = \"<answer>\"` (`case_search/utils.py::CaseSearchQueryBuilder._get_query`), so the answer completes only the last condition",
+		"surfaceKeys": ["schema:CaseSearchProperty.name"],
+		"valueClass": "related-key-joining-conditions",
 		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: a Search field whose property and relation are read from its key",
+		"dispositionCell": "**HELD-NEW**: a Search field whose key HQ compiles as a query of its own, the answer completing its last condition",
 		"subject": "search-fields",
 		"owner": "case-search",
 		"platforms": {
@@ -2805,6 +2896,27 @@
 		"gates": []
 	},
 	{
+		"id": "case-search/address-picker-name-web-apps-cannot-select",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "An address picker whose name, with no leading digit, is no plain CSS identifier (`home.address`, `home address`, `-1home`, `a:b`)",
+		"surfaceKeys": ["schema:CaseSearchProperty.appearance"],
+		"valueClass": "address-picker-name-outside-a-css-identifier",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: HQ's Case List page saves any name and HQ's build writes the field. Web Apps finds the picker's place by `#<name>_mapbox`, unescaped (`query.js::initMapboxWidget`, `utils.js::renderMapboxInput`), which names that place only where `<name>_mapbox` is a plain CSS identifier, so it cannot attach the address picker.",
+		"subject": "search-fields",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "Web Apps uses the address name as a CSS selector, which names no field unless the name is a plain identifier, and cannot attach the address picker"
+			}
+		],
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
+		"gates": []
+	},
+	{
 		"id": "case-search/appearance-address-geocoder-broadcast-emitted-input-address",
 		"area": "case-search",
 		"section": "Case search",
@@ -2816,7 +2928,7 @@
 		],
 		"valueClass": "other-address-prompt-shape",
 		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: additional stored settings on an address field",
+		"dispositionCell": "**HELD-NEW**: an address field holding a choice list (`itemset.nodeset`), which only an app's source holds (HQ's Case List page keeps no choice list on an address field, `views/modules.py::_update_search_properties`): HQ's build writes the choices, and any `receive`, beside `input=\"address\"` (`remote_requests.py::build_query_prompts`)",
 		"subject": "search-fields",
 		"owner": "case-search",
 		"platforms": {
@@ -4706,7 +4818,7 @@
 		"area": "case-search",
 		"section": "Case search",
 		"subsection": "Search prompts",
-		"item": "`receiver_expression` on a prompt whose editor appearance is neither plain text nor a lookup or Mobile UCR selection (barcode, checkbox, date, date range, address)",
+		"item": "`receiver_expression` that HQ's build writes (on a prompt with no stored appearance, or with a choice list) on a prompt whose editor appearance is neither plain text nor a lookup or Mobile UCR selection (barcode, checkbox, date, date range, address)",
 		"surfaceKeys": ["schema:CaseSearchProperty.receiver_expression"],
 		"valueClass": "other-editor-appearance",
 		"disposition": "REFUSED",
@@ -4725,6 +4837,26 @@
 		"emission": {
 			"cell": "—",
 			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "case-search/receiver-expression-hq-s-build-never-writes",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "`receiver_expression` on a prompt with a stored `appearance` and no choice list (an address, a barcode, any other appearance)",
+		"surfaceKeys": ["schema:CaseSearchProperty.receiver_expression"],
+		"valueClass": "receiver-beside-an-appearance-without-choices",
+		"disposition": "INERT",
+		"dispositionCell": "**INERT**: HQ's build writes `receive` only for a prompt with no appearance or with a choice list (`remote_requests.py::build_query_prompts`: `if not prop.appearance or prop.itemset.nodeset`), so no runtime subscribes it, and HQ's Case List page discards it on a save (`views/modules.py::_update_search_properties` keeps it only for appearance `fixture` or none). The field is read without it",
+		"platforms": {
+			"kind": "not-applicable",
+			"cell": "n/a"
+		},
+		"emission": {
+			"cell": "omit",
+			"markers": ["omit"]
 		},
 		"gates": []
 	},
@@ -4926,11 +5058,11 @@
 		"area": "case-search",
 		"section": "Case search",
 		"subsection": "Search prompts",
-		"item": "`appearance: address` beside an `input_` of `date`, `daterange` or `checkbox`",
+		"item": "`appearance: address` beside any other `input_` (`date`, `daterange`, `checkbox`, `select1`, `select`, any other value)",
 		"surfaceKeys": ["schema:CaseSearchProperty.appearance"],
-		"valueClass": "address-beside-a-date-daterange-or-checkbox-input",
+		"valueClass": "address-beside-another-input",
 		"disposition": "INERT",
-		"dispositionCell": "**INERT**: HQ's build gives the address appearance's prompt `input=\"address\"`, then writes the stored `input_` over it and writes no `appearance` (`remote_requests.py::build_query_prompts`), so both runtimes show the `input_`'s field; HQ's Case List page shows the `input_`'s type too (`case_claim.js::_getAppearance` tests `date`, `daterange` and `checkbox` last), and its save writes no `appearance` (`views/modules.py::_update_search_properties`). The field is read by its `input_`'s row (with a `receiver_expression` the row refusing one on an editor appearance other than text or a lookup refuses it, and HQ's build drops `receive` for any prompt with an appearance and no itemset)",
+		"dispositionCell": "**INERT**: HQ's build gives the address appearance's prompt `input=\"address\"`, then writes the stored `input_` over it and writes no `appearance` (`remote_requests.py::build_query_prompts`), so the suite holds the prompt the `input_` alone gives and both runtimes show the `input_`'s field. HQ's Case List page shows the `input_`'s type over a `date`, `daterange` or `checkbox` (`case_claim.js::_getAppearance` tests those last), and its save writes no `appearance` (`views/modules.py::_update_search_properties`); over a `select1` or `select` it shows an address field, so only an app's source holds that pair. The field is read by its `input_`'s row: a `receiver_expression` without a choice list is the INERT `receiver-expression-hq-s-build-never-writes`, which HQ's build also leaves out, and one with a choice list the row refusing a receiver on an editor appearance other than text or a lookup refuses",
 		"platforms": {
 			"kind": "not-applicable",
 			"cell": "n/a"

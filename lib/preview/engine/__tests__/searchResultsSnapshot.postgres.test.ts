@@ -1121,6 +1121,58 @@ describe("a completed search's snapshot", () => {
 		}
 	});
 
+	// HQ's search index keeps the record's own details beside its properties under `@` keys
+	// (`case_search/const.py::INDEXED_METADATA_BY_KEY`) and matches a Search field of that name as
+	// it matches a property, so the field reads the searched record's own detail.
+	it("matches the searched record's own detail under a bare @ key", async () => {
+		const store = storeAs(WORKER, async () => ({
+			revision: "bare-detail-keys",
+			maximum: 500,
+			timeZone: "UTC",
+			projectSpace: "clinic",
+			matcherFor: () => ({ fuzzy: false, ignoreLiterals: [] }),
+		}));
+		await store.insert(patient("first"));
+		await store.insert(patient("second"));
+		for (const [name, value, matches, other] of [
+			["@case_id", "second", ["second"], "unknown"],
+			["@case_type", "patient", ["first", "second"], "household"],
+			["@owner_id", WORKER, ["first", "second"], "another-owner"],
+			["@status", "open", ["first", "second"], "closed"],
+		] as const) {
+			const config = caseListConfig([{ field: "case_name", header: "Name" }]);
+			config.searchInputs = [
+				{
+					uuid: testUuid("bare-detail-key"),
+					kind: "parameter",
+					type: "text",
+					name,
+					label: "Record detail",
+					sendAnswer: true,
+				},
+			];
+			const read = async (answer: string) =>
+				(
+					await readSearchResultsSnapshot(store, {
+						...SEARCH,
+						searchPopulation: {
+							...SEARCH.searchPopulation,
+							request: completedSearchRequest(
+								{ caseListConfig: config },
+								new Map([[name, answer]]),
+								undefined,
+								{ revision: "bare-detail-keys" },
+							),
+						},
+					})
+				).rows
+					.map((row) => row.case_id)
+					.sort();
+			expect(await read(value), name).toEqual(matches);
+			expect(await read(other), name).toEqual([]);
+		}
+	});
+
 	it("uses the Project matcher for a related answer and the exact matcher for a separate blank", async () => {
 		const name = "parent/village";
 		let fuzzy = true;

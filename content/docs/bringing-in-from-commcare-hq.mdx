@@ -294,6 +294,18 @@ Search can use the calculated address when the screen opens. For a manual
 Search, the picker opens blank and the request uses the receiving fields.
 Android skips the address picker.
 
+Web Apps finds an address picker's place by the field's name, so a name that
+starts with a digit or holds a character such as a dot, a space or a colon,
+like `home.address` or `home address`, leaves the field without its picker. Nova
+names that field when you bring the app in. You can rename it in CommCare HQ,
+for example to `home_address`, and check the app again.
+
+CommCare HQ sends a field's address subscription only to a plain text field or
+a field with choices. On a field with another appearance, such as an address
+or barcode field, no device reads it, so the field comes in without it. An
+address appearance beside another input type, such as a date or a choice list,
+comes in as that input, the field workers already see.
+
 A Search field can match a related case by its name, ID, type, external ID,
 or an indexed property. Nova keeps the saved search key and follows the
 same connection when you preview or publish the search.

@@ -32,6 +32,7 @@ import {
 	isParentPathSearchProperty,
 	isSearchAddressClearComponent,
 	isSearchAddressFieldName,
+	isSearchAddressPickerSelectable,
 	normalizeSharedSearchHeadingKeys,
 	type OrdinarySearchInputOptions,
 	SAVED_ADDRESS_WORKER_FIELDS,
@@ -85,6 +86,7 @@ import {
 	isLiteralRelatedDateRangeKey,
 	isNativeLiteralSearchProperty,
 	isNativeRelatedSearchParameter,
+	searchKeyJoinsConditions,
 } from "../../suite/case-search/nativeFilters";
 import {
 	DEFAULT_FILTER_REQUEST_KEY,
@@ -209,6 +211,14 @@ export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 		`${S}prompt-key-outside-nova-s-name-grammar`,
 		"schema:CaseSearchProperty.name",
 	),
+	relatedNameUnread: refuse(
+		`${S}related-prompt-key-hq-s-search-cannot-read`,
+		"schema:CaseSearchProperty.name",
+	),
+	relatedNameConditions: refuse(
+		`${S}related-prompt-key-hq-reads-as-several-conditions`,
+		"schema:CaseSearchProperty.name",
+	),
 	nameContainsApostrophe: refuse(
 		`${S}prompt-key-containing-an-apostrophe`,
 		"schema:CaseSearchProperty.name",
@@ -261,8 +271,14 @@ export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 		`${S}appearance-address-with-required-or-validations`,
 		"schema:CaseSearchProperty.appearance",
 	),
-	/** `appearance: address` beside an `input_` of `date`, `daterange` or `checkbox`, which HQ's
-	 *  build writes over it (`readPrompt`). */
+	/** An address field whose name, beyond a leading digit, is no plain CSS identifier: Web Apps
+	 *  finds the picker's place by `#<name>_mapbox` and cannot attach it (`readPrompt`). */
+	addressNameOutsideSelector: refuse(
+		`${S}address-picker-name-web-apps-cannot-select`,
+		"schema:CaseSearchProperty.appearance",
+	),
+	/** `appearance: address` beside any other `input_`, which HQ's build writes over it
+	 *  (`readPrompt`). */
 	addressUnderInput: drop(
 		`${S}appearance-address-beside-an-input-hq-s-build-writes-over-it`,
 		"schema:CaseSearchProperty.appearance",
@@ -542,6 +558,12 @@ export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 	),
 	receiverOther: refuse(
 		`${S}receiver-expression-on-a-prompt-whose-editor-appearance-is`,
+		"schema:CaseSearchProperty.receiver_expression",
+	),
+	/** A `receiver_expression` on a prompt with a stored appearance and no choice list, which
+	 *  HQ's build never writes (`readPrompt`). */
+	receiverUnbuilt: drop(
+		`${S}receiver-expression-hq-s-build-never-writes`,
 		"schema:CaseSearchProperty.receiver_expression",
 	),
 	blankReceiver: drop(
@@ -1522,6 +1544,24 @@ function hasLegacyAddressInput(prompt: JsonCursor): boolean {
 	);
 }
 
+/**
+ * Whether HQ's build leaves the prompt's `receiver_expression` out of the suite: it writes `receive`
+ * only for a prompt with no appearance or with a choice list (`remote_requests.py::build_query_prompts`:
+ * `if not prop.appearance or prop.itemset.nodeset`), so on any other prompt no runtime subscribes it,
+ * and HQ's Case List page discards it on a save (`views/modules.py::_update_search_properties` keeps it
+ * only for appearance `fixture` or none).
+ */
+function receiverUnbuilt(prompt: JsonCursor): boolean {
+	const appearance = prompt.peek("appearance");
+	const itemset = prompt.peek("itemset");
+	const nodeset = isJsonObject(itemset) ? itemset.nodeset : undefined;
+	return (
+		typeof appearance === "string" &&
+		appearance !== "" &&
+		!(typeof nodeset === "string" && nodeset !== "")
+	);
+}
+
 function canReadAddressPrompt(prompt: JsonCursor): boolean {
 	const required = prompt.peek("required");
 	const validations = prompt.peek("validations");
@@ -1533,7 +1573,7 @@ function canReadAddressPrompt(prompt: JsonCursor): boolean {
 		(prompt.peek("appearance") === "address" ||
 			hasLegacyAddressInput(prompt)) &&
 		(!prompt.peek("input_") || prompt.peek("input_") === "address") &&
-		!prompt.peek("receiver_expression") &&
+		(!prompt.peek("receiver_expression") || receiverUnbuilt(prompt)) &&
 		(!isJsonObject(required) || !required.test) &&
 		(!Array.isArray(validations) || validations.length === 0) &&
 		(!isJsonObject(itemset) || !itemset.nodeset)
@@ -1808,7 +1848,15 @@ function readPrompt(
 	const inputType = editorAppearance(prompt);
 	const sourceReceiver = prompt.peek("receiver_expression");
 	let addressReceiver: SearchAddressReceiver | undefined;
-	if (holds("receiver_expression")) {
+	if (holds("receiver_expression") && receiverUnbuilt(prompt)) {
+		prompt.drop("receiver_expression", P.receiverUnbuilt);
+		sameState(
+			ctx,
+			P.receiverUnbuilt.entry,
+			`${prompt.pointer}/receiver_expression`,
+			"list-settings-respelled",
+		);
+	} else if (holds("receiver_expression")) {
 		const wire = receiverSelector(canonicalReceiver ?? sourceReceiver);
 		const parts = wire?.[2].split("||") ?? [];
 		const events = readAddressSubscriptions(
@@ -1941,12 +1989,15 @@ function readPrompt(
 	const appearance = prompt.peek("appearance");
 	const input = prompt.peek("input_");
 	// HQ's build writes a stored `input_` over the `input="address"` an address appearance gives
-	// the prompt, and writes no `appearance` for it (`remote_requests.py::build_query_prompts`), and
-	// HQ's Case List page shows a date, date range or checkbox input over an address appearance
-	// (`case_claim.js::_getAppearance` tests those last): beside one of the three, no runtime and no
-	// page of HQ's shows an address field, and the appearance is read as nothing.
+	// the prompt, and writes no `appearance` for it (`remote_requests.py::build_query_prompts`):
+	// beside any `input_` but `address`, the suite holds the prompt the `input_` alone gives, less
+	// a `receiver_expression` without a choice list (`receiverUnbuilt`, which drops it), so no
+	// runtime shows an address field and the appearance is read as nothing. HQ's Case List page shows a
+	// date, date range or checkbox input over it (`case_claim.js::_getAppearance` tests those last)
+	// and an address field over a selection, which only an app's source can hold: the page's save
+	// of an address field keeps no `input_` and no choice list (`views/modules.py::_update_search_properties`).
 	const inputOverAddress =
-		input === "date" || input === "daterange" || input === "checkbox";
+		typeof input === "string" && input !== "" && input !== "address";
 	// A hidden prompt with no widget that leaves its key out of the request is a value the search
 	// never matches by its name, Nova's hidden arm; any other hidden prompt is a Search field Web
 	// Apps does not draw (`hidden: true`), read as a shown one is. A hidden prompt Nova cannot hold
@@ -1980,15 +2031,25 @@ function readPrompt(
 			],
 			refuseWith("hidden", P.hiddenChecked),
 		);
-	} else if (appearance === "address" && !inputOverAddress && !address)
-		addressRefused = refuseWith(
-			"appearance",
-			checked
-				? P.addressRequired
-				: /^[0-9]/.test(name)
-					? P.addressLeadingDigit
-					: P.address,
-		);
+	} else if (appearance === "address" && !inputOverAddress && !address) {
+		// A field whose name Nova refuses is no field Nova holds, so its address appearance stands
+		// under that refusal; Web Apps cannot attach the picker to a name that is no plain CSS
+		// identifier, a leading digit's own entry.
+		const nameRefusal = claimed.get(site(prompt, "name"));
+		if (checked) addressRefused = refuseWith("appearance", P.addressRequired);
+		else if (/^[0-9]/.test(name))
+			addressRefused = refuseWith("appearance", P.addressLeadingDigit);
+		else if (!isSearchAddressPickerSelectable(name))
+			addressRefused = refuseWith("appearance", P.addressNameOutsideSelector);
+		else if (nameRefusal !== undefined) {
+			addressRefused = nameRefusal;
+			cover(prompt, ["appearance"], nameRefusal);
+		} else addressRefused = refuseWith("appearance", P.address);
+		// HQ's build writes a choice list beside `input="address"`, which the refused field's finding names.
+		const storedItemset = prompt.peek("itemset");
+		if (isJsonObject(storedItemset) && storedItemset.nodeset)
+			cover(prompt, ["itemset"], addressRefused);
+	}
 	const validations = prompt.peek("validations");
 	// An address field's checks are the address finding's, which names them: HQ's Case List page
 	// blanks every check of an address field on a save (`case_claim.js::_getProperties`).
@@ -2598,9 +2659,12 @@ function readPrompt(
 				prompt.drop("appearance", P.appearanceOther);
 		}
 		if (!refusedHere("name")) {
-			// A prompt without `exclude` matches the case property of its own name, which Nova holds
-			// as the simple field's property: a name Nova's property grammar refuses (`_x`,
-			// `date-opened`, `external-id`) names a property no document can hold.
+			// A prompt without `exclude` matches the case property of its own name. A bare name is
+			// held as Nova's property or, outside its catalog, as the literal key HQ matches
+			// (`_x`, `date-opened`, `@status`). A path HQ's search reads as no related property is
+			// refused: HQ places the key before `= "<answer>"` and compiles it
+			// (`case_search/utils.py::CaseSearchQueryBuilder._get_query`), which stops the search
+			// for any answer unless the key itself joins conditions with `and` or `or`.
 			if (
 				!projectService &&
 				!exclude &&
@@ -2610,7 +2674,14 @@ function readPrompt(
 				!ATTRIBUTE_PROMPT_NAMES.has(name) &&
 				!authoredCasePropertyNameSchema.safeParse(name).success
 			)
-				refuseWith("name", P.nameOutside);
+				refuseWith(
+					"name",
+					!name.includes("/")
+						? P.nameOutside
+						: searchKeyJoinsConditions(name)
+							? P.relatedNameConditions
+							: P.relatedNameUnread,
+				);
 		}
 	}
 

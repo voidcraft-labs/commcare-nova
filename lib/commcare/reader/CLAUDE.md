@@ -633,6 +633,30 @@ answered `commcare_sort` prompt after the default. Prompts under
 `x_commcare_endpoint_id` or `x_commcare_data_registry` can change the receiving
 endpoint or index. These sources keep the existing unsupported-order finding.
 
+A literal `x_commcare_custom_related_case_property` default filter is the typed
+related record row when Nova's catalog can hold the name. Any other literal (a
+record attribute such as `name`, a spelling such as `date-opened`, a blank, a
+number) stays the filter's value, as a calculated one does, under the
+literal-value entry: HQ follows only an ID a match saved under exactly that
+name (`utils.py::get_expanded_case_results`, `dynamic_only=True`). A literal
+`commcare_sort` the order rows do not spell is that entry's too. Two default
+filters under the related key are refused whatever their values: Core sends
+every value, a blank one included (`ValueQueryData.getValues`), and HQ refuses
+the key sent twice.
+
+A Search field's name is its request key. A bare name outside Nova's catalog is
+a literal key (`_x`, `date-opened`), and so is a bare `@case_id`, `@case_type`,
+`@owner_id` or `@status`, which HQ's index keeps beside the properties
+(`case_search/const.py::INDEXED_METADATA_BY_KEY`;
+`nativeFilters.ts::isNativeLiteralSearchProperty`). A name outside
+`SEARCH_INPUT_NAME_PATTERN` is refused on any field: HQ's build writes the label
+under a key Core's locale reader cannot find, or stops. An active name holding
+`/` that HQ's search reads as no related property is refused
+(`related-prompt-key-hq-s-search-cannot-read`): HQ compiles `<key> = "<answer>"`
+and raises for any answer. One that joins conditions with `and` or `or`
+(`nativeFilters.ts::searchKeyJoinsConditions`) is held-new: HQ compiles it as a
+query of its own.
+
 `matchingResolver` answers a key the map holds with its UUID and gives any other key a UUID the
 map holds under no key (`identity.ts::freeEntityUuid`): a map holds a renamed entity's UUID, minted
 from its old key, under its new one, so an entity CommCare HQ later adds under the old key must not
@@ -1214,6 +1238,14 @@ the address out of the manual request, and Android leaves the picker and its
 default out before the query manager seeds answers.
 When a text receiver uses a reserved object member as an address part, the
 reader offers a repair because the picker publishes no part under that name.
+An address field whose name, past a leading digit, is no plain CSS
+identifier is refused (`address-picker-name-web-apps-cannot-select`): Web Apps
+selects the picker's place by `#<name>_mapbox`, unescaped. A field whose name
+Nova refuses for its own reason keeps its address appearance under that
+refusal. HQ's build writes `receive` only with no appearance or with a choice
+list, so `receiverUnbuilt` drops any other receiver as INERT before the
+receiver rules run, and an address appearance beside any other `input_` is
+read as that input, which HQ's build writes over it.
 
 The receiver's event list can name several pickers or a namespaced
 subscription. Bind each active event to its picker UUID independently.

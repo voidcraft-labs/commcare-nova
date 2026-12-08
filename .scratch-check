@@ -96,3 +96,7 @@ lib/commcare/surface/__tests__/entryCoverage.test.ts
 proof/ci/__tests__/manifestReaders.test.ts
 lib/publish/__tests__/hqFindingCopy.test.ts
 lib/commcare/reader/__tests__/claimsBindManifest.test.ts
+lib/commcare/surface/__tests__
+lib/commcare/__tests__/searchEmission.test.ts
+lib/domain/__tests__/modules.test.ts
+lib/commcare/validator/rules/case-list/__tests__

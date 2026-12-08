@@ -120,10 +120,15 @@ def test_calculated_choice_labels_drive_web_address_selection(
 @pytest.mark.parametrize(("picker", "opens", "receives"), [
     ("home_1", True, True), ("1home", False, False), ("-1home", False, False),
     ("1été", False, False), ("été", True, True),
+    # ``#<name>_mapbox`` names the picker's place only as a plain CSS identifier: a dot reads as a class,
+    # a space as a descendant (``case-search/address-picker-name-web-apps-cannot-select``).
+    ("home.address", False, False), ("home address", False, False),
 ])
 def test_native_web_address_picker_id_boundaries(
     hq, formplayer_runner, editor_driver, webapps_documents, evidence, picker, opens, receives,
 ):
+    from proof.matrix.retain import run_bundle
+    from proof.matrix.search_address_publication import saved_receiver_source
     from proof.observe.search_address import save_search_prompts
 
     document = webapps_documents["hq-search"]
@@ -152,10 +157,19 @@ def test_native_web_address_picker_id_boundaries(
         assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
         with project.released(formplayer_runner, database=casedata.document_case_database(document)) as release:
             run = Session(release, editor_driver).run(opening)
+        if not opens:
+            # Nova's reading of the saved source names the field by the class it falls in.
+            with saved_receiver_source(project) as (_author, _credential, source):
+                [read] = run_bundle([{"id": "unselectable-address-picker", "mode": "first-read", "input": source}])
     answer = run.value(len(opening) - 1)
     evidence("native-address-name", {"answer": answer, "errors": run.page_errors, "dialogs": run.dialogs})
     if not opens:
         assert "address" not in answer and picker not in answer["picked"], answer
+        assert read["kind"] == "account", read
+        assert {finding["code"] for finding in read["findings"]} == {
+            "case-search/address-picker-name-begins-with-a-digit" if picker[0].isdigit()
+            else "case-search/address-picker-name-web-apps-cannot-select"
+        }, read["findings"]
         return
     assert run.page_errors == []
     assert answer["address"] == answer["picked"][picker] == PLACE["place_name"]

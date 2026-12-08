@@ -5851,6 +5851,51 @@ def request_config_key_runtime_value(use, manifest):
     return None if unsure else False
 
 
+def _one_literal_token(ref):
+    """The one STR or NUM token an expression is, read with Core's lexer; None for any other expression."""
+    found = xpath_tokens(ref) if isinstance(ref, str) else None
+    return found[0] if found and len(found) == 1 and found[0].kind in ("STR", "NUM") else None
+
+
+def _literal_order_no_order_row_spells(ref, refs):
+    """A literal order the order rows leave to the device: a number, or a literal beside a calculated order, whose
+    reset or comparison only the calculated value settles when the worker runs the Search
+    (``search/index.ts::readDefaultFilters``)."""
+    token = _one_literal_token(ref)
+    if token is None:
+        return False
+    return token.kind == "NUM" or any(_one_literal_token(other) is None for other in refs)
+
+
+def request_config_key_literal_value(use, manifest):
+    """``case-search/default-properties-entry-keyed-commcare-sort-x-commcare-custom``: a literal ``commcare_sort``
+    default filter that no order row spells, held as the value the device sends. Outside a project search or a
+    registry (whose request Nova's reader does not read here). A literal related record property Nova's catalog
+    cannot name is in the class too; its name rule is Nova's catalog, which this check does not read (None)."""
+    at, config = _search(use)
+    if config is None:
+        element = _suite_search_child(use, "data", "key") if use.key == "csql-key:commcare_sort" else None
+        if element is None or element.get("key") != "commcare_sort":
+            return None
+        query = element.getparent()
+        if any(child.get("key") in ("x_commcare_endpoint_id", "x_commcare_data_registry") for child in query):
+            return False
+        refs = [child.get("ref") for child in query if _local(child) == "data" and child.get("key") == "commcare_sort"]
+        return _literal_order_no_order_row_spells(element.get("ref"), refs)
+    if config.get("case_search_endpoint_id") or config.get("data_registry"):
+        return False
+    defaults = [each for each in config.get("default_properties") or [] if isinstance(each, dict)]
+    refs = [each.get("defaultValue") for each in defaults if each.get("property") == "commcare_sort"]
+    unsure = False
+    for entry in _default_entries(at, config):
+        if entry.get("property") == "commcare_sort":
+            if _literal_order_no_order_row_spells(entry.get("defaultValue"), refs):
+                return True
+        elif entry.get("property") == "x_commcare_custom_related_case_property":
+            unsure = unsure or _one_literal_token(entry.get("defaultValue")) is not None
+    return None if unsure else False
+
+
 def related_case_property_twice(use, manifest):
     """``case-search/an-x-commcare-custom-related-case-property-entry-together-with``: an
     ``x_commcare_custom_related_case_property`` default filter beside ``custom_related_case_property``. A use
@@ -5865,12 +5910,33 @@ def related_case_property_twice(use, manifest):
     return keyed and bool(config.get("custom_related_case_property"))
 
 
+def related_case_property_in_two_filters(use, manifest):
+    """``case-search/x-commcare-custom-related-case-property-in-two-default-filters``: two or more default filters
+    keyed ``x_commcare_custom_related_case_property`` on a search without ``custom_related_case_property`` (beside
+    that setting the key is ``related_case_property_twice``'s). Core sends every default filter's value, a blank one
+    too (``ValueQueryData.getValues``), so HQ receives the key twice whatever the values. A use inside a default
+    filter is in the class only where that filter is one keyed so (``_default_entries``), as Nova's reader refuses
+    each such filter (``search/index.ts::keyFinding``)."""
+    at, config = _search(use)
+    if config is None:
+        return None
+    if config.get("custom_related_case_property"):
+        return False
+    keyed = [
+        each for each in config.get("default_properties") or []
+        if isinstance(each, dict) and each.get("property") == "x_commcare_custom_related_case_property"
+    ]
+    return len(keyed) > 1 and any(
+        each.get("property") == "x_commcare_custom_related_case_property" for each in _default_entries(at, config)
+    )
+
+
 def related_case_device_only_property(use, manifest):
     """HQ follows a case ID from case_json, which omits the case's location column."""
     at, config = _search(use)
     if config is None:
         return None
-    if related_case_property_twice(use, manifest):
+    if related_case_property_twice(use, manifest) or related_case_property_in_two_filters(use, manifest):
         return False
     if use.key == "schema:CaseSearch.custom_related_case_property":
         value = config.get("custom_related_case_property")
@@ -6648,6 +6714,11 @@ def required_condition_counts_restored_cases(use, manifest):
     return contains_count(expression)
 
 
+ADDRESS_PICKER_SELECTOR = re.compile(
+    "(?:--|-[A-Za-z_\u0080-\U0010ffff]|[A-Za-z_\u0080-\U0010ffff])[A-Za-z0-9_\u0080-\U0010ffff-]*"
+)
+
+
 def address_picker_name_begins_with_a_digit(use, manifest):
     """The unescaped CSS ID cannot mount the Web Apps address widget."""
     at = _json(use)
@@ -6656,6 +6727,24 @@ def address_picker_name_begins_with_a_digit(use, manifest):
         return False
     name = prompt.get("name")
     return (isinstance(name, str) and bool(re.match(r"[0-9]", name))
+            and not prompt.get("is_group")
+            and prompt.get("input_") in (None, "", "address")
+            and not (prompt.get("required") or {}).get("test")
+            and not prompt.get("validations"))
+
+
+def address_picker_name_web_apps_cannot_select(use, manifest):
+    """Web Apps finds the address picker's place by ``#<name>_mapbox``, unescaped
+    (``query.js::initMapboxWidget``, ``utils.js::renderMapboxInput``), which names that place only where
+    ``<name>_mapbox`` is a plain CSS identifier (``lib/domain/modules.ts::isSearchAddressPickerSelectable``); a
+    leading digit is ``address_picker_name_begins_with_a_digit``'s."""
+    at = _json(use)
+    prompt = at.nearest("CaseSearchProperty") if at is not None else None
+    if prompt is None or at.key != "appearance" or at.value != "address":
+        return False
+    name = prompt.get("name")
+    return (isinstance(name, str) and not re.match(r"[0-9]", name)
+            and not ADDRESS_PICKER_SELECTOR.fullmatch(f"{name}_mapbox")
             and not prompt.get("is_group")
             and prompt.get("input_") in (None, "", "address")
             and not (prompt.get("required") or {}).get("test")
@@ -6801,16 +6890,29 @@ def editor_appearance(prompt):
 # ``receiver_expression`` only for appearance ``fixture`` or none).
 RECEIVER_REFUSED_APPEARANCES = frozenset({"barcode_scan", "address", "date", "daterange", "checkbox"})
 
+def receiver_unbuilt(prompt):
+    """HQ's build writes ``receive`` only for a prompt with no appearance or with a choice list
+    (``remote_requests.py::build_query_prompts``: ``if not prop.appearance or prop.itemset.nodeset``), so beside a
+    stored appearance and no choice list the ``receiver_expression`` reaches no runtime: the INERT
+    ``case-search/receiver-expression-hq-s-build-never-writes``."""
+    appearance = prompt.get("appearance")
+    itemset = prompt.get("itemset")
+    nodeset = itemset.get("nodeset") if isinstance(itemset, dict) else None
+    return isinstance(appearance, str) and appearance != "" and not (isinstance(nodeset, str) and nodeset)
+
+
 receiver_on_another_appearance = _prompt_reader(
     lambda prompt: (
         prompt.get("receiver_expression") not in (None, "")
         and editor_appearance(prompt) in RECEIVER_REFUSED_APPEARANCES
+        and not receiver_unbuilt(prompt)
     )
 )
 receiver_on_another_appearance.__doc__ = """``case-search/receiver-expression-on-a-prompt-whose-editor-…``: a
-``receiver_expression`` holding text on a prompt whose appearance in HQ's Case List page is neither a plain text
-field nor a lookup or Mobile UCR selection (``editor_appearance``); a blank one is no value, and on any other prompt
-the expression is ``case-search/receiver-expression``'s."""
+``receiver_expression`` holding text, which HQ's build writes, on a prompt whose appearance in HQ's Case List page is
+neither a plain text field nor a lookup or Mobile UCR selection (``editor_appearance``); a blank one is no value, one
+HQ's build never writes is INERT (``receiver_unbuilt``), and on any other prompt the expression is
+``case-search/receiver-expression``'s."""
 
 ADDRESS_TOPIC_PART = r"[A-Za-z0-9_-􏿿]+"
 ADDRESS_TOPIC = re.compile(rf"{ADDRESS_TOPIC_PART}(?:\|\|{ADDRESS_TOPIC_PART})*")
@@ -16184,7 +16286,7 @@ def three_parent_links_text_prompt_key(use, manifest):
 
 
 def prompt_key_outside_nova_s_name_grammar(use, manifest):
-    """A locale key outside the wire grammar, or an active related key HQ cannot parse as a comparison."""
+    """A key HQ's build writes as a translation key Core's locale reader cannot find, or that stops the build."""
     prompt = _prompt_slot(use, "name")
     if prompt is None:
         return None
@@ -16193,12 +16295,52 @@ def prompt_key_outside_nova_s_name_grammar(use, manifest):
         return None
     if "'" in name or name in PROMPT_REQUEST_KEYS:
         return False
-    if not _search_input_name(name):
-        return True
+    return not _search_input_name(name)
+
+
+def _unread_related_prompt_key(use, manifest):
+    """An active key holding ``/`` that HQ does not read as one related property, the key or False; None off a name."""
+    prompt = _prompt_slot(use, "name")
+    if prompt is None:
+        return None
+    name = prompt.get("name")
+    if not isinstance(name, str):
+        return None
+    if "'" in name or name in PROMPT_REQUEST_KEYS or not _search_input_name(name) or "/" not in name:
+        return False
     config = _json(use).nearest("CaseSearch") or {}
     if prompt.get("exclude") is True or name in ATTRIBUTE_PROMPT_NAMES or config.get("case_search_endpoint_id"):
         return False
-    return "/" in name and not (related_date_range_prompt_key(use, manifest) or _reads_related_request_path(name))
+    if related_date_range_prompt_key(use, manifest) or _reads_related_request_path(name):
+        return False
+    return name
+
+
+@cache
+def _key_joins_conditions(name):
+    """HQ compiles ``<key> = "<answer>"`` (``CaseSearchQueryBuilder._get_query``): an ``and`` or ``or`` in the key
+    is the top of that query, which the answer completes only in its last condition."""
+    from eulxml.xpath import parse
+    from eulxml.xpath.ast import BinaryExpression
+
+    try:
+        query = parse(f'{name} = "proof"')
+    except (TypeError, RuntimeError) as rejected:
+        if isinstance(rejected, RuntimeError):
+            parse("thisisdumb")  # reset the parser after a syntax error, as HQ does
+        return False
+    return isinstance(query, BinaryExpression) and query.op in ("and", "or")
+
+
+def related_prompt_key_hq_s_search_cannot_read(use, manifest):
+    """HQ raises compiling ``<key> = "<answer>"`` for any answer (``filter_dsl.py::build_filter_from_xpath``)."""
+    key = _unread_related_prompt_key(use, manifest)
+    return key if key is None else bool(key) and not _key_joins_conditions(key)
+
+
+def related_prompt_key_hq_reads_as_several_conditions(use, manifest):
+    key = _unread_related_prompt_key(use, manifest)
+    return key if key is None else bool(key) and _key_joins_conditions(key)
 
 
 def prompt_key_containing_an_apostrophe(use, manifest):
@@ -17852,6 +17994,7 @@ VALUE_CLASSES = {
     "case-search/default-order-with-an-unmapped-comparison": default_order_unmapped_comparison,
     "case-search/a-related-record-property-only-devices-hold": related_case_device_only_property,
     "case-search/an-x-commcare-custom-related-case-property-entry-together-with": related_case_property_twice,
+    "case-search/x-commcare-custom-related-case-property-in-two-default-filters": related_case_property_in_two_filters,
     "case-search/default-properties-entry-keyed-x-commcare-data-registry": data_registry_key,
     "case-search/data-registry-data-registry-workflow-additional-registry-cases": registry_named,
     "case-search/default-properties-entry-keyed-x-commcare-endpoint-id": endpoint_id_key,
@@ -17864,6 +18007,7 @@ VALUE_CLASSES = {
     "case-search/a-default-filter-and-a-search-property-sharing-one-name": shared_by_filter_and_prompt,
     "case-search/legacy-address-input-without-address-appearance": legacy_address_input_without_appearance,
     "case-search/address-picker-name-begins-with-a-digit": address_picker_name_begins_with_a_digit,
+    "case-search/address-picker-name-web-apps-cannot-select": address_picker_name_web_apps_cannot_select,
     "case-search/appearance-address-with-required-or-validations": address_with_required_or_validations,
     "case-search/hidden-together-with-required-or-validations": hidden_with_required_or_validations,
     "case-search/additional-record-type-without-menu": additional_record_type_without_menu,
@@ -18048,6 +18192,8 @@ VALUE_CLASSES = {
     "forms-and-case-writes/index-identifier-outside-an-xml-element-name": index_identifier_outside_an_xml_name,
     "forms-and-case-writes/index-identifier-unaddressable-in-worker-xpath": index_identifier_unaddressable_in_worker_xpath,
     "case-search/prompt-key-outside-nova-s-name-grammar": prompt_key_outside_nova_s_name_grammar,
+    "case-search/related-prompt-key-hq-s-search-cannot-read": related_prompt_key_hq_s_search_cannot_read,
+    "case-search/related-prompt-key-hq-reads-as-several-conditions": related_prompt_key_hq_reads_as_several_conditions,
     "case-search/prompt-key-containing-an-apostrophe": prompt_key_containing_an_apostrophe,
     "questions/data-root-name-that-workers-cannot-address": unaddressable_answer_root,
     "questions/answer-root-that-the-form-designer-reads-as-its-own-element": designer_reserved_answer_root,
@@ -18140,6 +18286,7 @@ POSITIVE_VALUE_CLASSES = {
     "forms-and-case-writes/basic-update-key-with-an-accented-latin-name": basic_accented_editor_mapping,
     "forms-and-case-writes/basic-update-key-with-a-cyrillic-letter": basic_cyrillic_editor_mapping,
     "case-search/a-commcare-sort-x-commcare-custom-related-case-property-or-case": request_config_key_runtime_value,
+    "case-search/default-properties-entry-keyed-commcare-sort-x-commcare-custom": request_config_key_literal_value,
     "case-search/address-picker-receiver-on-a-search-screen": address_receiver_retains_suffix,
     "case-search/address-receiver-shared-with-a-choice-field": address_receiver_shared_with_choice,
     "case-search/address-receiver-combined-event-subscriptions": address_receiver_combined_events,
