@@ -238,14 +238,12 @@ describe("a positioned case change beside a Case Management action", () => {
 			{ ...own, placement: { kind: "basic", slot: "own" } },
 			child,
 		]);
-		const findings = validateCandidate(doc).filter(
-			({ code }) => code === "CASE_OPERATION_TARGET_INVALID",
-		);
-		expect(findings).toEqual([
-			expect.objectContaining({
-				details: expect.objectContaining({ reason: "before-managed-create" }),
-			}),
-		]);
+		expect(
+			validateCandidate(doc).map(({ code, details }) => [
+				code,
+				details?.reason,
+			]),
+		).toEqual([["CASE_OPERATION_TARGET_INVALID", "before-managed-create"]]);
 	});
 });
 
