@@ -1081,15 +1081,23 @@ describe("engine → builder → executor acceptance", () => {
 				revision: 0,
 				blueprintDigest: "0".repeat(64),
 			};
+			const entry = entrySessionData(doc, formUuid, {
+				appId: APP_ID,
+				entryKey: ENTRY_KEY,
+				caseDatabase: snapshot,
+				session: IDENTITY.session,
+				boundCases: [{ caseId: SESSION_CASE, caseName: "Selected patient" }],
+				menuSelections: {},
+			});
 			const secret = "synthetic worker relationship opening key";
 			const signed = await signFormOpening(secret, audience, {
 				cases: openingCaseData(snapshot),
 				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
 				choices: [],
 				primaryCaseIds: [SESSION_CASE],
-				datums: {},
-				resolvedEntries: {},
-				sessionData: {},
+				datums: { ...entry.datumsByRef },
+				resolvedEntries: { ...entry.resolvedEntryValues },
+				sessionData: { ...entry.data },
 				complete: true,
 			});
 			if (!workerAtOpening) await addWorkerRecord(workerCaseId, ACTOR);
@@ -1102,7 +1110,7 @@ describe("engine → builder → executor acceptance", () => {
 				IDENTITY,
 				null,
 				snapshot,
-				{ device },
+				{ device, sessionData: entry.data },
 			);
 			engine.setValue("/data/note", "Clinic visit");
 			const saved = await submit(
@@ -1206,15 +1214,23 @@ describe("engine → builder → executor acceptance", () => {
 				revision: 0,
 				blueprintDigest: "0".repeat(64),
 			};
+			const entry = entrySessionData(doc, formUuid, {
+				appId: APP_ID,
+				entryKey: ENTRY_KEY,
+				caseDatabase: snapshot,
+				session: IDENTITY.session,
+				boundCases: [{ caseId: SESSION_CASE, caseName: "Selected patient" }],
+				menuSelections: {},
+			});
 			const secret = "synthetic signed opening date key";
 			const signed = await signFormOpening(secret, audience, {
 				cases: openingCaseData(snapshot),
 				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
 				choices: [],
 				primaryCaseIds: [SESSION_CASE],
-				datums: {},
-				resolvedEntries: {},
-				sessionData: {},
+				datums: { ...entry.datumsByRef },
+				resolvedEntries: { ...entry.resolvedEntryValues },
+				sessionData: { ...entry.data },
 				complete: true,
 			});
 			const input = buildEngineInput(doc, formUuid, null);
@@ -1226,7 +1242,7 @@ describe("engine → builder → executor acceptance", () => {
 				IDENTITY,
 				null,
 				snapshot,
-				{ device },
+				{ device, sessionData: entry.data },
 			);
 			engine.setValue("/data/note", answer);
 			const result = await submit(
@@ -1368,15 +1384,23 @@ describe("engine → builder → executor acceptance", () => {
 				revision: 0,
 				blueprintDigest: "0".repeat(64),
 			};
+			const entry = entrySessionData(doc, formUuid, {
+				appId: APP_ID,
+				entryKey: ENTRY_KEY,
+				caseDatabase: snapshot,
+				session: IDENTITY.session,
+				boundCases: [{ caseId: SESSION_CASE, caseName: "Selected patient" }],
+				menuSelections: {},
+			});
 			const secret = "synthetic signed name leaf key";
 			const signed = await signFormOpening(secret, audience, {
 				cases: openingCaseData(snapshot),
 				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
 				choices: [],
 				primaryCaseIds: [SESSION_CASE],
-				datums: {},
-				resolvedEntries: {},
-				sessionData: {},
+				datums: { ...entry.datumsByRef },
+				resolvedEntries: { ...entry.resolvedEntryValues },
+				sessionData: { ...entry.data },
 				complete: true,
 			});
 			const input = buildEngineInput(doc, formUuid, null);
@@ -1388,7 +1412,7 @@ describe("engine → builder → executor acceptance", () => {
 				IDENTITY,
 				null,
 				snapshot,
-				{ device },
+				{ device, sessionData: entry.data },
 			);
 			engine.setValue("/data/note", answer);
 			const signedOpening = await verifyFormOpening(secret, audience, signed);
@@ -1509,14 +1533,22 @@ describe("engine → builder → executor acceptance", () => {
 				entry: nextEntry,
 				run: nextEntry,
 			};
+			const nextSession = entrySessionData(next.doc, next.formUuid, {
+				appId: APP_ID,
+				entryKey: nextEntry,
+				caseDatabase: localSnapshot,
+				session: IDENTITY.session,
+				boundCases: [{ caseId: SESSION_CASE, caseName: "Selected patient" }],
+				menuSelections: {},
+			});
 			const nextOpening = await signFormOpening(secret, nextAudience, {
 				cases: openingCaseData(localSnapshot),
 				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
 				choices: [],
 				primaryCaseIds: [SESSION_CASE],
-				datums: {},
-				resolvedEntries: {},
-				sessionData: {},
+				datums: { ...nextSession.datumsByRef },
+				resolvedEntries: { ...nextSession.resolvedEntryValues },
+				sessionData: { ...nextSession.data },
 				complete: true,
 			});
 			const nextEngine = new FormEngine(
@@ -1526,7 +1558,7 @@ describe("engine → builder → executor acceptance", () => {
 				IDENTITY,
 				null,
 				localSnapshot,
-				{ device },
+				{ device, sessionData: nextSession.data },
 			);
 			nextEngine.setValue("/data/note", SESSION_CASE);
 			nextEngine.setValue("/data/external_code", "seed-external");

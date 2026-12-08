@@ -13,6 +13,7 @@ import {
 	arith,
 	between,
 	coalesce,
+	concat,
 	count,
 	dateAdd,
 	dateLiteral,
@@ -40,6 +41,7 @@ import {
 	type CaseReading,
 	SEARCH_READING,
 } from "@/lib/domain/expression/temporalType";
+import type { Expression } from "@/lib/domain/expression/types";
 import { proseText } from "@/lib/domain/prose";
 import { up as migrateSubmittedPropertyValues } from "../../migrations/20261210020000_submitted_property_values";
 import { nativeSearchPropertyText } from "../../postgres/nativeSearchMatching";
@@ -934,6 +936,74 @@ test("casedb calculations read calendar metadata through self, parent and nested
 		expect(row.custom).toBe(rawClock);
 		expect(row.stored).toBe(rawClock);
 		expect(row.type).toBe("date");
+	}
+});
+
+test("calculated case columns keep Core numeric results in lists and Search Details", async ({
+	db,
+}) => {
+	await seed(db);
+	const store = new PostgresCaseStore({
+		db,
+		projectId: PROJECT,
+		actorUserId: "actor",
+		ownerId: "owner",
+		sampleGenerator: new HeuristicCaseGenerator(),
+	});
+	const num = (value: number) => term(literal(value));
+	const call = (fn: string, ...args: Expression[]): Expression => ({
+		kind: "call",
+		fn,
+		args,
+	});
+	const cases: [Expression, string][] = [
+		[call("pow", num(-2), num(3)), "-8"],
+		[call("min", num(7), num(3), num(9)), "3"],
+		[call("max", num(7), num(3), num(9)), "9"],
+		[call("sqrt", num(9)), "3"],
+		[call("exp", num(0)), "1"],
+		[call("log", num(1)), "0"],
+		[call("log10", num(100)), "2"],
+		[call("sin", num(0)), "0"],
+		[call("cos", num(0)), "1"],
+		[call("tan", num(0)), "0"],
+		[call("asin", num(0)), "0"],
+		[call("acos", num(1)), "0"],
+		[call("atan", num(0)), "0"],
+		[call("atan2", num(0), num(1)), "0"],
+		[call("round", arith("*", call("pi"), num(1000))), "3142"],
+		[call("sqrt", num(-1)), "NaN"],
+		[call("log", num(0)), "-Infinity"],
+		[call("exp", num(1000)), "Infinity"],
+		[call("pow", num(1), arith("div", num(1), num(0))), "NaN"],
+		[
+			arith(
+				"div",
+				num(1),
+				call("min", num(0), arith("*", num(-0.00001), num(0))),
+			),
+			"-Infinity",
+		],
+	];
+	const columns = cases.map(([expression], index) =>
+		calculatedColumn(
+			testUuid(`case-math-${index}`),
+			"Math result",
+			concat(expression),
+		),
+	);
+	const query = {
+		appId: APP,
+		caseType: "visit",
+		caseTypeSchemas: SCHEMAS,
+		calculated: columns,
+		caseIds: [CHILD],
+	};
+	for (const reading of [CASEDB_READING, SEARCH_READING]) {
+		const [row] = await store.query({ ...query, reading });
+		expect(columns.map(({ uuid }) => row.calculated[uuid])).toEqual(
+			cases.map(([, result]) => result),
+		);
 	}
 });
 

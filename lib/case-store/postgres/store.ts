@@ -1348,12 +1348,16 @@ export class PostgresCaseStore implements CaseStore {
 								searchInputs: column.resultSearchAnswers,
 							},
 						};
+			const calculationContext = {
+				...columnContext,
+				deviceCaseCalculation: true as const,
+			};
 			const expr =
 				"deviceText" in column
-					? compileDeviceTextExpression(column.expression, columnContext)
+					? compileDeviceTextExpression(column.expression, calculationContext)
 					: "kind" in column
-						? compileRecordColumnValue(column.expression, columnContext)
-						: compileExpression(column.expression, columnContext);
+						? compileRecordColumnValue(column.expression, calculationContext)
+						: compileExpression(column.expression, calculationContext);
 			qb = qb.select(expr.as(aliasFor(column.uuid)));
 		}
 		for (const [id, key] of distances) {
@@ -2047,12 +2051,22 @@ export class PostgresCaseStore implements CaseStore {
 				const related = args.related ?? [];
 				let rows = query.selectAll(rowAlias);
 				for (const column of regular) {
+					const calculationContext = {
+						...rowContext,
+						deviceCaseCalculation: true as const,
+					};
 					const value =
 						"deviceText" in column
-							? compileDeviceTextExpression(column.expression, rowContext)
+							? compileDeviceTextExpression(
+									column.expression,
+									calculationContext,
+								)
 							: "kind" in column
-								? compileRecordColumnValue(column.expression, rowContext)
-								: compileExpression(column.expression, rowContext);
+								? compileRecordColumnValue(
+										column.expression,
+										calculationContext,
+									)
+								: compileExpression(column.expression, calculationContext);
 					rows = rows.select(value.as(aliasFor(column.uuid)));
 				}
 				for (const column of related) {

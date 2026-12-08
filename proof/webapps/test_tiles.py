@@ -2154,7 +2154,15 @@ def test_case_views_evaluate_numeric_functions_on_the_restored_case_value(
         for label, value, _ in examples
     ))
     calculations = ("number", "int", "abs", "ceiling", "floor", "round", "string-length")
-    fields = ", '|', ".join(f"{function}(phone_number)" for function in calculations)
+    extended = (
+        "pow(-2, 3)", "min(7, 3, 9)", "max(7, 3, 9)", "sqrt(9)", "exp(0)",
+        "log(1)", "log10(100)", "sin(0)", "cos(0)", "tan(0)", "asin(0)",
+        "acos(1)", "atan(0)", "atan2(0, 1)", "round(pi() * 1000)",
+        "sqrt(-1)", "log(0)", "exp(1000)", "pow(1, 1 div 0)",
+        "1 div min(0, -0.00001 * 0)",
+    )
+    derived = "-8|3|9|3|1|0|2|0|1|0|0|0|0|0|3142|NaN|-Infinity|Infinity|NaN|-Infinity"
+    fields = ", '|', ".join((*[f"{function}(phone_number)" for function in calculations], *extended))
     with webapps_hq.authored_project(webapps_documents["hq-advanced"], "A", configure=enable_web_apps) as project:
         with project.unit.committing():
             app = operations.held_app(project.unit, project.app_id)
@@ -2186,8 +2194,8 @@ def test_case_views_evaluate_numeric_functions_on_the_restored_case_value(
                     listed = run.value(-4)
                     details = run.screens[0]["detail"]
                     observed[label] = {"list": listed, "details": details}
-                    assert f"List: {expected}" in listed, listed
-                    assert any(cell["value"] == f"Details: {expected}" for cell in details["rows"]), details
+                    assert f"List: {expected}|{derived}" in listed, listed
+                    assert any(cell["value"] == f"Details: {expected}|{derived}" for cell in details["rows"]), details
                 evidence(stage, observed)
 
         exercise("hq-authored-numeric-columns", "Households")

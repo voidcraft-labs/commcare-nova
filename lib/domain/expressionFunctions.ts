@@ -355,7 +355,26 @@ export type FunctionArity = Pick<
 >;
 
 /** Scalar calls compiled with the held-value rules for a case datum. */
+export const CASE_MATH_FUNCTIONS = [
+	"log",
+	"log10",
+	"sqrt",
+	"exp",
+	"sin",
+	"cos",
+	"tan",
+	"asin",
+	"acos",
+	"atan",
+	"pow",
+	"atan2",
+	"min",
+	"max",
+	"pi",
+] as const;
+
 export const CASE_DATUM_NUMERIC_CALLS: ReadonlySet<string> = new Set([
+	...CASE_MATH_FUNCTIONS,
 	"number",
 	"int",
 	"abs",

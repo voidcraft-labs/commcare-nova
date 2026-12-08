@@ -78,6 +78,13 @@
 		}
 	},
 	"projectSpaces": {
+		"advancedCaseSearch": {
+			"body": "{\"meta\": {\"total_count\": 1}, \"objects\": [{\"domain_name\": \"nova-proof\", \"project_name\": \"nova-proof\"}]}",
+			"headers": {
+				"Content-Type": "application/json"
+			},
+			"status": 200
+		},
 		"all": {
 			"body": "{\"meta\": {\"total_count\": 1}, \"objects\": [{\"domain_name\": \"nova-proof\", \"project_name\": \"nova-proof\"}]}",
 			"headers": {

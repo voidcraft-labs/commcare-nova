@@ -104,7 +104,10 @@ import {
 	submissionCaseLeafOperand,
 	submittedAnswerOperand,
 } from "@/lib/domain/expression/types";
-import { CASE_DATUM_NUMERIC_CALLS } from "@/lib/domain/expressionFunctions";
+import {
+	CASE_DATUM_NUMERIC_CALLS,
+	CASE_MATH_FUNCTIONS,
+} from "@/lib/domain/expressionFunctions";
 import { CaseSearchUnavailableError } from "../searchRequest";
 import { compileLookupRowCount, compileTableLookup } from "./compileLookup";
 import {
@@ -161,6 +164,8 @@ export type CompilePredicateThunk = (
  */
 export interface ExpressionCompileContext extends TermCompileContext {
 	compilePredicate?: CompilePredicateThunk;
+	/** Numeric values in a device-owned calculation use Core's binary64 operations. */
+	deviceCaseCalculation?: true;
 	/** The current row in the case datum, before its display sort. */
 	caseDatumPosition?: Expression<number>;
 	/** Existing case identities in the signed device's restore order. */
@@ -304,13 +309,13 @@ export function compileExpression(
 			return compileDatetimeCoerce(value, ctx);
 		}
 		case "double":
-			if (ctx.caseDatumPosition !== undefined)
+			if (ctx.caseDatumPosition !== undefined || ctx.deviceCaseCalculation)
 				return caseNodeTestNumber(expr.value, ctx);
 			return ctx.reading === "search"
 				? compileSearchDouble(decodedSearchOperand(expr.value, ctx), ctx)
 				: compileCast(expr.value, "numeric", ctx);
 		case "negate":
-			if (ctx.caseDatumPosition !== undefined)
+			if (ctx.caseDatumPosition !== undefined || ctx.deviceCaseCalculation)
 				return sql`(-${caseNodeTestNumber(expr.value, ctx)})`;
 			return eb(
 				eb.cast(eb.lit(0), "numeric"),
@@ -520,6 +525,14 @@ export function compileExpression(
 					case "floor":
 					case "round":
 						return compileCaseNumericFunction(expr.fn, expr.args[0], ctx);
+				}
+				if ((CASE_MATH_FUNCTIONS as readonly string[]).includes(expr.fn)) {
+					const days =
+						expr.fn === "min" || expr.fn === "max" ? "whole" : "fractional";
+					const operands = expr.args.map((arg) =>
+						caseNodeTestNumber(arg, ctx, days),
+					);
+					return sql<number>`public.nova_case_math(${expr.fn}, ARRAY[${sql.join(operands)}]::float8[])`;
 				}
 			}
 			if (expr.kind === "call" && expr.fn === "substr")
@@ -764,7 +777,7 @@ function compileCaseNodeTestValue(
 	if (scalar === "date" && dateNumber)
 		return sql`jsonb_build_array(${compileNumberDate(expr, ctx, dateNumber)})`;
 	if (scalar === "number")
-		return sql`jsonb_build_array((${compileExpression(expr, ctx)})::float8)`;
+		return sql`jsonb_build_array((${compileExpression(expr, ctx)})::float8::text)`;
 	return sql`to_jsonb((${compileDeviceTextExpression(expr, ctx)})::text)`;
 }
 
@@ -1081,6 +1094,8 @@ export function compileReadingText(
 		return query.select(value.as("result_value"));
 	}
 	if (canReturnNumericCaseText(expr, ctx)) return caseScalarText(expr, ctx);
+	if (ctx.deviceCaseCalculation && isNumericOperand(expr, ctx))
+		return caseScalarText(expr, ctx);
 	if (
 		ctx.reading !== "search" &&
 		expr.kind === "call" &&
@@ -1709,7 +1724,7 @@ function compileArith(
 	right: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
-	if (ctx.caseDatumPosition !== undefined) {
+	if (ctx.caseDatumPosition !== undefined || ctx.deviceCaseCalculation) {
 		const operation = op === "quotient" ? "div" : op;
 		const result = sql`public.nova_device_float_math(${operation}, ${caseNodeTestNumber(left, ctx)}, ${caseNodeTestNumber(right, ctx)})`;
 		return op === "quotient" ? sql`trunc(${result})` : result;
