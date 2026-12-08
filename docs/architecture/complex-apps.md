@@ -1297,7 +1297,16 @@ to the same restored worker case. A conditional update that omits its property
 leaves the last repeat value in place. The pinned HQ editor, Core, and server
 case-processing proof checks zero and two repeat rows, verifies that a
 different worker's record stays unchanged, and exercises the original app
-before and after publish. Signed Preview runs the captured sources against
+before and after publish. Formplayer's application and an installed Android
+app walk the same HQ-made form before and after Nova publishes it back
+(`proof/formplayer/test_nested_worker_repeat.py`,
+`proof/android/test_nested_worker_repeat.py`): each submits one block of the
+signed-in worker's own record per live inner row of every outer row, in form
+order, then the Basic block, and HQ keeps the last value. The reader claims
+such a block under the nested-repeat entry, and the lane's classifier
+(`manifest_value_classes.py::worker_record_save_to_case_shape`) decides it
+there. A model iteration inside another repeat stays refused under its own
+entry. Signed Preview runs the captured sources against
 Postgres.
 
 A worker update can read the case ID of an earlier conditional creation in
