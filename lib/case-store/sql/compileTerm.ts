@@ -1194,20 +1194,29 @@ function jsonbColumnRead(args: {
 		.ref(propertiesRef, readOperator)
 		.key(property);
 	if (dataType === "decimal") {
-		const stored = (eb as DynamicExprBuilder)
-			.ref(propertiesRef, "->")
-			.key(property);
-		const retained =
-			args.reading === "search"
-				? sql`case when pg_input_is_valid(${raw}, 'numeric') then
-				nullif((${raw})::numeric, 'NaN'::numeric) end`
-				: sql`nullif(${coreSortNumber(raw, "decimal", args.viewerTimeZone)[0]}, 'NaN'::double precision)::numeric`;
-		return sql`case when jsonb_typeof(${stored}) = 'string' then ${retained}
-			else ${eb.cast(raw, cast)} end`;
+		if (args.reading === "search")
+			return sql`case when pg_input_is_valid(${raw}, 'numeric') then
+				nullif((${raw})::numeric, 'NaN'::numeric) end`;
+		const text = casePropertyText(
+			sourceAlias,
+			property,
+			args.reading,
+			raw,
+			args.types,
+		);
+		const [parsed] = coreSortNumber(text, "decimal", args.viewerTimeZone);
+		return sql`nullif(${parsed}, 'NaN'::double precision)::numeric`;
 	}
-	// Integer reads use the stored numeric value.
+	if (dataType === "int") {
+		// The new declaration can reach a case before schema catch-up. An
+		// integral Decimal string still reads as its whole value in that window.
+		return sql`(select case when value = trunc(value) and
+			value between -2147483648 and 2147483647 then value::int end
+			from (select case when pg_input_is_valid(${raw}, 'numeric')
+				then (${raw})::numeric end as value offset 0) as whole_case_value)`;
+	}
 	const jsonRead =
-		readOperator === "->>" && dataType !== "int"
+		readOperator === "->>"
 			? casePropertyText(sourceAlias, property, args.reading, raw, args.types)
 			: raw;
 	if (dataType === "datetime") return compileStoredInstant(jsonRead);

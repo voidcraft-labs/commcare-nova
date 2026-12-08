@@ -106,6 +106,7 @@ import {
 	compileExpression,
 	compileIntervalText,
 	compilePredicate,
+	compileRecordColumnValue,
 	compileRelationPath,
 	expressionContextFor,
 	type PredicateCompileContext,
@@ -1159,7 +1160,9 @@ export class PostgresCaseStore implements CaseStore {
 			const expr =
 				"deviceText" in column
 					? compileDeviceTextExpression(column.expression, exprCtx)
-					: compileExpression(column.expression, exprCtx);
+					: "kind" in column
+						? compileRecordColumnValue(column.expression, exprCtx)
+						: compileExpression(column.expression, exprCtx);
 			qb = qb.select(expr.as(aliasFor(column.uuid)));
 		}
 		for (const [id, key] of distances) {

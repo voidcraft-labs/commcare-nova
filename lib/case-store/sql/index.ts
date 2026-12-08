@@ -36,6 +36,7 @@ export type {
 export {
 	compileDeviceTextExpression,
 	compileExpression,
+	compileRecordColumnValue,
 	compileSubmittedDecimalValue,
 	compileSubmittedTextValue,
 } from "./compileExpression";

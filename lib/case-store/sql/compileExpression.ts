@@ -92,6 +92,7 @@ import {
 	type TermCompileContext,
 } from "./compileTerm";
 import { compileCoreDayNumber, compileEpochDayInstant } from "./coreDayNumber";
+import { coreSortNumber } from "./coreSortNumber";
 import type { Database } from "./database";
 import {
 	NAIVE_TEMPORAL_TEXT_PATTERN,
@@ -178,6 +179,15 @@ export function compileExpression(
 			eb.lit(false),
 		) as AliasableExpression<unknown>;
 	}
+	if (
+		ctx.reading !== "search" &&
+		(expr.kind === "if" ||
+			expr.kind === "switch" ||
+			expr.kind === "coalesce") &&
+		isNumericOperand(expr, ctx) &&
+		hasNumericCaseCopyOutput(expr, ctx)
+	)
+		return compileNumericCaseCopy(expr, ctx);
 	switch (expr.kind) {
 		case "term":
 			return compileTerm(expr.term, ctx);
@@ -378,6 +388,17 @@ export function compileReadingText(
 	]);
 }
 
+/** A calculated column displays the result's actual restored case text.
+ * Other results keep the projection the column renderer already consumes. */
+export function compileRecordColumnValue(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> {
+	return hasNumericCaseCopyOutput(expr, ctx)
+		? compileReadingCaseText(expr, ctx)
+		: compileExpression(expr, ctx);
+}
+
 /**
  * A `DomainExpression` as the text a device reads for it, for a case list's
  * order. Every value reads as `compileReadingText` gives it, but two:
@@ -552,6 +573,85 @@ function compileCaseCopyBranch(
 		return sql`to_jsonb((${compileCast(value, "numeric", ctx)})::float8)`;
 	}
 	return sql`to_jsonb((${compileExpression(value, ctx)})::text)`;
+}
+
+/** XPath selects a nonblank restored leaf before reading it as a number.
+ * A present value that is not numeric must not select a later fallback. */
+function compileNumericCaseCopy(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> {
+	const value = sql.ref("case_number.value");
+	const [parsed] = coreSortNumber(
+		sql<string>`(${value} ->> 'caseLeaf')`,
+		"decimal",
+		ctx.bindings.viewerTimeZone,
+	);
+	return sql`(select case jsonb_typeof(${value})
+		when 'object' then nullif(${parsed}, 'NaN'::double precision)::numeric
+		else (${value} #>> '{}')::numeric end
+		from (select ${compileCaseCopyBranch(expr, ctx)} as value offset 0) as case_number)`;
+}
+
+function comparisonCaseValue(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> {
+	const selected = compileCaseValueBranches(expr, ctx, comparisonCaseValue);
+	if (selected !== undefined) return selected;
+	const leaf = storedCaseCopyLeaf(expr, ctx);
+	if (leaf !== undefined) return sql`to_jsonb((${leaf})::text)`;
+	if (!isNumericOperand(expr, ctx))
+		return sql`to_jsonb((${compileDeviceTextExpression(expr, ctx)})::text)`;
+	if (
+		expr.kind === "term" &&
+		expr.term.kind === "field" &&
+		ctx.bindings.formFields?.get(expr.term.uuid) === ""
+	)
+		return sql`null::jsonb`;
+	return sql`jsonb_build_array((${compileCast(expr, "numeric", ctx)})::float8)`;
+}
+
+/** Core compares the values of the branches that actually ran. A restored
+ * case value is text. An authored number makes the other operand numeric. */
+export function compileDeviceCaseCopyEquality(
+	left: DomainExpression,
+	right: DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<SqlBool> | undefined {
+	if (
+		ctx.reading !== "casedb" ||
+		(!hasNumericCaseCopyOutput(left, ctx) &&
+			!hasNumericCaseCopyOutput(right, ctx))
+	)
+		return undefined;
+	for (const expr of [left, right]) {
+		const type = scalarDataType(typeOf(expr, recordQueryContextFor(ctx))?.data);
+		if (
+			type !== "int" &&
+			type !== "decimal" &&
+			type !== "text" &&
+			type !== "single_select" &&
+			type !== "multi_select"
+		)
+			return undefined;
+	}
+	const lhs = sql.ref("device_case_values.lhs");
+	const rhs = sql.ref("device_case_values.rhs");
+	const valueAsNumber = (value: AliasableExpression<unknown>) => {
+		const [parsed] = coreSortNumber(
+			sql<string>`(${value} #>> '{}')`,
+			"decimal",
+			ctx.bindings.viewerTimeZone,
+		);
+		return sql`case when jsonb_typeof(${value}) = 'array'
+			then (${value}->>0)::float8 else ${parsed} end`;
+	};
+	return sql<SqlBool>`(select case when jsonb_typeof(${lhs}) = 'array' or jsonb_typeof(${rhs}) = 'array'
+		then coalesce(abs((${valueAsNumber(lhs)}) - (${valueAsNumber(rhs)})) < 1e-12, false)
+		else coalesce(${lhs} #>> '{}', '') = coalesce(${rhs} #>> '{}', '') end
+		from (select ${comparisonCaseValue(left, ctx)} as lhs,
+			${comparisonCaseValue(right, ctx)} as rhs offset 0) as device_case_values)`;
 }
 
 /** Module-scoped expression builder. */
@@ -1062,9 +1162,11 @@ function compileCoalesce(
 			: (eb.selectFrom(projection) as unknown as DynamicBranchQuery);
 		const value = branchValueRef(alias);
 		const blank =
-			branch === compileCaseCopyBranch
-				? sql<SqlBool>`case when jsonb_typeof(${value}) = 'object' then coalesce(${value}->>'caseLeaf','') = '' else coalesce(${value} #>> '{}','') = '' end`
-				: eb.or([eb(value, "is", null), eb(eb.cast(value, "text"), "=", "")]);
+			branch === comparisonCaseValue
+				? sql<SqlBool>`coalesce(${value} #>> '{}', '') = ''`
+				: branch === compileCaseCopyBranch
+					? sql<SqlBool>`case when jsonb_typeof(${value}) = 'object' then coalesce(${value}->>'caseLeaf','') = '' else coalesce(${value} #>> '{}','') = '' end`
+					: eb.or([eb(value, "is", null), eb(eb.cast(value, "text"), "=", "")]);
 		valueExprs.push(eb.case().when(blank).then(null).else(value).end());
 		valueContext = withNumericBranchCondition(valueContext, blank);
 	}

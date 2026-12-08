@@ -10,7 +10,7 @@
 import { type Kysely, sql } from "kysely";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import type { CaseType } from "@/lib/domain";
+import { type CaseType, calculatedColumn } from "@/lib/domain";
 import {
 	coalesce,
 	concat,
@@ -397,6 +397,7 @@ describe("a follow-up that writes nothing", () => {
 
 	it.each([
 		[7, true, "7.0"],
+		[10_000_000, true, "1.0E7"],
 		["007", true, "007"],
 		["blue", true, "blue"],
 		["", true, "21"],
@@ -453,9 +454,19 @@ describe("a follow-up that writes nothing", () => {
 				caseType: "patient",
 				reading: CASEDB_READING,
 				caseTypeSchemas: SCHEMAS,
-				calculated: [{ uuid: "label", expression: label, deviceText: true }],
+				calculated: [
+					calculatedColumn(
+						testUuid("copied-case-value"),
+						"Value",
+						term(prop("patient", "userid")),
+					),
+					calculatedColumn(testUuid("calculated-case-label"), "Label", label),
+				],
 			});
-			expect(displayed[0]?.calculated?.label).toBe(`ID ${expected}`);
+			expect(displayed[0]?.calculated).toEqual({
+				[testUuid("copied-case-value")]: expected,
+				[testUuid("calculated-case-label")]: `ID ${expected}`,
+			});
 			expect(caseRowToFormPreload(restored.rows[0]).get("userid")).toBe(
 				expected,
 			);
@@ -468,8 +479,56 @@ describe("a follow-up that writes nothing", () => {
 					predicate: gt(prop("patient", "userid"), literal(0)),
 				});
 				expect(matches.map((row) => row.case_id)).toEqual(
-					expected === "blue" ? [] : [ALICE],
+					expected === "blue" ||
+						(reading === CASEDB_READING && expected === "1.0E7")
+						? []
+						: [ALICE],
 				);
+			}
+			const fallback = coalesce(
+				term(prop("patient", "weight")),
+				term(literal(21)),
+			);
+			const reused = await store.query({
+				appId: APP_ID,
+				caseType: "patient",
+				reading: CASEDB_READING,
+				caseTypeSchemas: SCHEMAS,
+				predicate: gt(fallback, literal(0)),
+			});
+			expect(reused.map((row) => row.case_id)).toEqual(
+				stored === "blue" || stored === 10_000_000 ? [] : [ALICE],
+			);
+			const retained = await store.query({
+				appId: APP_ID,
+				caseType: "patient",
+				reading: CASEDB_READING,
+				caseTypeSchemas: SCHEMAS,
+				predicate: gt(prop("patient", "weight"), literal(0)),
+			});
+			expect(retained.map((row) => row.case_id)).toEqual(
+				stored === "" || stored === "blue" || stored === 10_000_000
+					? []
+					: [ALICE],
+			);
+			const selectedBranch = ifExpr(
+				eq(literal("read"), literal("read")),
+				term(prop("patient", "weight")),
+				term(literal(7)),
+			);
+			for (const [other, matches] of [
+				[term(prop("patient", "userid")), copy && stored !== ""],
+				[term(literal(7)), stored === 7 || stored === "007"],
+				[term(literal("7")), false],
+			] as const) {
+				const cases = await store.query({
+					appId: APP_ID,
+					caseType: "patient",
+					reading: CASEDB_READING,
+					caseTypeSchemas: SCHEMAS,
+					predicate: eq(selectedBranch, other),
+				});
+				expect(cases.map((row) => row.case_id)).toEqual(matches ? [ALICE] : []);
 			}
 			await submit(
 				store,

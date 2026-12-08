@@ -114,6 +114,7 @@ import { CaseSearchUnavailableError } from "../searchRequest";
 import { certifiedFuzzyMatch } from "./certifiedFuzzyMatch";
 import {
 	type CompilePredicateThunk,
+	compileDeviceCaseCopyEquality,
 	compileDeviceTextExpression,
 	compileExpression,
 	compileTemporalValues,
@@ -622,6 +623,12 @@ function compileEquality(
 		return compileValueListEquality(left, right, ctx);
 	if (left.kind === "value-list")
 		return compileValueListEquality(right, left, ctx);
+	const deviceCaseEquality = compileDeviceCaseCopyEquality(
+		left,
+		right,
+		expressionContextFor(ctx),
+	);
+	if (deviceCaseEquality !== undefined) return deviceCaseEquality;
 	const leftLeaf = directStoredProperty(left);
 	const rightLeaf = directStoredProperty(right);
 	const lexical = (leaf: PropertyRef) =>

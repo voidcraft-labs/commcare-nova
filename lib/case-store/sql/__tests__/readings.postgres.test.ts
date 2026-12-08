@@ -262,15 +262,10 @@ test("reads the opaque case-id by its runtime value and keeps the restored owner
 	expect(await read("casedb", "owner_id", "text", "opening")).toBe("7.0");
 });
 
-test("uses JSON numbers for a typed read before a decimal schema becomes an integer schema", async ({
+test("reads retained values while a Decimal declaration becomes Whole number", async ({
 	db,
 }) => {
 	await seed(db);
-	await db
-		.updateTable("cases")
-		.set({ properties: JSON.stringify({ score: 7 }) })
-		.where("case_id", "=", CHILD)
-		.execute();
 	await db
 		.insertInto("case_type_schemas")
 		.values({
@@ -298,13 +293,28 @@ test("uses JSON numbers for a typed read before a decimal schema becomes an inte
 		]),
 	};
 	const value = compileExpression(term(prop("visit", "score")), ctx);
-	expect(
+	for (const [score, expected] of [
+		[7, 7],
+		["7.0", 7],
+		["007", 7],
+		["7.000000000000000001", null],
+		["blue", null],
+		["2147483648", null],
+	] as const) {
 		await db
-			.selectFrom("cases as c")
-			.where("c.case_id", "=", CHILD)
-			.select(value.as("value"))
-			.executeTakeFirstOrThrow(),
-	).toEqual({ value: 7 });
+			.updateTable("cases")
+			.set({ properties: JSON.stringify({ score }) })
+			.where("case_id", "=", CHILD)
+			.execute();
+		expect(
+			await db
+				.selectFrom("cases as c")
+				.where("c.case_id", "=", CHILD)
+				.select(value.as("value"))
+				.executeTakeFirstOrThrow(),
+			JSON.stringify(score),
+		).toEqual({ value: expected });
+	}
 });
 
 test("each reading gives the system dates the class its runtime holds them in, and closed_on only to search", async ({
