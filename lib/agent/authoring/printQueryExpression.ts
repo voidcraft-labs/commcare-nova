@@ -19,6 +19,7 @@ import {
 } from "@/lib/domain/expression/types";
 import {
 	CASE_DATUM_NUMERIC_CALLS,
+	CASE_UTF16_REWRITE_CALLS,
 	FUNCTION_REGISTRY,
 	WORKER_SEARCH_SCALAR_CALLS,
 } from "@/lib/domain/expressionFunctions";
@@ -536,6 +537,17 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 					return call(value.fn, ...value.args.map(expression));
 				if (value.fn === "number")
 					return call("numeric", ...value.args.map(expression));
+				if (CASE_UTF16_REWRITE_CALLS.has(value.fn)) {
+					const spec = FUNCTION_REGISTRY.get(value.fn);
+					return call(
+						value.fn,
+						...value.args.map((argument, index) =>
+							spec?.booleanCoercion?.includes(index) && isConditionArm(argument)
+								? predicate(argument)
+								: expression(argument),
+						),
+					);
+				}
 				if (WORKER_SEARCH_SCALAR_CALLS.has(value.fn))
 					return call(value.fn, ...value.args.map(expression));
 				throw new Error(

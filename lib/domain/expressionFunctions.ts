@@ -27,6 +27,8 @@ export interface FunctionSpec {
 	volatile?: boolean;
 	/** Positional parameter types. Omit for variadic or all-any functions. */
 	paramTypes?: XPathType[];
+	/** Core applies toBoolean to these arguments, accepting every scalar class. */
+	booleanCoercion?: readonly number[];
 	/** Variadic groups add this many arguments after the minimum. */
 	argumentStep?: number;
 	/**
@@ -272,8 +274,8 @@ export const FUNCTION_REGISTRY: ReadonlyMap<string, FunctionSpec> = new Map<
 	["is-point-inside-polygon", bool(2, 2, ["string", "string"])],
 
 	// ── Sort / Collection ─────────────────────────────────────────────
-	["sort", str(1, 2)],
-	["sort-by", str(2, 3)],
+	["sort", { ...str(1, 2), booleanCoercion: [1] }],
+	["sort-by", { ...str(2, 3), booleanCoercion: [2] }],
 	// XPathDistinctValuesFunc reads its argument through getSequence.
 	[
 		"distinct-values",

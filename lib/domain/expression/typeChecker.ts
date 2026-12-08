@@ -3992,13 +3992,14 @@ function inferNode(
 						ctx.slot.slot === "case_operation_write_value" ||
 						position === "case-node-test") &&
 					!effectiveBooleanOfAnswer(argument, "condition");
-				const type = scalarTest
-					? inferAt(argument, ctx, errors, path)
-					: recordTest
-						? read(argument, path, "condition")
-						: branches && ctx.ruleSet === "record"
-							? readBranch(argument, path, position)
-							: read(argument, path);
+				const type =
+					scalarTest || spec?.booleanCoercion?.includes(index)
+						? inferAt(argument, ctx, errors, path)
+						: recordTest
+							? read(argument, path, "condition")
+							: branches && ctx.ruleSet === "record"
+								? readBranch(argument, path, position)
+								: read(argument, path);
 				if (
 					spec?.paramTypes?.[index] === "number" &&
 					position !== "case-node-test"

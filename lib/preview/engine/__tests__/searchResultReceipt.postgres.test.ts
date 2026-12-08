@@ -2894,11 +2894,12 @@ it("keeps HQ-authored case column calculations in the signed list and Details af
 	if (listed.kind !== "rows") throw new Error(JSON.stringify(listed));
 	for (const [id, spelling, expected] of cases) {
 		const caseId = `numeric-${id}`;
+		const composed = `${expected}|2|${spelling ?? ""}|b b a c|😀/AB`;
 		expect(
 			listed.rows.find(({ case_id }) => case_id === caseId)?.calculated[
 				listColumn.uuid
 			],
-		).toBe(`List: ${expected}`);
+		).toBe(`List: ${composed}`);
 		const detail = await loadCaseDataAction(
 			appId,
 			"household",
@@ -2919,7 +2920,7 @@ it("keeps HQ-authored case column calculations in the signed list and Details af
 		);
 		expect(detail).toMatchObject({
 			kind: "row",
-			row: { calculated: { [detailColumn.uuid]: `Details: ${expected}` } },
+			row: { calculated: { [detailColumn.uuid]: `Details: ${composed}` } },
 		});
 		const stored = await sql<{
 			phone_number: string | null;

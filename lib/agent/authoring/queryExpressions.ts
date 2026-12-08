@@ -44,6 +44,7 @@ import {
 } from "@/lib/domain/expression/types";
 import {
 	CASE_DATUM_NUMERIC_CALLS,
+	CASE_UTF16_REWRITE_CALLS,
 	FUNCTION_REGISTRY,
 	functionArityIssue,
 	QUERY_FUNCTIONS,
@@ -950,6 +951,19 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 			return {
 				kind: name === "number" ? "double" : `${name}-coerce`,
 				value: value(args[0]),
+			};
+		}
+		if (CASE_UTF16_REWRITE_CALLS.has(name)) {
+			arity(name, args);
+			const spec = FUNCTION_REGISTRY.get(name);
+			return {
+				kind: "call",
+				fn: name,
+				args: args.map((argument, index) =>
+					spec?.booleanCoercion?.includes(index)
+						? nodeTest(argument)
+						: branch(argument),
+				),
 			};
 		}
 		const scalar = searchScalarCall(name, args);
