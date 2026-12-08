@@ -589,7 +589,10 @@ describe("lookupTableStanding", () => {
 			};
 			const options = {
 				siblings: [
-					{ ...sibling(existing.table, plainTable.id), jsonDestination: true },
+					{
+						...sibling(existing.table, plainTable.id),
+						jsonDestination: true as const,
+					},
 				],
 			};
 			expect(standingOf(source("before"), project, options).kind).toBe(
