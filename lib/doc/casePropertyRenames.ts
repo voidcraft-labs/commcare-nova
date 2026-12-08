@@ -23,13 +23,18 @@ import {
 	nameAfterReachedPropertyRename,
 	reachedPropertyRename,
 } from "@/lib/domain/columnRelation";
-import { mapCasePropertiesInExpression } from "@/lib/domain/expression/rewrite";
+import {
+	type CaseEffectPropertyNameResolver,
+	mapCasePropertiesInExpression,
+} from "@/lib/domain/expression/rewrite";
+import { formNodeKey } from "@/lib/domain/expression/types";
 import { walkExpressionTerms } from "@/lib/domain/expression/walk";
 import { openingAssignmentPropertyType } from "@/lib/domain/formOpeningAssignments";
 import { translationSourceFingerprintsEqual } from "@/lib/domain/localization";
 import { expressionSlotValues } from "@/lib/domain/referenceSlots";
 import { moduleCaseProperties } from "./moduleCaseProperties";
 import {
+	renamedCaseOperationProperty,
 	rewriteFieldReferenceSlots,
 	rewriteFormReferenceSlots,
 	rewriteModuleCaseRefs,
@@ -342,12 +347,46 @@ export function rewriteCasePropertyCarriers(
 	resolve: (caseType: string, property: string) => string | undefined,
 ): void {
 	const relationTypes = caseTypesWithRelations(doc);
+	// Snapshot the written names before rewriting any slot. A formula and
+	// its bind follow the same write, even during a simultaneous rename.
+	const caseEffectRenames = new Map<string, string>();
+	for (const [module, formUuids] of Object.entries(doc.formOrder)) {
+		for (const formUuid of formUuids) {
+			const form = doc.forms[formUuid];
+			if (form === undefined) continue;
+			for (const operation of form.caseOperations ?? []) {
+				for (const write of operation.writes ?? []) {
+					const renamed = renamedCaseOperationProperty(form, operation, write, {
+						doc,
+						caseTypes: relationTypes,
+						moduleCaseType: doc.modules[module]?.caseType,
+						resolveCaseProperty: resolve,
+					});
+					if (renamed === write.property) continue;
+					caseEffectRenames.set(
+						formNodeKey({
+							kind: "form-case-effect",
+							operation: operation.uuid,
+							via: write.via?.map(({ identifier }) => identifier),
+							facet: { role: "property", name: write.property },
+						}),
+						renamed,
+					);
+				}
+			}
+		}
+	}
+	const resolveCaseEffect: CaseEffectPropertyNameResolver | undefined =
+		caseEffectRenames.size === 0
+			? undefined
+			: (node) => caseEffectRenames.get(formNodeKey(node));
 	const translationUnitsBefore = new Map(
 		collectTranslationUnits(doc).map((unit) => [unit.id, unit]),
 	);
 	for (const field of Object.values(doc.fields)) {
 		rewriteFieldReferenceSlots(field, {
 			resolveCaseProperty: resolve,
+			resolveCaseEffect,
 			caseTypes: relationTypes,
 		});
 	}
@@ -364,6 +403,7 @@ export function rewriteCasePropertyCarriers(
 			rewriteFormReferenceSlots(form, {
 				doc,
 				resolveCaseProperty: resolve,
+				resolveCaseEffect,
 				caseTypes: relationTypes,
 				...(moduleCaseType !== undefined && { moduleCaseType }),
 			});
@@ -426,6 +466,7 @@ export function rewriteCasePropertyCarriers(
 							expression,
 							resolve,
 							doc.caseTypes ?? [],
+							resolveCaseEffect,
 						),
 					);
 				}

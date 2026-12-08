@@ -25,6 +25,7 @@ import { runValidation } from "@/lib/commcare/validator/runner";
 import { FormPath } from "@/lib/commcare/xform/formPath";
 import { parseFormExpression } from "@/lib/commcare/xpath/expressionAst";
 import { formNodeProjection } from "@/lib/commcare/xpath/formNodeProjection";
+import { rewriteCasePropertyCarriers } from "@/lib/doc/casePropertyRenames";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc, CaseOperation, Uuid } from "@/lib/domain";
 import { eq } from "@/lib/domain/expression/builders";
@@ -283,6 +284,52 @@ describe("planFormCaseWire", () => {
 		operation.writes = operation.writes.slice(1);
 		expect(checkFormLogicSlot(edited, slot, counted)).toEqual([]);
 		expect(checkFormLogicSlot(edited, slot, many)).toEqual([]);
+	});
+
+	it("renames an update leaf and the formula and predicate that read it together", () => {
+		const { doc, formUuid } = placementFixture("followup", {
+			operations: () => [
+				own({ writes: [{ property: "age", value: read("age") }] }),
+			],
+		});
+		const field = doc.fields[U("flag")];
+		if (field.kind !== "hidden")
+			throw new Error("Missing the observing formula");
+		const slot = {
+			entity: "field",
+			uuid: field.uuid,
+			slot: "calculate",
+		} as const;
+		const parsed = parseFormExpression("string(/data/case/update/age[1])", {
+			doc,
+			slot,
+			lookup: new Map(),
+		});
+		if (!parsed.ok || parsed.expression === undefined)
+			throw new Error(JSON.stringify(parsed));
+		const edited = structuredClone(doc);
+		edited.fields[field.uuid] = { ...field, calculate: parsed.expression };
+		rewriteCasePropertyCarriers(edited, (type, property) =>
+			type === "patient" && property === "age" ? "age_at_visit" : undefined,
+		);
+		const updated = edited.fields[field.uuid];
+		if (updated.kind !== "hidden" || updated.calculate === undefined)
+			throw new Error("Missing the rewritten formula");
+		expect(
+			edited.forms[formUuid].caseOperations?.[0]?.writes?.[0]?.property,
+		).toBe("age_at_visit");
+		expect(updated.calculate).toMatchObject({
+			kind: "call",
+			args: [
+				{
+					term: {
+						node: { facet: { name: "age_at_visit" } },
+						filters: [{ step: { facet: { name: "age_at_visit" } } }],
+					},
+				},
+			],
+		});
+		expect(checkFormLogicSlot(edited, slot, updated.calculate)).toEqual([]);
 	});
 
 	it("reports the missing name when a candidate registration's formula still reads its case ID", () => {
