@@ -19,12 +19,17 @@ import {
 	typeOf,
 	UNREADABLE_DATETIME_NEXT,
 } from "@/lib/domain/expression/typeChecker";
-import type {
-	Expression,
-	SlotContextRef,
-	Term,
+import {
+	type Expression,
+	formReadNode,
+	isFormCaseEffectRead,
+	type SlotContextRef,
+	type Term,
 } from "@/lib/domain/expression/types";
-import { walkExpression } from "@/lib/domain/expression/walk";
+import {
+	walkExpression,
+	walkExpressionTerms,
+} from "@/lib/domain/expression/walk";
 import { formOfField } from "@/lib/domain/fieldForm";
 import { caseReferenceText } from "@/lib/domain/hashtagSegments";
 import { PLATFORMS, platformRefusalMessage } from "@/lib/domain/platforms";
@@ -37,6 +42,7 @@ import {
 	companionOpeningCanHaveResults,
 	SHARED_COMPANION_VALUES_MESSAGE,
 } from "../sessionContext";
+import { formNodeProjection } from "../xpath/formNodeProjection";
 import {
 	type ValidationError,
 	type ValidationErrorCode,
@@ -790,9 +796,26 @@ export function formLogicFindings(
 			},
 		});
 	}
+	let readsCaseEffect = false;
+	walkExpressionTerms(expression, (term) => {
+		if (
+			(term.kind === "form-node" || term.kind === "field") &&
+			(isFormCaseEffectRead(formReadNode(term)) ||
+				term.filters?.some(({ step }) => isFormCaseEffectRead(step)))
+		)
+			readsCaseEffect = true;
+	});
+	const checked =
+		doc !== undefined && form !== undefined && readsCaseEffect
+			? {
+					...ctx,
+					formNodeGraph: formNodeProjection(doc, form, { surface: "wire" })
+						.graph,
+				}
+			: ctx;
 	return [
-		...semanticCheckErrors(checkExpression(expression, ctx)).map((error) =>
-			formLogicFinding(error, ctx, expression),
+		...semanticCheckErrors(checkExpression(expression, checked)).map((error) =>
+			formLogicFinding(error, checked, expression),
 		),
 		...locationsReadNeedsOrganization(expression, ctx),
 		...sharedLookup,

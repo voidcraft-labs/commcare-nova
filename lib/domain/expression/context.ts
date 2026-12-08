@@ -83,6 +83,7 @@ import { formTranslationUnits } from "../translationUnits";
 import { userPropertySlugsByUuid } from "../users";
 import type { Uuid } from "../uuid";
 import { expressionChildren } from "./children";
+import type { FormNodeGraph } from "./formNodes";
 import {
 	type FormStructure,
 	type FormStructureField,
@@ -410,6 +411,8 @@ export interface ExpressionContext {
 	readonly profile: SlotProfile;
 	readonly facts: ExpressionFacts;
 	readonly form?: FormExpressionFacts;
+	/** The supplied form projection, for nodes present only in a native build. */
+	readonly formNodeGraph?: FormNodeGraph;
 	readonly sourceNode?: FormNodeRef;
 	readonly contextNode?: FormNodeRef;
 	readonly rows: readonly RowScope[];

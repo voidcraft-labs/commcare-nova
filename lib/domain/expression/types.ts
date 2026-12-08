@@ -392,6 +392,14 @@ export type FormReadTerm = Extract<
 >;
 
 /** A leaf's identity is independent of the path spelling that reaches it. */
+/** Whether a read names a case transaction or a path beneath one. */
+export function isFormCaseEffectRead(node: FormNodeRef): boolean {
+	return (
+		node.kind === "form-case-effect" ||
+		(node.kind === "form-child-path" && node.anchor.kind === "form-case-effect")
+	);
+}
+
 export function formReadNode(term: FormReadTerm): FormNodeRef {
 	switch (term.kind) {
 		case "field":

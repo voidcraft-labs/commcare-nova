@@ -153,6 +153,7 @@ import {
 	formNodeKey,
 	isConditionArm,
 	isExpression,
+	isFormCaseEffectRead,
 	isRelationPath,
 	type Literal,
 	type Term,
@@ -4651,12 +4652,18 @@ function inferTerm(
 					: structuralSeveral(term, ctx, ctx.form);
 			const form = ctx.form;
 			const node: FormNodeRef = term.kind === "form-node" ? term.node : term;
-			if (form === undefined || !formNodeGraph(form).has(node))
+			const graph =
+				form === undefined
+					? undefined
+					: (ctx.formNodeGraph ?? formNodeGraph(form));
+			if (form === undefined || graph === undefined || !graph.has(node))
 				return fail(
 					"unknown-form-field",
-					"This reads a question that isn't available here. You can choose another question, or remove this reference.",
+					isFormCaseEffectRead(node)
+						? "This expression reads a part of a case change that is no longer available. You can update the case change or remove the reference."
+						: "This reads a question that isn't available here. You can choose another question, or remove this reference.",
 				);
-			const nodePath = formNodeGraph(form).path(node) ?? [];
+			const nodePath = graph.path(node) ?? [];
 			if (term.rootWildcard && term.spelling !== "absolute")
 				return fail(
 					"unknown-form-field",
@@ -4664,6 +4671,13 @@ function inferTerm(
 				);
 			let previousStep = term.spelling === "absolute" ? -1 : 0;
 			for (const [index, filter] of (term.filters ?? []).entries()) {
+				// The domain can validate the operation's existence and scope.
+				// Physical case wrappers are checked by the form projection.
+				if (
+					ctx.formNodeGraph === undefined &&
+					isFormCaseEffectRead(filter.step)
+				)
+					continue;
 				const step = nodePath.findIndex(
 					(candidate) => formNodeKey(candidate) === formNodeKey(filter.step),
 				);
@@ -5185,7 +5199,7 @@ function structuralSeveral(
 	ctx: ExpressionContext,
 	form: FormExpressionFacts,
 ): StructuralSource | undefined {
-	const graph = formNodeGraph(form);
+	const graph = ctx.formNodeGraph ?? formNodeGraph(form);
 	const repeatsOn = (node: FormNodeRef | undefined): readonly Uuid[] =>
 		node === undefined
 			? []

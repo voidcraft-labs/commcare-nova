@@ -930,7 +930,12 @@ export function bindFormSyntax(
 		worker: (slug, source) => formUserProperty(scope, slug, source),
 	};
 	try {
-		let expression = bind(rootNode, context);
+		let expression = bind(
+			rootNode,
+			binder.projection === undefined
+				? context
+				: { ...context, formNodeGraph: binder.projection.graph },
+		);
 		if (scope.slot.entity === "field" && scope.slot.slot === "default_value")
 			expression = choiceFor(
 				expression,
