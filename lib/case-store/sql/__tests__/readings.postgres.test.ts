@@ -1083,6 +1083,21 @@ test("rewrites complete and intermediate UTF-16 strings in calculated case colum
 	});
 	const substring = (from: number, to: number) =>
 		call("substr", text("A😀B"), num(from), num(to));
+	const compressedId = (
+		value: number,
+		growth: string,
+		lead: string,
+		body: string,
+		width: number,
+	) =>
+		call(
+			"id-compress",
+			num(value),
+			text(growth),
+			text(lead),
+			text(body),
+			num(width),
+		);
 	const examples = [
 		[call("substring-before", text("north/north/south"), text("/")), "north"],
 		[
@@ -1127,6 +1142,12 @@ test("rewrites complete and intermediate UTF-16 strings in calculated case colum
 		[call("checksum", text("verhoeff"), text("41310785898")), "4"],
 		[call("checksum", text("verhoeff"), text("٤١٣1０7٨5٨9٨")), "4"],
 		[call("checksum", text("verhoeff"), num(236)), "3"],
+		[compressedId(0, "CD", "AB", "ABCDE", 1), "AA"],
+		[compressedId(9, "CD", "AB", "ABCDE", 1), "BE"],
+		[compressedId(10.9, "CD", "AB", "ABCDE", 1.9), "DAA"],
+		[compressedId(0, "CD", "A", "", 0), "A"],
+		[call("string-length", compressedId(1, "😀", "A", "", 0)), "2"],
+		[call("string-length", compressedId(1, "CD", "A", "01", 63)), "64"],
 		[
 			call(
 				"checksum",
@@ -1229,6 +1250,16 @@ test("rewrites complete and intermediate UTF-16 strings in calculated case colum
 	]) {
 		await expectCaseCalculationFailure(invalid, ctx, "22023");
 	}
+	await expectCaseCalculationFailure(
+		compressedId(0, "AB", "BC", "01", 1),
+		ctx,
+		"22023",
+	);
+	await expectCaseCalculationFailure(
+		compressedId(1, "CD", "A", "01", 64),
+		ctx,
+		"22012",
+	);
 });
 
 test("calculated case columns keep Core numeric results in lists and Search Details", async ({

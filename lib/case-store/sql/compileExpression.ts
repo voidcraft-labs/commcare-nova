@@ -488,6 +488,12 @@ export function compileExpression(
 		case "call": {
 			if (
 				expr.kind === "call" &&
+				expr.fn === "id-compress" &&
+				ctx.reading !== "search"
+			)
+				return utf16Text(compileCaseCompressedId(expr.args, ctx));
+			if (
+				expr.kind === "call" &&
 				expr.fn === "checksum" &&
 				ctx.reading !== "search"
 			) {
@@ -1021,6 +1027,23 @@ function javaIntOperand(expr: DomainExpression, ctx: ExpressionCompileContext) {
 		coalesce(${numericCaseValue(expr, ctx)}, 0))))::bigint`;
 }
 
+function caseNodeTestJavaInt32(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+) {
+	return sql`trunc(greatest(-2147483648, least(2147483647,
+		coalesce(nullif(${caseNodeTestNumber(expr, ctx, "whole")}, 'NaN'::float8), 0))))::int`;
+}
+
+function compileCaseCompressedId(
+	[input, growth, lead, body, width]: readonly DomainExpression[],
+	ctx: ExpressionCompileContext,
+) {
+	return sql`public.nova_device_id_compress(${caseNodeTestJavaInt32(input, ctx)},
+		${compileCaseUtf16Value(growth, ctx)}, ${compileCaseUtf16Value(lead, ctx)},
+		${compileCaseUtf16Value(body, ctx)}, ${caseNodeTestJavaInt32(width, ctx)})`;
+}
+
 function randomBase36(length: Expression<unknown>) {
 	return sql<string>`(select coalesce(string_agg(
 		substr('0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ', 1 + floor(random() * 36)::int, 1), ''), '')
@@ -1032,6 +1055,7 @@ function carriesCaseUtf16(expr: DomainExpression): boolean {
 		(expr.kind === "call" &&
 			(expr.fn === "substr" ||
 				expr.fn === "join" ||
+				expr.fn === "id-compress" ||
 				CASE_UTF16_REWRITE_CALLS.has(expr.fn))) ||
 		expressionChildren(expr).some(
 			(child) => child.kind === "expression" && carriesCaseUtf16(child.value),
@@ -1065,6 +1089,8 @@ function compileCaseUtf16(
 		return compileCaseSubstring(expr.args, ctx);
 	if (expr.kind === "call" && expr.fn === "join")
 		return compileCaseJoin(expr.args, ctx);
+	if (expr.kind === "call" && expr.fn === "id-compress")
+		return compileCaseCompressedId(expr.args, ctx);
 	if (expr.kind === "call" && CASE_UTF16_REWRITE_CALLS.has(expr.fn))
 		return compileCaseUtf16Rewrite(expr.fn, expr.args, ctx);
 	if (expr.kind === "call" && expr.fn === "cond")
@@ -1203,9 +1229,7 @@ function compileCaseChecklist(
 			: sql`coalesce((select item from unnest(${column}) as scalar(item)), 'NaN'::float8)`;
 	};
 	if (fn === "checklist") {
-		const whole = (expr: DomainExpression) => sql`
-			trunc(greatest(-2147483648, least(2147483647,
-				coalesce(nullif(${number(expr)}, 'NaN'::float8), 0))))::bigint`;
+		const whole = (expr: DomainExpression) => caseNodeTestJavaInt32(expr, ctx);
 		const flags =
 			(factors.length === 1 &&
 				compileCaseChecklistColumn(factors[0], ctx, "flag")) ||

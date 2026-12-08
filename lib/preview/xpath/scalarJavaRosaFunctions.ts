@@ -159,12 +159,13 @@ function idCompress(
 	args: readonly XPathRuntimeValue[],
 	epoch: DayNumberEpoch,
 ): string {
-	let input = javaInt32(args[0] ?? Number.NaN, epoch);
+	const zero = BigInt(0);
+	let input = BigInt(javaInt32(args[0] ?? Number.NaN, epoch));
 	const growth = xpathToString(args[1] ?? "");
 	const lead = xpathToString(args[2] ?? "");
 	const body = xpathToString(args[3] ?? "");
 	const bodyCount = javaInt32(args[4] ?? Number.NaN, epoch);
-	if (input < 0 || bodyCount < 0) {
+	if (input < zero || bodyCount < 0) {
 		throw new Error(
 			"ID compression requires a nonnegative input and body digit count.",
 		);
@@ -183,12 +184,23 @@ function idCompress(
 			);
 		}
 	}
-	const fixedCapacity = body.length ** bodyCount * lead.length;
 	if (bodyCount > 0 && body.length === 0) {
 		throw new Error(
 			"ID compression body symbols must be non-empty when body digits are requested.",
 		);
 	}
+	const fixedBodyCapacity = body.length ** bodyCount;
+	const maximumLong = BigInt("9223372036854775807");
+	const roundedBodyCapacity =
+		fixedBodyCapacity >= Number(maximumLong)
+			? maximumLong
+			: BigInt(fixedBodyCapacity);
+	const fixedCapacity = BigInt.asIntN(
+		64,
+		roundedBodyCapacity * BigInt(lead.length),
+	);
+	if (fixedCapacity === zero)
+		throw new Error("ID compression has no fixed range after overflow.");
 	if (input >= fixedCapacity && growth.length < 2) {
 		throw new Error(
 			"ID compression growth symbols cannot encode values beyond the fixed portion.",
@@ -196,29 +208,38 @@ function idCompress(
 	}
 	let growthCount = 0;
 	if (input >= fixedCapacity) {
+		const remaining = input / fixedCapacity;
+		if (remaining === zero) throw new Error("ID compression range overflowed.");
 		growthCount =
-			Math.floor(Math.log(input / fixedCapacity) / Math.log(growth.length)) + 1;
+			remaining < zero
+				? 1
+				: Math.floor(Math.log(Number(remaining)) / Math.log(growth.length)) + 1;
 	}
 	const bases = [
 		...Array.from({ length: growthCount }, () => growth.length),
 		lead.length,
 		...Array.from({ length: bodyCount }, () => body.length),
 	];
-	const counts: number[] = [];
+	const divisors = new Array<bigint>(bases.length);
+	let divisor = BigInt(1);
+	for (let index = bases.length - 1; index >= 0; index -= 1) {
+		divisors[index] = divisor;
+		divisor = BigInt.asIntN(64, divisor * BigInt(bases[index]));
+	}
+	const digits: string[] = [];
 	for (let index = 0; index < bases.length; index += 1) {
-		const divisor = bases.slice(index + 1).reduce((a, value) => a * value, 1);
-		counts.push(Math.floor(input / divisor));
-		input %= divisor;
+		const unitDivisor = divisors[index];
+		if (unitDivisor === zero)
+			throw new Error("ID compression divisor overflowed.");
+		const digit = input / unitDivisor;
+		input %= unitDivisor;
+		const alphabet =
+			index < growthCount ? growth : index === growthCount ? lead : body;
+		if (digit < zero || digit >= alphabet.length)
+			throw new Error("ID compression produced a digit outside its alphabet.");
+		digits.push(alphabet[Number(digit)]);
 	}
-	let output = "";
-	for (let index = 0; index < growthCount; index += 1) {
-		output += growth[counts[index] ?? -1] ?? "";
-	}
-	output += lead[counts[growthCount] ?? -1] ?? "";
-	for (let index = 0; index < bodyCount; index += 1) {
-		output += body[counts[growthCount + 1 + index] ?? -1] ?? "";
-	}
-	return output;
+	return digits.join("");
 }
 
 function sort(args: readonly XPathRuntimeValue[]): string {

@@ -171,6 +171,12 @@ def test_calculated_text_uses_core_offsets_strings_and_sequence_order(core_runne
         "checksum('verhoeff', '٤١٣1０7٨5٨9٨')": "4",
         "checksum('verhoeff', 236)": "3",
         "checksum(concat('ver', 'hoeff'), '７')": "0",
+        "id-compress(0, 'CD', 'AB', 'ABCDE', 1)": "AA",
+        "id-compress(9, 'CD', 'AB', 'ABCDE', 1)": "BE",
+        "id-compress(10.9, 'CD', 'AB', 'ABCDE', 1.9)": "DAA",
+        "id-compress(0, 'CD', 'A', '', 0)": "A",
+        "string-length(id-compress(1, '😀', 'A', '', 0))": "2",
+        "string-length(id-compress(1, 'CD', 'A', '01', 63))": "64",
         "index-of('a b a', 'a')": "0",
         "index-of('a b a', 'c')": "",
         "index-of(' a  b a ', '')": "0",
@@ -211,6 +217,17 @@ def test_a_weighted_checklist_with_no_factors_fails_when_core_evaluates_it(core_
     assert row["error"]["site"] == core_site(
         "org/javarosa/xpath/expr/FunctionUtils.java", "subsetArgList", 'throw new RuntimeException("error in subsetting arglist")'
     )
+
+
+def test_id_compression_reports_overlapping_alphabets_and_overflowing_divisors(core_runner):
+    result = core_runner.evaluate(
+        restoreBase64=restore64(),
+        formBase64=base64.b64encode(number_form("true()")).decode(),
+        expressions=["id-compress(0, 'AB', 'BC', '01', 1)", "id-compress(1, 'CD', 'A', '01', 64)"],
+    )
+    overlap, overflow = result["values"]
+    assert overlap["error"]["class"] == "org.javarosa.xpath.XPathException"
+    assert overflow["error"]["class"] == "java.lang.ArithmeticException"
 
 
 def test_case_sequences_skip_missing_children_and_keep_held_classes(core_runner):

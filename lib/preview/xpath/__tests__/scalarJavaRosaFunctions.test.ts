@@ -97,6 +97,13 @@ describe("scalar JavaRosa function ports", () => {
 		expect(call("id-compress", 0, "CD", "AB", "ABCDE", 1)).toBe("AA");
 		expect(call("id-compress", 9, "CD", "AB", "ABCDE", 1)).toBe("BE");
 		expect(call("id-compress", 10, "CD", "AB", "ABCDE", 1)).toBe("DAA");
+		expect(call("id-compress", 1, "CD", "A", "01", 63)).toBe(
+			`A${"0".repeat(62)}1`,
+		);
+		expect(() => call("id-compress", 1, "CD", "A", "01", 64)).toThrow(
+			"divisor overflowed",
+		);
+		expect(call("id-compress", 1, "😀", "A", "", 0)).toBe("\ude00A");
 		expect(() => call("id-compress", -1, "CD", "AB", "ABCDE", 1)).toThrow(
 			"nonnegative",
 		);

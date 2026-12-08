@@ -419,7 +419,10 @@ export const CASE_BOOLEAN_CALLS: ReadonlySet<string> = new Set([
 	"weighted-checklist",
 ]);
 
-export const CASE_DATA_CALLS: ReadonlySet<string> = new Set(["checksum"]);
+export const CASE_DATA_CALLS: ReadonlySet<string> = new Set([
+	"checksum",
+	"id-compress",
+]);
 
 /** Pure scalar calls shared by the worker's Search settings and form XPath.
  * Their caller still supplies the slot's scope and cardinality checks. */
