@@ -2776,18 +2776,6 @@ differ, and offers the usual digest-bound bring-in or discard. The last read
 before the write also checks the observed location. One target's confirmation
 or source never establishes another target's value.
 
-The exact-source deployment conversion takes its location settings from the
-private output of `scripts/scan-location-capture.ts`. Run it against the
-read-only source under the same writer fence as the complete cutover scan.
-The scan verifies each retained source’s byte count and SHA-256. With no active
-target the app keeps the old default. Equal observed choices become the app's
-choice. Disagreement keeps the default and each target's own old value and
-digest. A released, missing, or unreadable mapping has an unknown prior value
-and requires a successful fresh read before writing. A private genesis starts
-without a prior setting. A private edit and each historical deployment
-comparison apply the converted owning app choice to their own source snapshot.
-The original source and ownership still establish the comparison's HQ standing.
-
 ### Selected lookup source observations
 
 An editor may inspect an assigned table's source separately from a worker's fixture. The Project, table, remote table identity, server, domain, current membership and original credential grant are resolved on the server. A role change, consent revocation or key replacement invalidates the observation. `managedLookupObservation.ts` stores an editor's checked selected-workbook receipt in `lookup_tables.hq_source_observation`. It contains the observation time and exact source, content and assignment evidence. Historical inline observations carry the ordered row identities and resolved principals. A staged check records their verified digest and counts, leaving detailed staged data under the temporary upload’s access and expiry. Its authorized history has no authority to distribute rows.
