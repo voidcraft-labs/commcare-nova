@@ -8,8 +8,10 @@ import {
 } from "@/lib/__tests__/docHelpers";
 import { sharedWorkerRepeat } from "@/lib/__tests__/sharedWorkerRepeat";
 import { CaptureSubmissionRejectedError } from "@/lib/case-store/errors";
+import { identityLookupWireNaming } from "@/lib/commcare/lookup/naming";
+import { devicePrimaryInstance } from "@/lib/commcare/xform/devicePrimaryInstance";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
-import type { CaseOperation } from "@/lib/domain";
+import { type CaseOperation, NEW_APP_SETTINGS } from "@/lib/domain";
 import {
 	eq,
 	formField,
@@ -578,6 +580,112 @@ describe("committed program input rejection", () => {
 			}),
 		).toThrow("missing an answer its committed case operations read");
 	});
+});
+
+// A several-case form prints its root selected-cases group after all of its
+// content, so a device applies a repeat's per-case blocks first and the root
+// group's last (`DataModelPullParser.java::parseBlock`, document order). Two
+// changes that save one property of each selected case leave the root's
+// answer. Catches Preview running the root group before the repeat's rows.
+it("runs a several-case form's root selected-case changes after its repeat rows, as the form prints them", () => {
+	const records = testUuid("several-records");
+	const atRoot = testUuid("several-at-root");
+	const inRow = testUuid("several-in-row");
+	const base = buildDoc({
+		appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
+		caseTypes: [
+			{
+				name: "patient",
+				properties: [{ name: "flag", label: proseText("Flag") }],
+			},
+		],
+		modules: [
+			{
+				name: "Patients",
+				caseType: "patient",
+				caseListConfig: {
+					...caseListConfig([{ field: "case_name", header: "Name" }]),
+					selection: { kind: "multiple", maximum: 10 },
+				},
+				forms: [
+					{
+						name: "Review",
+						type: "followup",
+						fields: [
+							f({
+								kind: "repeat",
+								uuid: records,
+								id: "records",
+								label: proseText("Records"),
+								children: [
+									f({ kind: "text", id: "row_note", label: proseText("Note") }),
+								],
+							}),
+						],
+					},
+				],
+			},
+		],
+	});
+	const formUuid = base.formOrder[base.moduleOrder[0]][0];
+	const own = base.forms[formUuid].caseOperations?.find(
+		(operation) => operation.action === "own",
+	);
+	if (!own) throw new Error("The follow-up needs its own case change.");
+	const doc = {
+		...base,
+		forms: {
+			...base.forms,
+			[formUuid]: {
+				...base.forms[formUuid],
+				caseOperations: [
+					own,
+					{
+						uuid: atRoot,
+						id: "at_root",
+						action: "update",
+						caseType: "patient",
+						target: { kind: "session" },
+						writes: [{ property: "flag", value: term(literal("root")) }],
+					},
+					{
+						uuid: inRow,
+						id: "in_row",
+						action: "update",
+						caseType: "patient",
+						target: { kind: "session" },
+						forEach: { repeat: records },
+						writes: [{ property: "flag", value: term(literal("row")) }],
+					},
+				] satisfies CaseOperation[],
+			},
+		},
+	};
+	// The installed form: the repeat, then the root's selected-cases group.
+	expect(
+		devicePrimaryInstance(doc, formUuid, identityLookupWireNaming())
+			.root.children.map(({ name }) => name)
+			.filter((name) => name === "records" || name === "nova_selected_cases"),
+	).toEqual(["records", "nova_selected_cases"]);
+	const engine = engineFor(doc, formUuid);
+	engine.addRepeat("/data/records");
+	engine.addRepeat("/data/records");
+	const mutation = engine.computeSubmissionMutation({
+		caseIds: [SESSION_CASE, SECOND_SESSION_CASE],
+		entryKey: ENTRY_KEY,
+	});
+	const program = buildCaseOperationProgramFromDoc({
+		device: webAppsDevice(),
+		blueprint: doc,
+		mutation,
+		projection: validateCaptureSubmissionProjection(mutation),
+		identity: IDENTITY,
+	}).program;
+	expect(program?.effectOrder).toEqual([
+		{ repeat: records, iteration: 0, operationUuids: [inRow] },
+		{ repeat: records, iteration: 1, operationUuids: [inRow] },
+		{ iteration: 0, operationUuids: [own.uuid, atRoot] },
+	]);
 });
 
 it("binds nested operation order to the committed repeat and the enclosing answers", () => {
