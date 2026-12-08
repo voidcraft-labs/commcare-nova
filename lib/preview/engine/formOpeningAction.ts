@@ -774,7 +774,9 @@ async function readOpening(
 					appId: args.app,
 					restoreScope: context.restoreScope,
 				});
-			let restore = historyOnly ? { rows: [], indices: [] } : await readRestore();
+			let restore = historyOnly
+				? { rows: [], indices: [] }
+				: await readRestore();
 			if (
 				endpointSelectionAudience?.endpoint &&
 				sealedRecords &&

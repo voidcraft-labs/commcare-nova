@@ -34,19 +34,19 @@ export function ProjectSearchFieldAdder({
 	return (
 		<div className="grid gap-2">
 			<Field>
-				<FieldLabel htmlFor={id + "-question"}>
+				<FieldLabel htmlFor={`${id}-question`}>
 					What does the worker see?
 				</FieldLabel>
 				<Input
-					id={id + "-question"}
+					id={`${id}-question`}
 					value={label}
 					onChange={(event) => setLabel(event.target.value)}
 				/>
 			</Field>
 			<Field>
-				<FieldLabel htmlFor={id + "-key"}>Name sent to the search</FieldLabel>
+				<FieldLabel htmlFor={`${id}-key`}>Name sent to the search</FieldLabel>
 				<Input
-					id={id + "-key"}
+					id={`${id}-key`}
 					value={name}
 					onChange={(event) => setName(event.target.value)}
 				/>

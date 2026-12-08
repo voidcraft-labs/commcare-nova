@@ -33,7 +33,10 @@ import { commitGuardedBatch } from "@/lib/db/apps";
 import { reclaimExpiredFormOpeningData } from "@/lib/db/formOpeningData";
 import { setPreviewSearchSettings } from "@/lib/deployment/previewSearchSettings";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
-import { hydratePersistedBlueprint, rebuildFieldParent } from "@/lib/doc/fieldParent";
+import {
+	hydratePersistedBlueprint,
+	rebuildFieldParent,
+} from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
 import { createBlueprintDocStore } from "@/lib/doc/store";
@@ -84,6 +87,8 @@ import { previewMenuCaseContext } from "../../menuProjection";
 import { previewPlatformRules } from "../../platform";
 import { previewCaseChoiceOf } from "../../searchClaims";
 import { resolvePreviewSearchFacts } from "../../searchSettings";
+import { createInProcessXPathWorkerFactory } from "../../xpath/inProcessWorkerClient";
+import { XPathRuntime } from "../../xpath/workerClient";
 import {
 	ANDROID_COMPANION_VERSION,
 	androidCompanionListFrame,
@@ -96,8 +101,6 @@ import {
 	updatePreviewSelectionAction,
 } from "../caseDataBinding";
 import { blueprintRevisionDigest } from "../caseDataBindingClient";
-import { createInProcessXPathWorkerFactory } from "../../xpath/inProcessWorkerClient";
-import { XPathRuntime } from "../../xpath/workerClient";
 import { EngineController } from "../engineController";
 import { caseListStepSession } from "../entrySessionData";
 import {

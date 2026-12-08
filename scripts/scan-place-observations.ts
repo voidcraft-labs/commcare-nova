@@ -50,7 +50,7 @@ runMain(async () => {
 					...counts.rows[0],
 				};
 			});
-		process.stdout.write(JSON.stringify(report) + "\n");
+		process.stdout.write(`${JSON.stringify(report)}\n`);
 	} finally {
 		await closeCaseStoreDatabase();
 	}
