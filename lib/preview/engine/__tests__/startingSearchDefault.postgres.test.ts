@@ -174,11 +174,12 @@ it("runs a skip-to-results menu's search from its start as its default search", 
 	});
 	if (started.kind !== "data" || !started.keptFrame)
 		throw new Error(JSON.stringify(started));
-	// The name's starting value narrows nothing, and the empty required
-	// village stops nothing; the form still reads the starting answer.
+	// The empty required village stops nothing. The name's filter reads the
+	// Search screen's answers, which hold its starting value, so it still
+	// narrows the run; the form reads that answer.
 	expect(started.snapshot).toMatchObject({
-		totalMatches: 2,
-		primaryIds: expect.arrayContaining(["Amina", "Beatriz"]),
+		totalMatches: 0,
+		primaryIds: [],
 		formSearchAnswers: [["name", "Nobody registered"]],
 	});
 	// The menu's query is its default search, so a run from the start that
@@ -201,10 +202,7 @@ it("runs a skip-to-results menu's search from its start as its default search", 
 		});
 	const opened = await list(true);
 	if (opened.kind !== "rows") throw new Error(JSON.stringify(opened));
-	expect(opened.rows.map((row) => row.case_id).sort()).toEqual([
-		"Amina",
-		"Beatriz",
-	]);
+	expect(opened.rows).toEqual([]);
 	expect(await list(false)).toMatchObject({
 		kind: "invalid-search",
 		repair: "inputs",

@@ -22,6 +22,7 @@ import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc } from "@/lib/domain";
 import { input, literal, term } from "@/lib/domain/expression";
+import { simpleSearchInputDef } from "@/lib/domain/modules";
 import { proseText } from "@/lib/domain/prose";
 import { REGISTERED_CASE_NOT_FOUND } from "../../registrationReturnSearch";
 import { continueAppTest, startAppTest } from "../service";
@@ -37,10 +38,12 @@ const scope = {
 };
 
 /** The fixture's host, whose Visit shows what its search found and the name
- *  it was searched for; `startingName` is the name field's starting value. */
+ *  it was searched for; `startingName` is the name field's starting value,
+ *  which its filter reads, and `required` makes the name required. */
 function visitReadsSearch(options: {
 	readonly workflow?: "skipToResults";
 	readonly startingName?: string;
+	readonly required?: true;
 }): BlueprintDoc {
 	const doc = structuredClone(noMatchesWireFixture("new-case"));
 	const host = doc.modules[HOST_MODULE];
@@ -55,8 +58,20 @@ function visitReadsSearch(options: {
 		caseListConfig: {
 			...config,
 			searchInputs: config.searchInputs?.map((field) =>
-				field.uuid === NAME_INPUT && options.startingName !== undefined
-					? { ...field, default: term(literal(options.startingName)) }
+				field.uuid === NAME_INPUT
+					? simpleSearchInputDef(
+							NAME_INPUT,
+							"patient_name",
+							"Patient name",
+							"text",
+							"case_name",
+							{
+								...(options.startingName !== undefined && {
+									default: term(literal(options.startingName)),
+								}),
+								...(options.required && { required: {} }),
+							},
+						)
 					: field,
 			),
 		},
@@ -187,17 +202,16 @@ it("opens no form where the starting values find other patients", async () => {
 
 it("runs a skip-to-results menu's search again as its default search", async () => {
 	const step = await journey(
-		visitReadsSearch({
-			workflow: "skipToResults",
-			startingName: "Nobody registered",
-		}),
+		visitReadsSearch({ workflow: "skipToResults", required: true }),
 		[],
 		"default",
 	);
-	// The menu's default search found nothing, so its Results offer the
-	// form; Visit runs it again, which the name's starting value narrows not.
+	// The menu's default search runs past the empty required name and finds
+	// nothing, so its Results offer the form. Visit runs it again as the
+	// default search: a run the Search screen's checks would stop opens the
+	// form on the one patient there is.
 	const visit = await registerThenVisit(step, undefined);
 	expect(visit).toMatchObject({ screen: "form" });
 	expect(shown(visit, "found")).toBe("1");
-	expect(shown(visit, "searched")).toBe("Nobody registered");
+	expect(shown(visit, "searched")).toBe("");
 });
