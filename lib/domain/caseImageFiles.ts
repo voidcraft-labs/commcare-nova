@@ -33,7 +33,11 @@ const caseImageOverrideSchema = z.union([
 export type CaseImageOverride = z.infer<typeof caseImageOverrideSchema>;
 
 export const caseImageOverridesSchema = z.partialRecord(
-	z.enum(CASE_IMAGE_VIEWS),
+	z
+		.enum(CASE_IMAGE_VIEWS)
+		.describe(
+			"Where the worker sees the image: caseRows on the case list, caseDetails on a case's details, searchRows on Search results, searchDetails on a Search result's details.",
+		),
 	ownRecordSchema(languageWireCodeSchema, caseImageOverrideSchema),
 );
 
