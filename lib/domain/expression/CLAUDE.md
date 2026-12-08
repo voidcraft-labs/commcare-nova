@@ -155,14 +155,25 @@ operation's write the settled `hiddenHeld` and settles the types again under
 it until it stands, so a writer opinion reads a Hidden Value as the gate does
 (a yes or no Hidden Value stands as an `if`'s condition there too).
 
-Form positions keep Core's coercions and refuse only comparisons Core would
-answer wrongly, one finding per comparison: a time ordered before or after
-(`time-ordering`); a date against a date and time with no `date()` on either
-side, an ordering of a date and time against a known value that is none, and
-`true()`/`false()` against a known non-yes/no value (`incompatible-values`,
-reasons `date-datetime`, `datetime-ordering` and `boolean`); then a provably
-non-numeric literal in an ordering. A string literal opposite a typed operand
-takes the type its ISO date, date-and-time or `HH:MM[:SS]` shape spells. Record
+Form positions keep Core's coercions. An equality prints as the bare
+operator Core answers by `XPathEqExpr.testEquality`, so a date against a date
+and time (compared by ISO day) and a yes or no against any value (the other
+side turned into one by `FunctionUtils.toBoolean`) are held. An ordering is
+Core's own numeric ordering (`deviceNumeric`, printed as the bare operator,
+`XPathCmpExpr.evalRaw` through `FunctionUtils.toNumeric`) where
+`typeChecker.ts::usesDeviceNumericOrdering` holds it: a text or choice
+against anything but a clock or a date and time, and a date and time against
+a value of another known kind but a clock, which Core orders by the date and
+time's day number. The reader and the dialect bind that flag from the
+operands' types. The form rule set then refuses only, one finding per
+comparison: a time ordered before or after (`time-ordering`, NaN in Core); a
+`deviceNumeric` ordering the predicate does not hold; and, for Nova's typed
+ordering, which compares moments, a date against a date and time and a date
+and time against a known value that is none (`incompatible-values`, reasons
+`date-datetime` and `datetime-ordering`), a provably non-numeric literal, and
+the instant comparisons a device lowers. A string literal opposite a typed
+operand takes the type its ISO date, date-and-time or `HH:MM[:SS]` shape
+spells; in an ordering every string literal does. Record
 positions keep the typed condition/value grammar, scalar compatibility (a
 date/datetime pair is `incompatible-values` reason `date-datetime`),
 relationship resolution, assignment representation rules, and slot-specific

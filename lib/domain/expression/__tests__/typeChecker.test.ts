@@ -3154,19 +3154,48 @@ describe("form comparisons", () => {
 		["'09:30' < #form/n", ["time-ordering"]],
 		["#form/time_hidden < 5", ["time-ordering"]],
 		["#form/n < 'a:b'", ["number-value"]],
-		["#form/d = now()", ["incompatible-values:date-datetime"]],
-		["#form/dt < '2026-01-01'", ["incompatible-values:date-datetime"]],
-		["today() != #form/dt", ["incompatible-values:date-datetime"]],
-		// date() on the side that is already a date leaves a date against a
-		// date and time; the date and time is the side to wrap.
-		["date(#form/dt) < now()", ["incompatible-values:date-datetime"]],
-		["date(#form/d) = now()", ["incompatible-values:date-datetime"]],
+		// An author's number leaves Nova's typed ordering, which compares
+		// moments, and a number names none.
 		["#form/dt < 5", ["incompatible-values:datetime-ordering"]],
-		["now() > #form/consent", ["incompatible-values:datetime-ordering"]],
-		["#form/consent = true()", ["incompatible-values:boolean"]],
-		["false() != #form/d", ["incompatible-values:boolean"]],
 	])("refuses %s, one finding per comparison", (source, expected) => {
 		expect(codes(formErrors(source))).toEqual(expected);
+	});
+	// Core answers each of these by its own coercion, and Nova prints the
+	// bare operator Core runs: an equality compares a date and a date and
+	// time by their ISO days, and a yes or no against the other side turned
+	// into one (`XPathEqExpr.testEquality`); an ordering of a date and time
+	// against a value of another kind compares day numbers
+	// (`XPathCmpExpr.evalRaw`, `FunctionUtils.toNumeric`).
+	it.each([
+		["#form/d = now()", false],
+		["today() != #form/dt", false],
+		["date(#form/d) = now()", false],
+		["date(#form/dt) < now()", true],
+		["#form/d > #form/dt", true],
+		// A literal's date shape types it as a date, which Core reads as its
+		// day number.
+		["#form/dt < '2026-01-01'", true],
+		["now() > #form/consent", true],
+		["#form/consent = true()", false],
+		["false() != #form/d", false],
+	])("holds %s as Core's own comparison", (source, numeric) => {
+		const doc = rulesDoc();
+		const slot = fieldSlot(RULES.probe);
+		const parsed = parseFixtureExpression(doc, slot, source);
+		expect(slotOutcome(doc, slot, parsed).errors).toEqual([]);
+		expect("deviceNumeric" in parsed && parsed.deviceNumeric === true).toBe(
+			numeric,
+		);
+	});
+	it("refuses Core's own ordering where Core has no number to order by", () => {
+		const doc = rulesDoc();
+		const slot = fieldSlot(RULES.probe);
+		const parsed = parseFixtureExpression(doc, slot, "#form/dt < now()");
+		if (parsed.kind !== "lt") throw new Error("The ordering did not parse.");
+		expect("deviceNumeric" in parsed).toBe(false);
+		expect(
+			codes(slotOutcome(doc, slot, { ...parsed, deviceNumeric: true }).errors),
+		).toEqual(["incompatible-values:device-numeric-ordering"]);
 	});
 	it.each([
 		"#form/t = #form/t",

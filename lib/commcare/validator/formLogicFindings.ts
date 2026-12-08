@@ -5,7 +5,6 @@ import {
 	slotContext,
 } from "@/lib/domain/expression/context";
 import { numericAnswerText } from "@/lib/domain/expression/numberLiteral";
-import { ANY_TYPE } from "@/lib/domain/expression/ruleSets";
 import { expressionSlotLabel } from "@/lib/domain/expression/slotLabels";
 import {
 	type CheckError,
@@ -675,21 +674,6 @@ export function formLogicFinding(
 				message = `${owner.subject} uses a value Nova can't read as a date and time${owner.inSlot}. ${UNREADABLE_DATETIME_NEXT}`;
 			else if (error.reason === "datetime-equality")
 				message = `${owner.subject} compares a date and time with a value that isn't one${owner.inSlot}, so the two never match. You can compare it with another date and time, or check whether it's blank.`;
-			else if (error.reason === "boolean") {
-				const other = operandOtherThan(
-					comparisonSides(expression, error.path, ctx),
-					"boolean",
-				);
-				const kind =
-					other === undefined || other === ANY_TYPE
-						? "another kind of value"
-						: valueKindPhrase(other, "another kind of value");
-				details = {
-					reason: error.reason,
-					...(other === undefined ? {} : { otherType: other }),
-				};
-				message = `${owner.subject} compares a true-or-false result with ${kind}${owner.inSlot}. CommCare turns ${kind} into true or false before comparing, and anything that isn't blank or zero counts as true. You can compare the two values themselves, or use the true-or-false result on its own.`;
-			}
 			break;
 		}
 		case "many-values": {

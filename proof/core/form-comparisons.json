@@ -1,0 +1,119 @@
+{
+	"about": "Form comparisons CommCare Core answers by its own coercion (XPathEqExpr.testEquality, XPathCmpExpr.evalRaw through FunctionUtils.toNumeric, ::toBoolean and ::toString). proof/core/test_evaluate.py::test_form_comparisons_are_cores_own holds Core to each value; lib/commcare/reader/expressions/__tests__/coreComparison.readBack.test.ts holds Nova's reading, print and Preview to the same values. The answers are midday instants, so each one's day is the same in every device zone.",
+	"answers": {
+		"dob": {
+			"type": "date",
+			"value": "2024-01-01"
+		},
+		"seen": {
+			"type": "datetime",
+			"value": "2024-01-02T12:00:00.000Z"
+		},
+		"blank_seen": {
+			"type": "datetime"
+		},
+		"age": {
+			"type": "int",
+			"value": "5"
+		},
+		"code": {
+			"type": "text",
+			"value": "x"
+		},
+		"empty": {
+			"type": "text"
+		}
+	},
+	"vectors": [
+		{
+			"source": "/data/dob = /data/seen",
+			"core": "false",
+			"numericOrdering": false
+		},
+		{
+			"source": "/data/dob != /data/seen",
+			"core": "true",
+			"numericOrdering": false
+		},
+		{
+			"source": "/data/seen = '2024-01-02'",
+			"core": "true",
+			"numericOrdering": false
+		},
+		{
+			"source": "/data/dob = '2024-01-01T10:00:00'",
+			"core": "false",
+			"numericOrdering": false
+		},
+		{
+			"source": "/data/dob < /data/seen",
+			"core": "true",
+			"numericOrdering": true
+		},
+		{
+			"source": "/data/seen <= /data/dob",
+			"core": "false",
+			"numericOrdering": true
+		},
+		{
+			"source": "/data/dob + 1 >= /data/seen",
+			"core": "true",
+			"numericOrdering": true
+		},
+		{
+			"source": "/data/dob + 1 > /data/seen",
+			"core": "false",
+			"numericOrdering": true
+		},
+		{
+			"source": "/data/seen > 5",
+			"core": "true",
+			"numericOrdering": true
+		},
+		{
+			"source": "/data/seen < /data/age",
+			"core": "false",
+			"numericOrdering": true
+		},
+		{
+			"source": "/data/blank_seen > 5",
+			"core": "false",
+			"numericOrdering": true
+		},
+		{
+			"source": "/data/seen > '2024-01-01'",
+			"core": "true",
+			"numericOrdering": true
+		},
+		{
+			"source": "/data/seen > '2024-01-02'",
+			"core": "false",
+			"numericOrdering": true
+		},
+		{
+			"source": "/data/seen > /data/code",
+			"core": "false",
+			"numericOrdering": true
+		},
+		{
+			"source": "true() = /data/code",
+			"core": "true",
+			"numericOrdering": false
+		},
+		{
+			"source": "true() = /data/empty",
+			"core": "false",
+			"numericOrdering": false
+		},
+		{
+			"source": "(/data/age > 3) = 'no'",
+			"core": "true",
+			"numericOrdering": false
+		},
+		{
+			"source": "false() != /data/dob",
+			"core": "true",
+			"numericOrdering": false
+		}
+	]
+}
