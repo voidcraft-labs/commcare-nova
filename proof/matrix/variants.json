@@ -41176,6 +41176,132 @@
 		}
 	},
 	{
+		"id": "hq-questions/save-to-case-update-with-an-empty-case-id",
+		"base": "hq-questions",
+		"entry": "questions/a-savetocase-change-a-device-refuses-a-blank-case-id-or-a-link-of-its-case-to-itself",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "question",
+			"menu": 0,
+			"form": 0,
+			"menuName": "Questions",
+			"formName": "Survey",
+			"path": "save_visit"
+		},
+		"change": {
+			"op": "named",
+			"name": "save_to_case_update_with_an_empty_case_id"
+		}
+	},
+	{
+		"id": "hq-questions/save-to-case-with-no-case-action",
+		"base": "hq-questions",
+		"entry": "questions/a-savetocase-change-a-device-refuses-a-blank-case-id-or-a-link-of-its-case-to-itself",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "question",
+			"menu": 0,
+			"form": 0,
+			"menuName": "Questions",
+			"formName": "Survey",
+			"path": "save_visit"
+		},
+		"change": {
+			"op": "named",
+			"name": "save_to_case_with_no_case_action"
+		}
+	},
+	{
+		"id": "hq-questions/save-to-case-with-an-empty-date-modified",
+		"base": "hq-questions",
+		"entry": "questions/a-savetocase-change-a-device-refuses-a-blank-case-id-or-a-link-of-its-case-to-itself",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "question",
+			"menu": 0,
+			"form": 0,
+			"menuName": "Questions",
+			"formName": "Survey",
+			"path": "save_visit"
+		},
+		"change": {
+			"op": "named",
+			"name": "save_to_case_with_an_empty_date_modified"
+		}
+	},
+	{
+		"id": "hq-questions/save-to-case-create-without-a-name",
+		"base": "hq-questions",
+		"entry": "questions/a-savetocase-change-a-device-refuses-a-blank-case-id-or-a-link-of-its-case-to-itself",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "question",
+			"menu": 0,
+			"form": 0,
+			"menuName": "Questions",
+			"formName": "Survey",
+			"path": "save_visit"
+		},
+		"change": {
+			"op": "named",
+			"name": "save_to_case_create_without_a_name"
+		}
+	},
+	{
+		"id": "hq-questions/save-to-case-create-without-a-type",
+		"base": "hq-questions",
+		"entry": "questions/a-savetocase-change-a-device-refuses-a-blank-case-id-or-a-link-of-its-case-to-itself",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "question",
+			"menu": 0,
+			"form": 0,
+			"menuName": "Questions",
+			"formName": "Survey",
+			"path": "save_visit"
+		},
+		"change": {
+			"op": "named",
+			"name": "save_to_case_create_without_a_type"
+		}
+	},
+	{
+		"id": "hq-questions/save-to-case-create-without-an-owner-or-user",
+		"base": "hq-questions",
+		"entry": "questions/a-savetocase-change-a-device-refuses-a-blank-case-id-or-a-link-of-its-case-to-itself",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "question",
+			"menu": 0,
+			"form": 0,
+			"menuName": "Questions",
+			"formName": "Survey",
+			"path": "save_visit"
+		},
+		"change": {
+			"op": "named",
+			"name": "save_to_case_create_without_an_owner_or_user"
+		}
+	},
+	{
+		"id": "hq-questions/save-to-case-create-with-another-element",
+		"base": "hq-questions",
+		"entry": "questions/a-savetocase-change-a-device-refuses-a-blank-case-id-or-a-link-of-its-case-to-itself",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "question",
+			"menu": 0,
+			"form": 0,
+			"menuName": "Questions",
+			"formName": "Survey",
+			"path": "save_visit"
+		},
+		"change": {
+			"op": "named",
+			"name": "save_to_case_create_with_another_element"
+		}
+	},
+	{
 		"id": "hq-questions/save-to-case-live-id",
 		"base": "hq-questions",
 		"entry": "questions/create-case-id-live-calculate-outside-a-repeat",

@@ -821,6 +821,217 @@ describe("Save to Case blocks a device refuses, as a person writes them in HQ", 
 		});
 });
 
+// A Save to Case question HQ's form builder saves with a field it requires
+// left empty (it warns, and saves): an empty Case ID, no case action, an
+// empty Date Modified, a create with no Case Name or Case Type, or with no
+// Owner ID and an empty User ID; and a create holding another element, as a
+// person writes one by hand. Core refuses each such block whenever the form
+// submits it (`CaseXmlParser.parse`, `createCase`), so each is the
+// device-refusal entry at its question, never the block-shape entry. Each is
+// one root update and one root create at an authored position, as the form
+// builder places a Save to Case question.
+const SAVE_OUTCOME = "/data/save_outcome/case";
+const MAKE_VISIT = "/data/make_visit/case";
+
+function rootChanges(): BlueprintDoc {
+	const change = update({
+		target: { kind: "expression", expr: term(literal("patient-01")) },
+		writes: [{ property: "outcome", value: answer }],
+	});
+	const create = visitCreate({ id: "make_visit" });
+	return produce(app("survey", [change, create]), (draft) => {
+		delete draft.modules[draft.moduleOrder[0]].caseType;
+		for (const [operation, id] of [
+			[change, "save_outcome"],
+			[create, "make_visit"],
+		] as const) {
+			const position = testUuid(`root-change-${id}`);
+			draft.fields[position] = {
+				kind: "case_change",
+				id,
+				uuid: position,
+				operationUuid: operation.uuid,
+			};
+			draft.fieldParent[position] = FORM;
+			draft.fieldOrder[FORM].push(position);
+		}
+	});
+}
+
+/** The whole `<bind …/>` of `xml` whose `nodeset` is `nodeset`. */
+function bindAt(xml: string, nodeset: string): string {
+	const at = xml.indexOf(`nodeset="${nodeset}"`);
+	const start = xml.lastIndexOf("<bind", at);
+	const end = xml.indexOf("/>", at);
+	if (at < 0 || start < 0 || end < 0)
+		throw new Error(`The export holds no bind of ${nodeset}.`);
+	return xml.slice(start, end + 2);
+}
+
+/** `xml` with the bind of `nodeset` left with no calculation, as the form
+ *  builder writes a field left empty. */
+function emptied(xml: string, nodeset: string): string {
+	const bind = bindAt(xml, nodeset);
+	return replaceOnce(xml, bind, bind.replace(/ calculate="[^"]*"/, ""));
+}
+
+/** `xml` with the bind of `nodeset` removed. */
+function unbound(xml: string, nodeset: string): string {
+	return replaceOnce(xml, bindAt(xml, nodeset), "");
+}
+
+const leftEmpty: readonly (readonly [string, (xml: string) => string])[] = [
+	[
+		"an update whose Case ID is left empty",
+		(xml) => emptied(xml, `${SAVE_OUTCOME}/@case_id`),
+	],
+	[
+		"an update whose Case ID bind is gone",
+		(xml) => unbound(xml, `${SAVE_OUTCOME}/@case_id`),
+	],
+	[
+		"a question with no case action",
+		(xml) =>
+			["update/outcome", "@date_modified", "@user_id", "@case_id"].reduce(
+				(text, leaf) => unbound(text, `${SAVE_OUTCOME}/${leaf}`),
+				replaceOnce(
+					xml,
+					"<update><outcome/></update></case></save_outcome>",
+					"</case></save_outcome>",
+				),
+			),
+	],
+	[
+		"an update whose Date Modified is left empty",
+		(xml) => emptied(xml, `${SAVE_OUTCOME}/@date_modified`),
+	],
+	[
+		"a create whose Date Modified is left empty",
+		(xml) => emptied(xml, `${MAKE_VISIT}/@date_modified`),
+	],
+	[
+		"a create whose Case Name is left empty",
+		(xml) =>
+			unbound(
+				replaceOnce(
+					xml,
+					"<create><case_type/><case_name/><owner_id/></create>",
+					"<create><case_type/><owner_id/></create>",
+				),
+				`${MAKE_VISIT}/create/case_name`,
+			),
+	],
+	[
+		"a create whose Case Type is left empty",
+		(xml) =>
+			unbound(
+				replaceOnce(
+					replaceOnce(
+						xml,
+						'<make_visit vellum:role="SaveToCase" vellum:case_type="visit">',
+						'<make_visit vellum:role="SaveToCase" vellum:case_type="">',
+					),
+					"<create><case_type/><case_name/><owner_id/></create>",
+					"<create><case_name/><owner_id/></create>",
+				),
+				`${MAKE_VISIT}/create/case_type`,
+			),
+	],
+	[
+		"a create with no Owner ID whose User ID is left empty",
+		(xml) =>
+			emptied(
+				unbound(
+					replaceOnce(
+						xml,
+						"<create><case_type/><case_name/><owner_id/></create>",
+						"<create><case_type/><case_name/></create>",
+					),
+					`${MAKE_VISIT}/create/owner_id`,
+				),
+				`${MAKE_VISIT}/@user_id`,
+			),
+	],
+	[
+		"a create whose Owner ID has no value",
+		(xml) => unbound(xml, `${MAKE_VISIT}/create/owner_id`),
+	],
+	[
+		"a create holding an element other than its type, name and owner",
+		(xml) => {
+			const bind = bindAt(xml, `${MAKE_VISIT}/create/case_name`);
+			return replaceOnce(
+				replaceOnce(
+					xml,
+					"<create><case_type/><case_name/><owner_id/></create>",
+					"<create><case_type/><case_name/><owner_id/><outcome/></create>",
+				),
+				bind,
+				`${bind}<bind nodeset="${MAKE_VISIT}/create/outcome" calculate="/data/note"/>`,
+			);
+		},
+	],
+];
+
+describe("Save to Case questions saved with a required field left empty", () => {
+	it("reads the unedited root changes with no finding", async () => {
+		const doc = rootChanges();
+		expect(gateCodes(doc)).toEqual([]);
+		const outcome = await readBack(doc);
+		expect(outcome.defects).toEqual([]);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+	});
+
+	for (const [name, xml] of leftEmpty)
+		it(`reads ${name} as the device's refusal at its question`, async () => {
+			const outcome = await readBack(rootChanges(), { xml });
+			expect(outcome.defects).toEqual([]);
+			if (outcome.kind !== "account")
+				throw new Error(`${name}, which a device refuses, was read.`);
+			expect(outcome.findings.map((one) => one.code)).toEqual([DEVICE]);
+			expect(
+				outcome.findings.find((one) => one.code === DEVICE)?.place,
+			).toMatchObject({ kind: "question" });
+		});
+
+	// Controls: a value Core does have is never the device's refusal. A create
+	// with no Owner ID takes the User ID (`createCase`), and an update's Case ID
+	// a setvalue gives is no empty one.
+	it("is not the device's refusal where a create with no Owner ID has its User ID", async () => {
+		const outcome = await readBack(rootChanges(), {
+			xml: (xml) =>
+				unbound(
+					replaceOnce(
+						xml,
+						"<create><case_type/><case_name/><owner_id/></create>",
+						"<create><case_type/><case_name/></create>",
+					),
+					`${MAKE_VISIT}/create/owner_id`,
+				),
+		});
+		expect(outcome.defects).toEqual([]);
+		expect(
+			outcome.kind === "account" ? outcome.findings.map((one) => one.code) : [],
+		).not.toContain(DEVICE);
+	});
+
+	it("is not the device's refusal where a setvalue gives an update its Case ID", async () => {
+		const outcome = await readBack(rootChanges(), {
+			xml: (xml) =>
+				replaceOnce(
+					emptied(xml, `${SAVE_OUTCOME}/@case_id`),
+					"<setvalue ",
+					`<setvalue event="xforms-ready" ref="${SAVE_OUTCOME}/@case_id" value="&apos;patient-01&apos;"/><setvalue `,
+				),
+		});
+		expect(outcome.defects).toEqual([]);
+		expect(
+			outcome.kind === "account" ? outcome.findings.map((one) => one.code) : [],
+		).not.toContain(DEVICE);
+	});
+});
+
 // A change whose case is the one a create in a repeat makes, from outside
 // that repeat's rows: from the root, which every row's case answers
 // (`CASE_OPERATION_AMBIGUOUS_REFERENCE`), and from another repeat, whose rows

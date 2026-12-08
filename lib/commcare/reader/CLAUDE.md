@@ -1117,6 +1117,13 @@ A change that holds one removes its line.
   `caseManagement/index.ts::settleCaseChanges` by the gate's typed `details.reason` otherwise. A
   case id blank on every submission, a session case on a form that chooses none, or a link of a case
   to itself, under `questions/a-savetocase-change-a-device-refuses-a-blank-case-id-or-a-link-of-its-case-to-itself`;
+  the same entry holds a block whose structure Core refuses whenever it is submitted
+  (`saveToCase.ts::deviceRefusedStructure`, before any other reading of the block): a non-create's
+  `case_id` or any block's `date_modified` that no bind calculates, no setvalue sets and the source
+  leaves empty (HQ's form builder saves an empty Case ID or Date Modified, and a question with no
+  case action, this way), and a create with no `case_type` or `case_name` element, with any other
+  element, or whose owner is always blank (an `owner_id` with no value, or none beside an always
+  blank `user_id`);
   a link to, or a read of, the menu's case on a form whose menu chooses none, under
   `questions/a-savetocase-change-that-reads-the-case-a-menu-chooses-on-a-form-whose-menu-chooses-none`;
   a link name over 255 characters, under `questions/a-savetocase-link-name-longer-than-commcare-hq-stores`;

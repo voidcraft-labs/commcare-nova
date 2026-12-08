@@ -2378,6 +2378,124 @@ def save_to_case_link_to_itself(authoring, app_id):
     _save_to_case_link(authoring, app_id, "save-to-case-link-to-itself", "parent", value=f"{MAKE}/@case_id")
 
 
+# A Save to Case question HQ's form builder saves with a field it requires left empty (it warns, and saves), at the
+# form's root as the form builder places one: its data before ``intro``, its binds and setvalues before the form's
+# own setvalues. Core refuses each whenever the form submits it (``CaseXmlParser.parse``, ``createCase``).
+SAVE_VISIT = "/data/save_visit/case"
+VISIT_HEADER = (
+    f'<bind nodeset="{SAVE_VISIT}/@date_modified" calculate="/data/meta/timeEnd" type="xsd:dateTime"/>'
+    f'<bind nodeset="{SAVE_VISIT}/@user_id" calculate="/data/meta/userID"/>'
+)
+VISIT_ID = f'<setvalue event="xforms-ready" ref="{SAVE_VISIT}/@case_id" value="uuid()"/>'
+
+
+def _root_save_to_case(authoring, app_id, what, case_type, inner, model):
+    """The first form with the Save to Case question ``save_visit`` of ``case_type`` at its root, its case holding
+    ``inner`` and its binds and setvalues ``model``."""
+    data = (
+        f'<save_visit vellum:role="SaveToCase" vellum:case_type="{case_type}"><case case_id="" date_modified=""'
+        f' user_id="" {CASE_XMLNS}>{inner}</case></save_visit>'
+    )
+    _change(
+        authoring,
+        app_id,
+        what,
+        ("<intro />", data + "\n\t\t\t\t\t<intro />", 1),
+        (FIRST_SETVALUE, model + FIRST_SETVALUE, 1),
+    )
+
+
+def save_to_case_update_with_an_empty_case_id(authoring, app_id):
+    """An update of a ``household`` whose Case ID is left empty: its bind has no calculation."""
+    _root_save_to_case(
+        authoring,
+        app_id,
+        "save-to-case-update-with-an-empty-case-id",
+        "household",
+        "<update><head/></update>",
+        f'<bind nodeset="{SAVE_VISIT}/update/head" calculate="/data/full_name"/>'
+        + VISIT_HEADER
+        + f'<bind nodeset="{SAVE_VISIT}/@case_id"/>',
+    )
+
+
+def save_to_case_with_no_case_action(authoring, app_id):
+    """A Save to Case question with no case action chosen: an empty case and no bind."""
+    _root_save_to_case(authoring, app_id, "save-to-case-with-no-case-action", "", "", "")
+
+
+def save_to_case_with_an_empty_date_modified(authoring, app_id):
+    """An update of the ``household`` ``household-01`` whose Date Modified is left empty."""
+    _root_save_to_case(
+        authoring,
+        app_id,
+        "save-to-case-with-an-empty-date-modified",
+        "household",
+        "<update><head/></update>",
+        f'<bind nodeset="{SAVE_VISIT}/update/head" calculate="/data/full_name"/>'
+        f'<bind nodeset="{SAVE_VISIT}/@date_modified" type="xsd:dateTime"/>'
+        f'<bind nodeset="{SAVE_VISIT}/@user_id" calculate="/data/meta/userID"/>'
+        f'<bind nodeset="{SAVE_VISIT}/@case_id" calculate="&apos;household-01&apos;"/>',
+    )
+
+
+def save_to_case_create_without_a_name(authoring, app_id):
+    """A create of a ``household`` whose Case Name is left empty: no ``case_name`` element and no bind."""
+    _root_save_to_case(
+        authoring,
+        app_id,
+        "save-to-case-create-without-a-name",
+        "household",
+        "<create><case_type/><owner_id/></create>",
+        f'<bind nodeset="{SAVE_VISIT}/create/case_type" calculate="&apos;household&apos;"/>'
+        f'<bind nodeset="{SAVE_VISIT}/create/owner_id" calculate="/data/meta/userID"/>' + VISIT_HEADER + VISIT_ID,
+    )
+
+
+def save_to_case_create_without_a_type(authoring, app_id):
+    """A create whose Case Type is left empty: an empty label, no ``case_type`` element and no bind."""
+    _root_save_to_case(
+        authoring,
+        app_id,
+        "save-to-case-create-without-a-type",
+        "",
+        "<create><case_name/><owner_id/></create>",
+        f'<bind nodeset="{SAVE_VISIT}/create/case_name" calculate="/data/full_name"/>'
+        f'<bind nodeset="{SAVE_VISIT}/create/owner_id" calculate="/data/meta/userID"/>' + VISIT_HEADER + VISIT_ID,
+    )
+
+
+def save_to_case_create_without_an_owner_or_user(authoring, app_id):
+    """A create of a ``household`` with no Owner ID whose User ID is left empty."""
+    _root_save_to_case(
+        authoring,
+        app_id,
+        "save-to-case-create-without-an-owner-or-user",
+        "household",
+        "<create><case_type/><case_name/></create>",
+        f'<bind nodeset="{SAVE_VISIT}/create/case_type" calculate="&apos;household&apos;"/>'
+        f'<bind nodeset="{SAVE_VISIT}/create/case_name" calculate="/data/full_name"/>'
+        f'<bind nodeset="{SAVE_VISIT}/@date_modified" calculate="/data/meta/timeEnd" type="xsd:dateTime"/>'
+        f'<bind nodeset="{SAVE_VISIT}/@user_id"/>' + VISIT_ID,
+    )
+
+
+def save_to_case_create_with_another_element(authoring, app_id):
+    """A create of a ``household`` holding ``head`` beside its type, name and owner, as a person writes one by
+    hand (HQ's form builder moves it to the update on its next save)."""
+    _root_save_to_case(
+        authoring,
+        app_id,
+        "save-to-case-create-with-another-element",
+        "household",
+        "<create><case_type/><case_name/><owner_id/><head/></create>",
+        f'<bind nodeset="{SAVE_VISIT}/create/case_type" calculate="&apos;household&apos;"/>'
+        f'<bind nodeset="{SAVE_VISIT}/create/case_name" calculate="/data/full_name"/>'
+        f'<bind nodeset="{SAVE_VISIT}/create/owner_id" calculate="/data/meta/userID"/>'
+        f'<bind nodeset="{SAVE_VISIT}/create/head" calculate="/data/full_name"/>' + VISIT_HEADER + VISIT_ID,
+    )
+
+
 def save_to_case_without_role(authoring, app_id):
     """The create's block with its ``vellum:role`` removed, a case block written by hand."""
     _save_to_case(
