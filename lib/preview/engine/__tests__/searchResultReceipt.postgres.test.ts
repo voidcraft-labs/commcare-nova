@@ -1984,11 +1984,11 @@ it.each([true, false])(
 							WHERE app_id = ${APP} AND case_type = 'patient'
 							AND case_name = 'Nobody'`.execute(h.db())
 					).rows;
-				expect(await send(false)).toEqual({
-					kind: "error",
-					message:
-						"Reopen this form to load its opening records before submitting.",
-				});
+				/* This file hands every refusal the action reports back as the
+				 * thrown error (`reportUnexpectedActionError` above). */
+				await expect(send(false)).rejects.toThrow(
+					"Reopen this form to load its opening records before submitting.",
+				);
 				expect(await registered()).toEqual([]);
 				/* The submission signed on the empty Search saves, where the
 				 * form reads nothing of it. One that reads it is held to that
