@@ -4,10 +4,12 @@ Contract: each such question in ``hq-questions``' survey (``proof/matrix/variant
 builds, and Core refuses every submission of the form that includes it, with the reason Nova's reader names
 (``saveToCase.ts::deviceRefusedStructure``, under
 ``questions/a-savetocase-change-a-device-refuses-a-blank-case-id-or-a-link-of-its-case-to-itself``). HQ's form builder
-opens and saves each again: it keeps every question left empty as it was, so its save leaves the same refusal, and
-it moves a create's element other than its type, name and owner into the update, a save after which the form
-submits. The plausible failure: a structure Core reads, refused by Nova as if a device refused it, which the
-submission of the form as HQ holds it would show.
+opens and saves each again: it keeps every question left empty as it was, and its save leaves the same refusal, but
+for a create with no Case Name or Case Type, whose saved properties HQ's build then refuses
+(``helpers/validators.py::IndexedFormBaseValidator.check_save_to_case_references``); and it moves a create's element
+other than its type, name and owner into the update, a save after which the form submits. The plausible failure: a
+structure Core reads, refused by Nova as if a device refused it, which the submission of the form as HQ holds it
+would show.
 """
 
 from dataclasses import replace
@@ -48,7 +50,7 @@ def _create(source):
     return [etree.QName(child).localname for child in _block(source).find(f"{CASE}case").find(f"{CASE}create")]
 
 
-# Each variant, the refusal Core gives, and what HQ's form builder's save keeps of it (True: the same refusal).
+# Each variant, the refusal Core gives, and what HQ's form builder's save keeps of it (True: the same structure).
 VARIANTS = {
     "save_to_case_update_with_an_empty_case_id": (
         EMPTY_ID,
@@ -83,10 +85,21 @@ VARIANTS = {
 }
 
 
+# The build error HQ gives once its form builder has saved each variant it no longer builds.
+UNBUILT = {
+    "save_to_case_create_without_a_name": "save_to_case_missing_case_name",
+    "save_to_case_create_without_a_type": "save_to_case_missing_case_type",
+}
+
+
 def _refusal(core_runner, state, app_id, record, form, directory):
     """The run of the survey HQ builds now, answered, and Core's refusal of its submission, or None."""
     built = compare.build(state, app_id, record)
     assert not built.errors, built.errors
+    return _run(core_runner, built, form, directory)
+
+
+def _run(core_runner, built, form, directory):
     with admitted(core_runner, arrange(built.files, directory)) as application:
         assert application["admitted"], application["problems"]
         run = _survey_run(core_runner, application["app"], form, {"/data/full_name": "Left empty"})
@@ -113,14 +126,18 @@ def test_core_refuses_a_save_to_case_question_left_empty(hq, core_runner, editor
 
         saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
         assert saved.loaded and saved.saved and not saved.page_errors, saved
+        assert kept(saved.stored_source) == (variant != "save_to_case_create_with_another_element"), saved.stored_source
+        if variant in UNBUILT:
+            built = compare.build(state, app_id, record)
+            write_evidence(f"{variant}-saved", {"source": saved.stored_source, "errors": repr(built.errors)})
+            assert [error["type"] for error in built.errors] == [UNBUILT[variant]], built.errors
+            return
         after, refused = _refusal(core_runner, state, app_id, record, form, tmp_path / "saved")
         write_evidence(f"{variant}-saved", {"source": saved.stored_source, "run": after})
         if variant == "save_to_case_create_with_another_element":
             # The form builder moves the element into the update, and the create Core reads then submits.
-            assert not kept(saved.stored_source), saved.stored_source
             assert _bind(saved.stored_source, "update/head").get("calculate") == "/data/full_name"
             assert refused is None, after
             return
-        assert kept(saved.stored_source), saved.stored_source
         assert refused is not None and refused["class"] == STRUCTURE, after
         assert message in refused["message"], refused

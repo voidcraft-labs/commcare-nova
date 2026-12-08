@@ -2057,6 +2057,9 @@ function elementText(element: Element): string {
  *   its owner is empty: an `owner_id` that is empty, or none and an empty
  *   `user_id` ("One of [user_id, owner_id] is missing").
  *
+ * Once HQ's form builder saves a create with no Case Name or Case Type, HQ's
+ * build refuses it as well, over the properties the save records
+ * (`helpers/validators.py::IndexedFormBaseValidator.check_save_to_case_references`).
  * A create's own id is read with its create (`readBlock`). Undefined where
  * the structure is one Core reads.
  */
