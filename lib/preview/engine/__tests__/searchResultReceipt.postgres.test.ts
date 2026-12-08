@@ -529,7 +529,7 @@ async function checkKeptSearchResponse(
 							f({
 								id: "search_name",
 								kind: "hidden",
-								calculate: term(input(namePrompt)),
+								calculate: term(searchInput(namePrompt)),
 							}),
 						],
 					},
