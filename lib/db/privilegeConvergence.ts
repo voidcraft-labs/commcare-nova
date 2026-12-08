@@ -173,6 +173,14 @@ const RUNTIME_READ_WRITE_TABLES = [
 	"lookup_project_state",
 	"lookup_storage_budgets",
 	"lookup_bulk_reservations",
+	/* A staged workbook, its owner names and an owner-directory snapshot
+	 * are row-locked while a person reviews them, updated as the review
+	 * advances, and deleted by the Project's expiry cleanup. An assigned
+	 * table's publish review is locked and updated as it is confirmed. */
+	"lookup_workbook_uploads",
+	"lookup_workbook_owner_names",
+	"lookup_workbook_owner_directory_snapshots",
+	"assigned_lookup_publish_reviews",
 	"export_target_versions",
 	"export_artifacts",
 	"export_artifact_parts",
@@ -305,7 +313,9 @@ const RUNTIME_INSERT_UPDATE_TABLES = [
  * inserts in the same transaction, which no other transaction sees until it
  * commits. So none of them is ever row-locked. A worker group's members and a
  * lookup row's assignments are likewise inserted and deleted, never changed
- * or locked. */
+ * or locked, as are a staged workbook's byte parts, its owner observations
+ * and an owner-directory snapshot's names: written while a workbook is
+ * read, deleted by the Project's expiry cleanup under the budget lock. */
 const RUNTIME_INSERT_DELETE_TABLES = [
 	"preview_endpoint_case_occurrences",
 	"media_asset_refs",
@@ -321,6 +331,9 @@ const RUNTIME_INSERT_DELETE_TABLES = [
 	"app_deployment_search_bindings",
 	"app_deployment_installation_profiles",
 	"app_deployment_installation_reviews",
+	"lookup_workbook_upload_parts",
+	"lookup_workbook_owner_observations",
+	"lookup_workbook_owner_directory_names",
 ] as const;
 
 /** Only a migration writes these, as the migration role: fold baselines,
