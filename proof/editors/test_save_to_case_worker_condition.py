@@ -467,9 +467,14 @@ def test_vellum_and_native_workers_apply_one_worker_update_per_repeat_row(
                     assert not applied.touched
 
 
-@pytest.mark.parametrize("expose_id", [False, True], ids=["internal", "hidden-value"])
+@pytest.mark.parametrize(("expose_id", "facet"), [
+    (False, "@case_id"),
+    (True, "@case_id"),
+    (False, "create/case_name"),
+    (False, "update/visit_reason"),
+], ids=["internal", "hidden-value", "copy-created-name", "copy-case-property"])
 def test_repeated_worker_update_keeps_the_case_id_of_a_conditional_create(
-    hq, core_runner, editor_driver, tmp_path, expose_id,
+    hq, core_runner, editor_driver, tmp_path, expose_id, facet,
 ):
     from dataclasses import replace
 
@@ -479,6 +484,16 @@ def test_repeated_worker_update_keeps_the_case_id_of_a_conditional_create(
     config = Configuration(privileges={"VELLUM_SAVE_TO_CASE", "USERCASE"})
     base = replace(CASE_MANAGEMENT, configuration=config, declaration=None)
     journey = "worker-write-from-conditional-repeat-create" + ("-visible-in-data" if expose_id else "")
+    if facet != "@case_id":
+        journey += "-" + facet.rsplit("/", 1)[-1]
+    property_node = "<update><visit_reason/></update>" if facet == "update/visit_reason" else ""
+    property_binding = ""
+    if property_node:
+        property_binding = (
+            '<bind nodeset="/data/members/nova_operations/visit/case/update/visit_reason" '
+            'calculate="concat(&apos;Initial: &apos;, /data/members/member_name)" '
+            'relevant="string-length(/data/members/member_name) &gt; 0"/>'
+        )
     with hq_check(config) as (state, record):
         author, app_id = _new_worker_survey(state, editor_driver, base)
         form = operations.held_app(state, app_id).modules[0].forms[0]
@@ -491,7 +506,7 @@ def test_repeated_worker_update_keeps_the_case_id_of_a_conditional_create(
             '<nova_operations><worker',
             f"""<nova_operations><visit vellum:role="SaveToCase" vellum:case_type="visit">
               <case xmlns="{CASE}" case_id="" date_modified="" user_id="">
-                <create><case_type/><case_name/><owner_id/></create>
+                <create><case_type/><case_name/><owner_id/></create>{property_node}
               </case>
             </visit><nova_condition_worker><worker""",
         ).replace("</worker></nova_operations>", "</worker></nova_condition_worker></nova_operations>")
@@ -510,8 +525,9 @@ def test_repeated_worker_update_keeps_the_case_id_of_a_conditional_create(
             <bind nodeset="{create}/create/case_type" calculate="'visit'"/>
             <bind nodeset="{create}/create/case_name" calculate="{MEMBER_NAME}"/>
             <bind nodeset="{create}/create/owner_id" calculate="/data/meta/userID"/>
+            {property_binding}
             <bind nodeset="{worker_group}" relevant="{worker_guard}"/>
-            <bind nodeset="{worker}/update/visits" calculate="current()/../../../../../visit/case/@case_id"/>""",
+            <bind nodeset="{worker}/update/visits" calculate="current()/../../../../../visit/case/{facet}"/>""",
         )
         if expose_id:
             source = source.replace("<note/><member_name/>", "<note/><member_name/><observed_case_id/>")
@@ -548,7 +564,12 @@ def test_repeated_worker_update_keeps_the_case_id_of_a_conditional_create(
                         assert case_id and case_id != WORKER_CASE
                         assert created.findtext(f"{{{CASE}}}create/{{{CASE}}}case_name") == "member-0"
                         assert updated.get("case_id") == WORKER_CASE
-                        assert updated.findtext(f"{{{CASE}}}update/{{{CASE}}}visits") == case_id
+                        expected = {
+                            "@case_id": case_id,
+                            "create/case_name": "member-0",
+                            "update/visit_reason": "Initial: member-0",
+                        }[facet]
+                        assert updated.findtext(f"{{{CASE}}}update/{{{CASE}}}visits") == expected
                         if expose_id:
                             actual = [value.text or "" for value in etree.fromstring(submission).xpath(
                                 "/*/*[local-name()='members']/*[local-name()='observed_case_id']"
@@ -556,10 +577,10 @@ def test_repeated_worker_update_keeps_the_case_id_of_a_conditional_create(
                             assert actual == [case_id, ""], actual
                     else:
                         assert not blocks
-                        case_id = "before"
+                        expected = "before"
                     device = etree.fromstring(form_step(run)["caseDb"].encode())
                     visits = device.findtext(f"case[@case_id='{WORKER_CASE}']/visits")
-                    assert generated.get(visits, visits) == case_id
+                    assert generated.get(visits, visits) == expected
                     known = operations.process_case_blocks(state, _submission(initial))
                     assert known.refusal is None
                     applied = operations.process_case_blocks(
@@ -568,7 +589,7 @@ def test_repeated_worker_update_keeps_the_case_id_of_a_conditional_create(
                     assert applied.refusal is None
                     if rows:
                         assert set(applied.touched) == {WORKER_CASE, case_id}
-                        assert applied.touched[WORKER_CASE].case.case_json["visits"] == case_id
+                        assert applied.touched[WORKER_CASE].case.case_json["visits"] == expected
                         assert applied.touched[case_id].case.type == "visit"
                     else:
                         assert not applied.touched
