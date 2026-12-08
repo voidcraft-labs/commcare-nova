@@ -3188,8 +3188,8 @@ describe("a Search field Nova cannot hold", () => {
 		["a barcode field", { appearance: "barcode_scan" }],
 		["a field of another appearance", { appearance: "map" }],
 		[
-			"a date field over a stored appearance",
-			{ appearance: "barcode_scan", input_: "date" },
+			"a date field over a stored address appearance",
+			{ appearance: "address", input_: "date" },
 		],
 	] as const)(
 		"for a value received on %s with no choice list is read as nothing",
