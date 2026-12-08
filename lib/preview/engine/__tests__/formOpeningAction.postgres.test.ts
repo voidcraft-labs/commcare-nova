@@ -12115,9 +12115,9 @@ it.each([
 	["batch-fresh-hidden-case-ids-in-group", false, undefined],
 	["batch-fresh-hidden-case-ids-before-authored-repeat", false, undefined],
 	["batch-fresh-hidden-case-ids-after-authored-repeat", false, undefined],
-	["own-selected-case-id", true, undefined, "visible"],
-	["own-selected-case-id", true, undefined, "missing"],
-	["own-selected-case-id", true, undefined, "revoked"],
+	["batch-delimited-case-keys", true, undefined, "visible"],
+	["batch-delimited-case-keys", true, undefined, "missing"],
+	["batch-delimited-case-keys", true, undefined, "revoked"],
 ] as const)(
 	"runs HQ-authored row-local case changes in signed Preview (%s, %s, %s, %s)",
 	async (witness, ownId, editorCaseType, delimiter?:
