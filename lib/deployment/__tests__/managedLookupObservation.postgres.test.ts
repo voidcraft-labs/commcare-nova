@@ -899,7 +899,7 @@ it("compares mapped lookup owners by their native IDs across local apps", async 
 	expect(await compare()).toBe(false);
 });
 
-it("reads 501 assigned tables and the selected worker's groups from one named HQ restore", async () => {
+it("reads 501 assigned tables and the selected worker's groups even without an indexed worker", async () => {
 	const appId = "many-worker-tables";
 	const persona = asUuid(v7());
 	const remoteWorker = {
@@ -938,9 +938,7 @@ it("reads 501 assigned tables and the selected worker's groups from one named HQ
 		const api = peer.get("https://india.commcarehq.org");
 		serveTableList(peer, "clinic", sources);
 		serveTableList(peer, "clinic", sources);
-		api
-			.intercept({ method: "GET", path: /^\/a\/clinic\/api\/bulk-user\/v1\// })
-			.reply(200, { objects: [remoteWorker] });
+		// HQ can restore this worker even when bulk-user cannot find them.
 		const tables = sources
 			.map(({ tag }, index) => {
 				const fields =

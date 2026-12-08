@@ -14,7 +14,6 @@ import {
 	type HqLookupTable,
 	listHqLookupTables,
 } from "@/lib/commcare/hq/lookupTables";
-import { findHqMobileWorkers } from "@/lib/commcare/hq/workers";
 import { withFixtureIndex } from "@/lib/commcare/lookup/row";
 import { resolveAppScopeInTransaction } from "@/lib/db/appAccess";
 import { loadAppInTransaction } from "@/lib/db/canonicalCommitKernel";
@@ -326,18 +325,8 @@ async function readRemoteWorkerTables(
 	const before = bound.length
 		? await readTables()
 		: new Map<string, HqLookupTable>();
-	if (initial.worker.userId) {
-		const result = await findHqMobileWorkers(creds, target.domain, [
-			initial.worker.username,
-		]);
-		if (
-			"success" in result ||
-			result.length !== 1 ||
-			result[0].userId !== initial.worker.userId ||
-			result[0].username !== initial.worker.username
-		)
-			return failed();
-	}
+	// The restore authenticates the domain, username and ledger worker ID.
+	// The mobile-worker search index can omit a worker HQ still restores.
 	const fixtures = new Map<
 		string,
 		{ table: HqLookupTable; stages: ((row: WorkerLookupRow) => void)[] }
