@@ -839,6 +839,41 @@ const DEVICE_DATE_ROUTINES = [
 	{ name: "nova_device_date_text", identityArguments: "value text" },
 ] as const;
 
+/** Device functions the case-list compiler calls (weighted checklist,
+ * Verhoeff, compressed IDs, JSON properties), with the helpers they call as
+ * the invoking runtime role. */
+const DEVICE_CASE_FUNCTION_ROUTINES = [
+	{
+		name: "nova_device_weighted_checklist",
+		identityArguments:
+			"minimum double precision, maximum double precision, flags boolean[], weights double precision[], has_factors boolean",
+	},
+	{
+		name: "nova_device_verhoeff",
+		identityArguments: "algorithm bytea, value bytea",
+	},
+	{ name: "nova_device_wrapped_long", identityArguments: "value numeric" },
+	{
+		name: "nova_device_id_compress",
+		identityArguments:
+			"input integer, growth bytea, lead bytea, body bytea, body_count integer",
+	},
+	{
+		name: "nova_device_json_unit",
+		identityArguments: "input bytea, at_index integer",
+	},
+	{ name: "nova_device_json_number", identityArguments: "input text" },
+	{
+		name: "nova_device_json_read",
+		identityArguments:
+			"input bytea, start_at integer, target bytea, OUT next_at integer, OUT token_kind text, OUT value bytea",
+	},
+	{
+		name: "nova_device_json_property",
+		identityArguments: "input bytea, property bytea",
+	},
+] as const;
+
 const EXPECTED_PUBLIC_ROUTINES = [
 	{
 		name: "nova_reject_deployment_fold_reference_update",
@@ -860,8 +895,11 @@ const EXPECTED_PUBLIC_ROUTINES = [
 	DEVICE_FLOAT_MATH,
 	...DEVICE_UTF16_ROUTINES,
 	CASE_MATH_ROUTINE,
+	...DEVICE_CASE_FUNCTION_ROUTINES,
 	...HQ_SEARCH_ROUTINES,
 	{ name: "nova_immutable_thread_source", identityArguments: "" },
+	// The trigger that holds lookup row rewrites to their open window.
+	{ name: "require_lookup_rewrite_window", identityArguments: "" },
 	...APP_TEST_RUNTIME_ROUTINES,
 	...CASE_NUMBER_ROUTINES,
 	{ name: "nova_dispose_deleted_app_test", identityArguments: "" },
@@ -922,6 +960,7 @@ const RUNTIME_ROUTINES = [
 	DEVICE_FLOAT_MATH,
 	...DEVICE_UTF16_ROUTINES,
 	CASE_MATH_ROUTINE,
+	...DEVICE_CASE_FUNCTION_ROUTINES,
 	...HQ_SEARCH_ROUTINES,
 	...APP_TEST_RUNTIME_ROUTINES,
 	...CASE_NUMBER_ROUTINES,
