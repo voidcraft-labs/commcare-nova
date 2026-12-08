@@ -2520,7 +2520,12 @@ empty Results with the unavailable case identified, before opening or
 submitting a form. Preview installs that Results state and lets Search again
 clear it. A list icon leaves the worker on the original list when its
 background form cannot open. Successful icon opens use the same signed Search
-data, then return to that list on submission.
+data, then return to that list on submission. Rebuilding the Search opens its
+screen first, which reads its starting and hidden values as Core's query
+manager does. Where that screen refuses data the worker's device lacks, the
+link carries no Search of its own and opens the form, whose screen opens the
+same Search screen and shows that refusal in the form's place
+(`entryPointLaunchAction.ts`, `caseListRegistration.ts::readFormSearchAnswers`).
 
 The installed Android endpoint stack makes no remote Search request.
 `proof/android/test_navigation.py` holds a form with no Search read, a guarded

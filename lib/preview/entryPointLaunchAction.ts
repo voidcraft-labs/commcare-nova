@@ -75,6 +75,7 @@ import {
 	signAndroidEntryPointOpening,
 	signReceiptRunTransition,
 } from "./engine/signedFormOpening";
+import { SurfacedDataRefusal } from "./engine/surfacedDataRefusal";
 import { readPreviewLookup } from "./engine/workerLookupScope";
 import {
 	type CompletedFormSearch,
@@ -733,6 +734,13 @@ export async function launchEntryPointAction(input: {
 					(tag) => locale.wireCodes[tag] === context.device.appLanguage,
 				);
 				if (!language) return argumentsChanged();
+				/* Web Apps rebuilds the link's Search through the menu's query
+				 * step, whose screen reads its starting and hidden values as it
+				 * opens. A refusal there stops the link before the form, and the
+				 * form's place shows it: the form screen opens that same Search
+				 * screen when no completed search comes with the link
+				 * (`caseListRegistration.ts::readFormSearchAnswers`), so this one
+				 * opens it there, with no search of its own. */
 				const worker = await serverRecordsRead(
 					{
 						appId: args.appId,
@@ -758,7 +766,15 @@ export async function launchEntryPointAction(input: {
 						endpointCaseIds: selection.caseIds,
 					},
 					() => new EndpointCaseArgumentsChanged(),
-				);
+				).catch((error: unknown) => {
+					if (
+						error instanceof SurfacedDataRefusal &&
+						error.surface === "search"
+					)
+						return undefined;
+					throw error;
+				});
+				if (worker === undefined) continue;
 				const readsScore =
 					prepared.location.kind === "form" &&
 					formReadsSearchScore(doc, prepared.location.formUuid);
