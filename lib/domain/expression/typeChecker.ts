@@ -5888,10 +5888,18 @@ function caseTypeOrderingError(path: CheckPath): CheckError {
 	};
 }
 /** A restore can contain case types maintained by another app or retired
- * from this app's catalog. Its type predicate reads the stored case name. */
+ * from this app's catalog, so a query of the restored cases reads the stored
+ * type name of any of them. A row whose type is one of the app's, such as
+ * a case list's own row, holds only that type. */
 function readsRestoredTypeName(ctx: TypingContext): boolean {
 	const row = activeRowScope(ctx);
-	return row?.kind === "case" && "root" in row && row.root === "casedb";
+	return (
+		row?.kind === "case" &&
+		"root" in row &&
+		row.root === "casedb" &&
+		(row.caseType === undefined ||
+			!ctx.facts.caseTypes.some((type) => type.name === row.caseType))
+	);
 }
 
 /** A text comparison uses a declared type outside the worker's restore. */
