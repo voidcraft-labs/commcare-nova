@@ -613,7 +613,7 @@ describe("conditional numeric writes", () => {
 								.selectFrom("cases")
 								.select("properties")
 								.execute();
-							expect(rows).toEqual([{ properties: { flow: 30 } }]);
+							expect(rows).toEqual([{ properties: { flow: "30" } }]);
 						},
 					),
 				),
@@ -622,7 +622,9 @@ describe("conditional numeric writes", () => {
 				return results;
 			});
 			await vi.waitFor(() => expect(submitted).toBe(true));
-			expect(await submission).toMatchObject([{ status: "fulfilled" }]);
+			const [result] = await submission;
+			if (result?.status === "rejected") throw result.reason;
+			expect(result).toMatchObject({ status: "fulfilled" });
 		} finally {
 			releaseWriter.resolve();
 			await submission;
@@ -787,7 +789,7 @@ describe("conditional numeric writes", () => {
 				appId: APP_ID,
 				caseType: INSPECTION.name,
 			});
-			expect(rows[0]?.properties).toEqual({ flow: 30 });
+			expect(rows[0]?.properties).toEqual({ flow: "30" });
 			const changed = await sql<{
 				values: Record<string, number>;
 			}>`SELECT "values" FROM lookup_rows WHERE project_id = ${PROJECT_ID} AND table_id = ${table.tableId} AND id = ${rowId}`.execute(
@@ -820,9 +822,9 @@ describe("conditional numeric writes", () => {
 	);
 
 	it.each([
-		["7.5", "30", 15],
-		["20.5", "10.25", 120],
-		["0", "30", 0],
+		["7.5", "30", "15"],
+		["20.5", "10.25", "120"],
+		["0", "30", "0"],
 	])(
 		"evaluates a true-guarded calculation (%s, %s)",
 		async (volume, duration, expected) => {
@@ -1022,9 +1024,9 @@ describe("numeric answer branches", () => {
 		});
 		const events: CaseRow[] = [];
 		const declarations = [
-			["yes", "7.5", "30", 15],
+			["yes", "7.5", "30", "15"],
 			["no", "", "", undefined],
-			["no", "0", "", 0],
+			["no", "0", "", "0"],
 		] as const;
 		for (const [
 			index,
