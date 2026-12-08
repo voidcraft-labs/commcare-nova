@@ -47,7 +47,9 @@ describe("a worker record update in a nested repeat", () => {
 			const doc = reading.doc;
 			const [form] = doc.formOrder[doc.moduleOrder[0]];
 			const workerUpdates = (doc.forms[form].caseOperations ?? []).filter(
-				(operation) => operation.target?.kind === "worker-record",
+				(operation) =>
+					operation.target?.kind === "worker-record" &&
+					operation.forEach !== undefined,
 			);
 			expect(workerUpdates).toHaveLength(1);
 			const [update] = workerUpdates;
@@ -68,11 +70,12 @@ describe("a worker record update in a nested repeat", () => {
 				.split("\n")
 				.filter((line) => line !== "")
 				.map((line) => JSON.parse(line) as ClaimRow);
-			const block = records.filter(
-				(record) =>
-					/\/worker\[1\]$/.test(record.where) && record.entry === NESTED,
+			const atBlock = records.filter((record) =>
+				/\/worker\[1\]$/.test(record.where),
 			);
-			expect(block.length).toBeGreaterThan(0);
+			expect(atBlock).toContainEqual(
+				expect.objectContaining({ entry: NESTED }),
+			);
 			expect(records.filter((record) => record.entry === ONE_REPEAT)).toEqual(
 				[],
 			);

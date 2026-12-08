@@ -1139,21 +1139,13 @@ function localName(element: Element): string {
 }
 
 /** The scope a block stands in, including a group within the form or a row. */
-/** How many repeats a block stands inside: each counted or added repeat, and
- *  each model iteration, whose container and rows are one repeat. */
-function repeatsAround(xform: ReadXForm, block: ReadSaveToCaseBlock): number {
-	const repeats = new Set<DraftField>();
-	for (
-		let at = xform.nodes.get(block.path.join("/"))?.parent ?? null;
-		at !== null;
-		at = at.parent
-	) {
-		const role = xform.roles.get(at);
-		if (role?.kind === "query-row") repeats.add(role.repeat);
-		else if (role?.kind === "field" && role.field.kind === "repeat")
-			repeats.add(role.field);
-	}
-	return repeats.size;
+/** How many repeats a block stands inside: the repeat it stands in and each
+ *  repeat above that one. A model iteration is one repeat. */
+function repeatsAround(block: ReadSaveToCaseBlock): number {
+	let count = 0;
+	for (let field = block.repeat; field !== null; field = field.parent)
+		if (field.kind === "repeat") count += 1;
+	return count;
 }
 
 function scopeOk(xform: ReadXForm, block: ReadSaveToCaseBlock): boolean {
@@ -5321,8 +5313,7 @@ function claimAccepted(
 			// name holds a hyphen under that one's, any other under its action's.
 			claim:
 				one.block.repeat !== null
-					? one.target.kind === "worker-record" &&
-						repeatsAround(xform, one.block) > 1
+					? one.target.kind === "worker-record" && repeatsAround(one.block) > 1
 						? REGION.nestedWorker
 						: REGION.inRepeat
 					: one.writes.some((row) => row.property.includes("-"))
