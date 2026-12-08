@@ -1,8 +1,9 @@
 # Scratch-branch check for the HQ round-trip stack. NOT for main: the final PR heads remove this file,
 # `.scratch-check` and `.scratch-smoke`. A push to `scratch/**` runs the whole-project typecheck and lint,
 # every Vitest selection `.scratch-check` lists (one line of `vitest run` arguments per line; `#` starts a
-# comment), and every Playwright smoke selection `.scratch-smoke` lists (one line of `npm run test:smoke`
-# arguments per line, on one runner; skipped when the file selects nothing).
+# comment), and the Playwright smoke `.scratch-smoke` asks for: a line `full` runs the whole suite in CI's
+# lanes and partitions, otherwise each line is one `npm run test:smoke` selection, all on one runner
+# (skipped when the file selects nothing).
 name: Scratch check
 on:
   push:
@@ -92,23 +93,44 @@ jobs:
             echo "::endgroup::"
           done < .scratch-check
           exit "$failed"
+  smoke-plan:
+    name: Smoke plan
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.plan.outputs.run }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+      # A line `full` runs the whole suite as CI does: both lanes, partitioned by CI's own planner
+      # into four jobs. Otherwise every other line is a focused selection, all run on one job.
+      - name: Read the selections
+        id: plan
+        run: |
+          if [ -f .scratch-smoke ] && grep -qx 'full' .scratch-smoke; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "matrix=$(node scripts/ci/smoke-matrix.mjs 4 2)" >> "$GITHUB_OUTPUT"
+          elif [ -f .scratch-smoke ] && grep -qEv '^\s*(#|$)' .scratch-smoke; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo 'matrix={"include":[{"lane":"focused","shard":1,"total":1,"workers":2}]}' >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
   smoke:
-    name: Focused smoke
+    name: Smoke ${{ matrix.lane }} ${{ matrix.shard }}/${{ matrix.total }}
+    needs: smoke-plan
+    if: needs.smoke-plan.outputs.run == 'true'
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.smoke-plan.outputs.matrix) }}
     runs-on: ubuntu-latest
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v7
-      - name: Read the selections
-        id: plan
-        run: |
-          if [ -f .scratch-smoke ] && grep -qEv '^\s*(#|$)' .scratch-smoke; then echo "run=true" >> "$GITHUB_OUTPUT"; else echo "run=false" >> "$GITHUB_OUTPUT"; fi
       - uses: actions/setup-node@v7
-        if: steps.plan.outputs.run == 'true'
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
       - name: Install pinned npm
-        if: steps.plan.outputs.run == 'true'
         run: |
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           cd "$RUNNER_TEMP"
@@ -118,24 +140,20 @@ jobs:
             if [ "$attempt" = 3 ] || ! grep -q ECONNRESET "$RUNNER_TEMP/npm-self-install.log"; then exit 1; fi
           done
       - uses: actions/cache@v6
-        if: steps.plan.outputs.run == 'true'
         with:
           path: ~/.npm
           key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
           restore-keys: npm-${{ runner.os }}-
       - run: npm ci
-        if: steps.plan.outputs.run == 'true'
       - uses: ./.github/actions/pull-test-image
-        if: steps.plan.outputs.run == 'true'
+        if: matrix.lane != 'browser'
       - name: Cache Playwright browsers
-        if: steps.plan.outputs.run == 'true'
         uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
           key: playwright-shell-webkit-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
           restore-keys: playwright-shell-webkit-${{ runner.os }}-
       - name: Install Playwright (headless shell, WebKit + OS deps)
-        if: steps.plan.outputs.run == 'true'
         run: |
           . /etc/os-release
           if curl --fail --silent --show-error --connect-timeout 4 --max-time 8 \
@@ -148,11 +166,25 @@ jobs:
             echo '::warning::Ubuntu archive unavailable. Using the hosted runner package mirrors.'
           fi
           npx playwright install --with-deps --only-shell chromium webkit
+      # The whole suite runs CI's own command for its lane and partition.
+      - name: Run the lane's partition
+        if: matrix.lane != 'focused'
+        env:
+          SMOKE_LANE: ${{ matrix.lane }}
+          SMOKE_WORKERS: ${{ matrix.workers }}
+          SMOKE_PARTITION: ${{ matrix.shard }}/${{ matrix.total }}
+        run: |
+          mkdir -p e2e/playwright-report
+          if [ "$SMOKE_LANE" = browser ]; then
+            npm run test:smoke -- --project=browser --project=browser-webkit --fail-on-flaky-tests
+          else
+            npm run test:smoke -- --project=public --project=authed --fail-on-flaky-tests
+          fi
       # Each selection runs through `scripts/smoke.sh`, which splits it into the browser and app lanes
       # exactly as a local run does. The first selection builds the production server; later ones reuse
       # that build. Each selection's HTML report is kept under its line number.
       - name: Run each selection
-        if: steps.plan.outputs.run == 'true'
+        if: matrix.lane == 'focused'
         env:
           SMOKE_WORKERS: 2
         run: |
@@ -174,12 +206,12 @@ jobs:
               mv e2e/playwright-report "$RUNNER_TEMP/smoke-reports/selection-$number"
             fi
           done < .scratch-smoke
-          mv "$RUNNER_TEMP/smoke-reports" e2e/scratch-smoke-reports
+          mv "$RUNNER_TEMP/smoke-reports" e2e/playwright-report
           exit "$failed"
       - name: Upload Playwright reports
-        if: ${{ !cancelled() && steps.plan.outputs.run == 'true' }}
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
-          name: scratch-smoke-reports
-          path: e2e/scratch-smoke-reports/
+          name: scratch-smoke-${{ matrix.lane }}-${{ matrix.shard }}
+          path: e2e/playwright-report/
           retention-days: 7
