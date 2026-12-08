@@ -46,6 +46,16 @@ from proof.checks.case_property_names import (
     SERVER_ORDER_RECORD_KEYS, SERVER_SEARCH_DEVICE_ONLY_KEYS, SAVE_TO_CASE_RESERVED_UPDATE_KEYS,
     order_key_reserved, searchable_order_key,
 )
+from proof.checks.case_property_grammar import (
+    AUTHORED_CASE_PROPERTY_NAME, CORE_NAME_RANGES, HQ_CASE_RESERVED_WORDS, HQ_PROPERTY, NOT_CANONICAL_STANDARD_NAMES,
+    RESERVED_CASE_PROPERTIES, worker_action_key_refused, worker_block_row_refused,
+)
+from proof.checks.case_property_grammar import android_unicode_property as _android_unicode_property
+from proof.checks.case_property_grammar import core_name_character as _core_name_character
+from proof.checks.case_property_grammar import hq_build_refuses_action_key as _hq_build_refuses_key
+from proof.checks.case_property_grammar import no_worker_property as _no_worker_property
+from proof.checks.case_property_grammar import non_ascii_core_name as _non_ascii_core_name
+from proof.checks.case_property_grammar import worker_name_ranges as _worker_name_ranges
 from proof.checks.compare.app_strings import is_locale_file_key
 from proof.checks.compare.names import nova_name
 from proof.checks.xpath_tree import tree as core_xpath_tree
@@ -10746,59 +10756,6 @@ def reserved_save_to_case_key(use, manifest):
     )
 
 
-# The names HQ's user data refuses for a field (``custom_data_fields/models.py::SYSTEM_FIELDS``;
-# ``lib/domain/users.ts::USER_DATA_SYSTEM_FIELDS``) and the prefixes it refuses (``USER_DATA_RESERVED_PREFIXES``).
-USER_DATA_SYSTEM_FIELDS = frozenset(
-    {"commtrack-supply-point", "name", "type", "owner_id", "external_id", "hq_user_id", "user_type"}
-)
-USER_DATA_RESERVED_PREFIXES = frozenset({"commcare", "xml"})
-# ``case-reserved-words.json`` with ``owner_id`` (``lib/commcare/constants.ts::RESERVED_CASE_PROPERTIES``), which HQ's
-# user data also refuses (``CustomDataFieldsForm.verify_no_reserved_words``).
-RESERVED_CASE_PROPERTIES = frozenset(
-    {
-        "actions",
-        "case_id",
-        "case_name",
-        "case_type",
-        "case_type_id",
-        "closed",
-        "closed_by",
-        "closed_on",
-        "commtrack",
-        "create",
-        "computed_",
-        "computed_modified_on_",
-        "date",
-        "date_modified",
-        "date_opened",
-        "doc_type",
-        "domain",
-        "index",
-        "indices",
-        "initial_processing_complete",
-        "last_modified",
-        "modified_by",
-        "modified_on",
-        "opened_by",
-        "opened_on",
-        "owner_id",
-        "parent",
-        "referrals",
-        "server_modified_on",
-        "server_opened_on",
-        "status",
-        "type",
-        "user_id",
-        "userid",
-        "version",
-        "xform_id",
-        "xform_ids",
-    }
-)
-# The reserved words HQ's build refuses as a preloaded property's last step (``case-reserved-words.json``, and the two
-# hyphenated spellings ``lib/commcare/constants.ts::HQ_CASE_RESERVED_WORDS`` adds), ``owner_id`` aside, which HQ reads
-# as the case's ``@owner_id``.
-HQ_CASE_RESERVED_WORDS = (RESERVED_CASE_PROPERTIES - {"owner_id"}) | {"date-opened", "external-id"}
 # The children of every case Core's case database holds that Nova reads by the same element
 # (``preloads.ts::CASE_CHILD_ELEMENTS``): the reserved words HQ's grammar admits only with a trailing newline.
 CASE_CHILD_ELEMENTS = frozenset({"case_name", "date_opened", "last_modified"})
@@ -10807,37 +10764,14 @@ CASE_CHILD_ELEMENTS = frozenset({"case_name", "date_opened", "last_modified"})
 SESSION_USER_FIELD = re.compile(r"[a-zA-Z_][-a-zA-Z0-9_]*")
 # A worker property's slug (``lib/domain/users.ts::USER_PROPERTY_SLUG_PATTERN``, at most 127 characters), matched whole.
 WORKER_PROPERTY_SLUG = re.compile(r"[a-zA-Z_][-a-zA-Z0-9_]{0,126}")
-# HQ's property grammar on an action's key (``helpers/validators.py::validate_property``;
-# ``basicActions.ts::HQ_PROPERTY``).
-HQ_PROPERTY = re.compile(r"[a-zA-Z][\w-]*\n?")
-
-
-def _no_worker_property(key):
-    """A structural or invalid custom case key. Profile keys are writable as case properties."""
-    case_key = (
-        len(key) <= MAX_AUTHORED_CASE_PROPERTY_NAME_LENGTH
-        and (AUTHORED_CASE_PROPERTY_NAME.fullmatch(key) is not None or _android_unicode_property(key))
-        and key not in {"name", "date-opened", "external-id"}
-    )
-    return key in HQ_CASE_RESERVED_WORDS or not case_key
-
-
-def _hq_build_refuses_key(key):
-    """Whether HQ's build refuses an action's key: outside its grammar, or a word of ``case-reserved-words.json``
-    (``update-key-failing-hq-s-grammar-or-in-case-reserved-words-json``, the bar's). ``name`` and ``owner_id`` it
-    writes as the case's name and owner."""
-    if key in ("name", "owner_id"):
-        return False
-    reserved = key in RESERVED_CASE_PROPERTIES or key in ("date-opened", "external-id")
-    return reserved or HQ_PROPERTY.fullmatch(key) is None
 
 
 def worker_record_key(use, manifest):
     """``forms-and-case-writes/a-write-of-the-worker-s-record-to-a-key-no-worker-property-takes``: a key of an active
     ``usercase_update``'s ``update``, or of a load auto-selected by ``usercase``'s ``case_properties``, that HQ's
-    build writes and no worker property takes (``_no_worker_property``), and a row of a ``commcare-user`` SaveToCase
-    node's own ``case/update`` whose name no worker property takes, its ``case_type`` row included (HQ's build
-    checks no block's keys)."""
+    build writes and the worker's case keeps as no property of its own (``case_property_grammar.py::
+    worker_action_key_refused``), and a row of a ``commcare-user`` SaveToCase node's own ``case/update`` the same
+    holds of (``worker_block_row_refused``; HQ's build checks no block's keys)."""
     at = _json(use)
     if at is not None:
         form = at.nearest(*FORMS)
@@ -10852,9 +10786,7 @@ def worker_record_key(use, manifest):
             keys = action.get("case_properties")
         else:
             return False
-        return any(
-            "/" not in key and not _hq_build_refuses_key(key) and _no_worker_property(key) for key in (keys or {})
-        )
+        return any("/" not in key and worker_action_key_refused(key) for key in (keys or {}))
     form, element = _data_node(use)
     if form is None:
         return None
@@ -10869,8 +10801,7 @@ def worker_record_key(use, manifest):
         return False
     if held[1].get(f"{{{VELLUM}}}case_type") != "commcare-user":
         return False
-    name = _local(element)
-    return name == "case_type" or _no_worker_property(name)
+    return worker_block_row_refused(_local(element))
 
 
 def authored_meta_block(use, manifest):
@@ -15726,60 +15657,14 @@ def _in_reference_details(at):
 HQ_PROPERTY_PATH = re.compile(r"[a-zA-Z][\w-]*(/[a-zA-Z][\w-]*)*\n?")
 # The index steps an update key may take before its property (``case_config_ui.js::caseProperty.validate``).
 UPDATE_INDEX_STEPS = frozenset({"parent", "host"})
-# Nova's case property grammar (``lib/domain/casePropertyName.ts::authoredCasePropertyNameSchema``): its pattern,
-# matched whole, its length and the three spellings it refuses for Nova's canonical standard names.
-AUTHORED_CASE_PROPERTY_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
-MAX_AUTHORED_CASE_PROPERTY_NAME_LENGTH = 255
-NOT_CANONICAL_STANDARD_NAMES = frozenset({"name", "date-opened", "external-id"})
-# ``case-reserved-words.json`` and HQ's own hyphenated spellings, which HQ's validator refuses as a written key
-# (``lib/commcare/constants.ts::HQ_CASE_RESERVED_WORDS``).
-HQ_CASE_RESERVED_WORDS = (RESERVED_CASE_PROPERTIES - {"owner_id"}) | {"date-opened", "external-id"}
-# The XML ranges Nova's reader uses for this broad class (``basicActions.ts::CORE_NAME_RANGES``).
-CORE_NAME_RANGES = (
-    (0x2D, 0x2E),
-    (0x30, 0x39),
-    (0x41, 0x5A),
-    (0x5F, 0x5F),
-    (0x61, 0x7A),
-    (0xB7, 0xB7),
-    (0xC0, 0xD6),
-    (0xD8, 0xF6),
-    (0xF8, 0x37D),
-    (0x37F, 0x1FFF),
-    (0x200C, 0x200D),
-    (0x203F, 0x2040),
-    (0x2070, 0x218F),
-    (0x2C00, 0x2FEF),
-    (0x3001, 0xD7FF),
-    (0xF900, 0xFDCF),
-    (0xFDF0, 0xFFFD),
-)
 
 
 def _authored_property_name(name):
     """Whether Nova's case property grammar takes a name (``authoredCasePropertyNameSchema``)."""
     return (
-        0 < len(name) <= MAX_AUTHORED_CASE_PROPERTY_NAME_LENGTH
-        and AUTHORED_CASE_PROPERTY_NAME.fullmatch(name) is not None
+        AUTHORED_CASE_PROPERTY_NAME.fullmatch(name) is not None
         and name not in NOT_CANONICAL_STANDARD_NAMES
     )
-
-
-def _core_name_character(character):
-    code = ord(character)
-    return any(low <= code <= high for low, high in CORE_NAME_RANGES)
-
-
-def _non_ascii_core_name(name):
-    """Whether a written property name is in the ``non-ascii`` class of Nova's reader
-    (``basicActions.ts::propertyNameClass``): outside Nova's grammar, inside HQ's (``HQ_PROPERTY``) and none of its
-    reserved words, and every character in the inventory's XML name range, which leaves one past ASCII. The witnessed runtime
-    refusal is classified separately by slot and pinned name tables."""
-    if AUTHORED_CASE_PROPERTY_NAME.fullmatch(name) and name not in RESERVED_CASE_PROPERTIES:
-        return False  # Nova's grammar, or only past its length
-    if HQ_PROPERTY.fullmatch(name) is None or name in HQ_CASE_RESERVED_WORDS or name in RESERVED_CASE_PROPERTIES:
-        return False
-    return all(_core_name_character(character) for character in name)
 
 
 def _held(value, key):
@@ -15851,15 +15736,6 @@ def _written_properties(at):
                 continue
             found.append((slot, key, written))
     return found
-
-
-@cache
-def _worker_name_ranges():
-    source = Path(__file__).resolve().parents[2] / "lib" / "domain"
-    return tuple(
-        json.loads((source / filename).read_text(encoding="utf-8"))
-        for filename in ("portableNameRanges.json", "androidNameRanges.json")
-    )
 
 
 def _basic_update_has_unaddressable_letter(slot, key, property_name):
@@ -16123,18 +15999,6 @@ def basic_android_unicode_key(use, manifest):
 
 def _advanced_android_unicode_property(slot, key, property_name):
     return slot in ("load", "open") and _android_unicode_property(property_name)
-
-
-def _android_unicode_property(property_name):
-    if not _non_ascii_core_name(property_name) or len(property_name) > MAX_AUTHORED_CASE_PROPERTY_NAME_LENGTH:
-        return False
-    _, android = _worker_name_ranges()
-    return all(
-        any(low <= ord(char) <= high
-            for intervals in (android["initial"], android["continuationOnly"])
-            for low, high in zip(intervals[::2], intervals[1::2]))
-        for char in property_name
-    )
 
 
 def advanced_android_unicode_key(use, manifest):
