@@ -284,6 +284,11 @@ export function functionMenu(
 	}));
 }
 
+/** The menu group a function is listed under. */
+export function functionFamilyLabel(fn: CallFunction): string {
+	return FAMILY_LABELS[callRow(fn).family];
+}
+
 /** The card's title for a call of `fn`. */
 export function functionLabel(fn: CallFunction): string {
 	return FUNCTION_COPY[fn].label;
