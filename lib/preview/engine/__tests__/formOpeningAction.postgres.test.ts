@@ -19,6 +19,7 @@ import {
 	type FormSelectionSource,
 	NEW_APP_SETTINGS,
 	proseText,
+	reachableCaseTypes,
 } from "@/lib/domain";
 import {
 	caseListSearchText,
@@ -2414,7 +2415,11 @@ it("replays a calculation over the case list's search text the signed opening ho
 		expect(
 			await controller.activateFormAsync(
 				form,
-				caseDatabaseToFormPreloads(caseDatabase, "smith", ["patient"]),
+				caseDatabaseToFormPreloads(
+					caseDatabase,
+					"smith",
+					reachableCaseTypes("patient", doc.caseTypes ?? []),
+				),
 				caseDatabase,
 				undefined,
 				{
