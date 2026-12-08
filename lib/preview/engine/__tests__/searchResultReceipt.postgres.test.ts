@@ -2802,6 +2802,134 @@ it.each([
 	25_000,
 );
 
+it("keeps HQ-authored case column calculations in the signed list and Details after an edit", async () => {
+	const source = JSON.parse(
+		readFileSync(
+			"proof/hq-reads/worker-choice-journeys/case-view-calculations.json",
+			"utf8",
+		),
+	) as LaneReadInput;
+	const imported = await readForLane(source);
+	if (imported.kind !== "read") throw new Error(JSON.stringify(imported));
+	const appId = "signed-hq-case-view-calculations";
+	const moduleUuid = imported.doc.moduleOrder.find(
+		(id) => imported.doc.modules[id].name === "Households",
+	);
+	if (!moduleUuid)
+		throw new Error("Expected the household menu captured in HQ.");
+	const edit = mutationCommitVerdict(
+		{ ...imported.doc, appId },
+		[
+			{
+				kind: "renameModule",
+				uuid: moduleUuid,
+				newId: "Household numeric values",
+			},
+		],
+		LOOKUP_CONTEXT_UNAVAILABLE,
+	);
+	if (!edit.ok) throw new Error(JSON.stringify(edit.findings));
+	const doc = edit.nextDoc;
+	const config = doc.modules[moduleUuid].caseListConfig;
+	const listColumn = config?.columns.find((column) => column.header === "List");
+	const detailColumn = config?.columns.find(
+		(column) => column.header === "Details",
+	);
+	if (
+		!config ||
+		listColumn?.kind !== "calculated" ||
+		detailColumn?.kind !== "calculated"
+	)
+		throw new Error(
+			"Expected both calculated columns from the HQ Case List and Case Details editors.",
+		);
+	expect(doc.modules[moduleUuid].name).toBe("Household numeric values");
+	await h.seedProjectMember(ACTOR, PROJECT, "owner");
+	await sql`INSERT INTO auth_session (id, token, "userId", "expiresAt", "updatedAt")
+			VALUES (${auth.sessionId}, ${auth.sessionId}, ${ACTOR}, now()+interval '1 hour', now())`.execute(
+		h.db(),
+	);
+	await h.seedAppWithBlueprint(doc, {
+		id: appId,
+		owner: ACTOR,
+		projectId: PROJECT,
+	});
+	const store = await withProjectContext(PROJECT, ACTOR, ACTOR);
+	await store.applySchemaChange({
+		appId,
+		caseType: "household",
+		caseTypeSchemas: buildCaseTypeMap(doc),
+	});
+	const math =
+		"-8|3|9|3|1|0|2|0|1|0|0|0|0|0|3142|NaN|-Infinity|Infinity|NaN|-Infinity";
+	const cases = [
+		["whole", "007", `7|7|7|7|7|7|3|${math}||007|xxy|😀|`],
+		["fraction", "-7.5", `-7.5|-7|7.5|-7|-8|-7|4|${math}|-7|5|-y.5|😀|`],
+		["text", "blue", `NaN|NaN|NaN|NaN|NaN|NaN|4|${math}||blue|blue|😀|`],
+		["exponent", "1.0E7", `NaN|NaN|NaN|NaN|NaN|NaN|5|${math}|1|0E7|1.xEy|😀|`],
+		["absent", undefined, `NaN|NaN|NaN|NaN|NaN|NaN|0|${math}||||😀|`],
+	] as const;
+	for (const [id, spelling] of cases) {
+		await store.insert({
+			appId,
+			row: {
+				case_id: `numeric-${id}`,
+				case_type: "household",
+				case_name: id,
+				properties: spelling === undefined ? {} : { phone_number: spelling },
+			},
+		});
+	}
+	const device = webAppsDevice();
+	const blueprint = toRscSerializableDoc(doc);
+	const listed = await loadCasesAction({
+		appId,
+		caseType: "household",
+		moduleUuid,
+		blueprint,
+		caseListConfig: config,
+		device,
+		page: { offset: 0, limit: 50 },
+	});
+	if (listed.kind !== "rows") throw new Error(JSON.stringify(listed));
+	for (const [id, spelling, expected] of cases) {
+		const caseId = `numeric-${id}`;
+		expect(
+			listed.rows.find(({ case_id }) => case_id === caseId)?.calculated[
+				listColumn.uuid
+			],
+		).toBe(`List: ${expected}`);
+		const detail = await loadCaseDataAction(
+			appId,
+			"household",
+			caseId,
+			0,
+			config,
+			undefined,
+			"UTC",
+			undefined,
+			undefined,
+			true,
+			undefined,
+			blueprint,
+			moduleUuid,
+			false,
+			undefined,
+			device,
+		);
+		expect(detail).toMatchObject({
+			kind: "row",
+			row: { calculated: { [detailColumn.uuid]: `Details: ${expected}` } },
+		});
+		const stored = await sql<{
+			phone_number: string | null;
+		}>`SELECT properties ->> 'phone_number' AS phone_number FROM cases WHERE app_id = ${appId} AND case_id = ${caseId}`.execute(
+			h.db(),
+		);
+		expect(stored.rows).toEqual([{ phone_number: spelling ?? null }]);
+	}
+}, 25_000);
+
 it("reads an HQ inline Search answer directly in the signed result list after renaming the menu", async () => {
 	const source = JSON.parse(
 		readFileSync(
