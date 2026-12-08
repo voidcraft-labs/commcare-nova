@@ -146,13 +146,106 @@ it("admits authored writes before an appended Basic action, including shared pro
 	form.caseOperations = [managed, positioned("nickname")];
 	expect(validateCandidate(doc)).toEqual([]);
 
-	// Without an emit-ready question, the plan can't establish the
-	// position of the appended Basic write.
+	// Both blocks update the case, so a device and HQ's server apply them in
+	// the submitted order wherever the plan puts the Basic write.
 	doc.fields[TEXT] = { ...doc.fields[TEXT], id: "first.name" };
 	expect(validateCandidate(doc).map(({ code }) => code)).toEqual([
-		"CASE_CHANGE_POSITION_INVALID",
 		"INVALID_FIELD_ID",
 	]);
+});
+
+describe("a positioned case change beside a Case Management action", () => {
+	function positionedBeside(
+		positioned: TargetedCaseOperation,
+		managed: (own: CaseOperation) => readonly CaseOperation[],
+	) {
+		const { doc, formUuid } = fixture();
+		const form = doc.forms[formUuid];
+		const own = form.caseOperations?.find(
+			(operation) => operation.action === "own",
+		);
+		if (!own) throw new Error("Expected the form's own managed operation.");
+		addFixtureField(doc, formUuid, {
+			uuid: CASE_POSITION,
+			id: "at_position",
+			kind: "case_change",
+			operationUuid: positioned.uuid,
+		});
+		form.caseOperations = [...managed(own), positioned];
+		return { doc, formUuid };
+	}
+	const basicOwn = (patch: Partial<CaseOperation>) => (own: CaseOperation) => [
+		{
+			...own,
+			placement: { kind: "basic", slot: "own" },
+			...patch,
+		} as CaseOperation,
+	];
+	const possiblySameCase = {
+		uuid: SECOND,
+		id: "at_position",
+		caseType: "patient",
+		target: { kind: "expression", expr: term(literal("possible-same-case")) },
+	} as const;
+
+	it("holds a rename, an owner and a close of a case the Basic update renames", () => {
+		for (const positioned of [
+			{
+				...possiblySameCase,
+				action: "update",
+				rename: term(literal("From the positioned block")),
+			},
+			{
+				...possiblySameCase,
+				action: "update",
+				owner: term(literal("positioned-owner")),
+			},
+			{ ...possiblySameCase, action: "close" },
+		] satisfies TargetedCaseOperation[]) {
+			const { doc } = positionedBeside(
+				positioned,
+				basicOwn({
+					name: term(formField(TEXT)),
+					owner: term(literal("managed-owner")),
+				}),
+			);
+			expect(validateCandidate(doc)).toEqual([]);
+		}
+	});
+
+	it("refuses a positioned update of the child case Basic creates after it", () => {
+		const child = create({
+			placement: { kind: "basic", slot: "subcase", index: 0 },
+			links: [
+				{
+					identifier: "parent",
+					targetType: "patient",
+					target: { kind: "session" },
+					relationship: "child",
+				},
+			],
+		});
+		const positioned: TargetedCaseOperation = {
+			uuid: SECOND,
+			id: "at_position",
+			action: "update",
+			caseType: "visit",
+			target: { kind: "op", opUuid: CREATE },
+			writes: [{ property: "source_id", value: term(literal("early")) }],
+		};
+		const { doc } = positionedBeside(positioned, (own) => [
+			{ ...own, placement: { kind: "basic", slot: "own" } },
+			child,
+		]);
+		const findings = validateCandidate(doc).filter(
+			({ code }) => code === "CASE_OPERATION_TARGET_INVALID",
+		);
+		expect(findings).toEqual([
+			expect.objectContaining({
+				details: expect.objectContaining({ reason: "before-managed-create" }),
+			}),
+		]);
+	});
 });
 
 it("admits one action for a closing block that only saves case properties", () => {

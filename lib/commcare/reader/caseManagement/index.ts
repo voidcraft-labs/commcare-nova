@@ -114,6 +114,7 @@ import {
 	inWireScopeOrder,
 	ORDER_CLAIMS,
 	orderBasicWorkerWrites,
+	positionedChangesBesideCaseManagement,
 } from "./operationOrder";
 import {
 	readPreloads,
@@ -933,6 +934,19 @@ function settleCaseChanges(
 					["mug:SaveToCase"],
 				);
 		}
+	const authoredWorker = new Set(workerOrder?.authored);
+	const beside = positionedChangesBesideCaseManagement(doc, form.uuid);
+	for (const proposal of saveToCaseReading(form)?.proposals ?? [])
+		if (
+			beside.has(proposal.uuid) &&
+			overlap?.authored.get(proposal.uuid) === undefined &&
+			!authoredWorker.has(proposal.uuid)
+		)
+			form.xform?.cursor.within(
+				{ element: proposal.block.element },
+				ORDER_CLAIMS.mixedPosition,
+				["mug:SaveToCase"],
+			);
 	const operationOf = (finding: { readonly details?: unknown }) => {
 		const uuid = detail(finding, "operationUuid");
 		return operations.find((one) => one.uuid === uuid);
@@ -966,12 +980,7 @@ function settleCaseChanges(
 		switch (finding.code) {
 			case "CASE_CHANGE_POSITION_INVALID":
 				if (operation !== undefined)
-					refuseBlock(
-						operation.uuid,
-						reason === "managed-order"
-							? ORDER_CLAIMS.mixedPosition
-							: OUTSIDE_VOCABULARY,
-					);
+					refuseBlock(operation.uuid, OUTSIDE_VOCABULARY);
 				break;
 			case "CASE_OPERATION_TYPE_CHOICE_INVALID":
 				if (block !== undefined)

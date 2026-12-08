@@ -7,3 +7,8 @@ proof/ci/__tests__/manifestReaders.test.ts
 lib/commcare/reader/caseManagement/__tests__/saveToCase.roundTrip.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.retained.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts lib/commcare/reader/caseManagement/__tests__/workerRecordKeys.test.ts
 lib/commcare/reader/__tests__/formClaimPlaces.retained.test.ts lib/commcare/reader/__tests__/bases.retained.test.ts
 lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts -t "nested worker"
+lib/doc/__tests__/caseEffectOrderDifferences.test.ts lib/doc/__tests__/casePlacements.test.ts lib/doc/__tests__/caseOperationMutations.test.ts
+lib/commcare/validator/__tests__/caseOperations.test.ts lib/commcare/validator/__tests__/multiSelect.test.ts
+lib/commcare/reader/caseManagement/__tests__
+lib/preview/engine/__tests__/submissionProgramAuthority.test.ts lib/preview/engine/__tests__/evaluateOpeningRecords.test.ts
+lib/case-store/postgres/__tests__/submissionEnvelope.postgres.test.ts -t "until sync|reordered update"

@@ -2156,6 +2156,8 @@ const USER_MESSAGE_BY_CODE: Record<
 				return `This form already saves to the worker's record in another case change. You can add the saves of ${q(opName(e))} there.`;
 			case "worker-record-facet":
 				return `The worker's record can only be updated, so ${q(opName(e))} can't ${WORKER_RECORD_FACET_WORDS[det(e, "facet", "")] ?? "do that"}.`;
+			case "before-managed-create":
+				return `${q(opName(e))} reaches a new case before CommCare creates it, so the worker can't send the form. You can save this change with the case's creation in the form's case settings, or choose a case the form already has.`;
 			default:
 				return "A case operation can't resolve the case it should work on. Choose a valid target.";
 		}
@@ -2202,8 +2204,6 @@ const USER_MESSAGE_BY_CODE: Record<
 				return "This position can hold a direct update or close.";
 			case "selected-cases":
 				return "You can set the change that runs for each selected case in the form's case settings.";
-			case "managed-order":
-				return "You can keep these case changes together in the form's case settings so they run in order.";
 			default:
 				return "Review where this case change appears in the form.";
 		}

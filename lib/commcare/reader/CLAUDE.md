@@ -1106,8 +1106,17 @@ A change that holds one removes its line.
   `questions/savetocase-reaches-registration-case-before-managed-create`
   when the source establishes this order. Formplayer observes the refusal
   before the submission gets to HQ. `validateCaseOperations` checks the same
-  dependency for Nova-authored changes. Other overlaps the model cannot
-  order still stand under
+  dependency for Nova-authored changes, and for a positioned block before an
+  appended Basic child or advanced open create of its case
+  (`caseOperationOrder.ts::caseEffectOrderDifferences`, `device-refuses`).
+  A positioned block that sets something of a case an HQ case action may set
+  too is held as written under
+  `questions/a-positioned-case-change-coupled-to-an-hq-case-action`
+  (`operationOrder.ts::positionedChangesBesideCaseManagement`): the device
+  keeps the submitted order's result until sync and HQ's server its
+  create-first result after, Preview plays both, and the builder states both
+  (`lib/doc/casePlacements.ts::caseChangeOrderNotes`). Other overlaps the
+  model cannot order still stand under
   `questions/a-savetocase-change-of-the-form-s-own-case-beside-the-form-s-own-change-of-it`.
 - **A Save to Case block a runtime refuses or does not act on as written**: one finding at the
   block, read in `caseManagement/saveToCase.ts::readBlock` where the source spells it and in

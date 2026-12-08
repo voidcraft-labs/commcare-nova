@@ -30,6 +30,7 @@ import { toWire } from "@/lib/commcare/xpath/wire/fromExpression";
 import type { WireExpr } from "@/lib/commcare/xpath/wire/tree";
 import {
 	analyzeCaseOperationTargetOrder,
+	caseEffectOrderDifferences,
 	caseOperationDependencyUuids,
 	caseOperationsInSubmissionOrder,
 	caseOperationWireOrderViolations,
@@ -47,6 +48,7 @@ import {
 	type CaseFacetOnlyIfChanged,
 	type CaseOperation,
 	type CaseOperationWrite,
+	type CasePlacement,
 	type CaseTarget,
 	type CaseWriteVia,
 	canSetOwnerAfterCreate,
@@ -349,106 +351,17 @@ export function sharedEntryWriteFindings(
 	}));
 }
 
-/** An appended Case Management update or close follows a positioned
- * property update in Core and in HQ. Keep dependencies on placements or
- * effects that still use a different order. */
-function mixedPositionOrderDependency(
-	doc: BlueprintDoc,
-	formUuid: Uuid,
-	module: Module,
+/** Each operation's planned placement, as the submitted layout reads it. */
+function submittedPlacements(
 	operations: readonly CaseOperation[],
-	positioned: ReadonlySet<Uuid>,
-	operation: TargetedCaseOperation,
-	appended: ReadonlySet<Uuid>,
-): CaseOperation | undefined {
-	const { placements } = planPlacements(doc, formUuid);
-	const formType = doc.forms[formUuid]?.type;
-	const directTargetOf = (target: CaseTarget | null | undefined, uuid: Uuid) =>
-		(target?.kind === "op" && target.opUuid === uuid) ||
-		(target?.kind === "expression" &&
-			target.expr.kind === "id-of" &&
-			target.expr.opUuid === uuid);
-	const writesOf = (op: CaseOperation): Set<string> =>
-		new Set([
-			...(op.writes ?? []).map((write) => write.property),
-			...(op.rename !== undefined ||
-			(op.action === "own" && op.name !== undefined)
-				? ["case_name"]
-				: []),
-			...(op.owner === undefined ? [] : ["owner_id"]),
-		]);
-	const properties = writesOf(operation);
-	const writesAndClose = (op: CaseOperation) =>
-		(op.action === "update" ||
-			op.action === "close" ||
-			(op.action === "own" &&
-				(formType === "followup" || formType === "close"))) &&
-		op.retype === undefined &&
-		op.retypeExpression === undefined &&
-		op.rename === undefined &&
-		op.owner === undefined &&
-		(op.action !== "own" || op.name === undefined) &&
-		!op.links?.length &&
-		(op.writes ?? []).every((write) => write.via === undefined);
-	return operations.find((other) => {
-		if (positioned.has(other.uuid)) return false;
-		const placement = placements.get(other.uuid)?.placement.kind;
-		if (placement !== "basic" && placement !== "advanced") return false;
-		if (
-			other.action === "create" ||
-			(other.action === "own" && formType === "registration")
-		)
-			return (
-				directTargetOf(operation.target, other.uuid) ||
-				(operation.links ?? []).some((link) =>
-					directTargetOf(link.target, other.uuid),
-				)
-			);
-
-		if (
-			appended.has(other.uuid) &&
-			writesAndClose(operation) &&
-			writesAndClose(other)
-		)
-			return false;
-
-		if (
-			(other.writes ?? []).some(
-				(write) => write.via && properties.has(write.property),
-			)
-		)
-			return true;
-		const type = other.action === "own" ? module.caseType : other.caseType;
-		if (
-			type !== operation.caseType &&
-			!(
-				operation.placement?.kind === "save-to-case" &&
-				operation.placement.keepTargetId
-			)
-		)
-			return false;
-		const otherProperties = writesOf(other);
-		const otherCloses =
-			other.action === "close" ||
-			other.closeAfter ||
-			(other.action === "own" && formType === "close");
-		const indices = new Set((other.links ?? []).map((link) => link.identifier));
-		const otherChangesRow =
-			otherProperties.size > 0 ||
-			indices.size > 0 ||
-			otherCloses ||
-			other.retype !== undefined;
-		if (!otherChangesRow) return false;
-		return (
-			operation.retype !== undefined ||
-			other.retype !== undefined ||
-			operation.action === "close" ||
-			operation.closeAfter === true ||
-			otherCloses === true ||
-			[...properties].some((property) => otherProperties.has(property)) ||
-			(operation.links ?? []).some((link) => indices.has(link.identifier))
-		);
-	});
+	placements: ReturnType<typeof planPlacements>["placements"],
+): ReadonlyMap<Uuid, CasePlacement> {
+	return new Map(
+		operations.flatMap(({ uuid }) => {
+			const placement = placements.get(uuid)?.placement;
+			return placement === undefined ? [] : [[uuid, placement] as const];
+		}),
+	);
 }
 
 export function validateCaseOperations(
@@ -518,7 +431,6 @@ export function validateCaseOperations(
 			// Invalid operations still go through the validator's own findings.
 		}
 	}
-	const appended = new Set(appendedRoot);
 	const byUuid = new Map(
 		operations.map((operation) => [operation.uuid, operation]),
 	);
@@ -559,28 +471,13 @@ export function validateCaseOperations(
 											"Keep the case change that runs for each selected case in the form's case settings.",
 									}
 								: undefined;
-		const orderDependency =
-			invalid === undefined &&
-			operation !== undefined &&
-			operation.action !== "own"
-				? mixedPositionOrderDependency(
-						doc,
-						formUuid,
-						module,
-						operations,
-						positioned,
-						operation,
-						appended,
-					)
-				: undefined;
 		positions.add(field.operationUuid);
-		if (invalid !== undefined || orderDependency !== undefined)
+		if (invalid !== undefined)
 			ownFindings.push(
 				validationError(
 					"CASE_CHANGE_POSITION_INVALID",
 					"field",
-					invalid?.message ??
-						"Keep these case changes together in the form's case settings so they run in order.",
+					invalid.message,
 					{
 						moduleUuid,
 						moduleName: module.name,
@@ -591,10 +488,7 @@ export function validateCaseOperations(
 					},
 					{
 						operationUuid: field.operationUuid,
-						reason: invalid?.reason ?? "managed-order",
-						...(orderDependency && {
-							otherOperationUuid: orderDependency.uuid,
-						}),
+						reason: invalid.reason,
 					},
 				),
 			);
@@ -651,18 +545,45 @@ export function validateCaseOperations(
 			),
 		);
 	}
+	// A positioned block that updates, closes or links a case Case Management
+	// creates later in the submission stops it on the device.
+	if (positioned.size > 0)
+		for (const difference of caseEffectOrderDifferences(
+			doc,
+			formUuid,
+			operations,
+			appendedRoot,
+			submittedPlacements(operations, placements),
+		)) {
+			if (
+				difference.kind !== "device-refuses" ||
+				!positioned.has(difference.earlier)
+			)
+				continue;
+			const managed = placements.get(difference.later)?.placement.kind;
+			const create = byUuid.get(difference.later);
+			if (
+				(managed !== "basic" && managed !== "advanced") ||
+				create?.action !== "create"
+			)
+				continue;
+			errors.push(
+				opError(
+					ctx,
+					byUuid.get(difference.earlier),
+					"CASE_OPERATION_TARGET_INVALID",
+					`“${byUuid.get(difference.earlier)?.id}” reaches the new case before CommCare creates it, so the worker can’t send the form. Choose a case the form already has, or save this change with “${create.id}” in the form’s case settings.`,
+					{ reason: "before-managed-create" satisfies TargetInvalidReason },
+				),
+			);
+		}
 	const wireOrderViolations = new Set(
 		caseOperationWireOrderViolations(
 			doc,
 			formUuid,
 			operations,
 			appendedRoot,
-			new Map(
-				operations.flatMap(({ uuid }) => {
-					const placement = placements.get(uuid)?.placement;
-					return placement === undefined ? [] : [[uuid, placement]];
-				}),
-			),
+			submittedPlacements(operations, placements),
 		),
 	);
 	for (const operation of caseOperationsInSubmissionOrder(

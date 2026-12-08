@@ -423,11 +423,21 @@ and they mean different things:
 
 Both reasons read the same whether you drag or use the keyboard.
 
-An imported form can save several changes to a case with a shared key.
-The device applies those changes in form order. CommCare HQ processes
-blocks that create the same case before its separate update blocks. Preview
-keeps the device’s result while you continue the run, then loads the server’s
-result when you sync.
+A form can make several changes that may reach one case: a change keyed by
+an answer that names a case an earlier submission made, or a Save to Case block
+among the questions beside a change from the form's Case Management settings,
+which CommCare HQ adds after the questions. The worker's device applies the
+changes in the order the form sends them. CommCare HQ applies a case's creation
+first, then its updates, links and closes, each kind in the order sent. Where
+that leaves the case different, Nova keeps the form as you wrote it. Preview
+keeps the device's result while you continue the run, then loads the server's
+result when you sync, and the change's panel says **Before and after sync**:
+which value the worker sees until they sync, and which the case keeps after.
+
+A Save to Case block that updates or closes a case a Case Management change
+creates later in the same submission stops the form on the device, because the
+case doesn't exist yet when the block runs. Nova points this out at the block
+so you can save the change together with the case's creation instead.
 
 ## Edit one change
 
