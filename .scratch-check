@@ -1,1 +1,2 @@
 # One line of `vitest run` arguments per selection. Removed before the PR heads.
+lib/commcare/__tests__/generatedStringOwners.test.ts
