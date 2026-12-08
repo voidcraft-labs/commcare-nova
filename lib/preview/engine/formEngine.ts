@@ -4003,8 +4003,6 @@ export class FormEngine {
 					positions.push(i);
 					const enclosing = [...inherited, ...level];
 					const iteration = iterations.length;
-					if (i !== sibling++) hasSkippedRows.add(node.field.uuid);
-					positions.push(i);
 					if (
 						this.entryKey !== undefined &&
 						repeatsWithCaseIds?.has(node.field.uuid)
