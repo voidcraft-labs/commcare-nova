@@ -1,3 +1,3 @@
 # One line of `npm run test:smoke` arguments per selection. Removed before the PR heads.
 e2e/tests/browser/case-workspace-surface.spec.ts e2e/tests/browser/choice-answer-check.spec.ts e2e/tests/browser/preview-cases-audit.spec.ts e2e/tests/browser/preview-identity-pending.spec.ts e2e/tests/browser/publishing.spec.ts e2e/tests/browser/bring-in.spec.ts
---project=public --project=authed
+e2e/tests/app/public.spec.ts e2e/tests/app/preview-kept.spec.ts e2e/tests/app/platform-offering.spec.ts e2e/tests/app/search-workflow.spec.ts e2e/tests/app/authed.spec.ts e2e/tests/app/managed-project-data.spec.ts e2e/tests/app/search-headings.spec.ts
