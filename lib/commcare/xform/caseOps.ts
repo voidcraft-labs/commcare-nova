@@ -247,6 +247,8 @@ export interface CaseOperationSite {
 	readonly operation: Uuid;
 	readonly casePath: FormPath;
 	readonly creates: boolean;
+	/** The link path of a separate managed update to an ancestor. */
+	readonly via?: string[];
 }
 
 export interface CaseOperationsEmission {

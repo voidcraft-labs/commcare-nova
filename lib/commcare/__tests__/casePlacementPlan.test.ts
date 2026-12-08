@@ -22,9 +22,11 @@ import {
 import { planPlacements } from "@/lib/commcare/placement";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { FormPath } from "@/lib/commcare/xform/formPath";
+import { formNodeProjection } from "@/lib/commcare/xpath/formNodeProjection";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc, CaseOperation, Uuid } from "@/lib/domain";
 import { eq } from "@/lib/domain/expression/builders";
+import { formStructure } from "@/lib/domain/expression/formStructure";
 import type { Expression } from "@/lib/domain/expression/types";
 import { expandDoc } from "../expander";
 import { formCaseEntryPlan } from "../formCaseEntryPlan";
@@ -193,6 +195,53 @@ describe("planFormCaseWire", () => {
 		});
 		expect(actions.open_case.condition.type).toBe("never");
 		expect(datums).toEqual([]);
+	});
+
+	it("names both linked transaction chains through a shared physical prefix", () => {
+		const { doc, formUuid } = placementFixture("followup", {
+			operations: () => [
+				own({
+					writes: [
+						{
+							property: "outcome",
+							value: read("status"),
+							via: [{ identifier: "parent" }],
+						},
+						{
+							property: "outcome",
+							value: read("name"),
+							via: [{ identifier: "parent" }, { identifier: "host" }],
+						},
+					],
+				}),
+			],
+		});
+		const form = formStructure(doc, formUuid);
+		if (form === undefined) throw new Error("Missing the follow-up form");
+		const projection = formNodeProjection(doc, form, { surface: "wire" });
+		const property = (via: string[]) => ({
+			kind: "form-case-effect" as const,
+			operation: OWN,
+			via,
+			facet: { role: "property" as const, name: "outcome" },
+		});
+		const nearest = property(["parent"]);
+		const farthest = property(["parent", "host"]);
+		expect(projection.path(nearest)?.toXPath()).toBe(
+			"/data/parents/parent/case/update/outcome",
+		);
+		expect(projection.path(farthest)?.toXPath()).toBe(
+			"/data/parents/parent/host/case/update/outcome",
+		);
+		const prefix = projection.graph.path(nearest)?.[2];
+		expect(prefix).toBeDefined();
+		expect(projection.graph.path(farthest)?.[2]).toEqual(prefix);
+		expect(
+			prefix &&
+				projection.graph
+					.children(prefix)
+					.map((node) => projection.step(node)?.name),
+		).toEqual(["case", "host"]);
 	});
 
 	it("closes a close form's case in its own action where Case Management states it", () => {

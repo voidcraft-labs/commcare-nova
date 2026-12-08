@@ -54,7 +54,14 @@ export function formNodeProjection(
 ): FormNodeProjection {
 	const authoredGraph = formNodeGraph(form);
 	let caseEffects: ReturnType<typeof caseEffectNodes> | undefined;
-	const effects = () => (caseEffects ??= caseEffectNodes(doc, form, base));
+	const effects = () =>
+		(caseEffects ??= caseEffectNodes(
+			doc,
+			form,
+			surface === "wire"
+				? base
+				: formNodeProjection(doc, form, { surface: "wire" }),
+		));
 	let countNames: ReturnType<typeof planRepeatCountNames> | undefined;
 	/** The count placement's names for this repeat on the wire surface, or
 	 * undefined where model iteration's names stand. The authoring surface

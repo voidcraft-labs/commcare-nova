@@ -257,17 +257,43 @@ export function managedCaseOperationSites(
 			casePath =
 				name === "case" ? scope.child(name) : scope.child(name).child("case");
 		} else return [];
-		return operation === undefined
-			? []
-			: [
-					{
-						operation: operation.uuid,
-						casePath,
-						creates:
-							operation.action === "create" ||
-							(operation.action === "own" && form.type === "registration"),
-					},
-				];
+		if (operation === undefined) return [];
+		const primary: CaseOperationSite = {
+			operation: operation.uuid,
+			casePath,
+			creates:
+				operation.action === "create" ||
+				(operation.action === "own" && form.type === "registration"),
+		};
+		// Each linked update gets a separate native transaction. Use the
+		// operation that writes it even if other operations share its load.
+		const parent = placement.kind === "advanced" ? casePath.parent() : scope;
+		const related: CaseOperationSite[] = [];
+		for (const candidate of operations) {
+			const assignment = placements.get(candidate.uuid);
+			if (
+				candidate.uuid !== operation.uuid &&
+				assignment?.sharesWith !== operation.uuid
+			)
+				continue;
+			const chains = new Set<string>();
+			for (const write of candidate.writes ?? []) {
+				const via = write.via?.map(({ identifier }) => identifier);
+				if (via === undefined) continue;
+				const key = via.join("/");
+				if (chains.has(key)) continue;
+				chains.add(key);
+				let path = parent.child("parents");
+				for (const identifier of via) path = path.child(identifier);
+				related.push({
+					operation: candidate.uuid,
+					casePath: path.child("case"),
+					creates: false,
+					via,
+				});
+			}
+		}
+		return [primary, ...related];
 	});
 }
 

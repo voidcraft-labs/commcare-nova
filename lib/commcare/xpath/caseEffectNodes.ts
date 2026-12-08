@@ -117,8 +117,6 @@ export function caseEffectNodes(
 			path: FormPath,
 			before: readonly FormNodeRef[],
 		): readonly FormNodeRef[] {
-			const coordinates = [...before, node];
-			byKey.set(formNodeKey(node), { node, path, coordinates });
 			const parent = path.parent().toXPath();
 			const child = path.toXPath();
 			let siblings = byParent.get(parent);
@@ -126,46 +124,49 @@ export function caseEffectNodes(
 				siblings = new Map();
 				byParent.set(parent, siblings);
 			}
-			if (!siblings.has(child)) siblings.set(child, node);
+			// A shared physical prefix is one named XPath step, including
+			// where HQ emits separate siblings for two ancestor chains. Keep
+			// their individual children and let XPath select the matching rows.
+			const canonical = siblings.get(child) ?? node;
+			const coordinates = [...before, canonical];
+			byKey.set(formNodeKey(node), { node, path, coordinates });
+			siblings.set(child, canonical);
 			return coordinates;
 		}
-		for (const { operation, casePath } of [
+		for (const { operation, casePath, via } of [
 			...device.authoredCaseOperations,
 			...device.managedCaseOperations,
 		]) {
 			const segments = casePath.segments();
 			if (segments.length < 2 || segments[0].name !== device.root.name)
 				continue;
-			let tree: DevicePrimaryNode = device.root;
+			const identity = { kind: "form-case-effect", operation, via } as const;
+			const suffix = segments.slice(1);
+			let transactions: readonly DevicePrimaryNode[] = [device.root];
+			for (const { name } of suffix) {
+				transactions = transactions.flatMap(({ children }) =>
+					children.filter((child) => child.name === name),
+				);
+			}
+			transactions = transactions.filter(
+				({ caseTransaction }) => caseTransaction,
+			);
+			if (transactions.length === 0) continue;
 			let path = base.path(base.graph.root);
 			if (path === undefined) continue;
 			let coordinates: readonly FormNodeRef[] = [base.graph.root];
-			let found = true;
-			for (const [offset, segment] of segments.slice(1).entries()) {
-				const matching = tree.children.filter(
-					(node) => node.name === segment.name,
-				);
-				if (matching.length !== 1) {
-					found = false;
-					break;
-				}
-				tree = matching[0];
-				path = path.child(segment.name);
+			for (const [offset, { name }] of suffix.entries()) {
+				path = path.child(name);
 				const field = known.get(path.toXPath());
 				if (field !== undefined) {
 					coordinates = base.graph.path(field) ?? coordinates;
 				} else {
-					const up = segments.length - offset - 2;
+					const up = suffix.length - offset - 1;
 					const facet: Facet =
 						up === 0 ? { role: "transaction" } : { role: "wrapper", up };
-					coordinates = record(
-						{ kind: "form-case-effect", operation, facet },
-						path,
-						coordinates,
-					);
+					coordinates = record({ ...identity, facet }, path, coordinates);
 				}
 			}
-			if (!found || !tree.caseTransaction) continue;
 			function addFacets(
 				parent: DevicePrimaryNode,
 				facet: Facet,
@@ -176,7 +177,7 @@ export function caseEffectNodes(
 					const child = attributeFacet(facet, name);
 					if (child !== undefined)
 						record(
-							{ kind: "form-case-effect", operation, facet: child },
+							{ ...identity, facet: child },
 							parentPath.attr(name),
 							parentCoordinates,
 						);
@@ -186,14 +187,15 @@ export function caseEffectNodes(
 					if (child === undefined) continue;
 					const path = parentPath.child(node.name);
 					const childCoordinates = record(
-						{ kind: "form-case-effect", operation, facet: child },
+						{ ...identity, facet: child },
 						path,
 						parentCoordinates,
 					);
 					addFacets(node, child, path, childCoordinates);
 				}
 			}
-			addFacets(tree, { role: "transaction" }, path, coordinates);
+			for (const transaction of transactions)
+				addFacets(transaction, { role: "transaction" }, path, coordinates);
 		}
 	}
 	return {
