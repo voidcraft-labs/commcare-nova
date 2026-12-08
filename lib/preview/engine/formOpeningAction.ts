@@ -694,6 +694,9 @@ async function readOpening(
 			// The session keeps its records without a prototype; a Server
 			// Action answers only with plain objects, so each is copied into one.
 			sessionData: { ...reached.data },
+			...(reached.reachedCaseIds.size > 0 && {
+				reachedCaseIds: [...reached.reachedCaseIds],
+			}),
 			...(Object.keys(reached.selectedCases).length && {
 				selectedCases: { ...reached.selectedCases },
 			}),

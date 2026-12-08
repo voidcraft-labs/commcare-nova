@@ -1,4 +1,5 @@
 import { requiresLookupProjection } from "@/lib/lookup/source";
+
 /**
  * EngineController — per-field reactive coordination layer.
  *
@@ -107,6 +108,7 @@ import {
 	type RepeatPromptPoint,
 } from "./formEngine";
 import type { FormLinkAsyncEvaluator } from "./formLinkEvaluation";
+import { formNeedsWorkerHistory } from "./formWorkerHistory";
 import {
 	previewSessionValues,
 	type ResolvedPreviewIdentity,
@@ -1363,6 +1365,7 @@ export class EngineController {
 		revision: number,
 		generation: number,
 		signal: AbortSignal,
+		recordWorkerReadings = false,
 	): FormEngineAsyncEvaluator {
 		const world = engine.createWorkerWorld(`form-${revision}`);
 		const evaluate = async (
@@ -1383,7 +1386,10 @@ export class EngineController {
 					source,
 					instances: engine.workerInstances(path, world, stateOverrides),
 					dayNumberEpoch: engine.dayNumberEpoch,
-					...(observationSlot !== undefined && { observeVolatile: true }),
+					...((observationSlot !== undefined ||
+						(recordWorkerReadings && engine.tracksWorkerHistory)) && {
+						observeVolatile: true,
+					}),
 					resultMode,
 				},
 				{ signal },
@@ -1396,6 +1402,8 @@ export class EngineController {
 				throw new Error("The XPath evaluation revision was retired.");
 			}
 			if (!result.ok) throw workerFailureError(result);
+			if (recordWorkerReadings)
+				engine.recordWorkerReading(path, source, result.observations);
 			if (observationSlot !== undefined)
 				engine.retainVolatileReadings(
 					path,
@@ -1437,13 +1445,14 @@ export class EngineController {
 		try {
 			await engine.settleValueChangesAsync(
 				changedPaths,
-				this.evaluatorFor(engine, entryKey, revision, generation, signal),
+				this.evaluatorFor(engine, entryKey, revision, generation, signal, true),
 				() => {
 					if (inserting) return;
 					inserting = true;
 					this.atomicRevisionsPending += 1;
 					this.publishEntryState();
 				},
+				true,
 			);
 			await this.initializePendingSectionRows(
 				engine,
@@ -1466,7 +1475,9 @@ export class EngineController {
 		) {
 			throw new Error("The XPath evaluation revision was retired.");
 		}
-		for (const path of changedPaths) this.pendingValuePaths.delete(path);
+		for (const path of changedPaths) {
+			if (!engine.hasStagedValue(path)) this.pendingValuePaths.delete(path);
+		}
 		this.syncAllPathsSelectively();
 	}
 
@@ -1491,9 +1502,20 @@ export class EngineController {
 			this.atomicRevisionsPending += 1;
 			this.publishEntryState();
 			try {
+				engine.recordWorkerAction({
+					kind: "section-opened",
+					section: sectionUuid,
+				});
 				await engine.enterSectionAsync(
 					sectionUuid,
-					this.evaluatorFor(engine, entryKey, revision, generation, signal),
+					this.evaluatorFor(
+						engine,
+						entryKey,
+						revision,
+						generation,
+						signal,
+						true,
+					),
 				);
 			} finally {
 				this.atomicRevisionsPending -= 1;
@@ -1571,7 +1593,9 @@ export class EngineController {
 		options: { readonly atomic?: boolean; readonly prepare?: () => void } = {},
 	): Promise<T> {
 		if (this.caseDatabaseWait() !== undefined) return Promise.resolve(fallback);
-		const deferReservation = this.atomicRevisionsPending > 0;
+		const deferReservation =
+			this.atomicRevisionsPending > 0 ||
+			this.engine?.tracksWorkerHistory === true;
 		const scheduledGeneration = this.lifecycleGeneration;
 		if (options.atomic) {
 			this.atomicRevisionsPending += 1;
@@ -1643,13 +1667,18 @@ export class EngineController {
 		const engine = this.engine;
 		const formUuid = this.activeFormUuid;
 		if (!engine || !formUuid) return;
-		const freeze = async (evaluate?: FormEngineAsyncEvaluator) => {
+		const freeze = async (
+			evaluate?: FormEngineAsyncEvaluator,
+			evaluateWithHistory?: FormEngineAsyncEvaluator,
+		) => {
 			if (this.currentEntryKey !== entryKey || this.engine !== engine) return;
 			if (kind === "incomplete") {
 				// Android saves the displayed widget values before writing the
 				// incomplete instance, without enforcing required answers.
-				if (evaluate) await engine.saveScreenAnswersAsync(evaluate);
-				else engine.saveScreenAnswers();
+				if (evaluate) {
+					engine.recordWorkerAction({ kind: "screen-answers-saved" });
+					await engine.saveScreenAnswersAsync(evaluateWithHistory ?? evaluate);
+				} else engine.saveScreenAnswers();
 			}
 			const descriptor = await engine.savedFormDescriptor(evaluate);
 			if (this.currentEntryKey !== entryKey || this.engine !== engine) return;
@@ -1673,6 +1702,14 @@ export class EngineController {
 			(revision, generation, signal) =>
 				freeze(
 					this.evaluatorFor(engine, entryKey, revision, generation, signal),
+					this.evaluatorFor(
+						engine,
+						entryKey,
+						revision,
+						generation,
+						signal,
+						true,
+					),
 				),
 			undefined,
 			{ atomic: true },
@@ -2411,6 +2448,7 @@ export class EngineController {
 			caseDatabase,
 			{
 				stagedAsync: true,
+				trackWorkerHistory: formNeedsWorkerHistory(state, formUuid),
 				restoredEntry: restore,
 				...(searchAnswers === undefined ? {} : { searchAnswers }),
 				...this.entryRuntimeOptions(session),
@@ -2430,6 +2468,7 @@ export class EngineController {
 						revision,
 						generation,
 						signal,
+						true,
 					);
 					await engine.initializeAsync(evaluator);
 					if (entryKey !== this.currentEntryKey || engine !== this.engine)
@@ -3011,7 +3050,7 @@ export class EngineController {
 					? write.value
 					: (captures.get(write.path) ?? "");
 			// The device writes the returned data directly to the form instance.
-			if (engine.setValue(write.path, value, "android-app")) {
+			if (engine.setValue(write.path, value, "android-app", path)) {
 				changed.add(write.path);
 				if (this.xpathRuntime) this.pendingValuePaths.add(write.path);
 			}
@@ -3487,11 +3526,21 @@ export class EngineController {
 					revision,
 					generation,
 					signal,
+					true,
 				);
 				if (within === undefined) {
+					engine.recordWorkerAction({ kind: "screen-answers-saved" });
 					await engine.saveScreenAnswersAsync(evaluate);
+					engine.recordWorkerAction({ kind: "submit-prepared" });
 					await engine.prepareSubmitAsync(evaluate);
 				}
+				engine.recordWorkerAction(
+					sectionUuid !== undefined
+						? { kind: "section-validated", section: sectionUuid }
+						: screenPath !== undefined
+							? { kind: "screen-validated", path: screenPath }
+							: { kind: "form-validated" },
+				);
 				const valid =
 					sectionUuid !== undefined
 						? await engine.validateSectionAsync(sectionUuid, evaluate)
@@ -3555,9 +3604,20 @@ export class EngineController {
 			async (revision, generation, signal) => {
 				if (!engine.sectionScreens().some((page) => page.uuid === sectionUuid))
 					return false;
+				engine.recordWorkerAction({
+					kind: "section-opened",
+					section: sectionUuid,
+				});
 				await engine.enterSectionAsync(
 					sectionUuid,
-					this.evaluatorFor(engine, entryKey, revision, generation, signal),
+					this.evaluatorFor(
+						engine,
+						entryKey,
+						revision,
+						generation,
+						signal,
+						true,
+					),
 				);
 				if (engine !== this.engine || entryKey !== this.currentEntryKey)
 					return false;
@@ -3653,10 +3713,15 @@ export class EngineController {
 					revision,
 					generation,
 					signal,
+					true,
 				);
-				if (action === "enter") await engine.enterScreenAsync(path, evaluate);
-				else if (engine.currentScreenPath() === path)
+				if (action === "enter") {
+					engine.recordWorkerAction({ kind: "screen-opened", path });
+					await engine.enterScreenAsync(path, evaluate);
+				} else if (engine.currentScreenPath() === path) {
+					engine.recordWorkerAction({ kind: "screen-answers-saved" });
 					await engine.saveScreenAnswersAsync(evaluate);
+				}
 				if (engine !== this.engine || entryKey !== this.currentEntryKey)
 					return false;
 				this.syncAllPathsSelectively();
@@ -3815,7 +3880,16 @@ export class EngineController {
 					!(await engine.workerCanEditRepeatAsync(path, uuid, "add", evaluate))
 				)
 					return 0;
-				const index = await engine.addRepeatAsync(path, evaluate);
+				const evaluateWithHistory = this.evaluatorFor(
+					engine,
+					entryKey,
+					revision,
+					generation,
+					signal,
+					true,
+				);
+				engine.recordWorkerAction({ kind: "repeat-added", path });
+				const index = await engine.addRepeatAsync(path, evaluateWithHistory);
 				if (engine !== this.engine || entryKey !== this.currentEntryKey)
 					return 0;
 				this.syncAllPathsSelectively();
@@ -3916,7 +3990,16 @@ export class EngineController {
 				)
 					return false;
 				const count = engine.getRepeatCount(path);
-				await engine.removeRepeatAsync(path, index, evaluate);
+				const evaluateWithHistory = this.evaluatorFor(
+					engine,
+					entryKey,
+					revision,
+					generation,
+					signal,
+					true,
+				);
+				engine.recordWorkerAction({ kind: "repeat-removed", path, index });
+				await engine.removeRepeatAsync(path, index, evaluateWithHistory);
 				if (engine !== this.engine || entryKey !== this.currentEntryKey)
 					return false;
 				this.syncAllPathsSelectively();

@@ -1,6 +1,11 @@
 import { moduleUuidOfForm } from "@/lib/domain";
 import { androidAppInputMember } from "@/lib/domain/fields/androidApp";
 import { workerChoiceProse, workerFieldProseSlot } from "../workerProse";
+import type {
+	FormWorkerAction,
+	FormWorkerAnswer,
+	FormWorkerHistory,
+} from "./formWorkerHistory";
 import type { CompletedFormSearch } from "./xpathInstances";
 /**
  * FormEngine — reactive form engine backed by a Zustand store.
@@ -570,6 +575,8 @@ export interface FormEngineRuntimeOptions {
 	/** Construct only the immutable form world. `initializeAsync` performs the
 	 * structural/default/cascade stages before the controller publishes it. */
 	readonly stagedAsync?: boolean;
+	/** Real browser form entries can carry the steps the worker performed. */
+	readonly trackWorkerHistory?: boolean;
 	/** The completed search's answers a no-matches registration form reads:
 	 * prompt name → value, as the device's
 	 * `search-input:results:inline` instance holds them. Absent (every other
@@ -614,6 +621,7 @@ export interface FormEngineEntryCheckpoint {
 		string,
 		readonly VolatileObservation[],
 	])[];
+	readonly workerHistory?: FormWorkerHistory;
 	readonly activeSectionUuid?: Uuid;
 	/** The screen the entry is on (`FormScreenPage.path`). */
 	readonly activeScreenPath?: string;
@@ -848,6 +856,12 @@ export class FormEngine {
 	 * opening pass (`beginRequest`), which reads the instance as it was
 	 * before the request. */
 	private stagedValues = new Map<string, string>();
+	private stagedWorkerAnswers = new Map<string, FormWorkerAnswer>();
+	private workerHistory?: {
+		actions: FormWorkerAction[];
+		reads: FormWorkerHistory["reads"][number][];
+	};
+
 	private initializationContext: XPathInitializationContext | undefined;
 	private readonly presentationLanguage: LanguageTag | undefined;
 	/** The search answers a no-matches form reads; empty outside an admitted
@@ -993,6 +1007,8 @@ export class FormEngine {
 		this.caseCreateNames = input.caseCreateNames ?? new Set();
 		this.repeatCountName = repeatCountNameOf(input.repeatCountNames);
 		this.asyncRuntime = runtimeOptions.stagedAsync === true;
+		if (this.asyncRuntime && runtimeOptions.trackWorkerHistory)
+			this.workerHistory = { actions: [], reads: [] };
 		this.restoredEntry = runtimeOptions.restoredEntry;
 		this.presentationLanguage = input.language;
 
@@ -1209,6 +1225,33 @@ export class FormEngine {
 		return this.lookupData;
 	}
 
+	get tracksWorkerHistory() {
+		return this.workerHistory !== undefined;
+	}
+
+	recordWorkerAction(action: FormWorkerAction): void {
+		this.workerHistory?.actions.push(action);
+	}
+
+	recordWorkerReading(
+		path: string,
+		source: string,
+		values: readonly VolatileObservation[] | undefined,
+	): void {
+		const history = this.workerHistory;
+		if (history && values?.length)
+			history.reads.push({
+				step: history.actions.length,
+				path,
+				source,
+				values: [...values],
+			});
+	}
+
+	hasStagedValue(path: string): boolean {
+		return this.stagedValues.has(path);
+	}
+
 	/** Keep all initialized values and topology. Replaying just answers would
 	 * rerun defaults and query-repeat initialization at the wrong time. */
 	entryCheckpoint(): FormEngineEntryCheckpoint {
@@ -1223,6 +1266,7 @@ export class FormEngine {
 			...(this.volatileReadings.size > 0 && {
 				volatileReadings: [...this.volatileReadings],
 			}),
+			workerHistory: this.workerHistory,
 			activeSectionUuid: this.activeSectionUuid,
 			activeScreenPath: this.activeScreenPath,
 			allSectionsEntered: this.allSectionsEntered,
@@ -1234,6 +1278,11 @@ export class FormEngine {
 	 * heal untouched defaults afterward; this is never a client submission input. */
 	restoreEntryCheckpoint(checkpoint: FormEngineEntryCheckpoint): void {
 		this.instance.restoreCheckpoint(checkpoint.instance);
+		if (this.workerHistory && checkpoint.workerHistory)
+			this.workerHistory = {
+				actions: [...checkpoint.workerHistory.actions],
+				reads: [...checkpoint.workerHistory.reads],
+			};
 		this.volatileReadings = new Map(checkpoint.volatileReadings);
 		this.openingCreateIds.clear();
 		this.openingOperationIdBindings.clear();
@@ -1342,13 +1391,29 @@ export class FormEngine {
 		paths: readonly string[],
 		evaluateAsync: FormEngineAsyncEvaluator,
 		beforeInsertion?: () => void,
+		recordAnswers = false,
 	): Promise<void> {
+		const staged = paths.map((path) => ({
+			path,
+			value: this.stagedValues.get(path),
+			answer: this.stagedWorkerAnswers.get(path),
+		}));
+		if (recordAnswers && this.workerHistory) {
+			const answers = staged.flatMap(({ answer }) => (answer ? [answer] : []));
+			if (answers.length > 0)
+				this.recordWorkerAction({ kind: "answers", answers });
+		}
 		await this.beginRequestAsync(evaluateAsync);
-		for (const path of paths) {
-			const value = this.stagedValues.get(path);
+		for (const { path, value, answer } of staged) {
 			if (value === undefined) continue;
 			this.instance.set(path, value);
-			this.stagedValues.delete(path);
+			if (
+				this.stagedValues.get(path) === value &&
+				this.stagedWorkerAnswers.get(path) === answer
+			) {
+				this.stagedValues.delete(path);
+				this.stagedWorkerAnswers.delete(path);
+			}
 		}
 		await this.evaluateWorkAsync(
 			this.cascadeWork(paths.map((anchor) => ({ anchor }))),
@@ -1536,6 +1601,7 @@ export class FormEngine {
 		path: string,
 		typed: string,
 		source: "worker-input" | "android-app" = "worker-input",
+		androidApp?: string,
 	): boolean {
 		const current = this.store.getState()[path];
 		if (current === undefined || current === DEFAULT_ENGINE_STATE) return false;
@@ -1550,8 +1616,15 @@ export class FormEngine {
 				: this.keypadAnswer(path, typed, field);
 		const isCapture = field !== undefined && isCaptureFieldKind(field.kind);
 		if (stores) {
-			if (this.asyncRuntime) this.stagedValues.set(path, value);
-			else {
+			if (this.asyncRuntime) {
+				this.stagedValues.set(path, value);
+				if (this.workerHistory)
+					this.stagedWorkerAnswers.set(path, {
+						path,
+						value: typed,
+						androidApp,
+					});
+			} else {
 				this.beginRequest();
 				this.instance.set(path, value);
 			}
@@ -3803,6 +3876,85 @@ export class FormEngine {
 		else this.volatileReadings.delete(key);
 	}
 
+	/** Use the same instance, relevance and initialization context as an
+	 * evaluation in the running form. The verifier owns its evaluator and
+	 * the signed world in which this engine was constructed. */
+	workerReplayContext(path: string, state?: Readonly<EngineStoreState>) {
+		return this.createEvalContext(path, state);
+	}
+
+	async replayWorkerAction(
+		action: FormWorkerAction,
+		evaluate: FormEngineAsyncEvaluator,
+	): Promise<void> {
+		const invalidAction = () =>
+			new CaptureSubmissionRejectedError(
+				"This form’s earlier answers or repeat rows no longer match. You can reopen the form and try again.",
+			);
+		switch (action.kind) {
+			case "answers": {
+				const changed: string[] = [];
+				for (const { path, value, androidApp } of action.answers) {
+					const field = this.findField(path);
+					const launch =
+						androidApp === undefined
+							? undefined
+							: this.androidAppDefinitionAt(androidApp);
+					if (
+						!field ||
+						(launch === undefined
+							? androidApp !== undefined ||
+								!fieldHasWorkerControl(field.kind) ||
+								isContainer(field)
+							: !launch.destinations.some((result) => result.path === path)) ||
+						!this.setValue(path, value, launch ? "android-app" : "worker-input")
+					)
+						throw invalidAction();
+					changed.push(path);
+				}
+				await this.settleValueChangesAsync(changed, evaluate);
+				return;
+			}
+			case "repeat-added":
+			case "repeat-removed": {
+				const repeat = this.findField(action.path);
+				if (
+					repeat?.kind !== "repeat" ||
+					repeat.repeat_mode !== "user_controlled" ||
+					!this.materializePaths(action.path).includes(action.path)
+				)
+					throw invalidAction();
+				if (action.kind === "repeat-added") {
+					await this.addRepeatAsync(action.path, evaluate);
+				} else {
+					await this.removeRepeatAsync(action.path, action.index, evaluate);
+				}
+				return;
+			}
+			case "screen-opened":
+				await this.enterScreenAsync(action.path, evaluate);
+				return;
+			case "section-opened":
+				await this.enterSectionAsync(action.section as Uuid, evaluate);
+				return;
+			case "screen-answers-saved":
+				await this.saveScreenAnswersAsync(evaluate);
+				return;
+			case "screen-validated":
+				await this.validateScreenAsync(action.path, evaluate);
+				return;
+			case "section-validated":
+				await this.validateSectionAsync(action.section as Uuid, evaluate);
+				return;
+			case "form-validated":
+				await this.validateAllAsync(evaluate);
+				return;
+			case "submit-prepared":
+				await this.prepareSubmitAsync(evaluate);
+				return;
+		}
+	}
+
 	/** Rebuild the submitted answer nodes on a fresh staged engine. The
 	 * document supplies their names and repeat parents. A value's reported
 	 * class is checked against the committed calculation in that world. */
@@ -4212,7 +4364,14 @@ export class FormEngine {
 			// projection that retires every unreferenced staged attachment for
 			// this entry.
 			attachmentRefs: this.collectAttachmentReferences(),
-			...(operationAnswers !== undefined && { operationAnswers }),
+			...(operationAnswers !== undefined && {
+				operationAnswers: {
+					...operationAnswers,
+					...(this.workerHistory && {
+						workerHistory: structuredClone(this.workerHistory),
+					}),
+				},
+			}),
 			...(activities !== undefined && { activities }),
 		};
 		switch (this.formType) {

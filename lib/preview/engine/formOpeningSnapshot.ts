@@ -16,6 +16,7 @@ import type {
 } from "@/lib/domain/webFormActivity";
 import type { EntrySessionData } from "./entrySessionData";
 import { expressionReadsCaseDatabase } from "./expressionCaseReads";
+import { formNeedsWorkerHistory } from "./formWorkerHistory";
 import type { LookupFixtureDataWire } from "./lookupDataBinding";
 import {
 	formLogicLookupExpressions,
@@ -150,6 +151,8 @@ export interface FormOpeningProjection {
 	readonly resolvedEntries: Readonly<Record<string, string>>;
 	readonly sessionData: Readonly<Record<string, string>>;
 	readonly selectedCases?: EntrySessionData["selectedCases"];
+	/** Includes automatic, related and worker-record selections used for opening assignments. */
+	readonly reachedCaseIds?: readonly (readonly [Uuid, string])[];
 	/** The completed searches that supplied this opening. An empty list signs
 	 * a route which opened with the Search screen's starting answers. */
 	readonly calculationSearches?: readonly FormSearchFrameReference[];
@@ -188,6 +191,7 @@ export function formNeedsOpeningEvidence(
 ): boolean {
 	const form = doc.forms[formUuid];
 	if (!form) return false;
+	if (formNeedsWorkerHistory(doc, formUuid)) return true;
 	if (
 		form.shadowOf !== undefined ||
 		form.activityKeyText !== undefined ||
