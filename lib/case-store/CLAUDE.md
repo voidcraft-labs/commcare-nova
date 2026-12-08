@@ -1024,9 +1024,10 @@ for an intermediate lookup. Each reverse lookup sends one Elasticsearch
 terms clause. Preview bounds each clause at the default 65,536 IDs. HQ's
 pinned Elasticsearch 6.8.23 warns above that count, and deployments that
 enforce the default can refuse it. Preview checks the bounded sets before
-selecting primary hits. Preview cannot certify the parent vocabulary for fuzzy
-matching, so it keeps the app's published rules and reports that search as
-unavailable in Preview.
+selecting primary hits. Similar parent-value matching uses the destination's
+exact related property key with the same certified tokenizer and similarity
+rules as ordinary Search. Preview reports an unavailable match when an
+uncertain related value could still affect the answer.
 
 ### Earlier record links in Search
 

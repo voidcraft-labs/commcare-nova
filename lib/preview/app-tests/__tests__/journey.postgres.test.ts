@@ -79,77 +79,100 @@ const stepSchema = z.object({
 	observation: z.record(z.string(), z.unknown()),
 });
 
-it("keeps the exact ID set when an App Test form opens after its answer changes", {
-	timeout: 15_000,
-}, async () => {
-	const key = testUuid("app-test-root-exact-id");
-	const doc = buildDoc({
-		caseTypes: [{ name: "person", properties: [] }],
-		modules: [
-			{
-				name: "Tasks",
-				forms: [
-					{
-						name: "Create person",
-						type: "survey",
-						fields: [
-							f({
-								uuid: key,
-								kind: "text",
-								id: "key",
-								default_value: term(literal("opened-id")),
-							}),
-						],
-					},
-				],
-			},
-		],
-	});
-	const moduleUuid = doc.moduleOrder[0];
-	const formUuid = doc.formOrder[moduleUuid][0];
-	doc.forms[formUuid].caseOperations = [
-		{
-			uuid: testUuid("app-test-exact-create"),
-			id: "exact_create",
-			action: "create",
-			caseType: "person",
-			target: { kind: "new", expr: term(formField(key)) },
-			name: term(literal("Saved person")),
-		},
-	];
-	const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
-	if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
-	await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
-	await h.seedAppWithBlueprint(doc, {
-		id: scope.appId,
-		owner: scope.actorUserId,
-		projectId: scope.projectId,
-	});
-	let current = await startAppTest(scope, {
-		requestId: "start",
-		expectedBlueprintSeq: 0,
-		input: { purpose: "Preserve the ID assigned at opening" },
-	});
-	const step = async (action: AppTestAction) => {
-		current = await continueAppTest(scope, {
-			testId: current.testId,
-			requestId: `step-${current.step}`,
-			expectedStep: current.step,
-			action,
+it.each([false, true])(
+	"reads the exact App Test case ID at its ready position (positioned: %s)",
+	{
+		timeout: 15_000,
+	},
+	async (positioned) => {
+		const key = testUuid("app-test-root-exact-id");
+		const operation = testUuid("app-test-exact-create");
+		const doc = buildDoc({
+			caseTypes: [{ name: "person", properties: [] }],
+			modules: [
+				{
+					name: "Tasks",
+					forms: [
+						{
+							name: "Create person",
+							type: "survey",
+							fields: [
+								f({
+									uuid: key,
+									kind: "text",
+									id: "key",
+									default_value: term(literal("opened-id")),
+								}),
+								...(positioned
+									? [
+											f({
+												kind: "case_change",
+												id: "exact_create",
+												operationUuid: operation,
+											}),
+										]
+									: []),
+							],
+						},
+					],
+				},
+			],
 		});
-		return current.observation;
-	};
-	await step({ kind: "menu", moduleUuid });
-	await step({ kind: "form", formUuid });
-	await step({ kind: "answer", answers: [{ path: "key", value: "later-id" }] });
-	expect(await step({ kind: "submit" })).toMatchObject({ savedInTest: true });
-	const records = await sql<{ case_id: string }>`
+		const moduleUuid = doc.moduleOrder[0];
+		const formUuid = doc.formOrder[moduleUuid][0];
+		doc.forms[formUuid].caseOperations = [
+			{
+				uuid: operation,
+				id: "exact_create",
+				action: "create",
+				caseType: "person",
+				target: { kind: "new", expr: term(formField(key)) },
+				name: term(literal("Saved person")),
+			},
+		];
+		const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+		if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+		await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
+		await h.seedAppWithBlueprint(doc, {
+			id: scope.appId,
+			owner: scope.actorUserId,
+			projectId: scope.projectId,
+		});
+		let current = await startAppTest(scope, {
+			requestId: "start",
+			expectedBlueprintSeq: 0,
+			input: { purpose: "Preserve the ID assigned at opening" },
+		});
+		const step = async (action: AppTestAction) => {
+			current = await continueAppTest(scope, {
+				testId: current.testId,
+				requestId: `step-${current.step}`,
+				expectedStep: current.step,
+				action,
+			});
+			return current.observation;
+		};
+		await step({ kind: "menu", moduleUuid });
+		await step({ kind: "form", formUuid });
+		await step({
+			kind: "answer",
+			answers: [{ path: "key", value: "later-id" }],
+		});
+		const submitted = await step({ kind: "submit" });
+		if (positioned) expect(submitted).toMatchObject({ savedInTest: true });
+		else
+			expect(submitted).toMatchObject({
+				completed: false,
+				error: expect.stringContaining("not-found-or-out-of-scope"),
+			});
+		const records = await sql<{ case_id: string }>`
 		SELECT case_id FROM ${sql.id(appTestNamespace(current.testId), "cases")}
 		WHERE case_type = 'person'
 	`.execute(h.db());
-	expect(records.rows).toEqual([{ case_id: "opened-id" }]);
-	await step({ kind: "finish" });
-});
+		expect(records.rows).toEqual(positioned ? [{ case_id: "opened-id" }] : []);
+		await step({ kind: "finish" });
+	},
+);
 
 it("keeps written case identities in App Test lists and Details until sync", {
 	timeout: 20_000,
@@ -5482,7 +5505,7 @@ it("keeps saved identities, language, pages and answers local to four retained s
 	).toEqual([]);
 });
 
-it("returns invalid seed data as authoring input and retains a completed prefix when submission arithmetic refuses", async () => {
+it("returns invalid seed data as authoring input and retains completed actions when a calendar value is out of range", async () => {
 	const doc = await createEvaluationApp(
 		[
 			{
@@ -5504,6 +5527,12 @@ it("returns invalid seed data as authoring input and retains a completed prefix 
 							label: "Duration",
 							caseWrite: { caseType: "inspection", property: "flow" },
 						},
+						{
+							id: "review_day",
+							kind: "date",
+							label: "Review day",
+							caseWrite: { caseType: "inspection", property: "review_day" },
+						},
 					],
 				},
 			},
@@ -5520,7 +5549,13 @@ it("returns invalid seed data as authoring input and retains a completed prefix 
 								caseType: "inspection",
 								target: { kind: "new" },
 								name: "'Flow receipt'",
-								writes: [{ property: "flow", value: "60 div #form/duration" }],
+								writes: [
+									{ property: "flow", value: "60 div #form/duration" },
+									{
+										property: "review_day",
+										value: "date(if(#form/duration < 0, 2147483648, 1))",
+									},
+								],
 							},
 						},
 					],
@@ -5570,7 +5605,9 @@ it("returns invalid seed data as authoring input and retains a completed prefix 
 		message: expect.stringContaining("p2"),
 	});
 	const started = stepSchema.parse(
-		await call("startAppTest", { purpose: "Calculation refusal" }),
+		await call("startAppTest", {
+			purpose: "Out-of-range date and retained infinity",
+		}),
 	);
 	const input = {
 		testId: started.testId,
@@ -5579,7 +5616,10 @@ it("returns invalid seed data as authoring input and retains a completed prefix 
 			{ action: { kind: "menu", moduleUuid: "Inspections" } },
 			{ action: { kind: "form", formUuid: "Register" } },
 			{
-				action: { kind: "answer", answers: [{ path: "duration", value: "0" }] },
+				action: {
+					kind: "answer",
+					answers: [{ path: "duration", value: "-1" }],
+				},
 			},
 			{ action: { kind: "submit" } },
 		],
@@ -5592,7 +5632,7 @@ it("returns invalid seed data as authoring input and retains a completed prefix 
 		completed: false,
 		error: expect.stringContaining("flow_receipt"),
 	});
-	expect(JSON.stringify(refused.observation)).toContain("property: flow");
+	expect(JSON.stringify(refused.observation)).toContain("property: review_day");
 	expect(
 		stepSchema.parse(
 			await call("continueAppTest", input, "failed-calculation"),
@@ -5606,14 +5646,21 @@ it("returns invalid seed data as authoring input and retains a completed prefix 
 				{
 					action: {
 						kind: "answer",
-						answers: [{ path: "duration", value: "2" }],
+						answers: [{ path: "duration", value: "0" }],
 					},
 				},
 				{ action: { kind: "submit" } },
 			],
 		}),
 	);
-	expect(repaired.observation).not.toHaveProperty("completed", false);
+	expect(repaired.observation).toMatchObject({ savedInTest: true });
+	const receipt = await sql<{ properties: unknown }>`
+		SELECT properties FROM ${sql.id(appTestNamespace(started.testId), "cases")}
+		WHERE case_name = 'Flow receipt'
+	`.execute(h.db());
+	expect(receipt.rows).toEqual([
+		{ properties: { flow: "Infinity", review_day: "1970-01-02" } },
+	]);
 });
 
 it("finds a searched record beyond the session's restore and writes its claim row when its form opens, which a second session of the worker reads at its next device read", {

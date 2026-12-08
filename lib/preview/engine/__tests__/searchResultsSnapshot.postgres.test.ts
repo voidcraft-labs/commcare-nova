@@ -665,9 +665,10 @@ describe("a completed search's snapshot", () => {
 			reason: { kind: "query-value-invalid", field: "Parent village" },
 		});
 		fuzzy = true;
-		await expect(read("Dyer's crossing")).rejects.toMatchObject({
-			reason: { kind: "parent-fuzzy-unavailable", field: "Parent village" },
-		});
+		expect(
+			(await read("Dyer's crossing")).rows.map((row) => row.case_id),
+		).toEqual(["linked"]);
+		expect((await read("Unrelated desert")).rows).toEqual([]);
 		fuzzy = false;
 		await parkHouseholdVillage("target-house");
 		await expect(read("Dyer's crossing")).rejects.toMatchObject({

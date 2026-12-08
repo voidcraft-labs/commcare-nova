@@ -2631,7 +2631,7 @@ it.each([
 				},
 				app,
 				request.blueprintDigest,
-				undefined,
+				Intl.DateTimeFormat().resolvedOptions().timeZone,
 				undefined,
 				undefined,
 				device,
