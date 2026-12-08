@@ -4687,6 +4687,24 @@ def save_to_case_retype_converts_with_a_conditional_write(authoring, app_id):
     )
 
 
+def save_to_case_number_retyped_as_a_date(authoring, app_id):
+    """A patient's Whole number ``kept`` stays on the case its update makes a visit, whose writer is a Date."""
+    _save_to_case_retype_converts(authoring, app_id, required=False)
+    _change(
+        authoring, app_id, "save-to-case-number-retyped-as-a-date",
+        ('mk/case/update/kept" calculate="/data/full_name"', 'mk/case/update/kept" calculate="/data/age"', 1),
+    )
+
+
+def save_to_case_date_retyped_as_a_number(authoring, app_id):
+    """A patient's Date ``kept`` stays on the case its update makes a visit, whose writer is a Whole number."""
+    save_to_case_date_as_text(authoring, app_id)
+    _change(
+        authoring, app_id, "save-to-case-date-retyped-as-a-number",
+        ('again/case/update/kept" calculate="/data/full_name"', 'again/case/update/kept" calculate="/data/age"', 1),
+    )
+
+
 def save_to_case_conditionally_updates_under_earlier_type(authoring, app_id):
     save_to_case_update_under_earlier_type(authoring, app_id)
     _change(

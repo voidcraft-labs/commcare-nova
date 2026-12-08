@@ -4198,7 +4198,7 @@
 		"id": "questions/a-savetocase-change-of-a-case-s-type-to-a-type-that-holds-one-of-its-properties-as-another-type",
 		"area": "questions",
 		"section": "Question types",
-		"item": "a SaveToCase `case_type` row that gives a case a type whose property of a name the case's earlier type holds is of another type where an existing value would need conversion (for example, text that the later type would read as a date)",
+		"item": "a SaveToCase `case_type` row that gives a case a type whose property of a name the case's earlier type holds is of another type where an existing value would need conversion (for example, a whole number the later type reads as a date, or a date it reads as a whole number; text kept on a number or a date, a date kept as text and text beside a choice code are their own classes)",
 		"surfaceKeys": ["mug:SaveToCase"],
 		"valueClass": "type-change-to-a-type-holding-a-property-as-another-type",
 		"disposition": "HELD",

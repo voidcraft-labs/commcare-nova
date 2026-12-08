@@ -603,6 +603,22 @@ DIRECT_CREATE_EDITOR_LABEL = "questions/a-direct-write-to-an-earlier-create-keep
 RETYPE_OLD_EDITOR_LABEL = "questions/a-root-update-with-a-case-type-label-from-before-retype"
 RETYPE_DATE_TEXT = "questions/retype-keeps-text-on-date-properties"
 RETYPE_ENTRIES = {RETYPE_DATE_TEXT, RETYPE_TEXT_CHOICE, DATE_TO_TEXT, RETYPE_NUMERIC_TEXT, RETYPE_CONVERTS, REQUIRED_DATE_RETYPE, OPTIONAL_DATE_RETYPE}
+# The case property type a question of each bind type saves, as Vellum and HQ's source read the bind
+# (``_one_save_to_case_write`` names an untyped Select One ``select1``). A retype between two of these that no
+# narrower retype class takes keeps a value its later type would read as another type.
+RETYPE_WRITER_TYPES = {
+    "string": "text", "barcode": "text", "select1": "choice", "listItem": "choice", "int": "whole number",
+    "integer": "whole number", "double": "decimal", "decimal": "decimal", "date": "date", "dateTime": "date and time",
+    "time": "time", "geopoint": "location",
+}
+
+
+def _retype_converts(types):
+    """Whether two writers' bind types across a retype save one property as two case property types."""
+    before, after = (RETYPE_WRITER_TYPES.get(one) for one in types)
+    return before is not None and after is not None and before != after
+
+
 REGISTRATION_ENTRIES = {PARENT_FOLLOW_UP, CHILD_REGISTRATION, ADVANCED_REGISTRATION}
 REGISTRATION_KEYS = {"schema:Module.case_list_form", "schema:AdvancedModule.case_list_form"}
 ADVANCED_TAG_KEYS = frozenset({"schema:AdvancedOpenCaseAction.case_tag", "schema:LoadUpdateAction.case_tag"})
@@ -1180,8 +1196,11 @@ def _forms_variant_uses(found, held, entries):
                     optional = save_to_case_retype_property_types(use, optional_date=True) is not None
                     if optional and OPTIONAL_DATE_RETYPE in wanted:
                         yield Decided(block, manifest_usage.HELD, (by_id[OPTIONAL_DATE_RETYPE],))
-                    elif not required and not optional and RETYPE_CONVERTS in wanted:
-                        yield Decided(block, manifest_usage.HELD, (by_id[RETYPE_CONVERTS],))
+                    elif not required and not optional and RETYPE_DATE_TEXT in wanted:
+                        # Text a later Date writer may not replace stays on the retyped case.
+                        yield Decided(block, manifest_usage.HELD, (by_id[RETYPE_DATE_TEXT],))
+            elif types and RETYPE_CONVERTS in wanted and _retype_converts(types):
+                yield Decided(block, manifest_usage.HELD, (by_id[RETYPE_CONVERTS],))
         if (BASIC_WORKER_TEXT_OVERLAP in wanted and use.key == "vellum-markup:model/instance//*@vellum:role"
                 and save_to_case_before_optional_own_update(use, worker=True)):
             block = manifest_usage.Use("mug:SaveToCase", use.artifact, use.where.rsplit("/", 1)[0], at)
