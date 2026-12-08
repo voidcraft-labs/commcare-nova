@@ -1376,6 +1376,159 @@ it("refuses the later owner on aliased and competing case changes", () => {
 	}
 });
 
+/**
+ * A later owner on any Save to Case create, as HQ's form builder writes one:
+ * Vellum keeps an `owner_id` row the person adds under the create beside the
+ * create's own owner (`saveToCase.js::parseBindElement` reads it as a create
+ * property, `getBindList` writes it back as `update/owner_id` with its
+ * `relevant`), and the block applies its create, then its update, on a device
+ * and on HQ's server alike. Each source is Nova's print of a create with a
+ * later owner, its owner row then made the form builder's: a bare answer,
+ * which no guard checks. Contract: each reads as the create with its later
+ * owner in its saved place, the gate holds it, and Nova prints the source
+ * back byte for byte. The plausible failure: a later owner held only on a
+ * survey's one fresh root create, and every other create's refused.
+ */
+describe("a later owner on any Save to Case create", () => {
+	const laterOwner = {
+		value: term(literal("team-02")),
+		condition: onYes,
+	};
+	const shapes: readonly (readonly [string, () => BlueprintDoc])[] = [
+		[
+			"a create in each row of a repeat",
+			() =>
+				survey([
+					visitCreate({
+						forEach: { repeat: KIDS },
+						name: term(formField(KID as Uuid)),
+						ownerAfterCreate: laterOwner,
+					}),
+				]),
+		],
+		[
+			"a create an answer of its row keys",
+			() =>
+				survey([
+					visitCreate({
+						forEach: { repeat: KIDS },
+						target: { kind: "new", idFrom: KID },
+						name: term(formField(KID as Uuid)),
+						ownerAfterCreate: laterOwner,
+					}),
+				]),
+		],
+		[
+			"a create of a case id an expression gives",
+			() =>
+				survey([
+					visitCreate({
+						target: { kind: "new", expr: term(literal("visit-01")) },
+						ownerAfterCreate: laterOwner,
+					}),
+				]),
+		],
+		[
+			"a create beside the form's own change on a follow-up",
+			() =>
+				app("followup", [own, visitCreate({ ownerAfterCreate: laterOwner })]),
+		],
+		[
+			"a create beside another create",
+			() =>
+				survey([
+					visitCreate({ ownerAfterCreate: laterOwner }),
+					{
+						...visitCreate(),
+						uuid: testUuid("block-gate-second-visit") as Uuid,
+						id: "mk_again",
+					},
+				]),
+		],
+	];
+	const OWNER_GUARD =
+		"(not(/data/note = &apos;yes&apos;) or string-length(current()/../../../mk/case/update/owner_id) &gt; 0 and string-length(current()/../../../mk/case/update/owner_id) &lt;= 255) and ";
+	/** The later owner a person gives in the form builder: the note as it is. */
+	const builderOwner = (xml: string): string => {
+		const at = xml.search(/<bind nodeset="[^"]*\/mk\/case\/update\/owner_id"/);
+		const end = xml.indexOf("/>", at);
+		if (at < 0) throw new Error("The export holds no later owner.");
+		const bind = xml.slice(at, end + 2);
+		const nodeset = bind.slice(0, bind.indexOf('" ') + 1);
+		return replaceOnce(
+			xml.slice(0, at) +
+				`${nodeset} relevant="/data/note = &apos;yes&apos;" calculate="/data/note"/>` +
+				xml.slice(end + 2),
+			OWNER_GUARD,
+			"",
+		);
+	};
+
+	for (const [name, make] of shapes)
+		it(`holds ${name}`, async () => {
+			const doc = make();
+			const source = exportedBody(doc, { xml: builderOwner });
+			const outcome = await readBack(doc, { xml: builderOwner });
+			expect(outcome.defects).toEqual([]);
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
+			const read = outcome.draft.doc.forms[FORM].caseOperations?.find(
+				(one) => one.id === "mk",
+			);
+			expect(read?.action === "create" && read.ownerAfterCreate).toEqual({
+				value: answer,
+				condition: onYes,
+				nativeUpdate: { position: 0, raw: true },
+			});
+			expect(exportedBody(outcome.draft.doc)._attachments).toEqual(
+				source._attachments,
+			);
+		});
+
+	// Control: the same owner row blank on every submission. A device clears
+	// the case's owner and HQ's server gives the case to the submitting worker;
+	// Nova holds an owner only as text that is never blank.
+	const blank = (xml: string): string =>
+		xml.replace(
+			/(<bind nodeset="[^"]*\/case\/update\/owner_id"[^>]*calculate=")[^"]*"/,
+			'$1&apos; &apos;"',
+		);
+	for (const [name, make] of [
+		[
+			"a create's later owner",
+			() => survey([visitCreate({ ownerAfterCreate: laterOwner })]),
+		],
+		[
+			"an update's owner on a condition",
+			() =>
+				app("followup", [
+					own,
+					update({
+						owner: term(literal("team-02")),
+						ownerCondition: onYes,
+						writes: [{ property: "outcome", value: answer, condition: onYes }],
+					}),
+				]),
+		],
+	] as const)
+		it(`reads ${name} that is blank on every submission as outside Nova's owner values`, async () => {
+			const outcome = await readBack(make(), { xml: blank });
+			if (outcome.kind !== "account")
+				throw new Error("A blank owner was read as an owner.");
+			expect(outcome.findings.map((one) => one.code)).toEqual([
+				EXPRESSION_OUTSIDE,
+			]);
+			expect(outcome.findings[0]?.place).toMatchObject({ kind: "question" });
+		});
+});
+
+/** A survey of `operations` on a menu that tracks no case type. */
+function survey(operations: CaseOperation[]): BlueprintDoc {
+	return produce(app("survey", operations), (draft) => {
+		delete draft.modules[draft.moduleOrder[0]].caseType;
+	});
+}
+
 describe("a Save to Case create's calculated type", () => {
 	const doc = produce(app("survey", [visitCreate()]), (draft) => {
 		delete draft.modules[draft.moduleOrder[0]].caseType;

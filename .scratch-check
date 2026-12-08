@@ -12,3 +12,5 @@ lib/commcare/validator/__tests__/caseTypeNames.test.ts
 lib/commcare/surface/__tests__/manifest.test.ts
 lib/commcare/surface/__tests__/entryCoverage.test.ts
 proof/ci/__tests__/manifestReaders.test.ts
+lib/publish/__tests__/hqFindingCopy.test.ts
+lib/commcare/reader/__tests__/claimsBindManifest.test.ts

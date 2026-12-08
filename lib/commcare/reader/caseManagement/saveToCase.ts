@@ -50,6 +50,7 @@ import {
 import { CASE_CLAIM_CASE_TYPE } from "@/lib/domain/caseClaim";
 import { authoredCaseIdPrefix } from "@/lib/domain/caseOperationIdentity";
 import { dateRetypeOverwrite, planCaseRetype } from "@/lib/domain/caseRetype";
+import { normalizeCaseScalarTextValue } from "@/lib/domain/caseScalarText";
 import { caseWriteCalendarDayRead } from "@/lib/domain/caseWriteViews";
 import {
 	actingUser,
@@ -2673,6 +2674,19 @@ function readBlock(
 			}
 			if (property === "owner_id") {
 				const relevant = bind.attribs.relevant;
+				// An owner row whose text is blank on every submission: a device
+				// clears the case's owner and HQ's server gives the case to the
+				// submitting worker
+				// (`update_strategy.py::SqlCaseUpdateStrategy._apply_case_update`).
+				// Nova holds an owner only as text that is never blank
+				// (`caseScalarText.ts`), so this owner is outside its owner
+				// vocabulary.
+				const blankOwner = literalOf(untrimmed(text).text);
+				if (
+					blankOwner !== undefined &&
+					normalizeCaseScalarTextValue(blankOwner) === ""
+				)
+					return fail(OUTSIDE_VOCABULARY, undefined, row);
 				if (creates) {
 					const value = untrimmed(text);
 					const guardedOwner = laterOwnerGuardIsHeld(xform, block, relevant);
