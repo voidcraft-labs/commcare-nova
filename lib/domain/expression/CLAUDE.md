@@ -157,14 +157,17 @@ it until it stands, so a writer opinion reads a Hidden Value as the gate does
 
 Form positions keep Core's coercions. An equality prints as the bare
 operator Core answers by `XPathEqExpr.testEquality`, so a date against a date
-and time (compared by ISO day) and a yes or no against any value (the other
-side turned into one by `FunctionUtils.toBoolean`) are held. An ordering is
-Core's own numeric ordering (`deviceNumeric`, printed as the bare operator,
-`XPathCmpExpr.evalRaw` through `FunctionUtils.toNumeric`) where
+and time Core holds as a Date (an answer, `now()`; compared by ISO day) and a
+yes or no against any value (the other side turned into one by
+`FunctionUtils.toBoolean`) are held. An ordering is Core's own numeric
+ordering (`deviceNumeric`, printed as the bare operator, `XPathCmpExpr.evalRaw`
+through `FunctionUtils.toNumeric`) where
 `typeChecker.ts::usesDeviceNumericOrdering` holds it: a text or choice
-against anything but a clock or a date and time, and a date and time against
-a value of another known kind but a clock, which Core orders by the date and
-time's day number. The reader and the dialect bind that flag from the
+against anything but a clock or a date and time, and a date and time Core
+holds as a Date against a value of another known kind but a clock, which
+Core orders by its day number. A date and time held as text (a case
+property, a table column, a literal) reads as NaN there and as its whole
+text in an equality, so it keeps the typed refusal. The reader and the dialect bind that flag from the
 operands' types. The form rule set then refuses only, one finding per
 comparison: a time ordered before or after (`time-ordering`, NaN in Core); a
 `deviceNumeric` ordering the predicate does not hold; and, for Nova's typed

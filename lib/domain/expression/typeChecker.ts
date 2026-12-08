@@ -6498,6 +6498,31 @@ export function formComparisonOperandTypes(
 	};
 }
 
+/** What each side of a form comparison unpacks to in Core, where it is
+ * known (`NodeType.held`). */
+export interface ComparisonHeld {
+	readonly left?: Held;
+	readonly right?: Held;
+}
+/** A value Core holds as a Date: a date or date-and-time answer, `now()`,
+ * `today()`, `date()` (`XPathPathExpr.unpackValue`, `DateData`,
+ * `DateTimeData`). A date and time held as text (a case property, a table
+ * column, a literal) is one Core reads through `FunctionUtils.toNumeric` as
+ * NaN, since its text holds `T` and `:`, and through
+ * `FunctionUtils.toString` as the whole text. */
+function heldAsDate(held: Held | undefined): boolean {
+	return (
+		held === "date" ||
+		(typeof held === "object" && "nodes" in held && held.nodes === "date")
+	);
+}
+/** The held representation of a node type, where it states one. */
+export function heldOf(
+	node: NodeType | Pick<NodeType, "data" | "caseIdOf"> | undefined,
+): Held | undefined {
+	return node !== undefined && "held" in node ? node.held : undefined;
+}
+
 /**
  * Whether a form ordering is Core's own numeric ordering, printed as the
  * bare operator: `XPathCmpExpr.evalRaw` turns both sides into numbers
@@ -6507,11 +6532,13 @@ export function formComparisonOperandTypes(
  *
  * - a text-like value (text, a choice) against anything but a clock or a
  *   date and time, which Core reads as a number;
- * - a date and time against a value of another known kind but a clock (a
- *   date, a number, text, a choice, a yes or no), which Core orders by the
- *   date and time's day. Two dates and times keep Nova's comparison of
- *   moments (`instantOperand.ts::comparisonPlan`), and a value of unknown
- *   kind keeps the comparison its held value takes there.
+ * - a date and time Core holds as a Date (`heldAsDate`) against a value of
+ *   another known kind but a clock (a date, a number, text, a choice, a yes
+ *   or no), which Core orders by the date and time's day. Two dates and
+ *   times keep Nova's comparison of moments
+ *   (`instantOperand.ts::comparisonPlan`), a value of unknown kind keeps
+ *   the comparison its held value takes there, and a date and time held as
+ *   text, which Core orders as NaN, keeps Nova's typed refusal.
  *
  * A clock on either side is refused apart: Core reads its text, which holds
  * `:`, as NaN (`time-ordering`).
@@ -6524,6 +6551,7 @@ export function usesDeviceNumericOrdering(
 	},
 	leftType: ScalarType | undefined,
 	rightType: ScalarType | undefined,
+	held: ComparisonHeld = {},
 ): boolean {
 	const { left, right } = formComparisonOperandTypes(
 		expression,
@@ -6532,7 +6560,13 @@ export function usesDeviceNumericOrdering(
 	);
 	if (left === "time" || right === "time") return false;
 	if (left === "datetime" || right === "datetime")
-		return left !== right && isKnown(left) && isKnown(right);
+		return (
+			left !== right &&
+			isKnown(left) &&
+			isKnown(right) &&
+			(left !== "datetime" || heldAsDate(held.left)) &&
+			(right !== "datetime" || heldAsDate(held.right))
+		);
 	return [left, right].some(
 		(type) =>
 			type === "text" || type === "single_select" || type === "multi_select",
@@ -6583,6 +6617,7 @@ function checkFormComparison(
 				{ ...expression, kind: expression.kind },
 				leftType,
 				rightType,
+				{ left: heldOf(leftNode), right: heldOf(rightNode) },
 			))
 	) {
 		errors.push(
@@ -6615,11 +6650,15 @@ function checkFormComparison(
 	// numeric ordering would compare moments, where the date names none:
 	// date() on the date-and-time side makes both sides dates. An equality
 	// of the two prints as the bare operator, which Core answers by each
-	// side's day (`XPathEqExpr.testEquality` compares the two as text, and
-	// `FunctionUtils.toString` writes a Date as its ISO day), so it is held;
-	// one a device would lower is refused with the instant comparisons below.
+	// side's day where the date and time is a Date (`XPathEqExpr.testEquality`
+	// compares the two as text, and `FunctionUtils.toString` writes a Date as
+	// its ISO day), so it is held; a date and time held as text is compared
+	// whole and never equals a day, and one a device would lower is refused
+	// with the instant comparisons below.
+	const datetimeHeld =
+		left === "datetime" ? heldOf(leftNode) : heldOf(rightNode);
 	if (
-		ordering &&
+		(ordering || !heldAsDate(datetimeHeld)) &&
 		((left === "date" && right === "datetime") ||
 			(left === "datetime" && right === "date"))
 	) {

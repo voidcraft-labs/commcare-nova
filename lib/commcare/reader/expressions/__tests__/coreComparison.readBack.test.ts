@@ -30,6 +30,10 @@ interface Vectors {
 		readonly core: "true" | "false";
 		readonly numericOrdering: boolean;
 	}[];
+	readonly refused: readonly {
+		readonly source: string;
+		readonly reason: string;
+	}[];
 }
 
 const VECTORS = JSON.parse(
@@ -80,20 +84,21 @@ function sourceDoc(): BlueprintDoc {
 	});
 }
 
-function body(doc: BlueprintDoc, edit: boolean) {
+function body(
+	doc: BlueprintDoc,
+	sources: readonly string[] = VECTORS.vectors.map(({ source }) => source),
+) {
 	return exportedBody(doc, {
 		xml: (xml) =>
-			edit
-				? VECTORS.vectors.reduce(
-						(written, vector, index) =>
-							written.replace(
-								`calculate="${placeholder(index)}"`,
-								() =>
-									`calculate="${serializeXmlValue(`if(${vector.source}, 'true', 'false')`, true)}"`,
-							),
-						xml,
-					)
-				: xml,
+			sources.reduce(
+				(written, source, index) =>
+					written.replace(
+						`calculate="${placeholder(index)}"`,
+						() =>
+							`calculate="${serializeXmlValue(`if(${source}, 'true', 'false')`, true)}"`,
+					),
+				xml,
+			),
 	});
 }
 
@@ -133,7 +138,7 @@ function condition(calculate: unknown): Expression {
 
 describe("a form comparison Core answers by its own coercion", () => {
 	it("reads each as Core's comparison, prints it as written, reads it again alike and runs it in Preview as Core does", async () => {
-		const doc = await read(body(sourceDoc(), true));
+		const doc = await read(body(sourceDoc()));
 		const read1 = calculations(doc);
 		for (const [index, vector] of VECTORS.vectors.entries()) {
 			const cond = condition(read1[index]);
@@ -165,7 +170,7 @@ describe("a form comparison Core answers by its own coercion", () => {
 				sourceFormExpression(`if(${vector.source}, 'true', 'false')`),
 			);
 		}
-		const republished = body(doc, false);
+		const republished = body(doc, []);
 		expect(calculations(await read(republished))).toEqual(read1);
 
 		const input = buildEngineInput(doc, formUuid, null);
@@ -180,4 +185,25 @@ describe("a form comparison Core answers by its own coercion", () => {
 			),
 		).toEqual(VECTORS.vectors.map(({ core }) => core));
 	});
+
+	// Core answers each of these alike for every answer: a date and time held
+	// as text is never a day, and `FunctionUtils.toNumeric` reads it as NaN.
+	it.each(VECTORS.refused)(
+		"keeps refusing $source, a date and time Core holds as text",
+		async ({ source, reason }) => {
+			const answer = readHqApp(await inputFor(body(sourceDoc(), [source])), {
+				claims: "full",
+			});
+			expect(answer.kind).toBe("account");
+			if (answer.kind === "read") return;
+			expect(
+				answer.findings.map(({ code, detail }) => [code, detail?.reason]),
+			).toEqual([
+				[
+					"expressions-and-data/a-form-expression-outside-what-nova-types",
+					reason,
+				],
+			]);
+		},
+	);
 });

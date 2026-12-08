@@ -469,7 +469,8 @@ def test_form_comparisons_are_cores_own(core_runner):
     ``FunctionUtils.toNumeric``). Nova reads each of these as the comparison Core runs and Preview is held to the
     same values (``coreComparison.readBack.test.ts``). The plausible failure is a value that follows Nova's typed
     comparison of moments instead: ``/data/dob + 1 >= /data/seen`` is true here only by day numbers, and false if the
-    date and time were ordered by its instant."""
+    date and time were ordered by its instant. The refused vectors compare a date and time held as text, which Core
+    answers alike for every answer (never a day; NaN as a number), and which Nova keeps refusing."""
     spec = json.loads(FORM_COMPARISONS.read_text())
     answers = spec["answers"]
     nodes = "".join(f"<{name}/>" for name in answers)
@@ -492,11 +493,11 @@ def test_form_comparisons_are_cores_own(core_runner):
     result = core_runner.evaluate(
         restoreBase64=restore64(),
         formBase64=base64.b64encode(form).decode(),
-        expressions=[vector["source"] for vector in spec["vectors"]],
+        expressions=[vector["source"] for vector in spec["vectors"] + spec["refused"]],
     )
     assert [(vector["source"], value["type"], value["value"]) for vector, value in zip(
-        spec["vectors"], result["values"], strict=True
-    )] == [(vector["source"], "boolean", vector["core"]) for vector in spec["vectors"]]
+        spec["vectors"] + spec["refused"], result["values"], strict=True
+    )] == [(vector["source"], "boolean", vector["core"]) for vector in spec["vectors"] + spec["refused"]]
     # The typed answers are the ones the expressions read, as Core holds them.
     seeded = core_runner.evaluate(
         restoreBase64=restore64(),
