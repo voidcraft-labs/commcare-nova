@@ -777,7 +777,11 @@ function writtenFrames(doc: BlueprintDoc): {
 // (`workflow.py::_root_module_datums`); Android then keeps that case for
 // every command that reads its datum (`CommCareSession.syncState`), so the
 // gate admits such a frame only where no command reads that datum as another
-// type or number of records.
+// type or number of records. Web Apps rebuilds only the destination a worker
+// chose (`proof/formplayer/test_end_of_form.py`, a fresh case choice on the
+// first menu after a deep-linked form), so an app that runs on Web Apps alone
+// holds it to the destination's own commands, as the gate does
+// (`formsInMenuAbove.ts::entryPointSharesFirstMenuCase`).
 it("writes no frame whose case ahead of its first command another command reads otherwise, and no Register return carrying the new case that names an id twice, over the menu-screens corpus", {
 	timeout: 60_000,
 }, () => {
@@ -797,7 +801,11 @@ it("writes no frame whose case ahead of its first command another command reads 
 						written.ctx,
 						frame.children,
 					).values(),
-				].filter((row) => row.conflict);
+				].filter((row) =>
+					written.emitted.appSettings.runsOnlyOn === "web-apps"
+						? row.destinationConflict
+						: row.conflict,
+				);
 				expect(
 					conflicts,
 					`${frame.what} leads with a case another command reads otherwise`,
