@@ -13,8 +13,9 @@ unseeded run reads neither. Seeding is an input, not an observation:
 every fixture view and form, run seeded and unseeded, records the same:
 what the browser showed (every section's Save button and alerts, the page's
 requests, errors, console errors and dialogs, Vellum's record of the form,
-its save and its state after) and every request HQ answered, byte for byte,
-with HQ's answer. The plausible failures: a seed that never reaches the page
+its save and its state after) and every request HQ answered with HQ's answer. The case management editor
+uses the deprecated properties dictionary by case type. Its object order
+follows a database query without ordering, so compare its keys by name. The plausible failures: a seed that never reaches the page
 (the init script dropped on the reused page or the Vellum host, a warm
 host's generator never restarted, a warm host of one seededness reused for
 a run of the other), one that reaches it too late
@@ -25,6 +26,10 @@ shows or asks (a debounce or an animation that never ends, which
 """
 
 from __future__ import annotations
+
+import html
+import json
+import re
 
 import pytest
 
@@ -39,7 +44,7 @@ from proof.editors.conftest import (
     suite_app,
     user_properties_form,
 )
-from proof.editors.hq import HQAnswers, request_digest
+from proof.editors.hq import HQAnswers, request_digest, response_digest
 from proof.editors.units import CheckUnit
 from proof.editors.vellum import HOST_PAGE
 from proof.hq import operations
@@ -97,8 +102,38 @@ def test_a_seeded_page_reads_the_epoch_and_draws_from_its_seed():
     assert first["timerRan"] is True and unseeded["timerRan"] is True
 
 
+def _case_config_answer(body):
+    """HQ's CaseType query leaves dictionary order undefined. The editor indexes by case type."""
+    config = re.compile(rb'(<div data-name="case_config_options" data-value=")([^"]+)("></div>)')
+    deprecated = re.compile(rb'(&quot;deprecatedProperties&quot;: )(\{[^{}]*\})')
+
+    def ordered_map(match):
+        decoded = json.loads(html.unescape(match[2].decode()))
+        encoded = html.escape(json.dumps(decoded, sort_keys=True), quote=True).encode()
+        return match[1] + encoded
+
+    return config.sub(lambda match: match[1] + deprecated.sub(ordered_map, match[2], count=1) + match[3], body)
+
+
+def test_case_config_comparison_only_normalizes_dictionary_order():
+    def page(value):
+        escaped = html.escape(json.dumps(value), quote=True)
+        return f'<div data-name="case_config_options" data-value="{escaped}"></div>'.encode()
+
+    one = page({"deprecatedProperties": {"clinic": ["location", "staff"], "visit": []}, "questions": [1, 2]})
+    reordered = page({"deprecatedProperties": {"visit": [], "clinic": ["location", "staff"]}, "questions": [1, 2]})
+    changed = page({"deprecatedProperties": {"visit": [], "clinic": ["staff", "location"]}, "questions": [1, 2]})
+    assert _case_config_answer(one) == _case_config_answer(reordered)
+    assert _case_config_answer(one) != _case_config_answer(changed)
+    assert _case_config_answer(one) != _case_config_answer(one.replace(b"[1, 2]", b"[2, 1]"))
+    assert _case_config_answer(one.replace(b"case_config_options", b"other")) == one.replace(b"case_config_options", b"other")
+
+
 def _exchange(e):
-    return (e.phase, e.method, e.url, request_digest(e.method, e.url, e.headers, e.body).hex(), e.response_digest)
+    answer = e.response_digest
+    if e.url_name == "view_form" and e.method == "GET" and e.response is not None:
+        answer = response_digest(PageResponse(e.status, e.response_headers, _case_config_answer(e.response)))
+    return (e.phase, e.method, e.url, request_digest(e.method, e.url, e.headers, e.body).hex(), answer)
 
 
 def _answered(exchanges):
