@@ -15,6 +15,7 @@ import {
 } from "@/lib/media/randomAccess";
 import { selectedLookupItemSheet } from "../lookup/selectedWorkbookNames";
 import { TYPES_SHEET } from "../lookup/workbook";
+import { fitsLookupWorkbookCell } from "../lookup/workbookRows";
 import { LookupWorkbookMismatch } from "./lookupWorkbook";
 
 const SPREADSHEET = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
@@ -26,14 +27,7 @@ const RANGE_BYTES = 128 * 1024;
 const META_BYTES = 1024 * 1024;
 const XLSX_COLUMNS = 16_384;
 const XLSX_ROWS = 1_048_576;
-const XLSX_CELL_CHARS = 32_767;
 const XML_TOKEN_UNITS = 512 * 1024;
-
-function fitsExcelCell(value: string) {
-	return (
-		value.length <= XLSX_CELL_CHARS || [...value].length <= XLSX_CELL_CHARS
-	);
-}
 
 function expectWorkbook(condition: unknown): asserts condition {
 	if (!condition) throw new LookupWorkbookMismatch();
@@ -264,10 +258,10 @@ function worksheetRows(rowLimit: number) {
 		if (cell.text === "formula") {
 			expectWorkbook(cell.formula !== undefined);
 			cell.formula += text;
-			expectWorkbook(fitsExcelCell(cell.formula));
+			expectWorkbook(fitsLookupWorkbookCell(cell.formula));
 		} else {
 			cell.value += text;
-			expectWorkbook(fitsExcelCell(cell.value));
+			expectWorkbook(fitsLookupWorkbookCell(cell.value));
 		}
 	};
 	xml.text(readText);

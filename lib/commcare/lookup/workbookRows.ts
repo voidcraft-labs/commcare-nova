@@ -82,6 +82,16 @@ const ROW_KEYWORDS: ReadonlySet<string> = new Set([
 ]);
 const ownerKeys = ["users", "groups", "locations"] as const;
 
+export const LOOKUP_WORKBOOK_CELL_CHARACTERS = 32_767;
+
+/** HQ's Openpyxl uses Python string length. Astral characters count once. */
+export function fitsLookupWorkbookCell(value: string): boolean {
+	return (
+		value.length <= LOOKUP_WORKBOOK_CELL_CHARACTERS ||
+		[...value].length <= LOOKUP_WORKBOOK_CELL_CHARACTERS
+	);
+}
+
 export function observeLookupWorkbookRow(
 	shape: LookupWorkbookShape,
 	table: LookupTableWireNaming,
@@ -100,7 +110,7 @@ export function observeLookupWorkbookRow(
 		);
 
 	const lexical = (value: string) => {
-		if (value.length > 32767)
+		if (!fitsLookupWorkbookCell(value))
 			reject("A value exceeds the workbook cell limit.");
 		else if (hqWouldTrimLookupText(value))
 			reject("CommCare HQ would trim a value.");

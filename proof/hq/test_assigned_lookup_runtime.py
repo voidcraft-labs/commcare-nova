@@ -1137,6 +1137,7 @@ def test_group_names_can_swap_without_changing_a_lookup_revision_or_worker_value
     ],
     pytest.param("", False, True, "content", id="nova-workbook-after-json-row-edit"),
     pytest.param("", False, True, "dormant", id="nova-workbook-before-narrowing-distribution"),
+    pytest.param("", False, True, "astral", id="nova-workbook-with-astral-cell-at-limit"),
 ])
 def test_workbook_owner_edit_and_original_native_row_ids(hq, description, all_rows, nova, delivery):
     import json
@@ -1152,6 +1153,7 @@ def test_workbook_owner_edit_and_original_native_row_ids(hq, description, all_ro
     from proof.hq.test_lookup_upload import CONFIGURATION
 
     tag = "owner_workbook"
+    original = "a" * 32766 + "😀" if delivery == "astral" else "Clinic to reassign"
     declarations = ("Delete(Y/N)", "table_id", "is_global?", "field 1", "field 1: is_indexed?")
     headings = ("UID", "Delete(Y/N)", "field: name", "user 1")
 
@@ -1172,7 +1174,7 @@ def test_workbook_owner_edit_and_original_native_row_ids(hq, description, all_ro
             for name in ("first", "second"):
                 users[name] = operations.seed_mobile_worker(state, name, f"worker-{name}")
             loaded = operations.upload_lookup_workbook(state, selected([
-                (None, "N", "Clinic to reassign", "first"),
+                (None, "N", original, "first"),
                 (None, "N", "Unrelated clinic", "first"),
             ]), replace=True)
             assert not loaded.errors, loaded.errors
@@ -1208,10 +1210,10 @@ def test_workbook_owner_edit_and_original_native_row_ids(hq, description, all_ro
             )]
 
         before = identity()
-        name = "Clinic to reassign"
+        name = original
         clinic_row, rank = before[2][name]
         unrelated_row, _ = before[2]["Unrelated clinic"]
-        assert restore("first worker before the edit", "first") == ["Clinic to reassign", "Unrelated clinic"]
+        assert restore("first worker before the edit", "first") == [original, "Unrelated clinic"]
         assert restore("second worker before the edit", "second") == (
             ["Clinic to reassign", "Unrelated clinic"] if delivery == "dormant" else []
         )

@@ -13,6 +13,8 @@ import {
 	MAX_HQ_FIXTURE_WORKBOOK_ROWS,
 } from "@/lib/commcare/lookup/workbook";
 import {
+	fitsLookupWorkbookCell,
+	LOOKUP_WORKBOOK_CELL_CHARACTERS,
 	type LookupWorkbookShape,
 	lookupWorkbookDataHeader,
 	lookupWorkbookDataRow,
@@ -83,7 +85,7 @@ function workbookRow(input: ArchiveRow) {
 	const slots = new Map<string, LookupStorageValueSlot>();
 	let issue: string | undefined;
 	for (const [key, meta] of input.external) {
-		if (meta.bytes > 3 * 32767) {
+		if (meta.bytes > 4 * LOOKUP_WORKBOOK_CELL_CHARACTERS) {
 			issue = "A value exceeds the workbook cell limit.";
 			break;
 		}
@@ -101,7 +103,7 @@ function workbookRow(input: ArchiveRow) {
 		let text = "";
 		for await (const chunk of stream) {
 			text += decoder.decode(chunk, { stream: true });
-			if (text.length > 3 * 32767)
+			if (text.length > 4 * LOOKUP_WORKBOOK_CELL_CHARACTERS)
 				throw new Error(
 					"A workbook value exceeded the length its stored source declared.",
 				);
@@ -271,7 +273,7 @@ export async function planLargeWorkbooks(
 							runtimeValueTooLong = true;
 							break scanRows;
 						}
-						if (value.length > 32767)
+						if (!fitsLookupWorkbookCell(value))
 							shape.issue = "A value exceeds the workbook cell limit.";
 						else if (hqWouldTrimLookupText(value))
 							shape.issue = "CommCare HQ would trim a value.";

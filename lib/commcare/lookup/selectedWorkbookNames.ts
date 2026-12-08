@@ -40,5 +40,10 @@ export function selectedLookupItemSheet(
 		.replaceAll("\n", "");
 	const native = hqWorkbookNames(31);
 	native.use("types");
-	return items === native.use(cleaned) ? items : undefined;
+	const title = native.use(cleaned);
+	// HQ creates a default Sheet before changing its title. Openpyxl sees
+	// a duplicate for case variants of that title, including the new sheet.
+	const written =
+		title.toLowerCase() === "sheet" && title !== "Sheet" ? `${title}1` : title;
+	return items === written ? items : undefined;
 }

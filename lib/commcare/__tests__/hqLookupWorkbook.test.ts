@@ -304,6 +304,18 @@ it.each([
 	).toThrow();
 });
 
+it.each([
+	["Sheet", "Sheet"],
+	["sheet", "sheet1"],
+	["SHEET", "SHEET1"],
+])("opens the named worksheet HQ wrote for a table tagged %s", (tag, title) => {
+	expect(selectedLookupItemSheet(["types", title], tag)).toBe(title);
+	expect(
+		selectedLookupItemSheet(["types", title, "unrelated"], tag),
+	).toBeUndefined();
+	expect(selectedLookupItemSheet(["types", "elsewhere"], tag)).toBeUndefined();
+});
+
 it("checks HQ's case-distinct worksheet and column aliases using the full source definition", async () => {
 	expect(selectedLookupItemSheet(["types", "Types1"], "Types")).toBe("Types1");
 	const source = {
