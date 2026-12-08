@@ -3222,9 +3222,21 @@ function compileDateFormattingInstant(
 	if (date.kind === "call" && date.fn === "cond")
 		return compileCond(date.args, ctx, compileDateFormattingInstant);
 	const zone = resolveViewerTimeZone(ctx.bindings.viewerTimeZone);
-	return date.kind === "date-coerce" && usesCaseDateText(date.value, ctx)
-		? javaWallInstant(zone, compileCaseCopyDate(date.value, ctx, true))
-		: compilePinnedInstant(compileExpression(date, ctx), zone);
+	if (date.kind === "date-coerce" && usesCaseDateText(date.value, ctx))
+		return javaWallInstant(zone, compileCaseCopyDate(date.value, ctx, true));
+	// A text or a number reaches Core's `format-date` as itself, which
+	// `FunctionUtils.java::toDate` reads: text through
+	// `DateUtils.java::parseDateTime` (its own calendar day, an offset's clock
+	// moved into the device's zone, milliseconds truncated from the binary64
+	// seconds) and then `getDate` at that wall clock (a repeated hour at its
+	// later reading), a number as that many days after 1970, and NaN as no
+	// date, which formats as `''` (`XPathFormatDateFunc.java::dateStr`). A
+	// case's date and time property is the text the device holds.
+	const held = heldTypeOf(date, recordQueryContextFor(ctx));
+	const scalar = typeof held === "object" ? held.nodes : held;
+	if (ctx.reading !== "search" && (scalar === "string" || scalar === "number"))
+		return javaWallInstant(zone, compileCaseCopyDate(date, ctx, true));
+	return compilePinnedInstant(compileExpression(date, ctx), zone);
 }
 
 function compileFormatDate(
