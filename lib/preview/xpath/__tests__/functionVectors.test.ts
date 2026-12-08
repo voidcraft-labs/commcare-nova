@@ -71,11 +71,13 @@ const GOLDENS: readonly Golden[] = readdirSync(GOLDEN_DIRECTORY)
 const VECTORS = [
 	...FUNCTION_VECTORS.map((vector) => ({
 		id: vector.id,
+		fn: vector.function as string,
 		source: functionVectorSource(vector),
 		repeats: vectorRepeats(vector.args),
 	})),
 	...NODE_TEST_VECTORS.map((vector) => ({
 		id: vector.id,
+		fn: "node test",
 		source: nodeTestVectorSource(vector),
 		repeats: new Map([["row", vector.rows]]),
 	})),
@@ -167,6 +169,20 @@ function held(answer: Answer): Omit<Answer, "error"> {
 	return rest;
 }
 
+/** The differences by function: each function's count and first few, so
+ *  one report names every function that disagrees. */
+function summary(differences: readonly { fn: string; line: string }[]): string {
+	const byFunction = new Map<string, string[]>();
+	for (const { fn, line } of differences)
+		byFunction.set(fn, [...(byFunction.get(fn) ?? []), line]);
+	return [...byFunction]
+		.map(
+			([fn, lines]) =>
+				`${fn} (${lines.length}):\n${lines.slice(0, 3).join("\n")}`,
+		)
+		.join("\n");
+}
+
 describe("Preview's evaluator against Core's function vectors", () => {
 	it("has a golden recorded for exactly the vectors", () => {
 		expect(GOLDENS.length).toBeGreaterThan(0);
@@ -186,7 +202,7 @@ describe("Preview's evaluator against Core's function vectors", () => {
 				const expected = new Map(
 					golden.vectors.map((answer) => [answer.id, held(answer)]),
 				);
-				const differences: string[] = [];
+				const differences: { fn: string; line: string }[] = [];
 				for (const vector of VECTORS) {
 					const want = expected.get(vector.id);
 					const read = (run: () => XPathRuntimeValue): Answer => {
@@ -218,11 +234,12 @@ describe("Preview's evaluator against Core's function vectors", () => {
 						["evaluateRuntimeAsync", worker],
 					] as const)
 						if (JSON.stringify(got) !== JSON.stringify(want))
-							differences.push(
-								`${golden.zone} ${how} ${vector.source}\n    core:    ${JSON.stringify(want)}\n    preview: ${JSON.stringify(got)}`,
-							);
+							differences.push({
+								fn: vector.fn,
+								line: `  ${golden.zone} ${how} ${vector.source}\n    core:    ${JSON.stringify(want)}\n    preview: ${JSON.stringify(got)}`,
+							});
 				}
-				expect(differences, differences.join("\n")).toEqual([]);
+				expect(differences.length, summary(differences)).toBe(0);
 			}
 		} finally {
 			if (originalTimeZone === undefined) delete process.env.TZ;

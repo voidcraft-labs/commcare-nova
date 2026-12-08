@@ -359,6 +359,7 @@ function expectedText(answer: Answer): string | { readonly unheld: string } {
 
 interface Compared {
 	readonly id: string;
+	readonly fn: string;
 	readonly label: string;
 	readonly read: (golden: Golden) => Promise<string>;
 }
@@ -368,22 +369,48 @@ interface Compared {
 async function guarded<T>(
 	db: ExpressionCompileContext["db"],
 	run: () => Promise<T>,
-): Promise<T | { readonly failed: true }> {
+): Promise<T | Failed> {
 	await sql`savepoint function_vector`.execute(db);
 	try {
 		const value = await run();
 		await sql`release savepoint function_vector`.execute(db);
 		return value;
-	} catch {
+	} catch (error) {
 		await sql`rollback to savepoint function_vector`.execute(db);
-		return { failed: true };
+		return {
+			failed:
+				error instanceof Error
+					? (error.message.split("\n")[0] ?? "")
+					: String(error),
+		};
 	}
 }
 
-const failed = (value: unknown): value is { readonly failed: true } =>
+interface Failed {
+	readonly failed: string;
+}
+
+const failed = (value: unknown): value is Failed =>
 	typeof value === "object" &&
 	value !== null &&
-	(value as { failed?: unknown }).failed === true;
+	typeof (value as { failed?: unknown }).failed === "string";
+
+/** A read that failed, with what failed; it matches Core's failure. */
+const failure = (why: Failed) => `error: ${why.failed.slice(0, 160)}`;
+
+/** The differences by function: each function's count and first few, so
+ *  one report names every function that disagrees. */
+function summary(differences: readonly { fn: string; line: string }[]): string {
+	const byFunction = new Map<string, string[]>();
+	for (const { fn, line } of differences)
+		byFunction.set(fn, [...(byFunction.get(fn) ?? []), line]);
+	return [...byFunction]
+		.map(
+			([fn, lines]) =>
+				`${fn} (${lines.length}):\n${lines.slice(0, 3).join("\n")}`,
+		)
+		.join("\n");
+}
 
 test("compares every Core function the table says the case store compiles", () => {
 	// A Core function is compiled unless the table gives a reason it is not,
@@ -427,6 +454,7 @@ test("answers every vector of a function it compiles as Core does in each zone",
 		const expression = built.expression;
 		compared.push({
 			id: vector.id,
+			fn: vector.function,
 			label: `${vector.function} ${vector.id}`,
 			read: async (golden) => {
 				const ctx = {
@@ -446,7 +474,7 @@ test("answers every vector of a function it compiles as Core does in each zone",
 						.where("c.case_id", "=", caseId)
 						.executeTakeFirstOrThrow(),
 				);
-				if (failed(row)) return "error";
+				if (failed(row)) return failure(row);
 				return calculatedDeviceText(
 					(row as { value: Parameters<typeof calculatedDeviceText>[0] }).value,
 					temporal,
@@ -475,6 +503,7 @@ test("answers every vector of a function it compiles as Core does in each zone",
 		const expression = built.expression;
 		compared.push({
 			id: vector.id,
+			fn: "node test",
 			label: `node test ${vector.id}`,
 			read: async (golden) => {
 				const position: SqlExpression<number> = sql<number>`(c.properties->>'ord')::int`;
@@ -493,7 +522,7 @@ test("answers every vector of a function it compiles as Core does in each zone",
 						.orderBy(position)
 						.execute(),
 				);
-				if (failed(rows)) return "error";
+				if (failed(rows)) return failure(rows);
 				const values = (rows as { v: string }[]).map((row) => row.v);
 				return values.length > 1 ? JSON.stringify(values) : (values[0] ?? "");
 			},
@@ -512,13 +541,14 @@ test("answers every vector of a function it compiles as Core does in each zone",
 		const answers = new Map(
 			golden.vectors.map((answer) => [answer.id, answer]),
 		);
-		const differences: string[] = [];
+		const differences: { fn: string; line: string }[] = [];
 		for (const vector of compared) {
 			const answer = answers.get(vector.id);
 			if (answer === undefined) {
-				differences.push(
-					`${golden.zone} ${vector.label}: the golden holds no answer. Run FunctionVectorRuntimeTest in the proof lane and copy its core-${golden.zone}.json over the golden.`,
-				);
+				differences.push({
+					fn: vector.fn,
+					line: `${golden.zone} ${vector.label}: the golden holds no answer. Run FunctionVectorRuntimeTest in the proof lane and copy its core-${golden.zone}.json over the golden.`,
+				});
 				continue;
 			}
 			const node = vector.id.startsWith("node-test-");
@@ -531,11 +561,13 @@ test("answers every vector of a function it compiles as Core does in each zone",
 				: expectedText(answer);
 			if (typeof want !== "string") continue;
 			const got = await vector.read(golden);
-			if (got !== want)
-				differences.push(
-					`${golden.zone} ${vector.label}\n    core:       ${JSON.stringify(want)}\n    case store: ${JSON.stringify(got)}`,
-				);
+			const same = want === "error" ? got.startsWith("error: ") : got === want;
+			if (!same)
+				differences.push({
+					fn: vector.fn,
+					line: `  ${golden.zone} ${vector.label}\n    core:       ${JSON.stringify(want)}\n    case store: ${JSON.stringify(got)}`,
+				});
 		}
-		expect(differences, differences.join("\n")).toEqual([]);
+		expect(differences.length, summary(differences)).toBe(0);
 	}
 }, 600_000);
