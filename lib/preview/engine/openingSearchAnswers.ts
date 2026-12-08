@@ -1,7 +1,10 @@
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { moduleFormsReadSearch } from "@/lib/domain";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
-import { readFormSearchAnswers } from "../caseListRegistration";
+import {
+	isCaseListRegistrationForm,
+	readFormSearchAnswers,
+} from "../caseListRegistration";
 import { caseListStepSession } from "./entrySessionData";
 import { previewSessionValues, type ResolvedPreviewIdentity } from "./identity";
 import type { PreviewLookupData } from "./lookupEvaluation";
@@ -16,6 +19,7 @@ export function formNeedsStartingSearchAnswers(
 	const menu = menuWithInheritedCaseSettings(doc, module);
 	return !!(
 		menu &&
+		!isCaseListRegistrationForm(doc, form) &&
 		moduleFormsReadSearch(menu) &&
 		formSearchReads(doc, form, module).get(module)?.readsAnswers
 	);

@@ -547,6 +547,8 @@ export interface SubmissionSearchReference {
 }
 
 interface SubmissionProtocol {
+	/** A runtime that collects worker history and loads its signed opening. */
+	readonly workerHistoryProtocol?: true;
 	readonly calculationSearches?: readonly SubmissionSearchReference[];
 	readonly entrySupplies?: import("@/lib/domain").CaseCreationLaunch;
 	readonly formOpening?: import("./formOpeningSnapshot").FormOpeningBinding;

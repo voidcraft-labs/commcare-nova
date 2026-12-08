@@ -8,15 +8,28 @@ import { PostgresCaseStore } from "@/lib/case-store/postgres/store";
 import { evaluateCommit } from "@/lib/commcare/validator/gate";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import { reclaimExpiredFormOpeningData } from "@/lib/db/formOpeningData";
-import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
+import {
+	hydratePersistedBlueprint,
+	rebuildFieldParent,
+} from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import {
 	effectiveCaseTypes,
 	type FormSelectionSource,
 	NEW_APP_SETTINGS,
+	proseText,
 } from "@/lib/domain";
-import { eq, literal, matchAll, tableLookup } from "@/lib/domain/expression";
+import {
+	eq,
+	formatDate,
+	formField,
+	literal,
+	matchAll,
+	now,
+	tableLookup,
+	term,
+} from "@/lib/domain/expression";
 import {
 	lookupColumnIdSchema,
 	lookupTableIdSchema,
@@ -40,6 +53,7 @@ import {
 import { previewAsPersona } from "../identity";
 import { resolveAuthorizedPreviewContext } from "../previewAuthorization";
 import { signFormOpening } from "../signedFormOpening";
+import { packSubmissionWorkerHistory } from "../workerHistoryTransport";
 import { androidDevice, webAppsDevice } from "./fixtures/previewDevices";
 
 const member = vi.hoisted(() => ({
@@ -65,6 +79,168 @@ const project = "signed-entry-project";
 afterEach(() => {
 	vi.unstubAllEnvs();
 });
+
+it("completes a pre-upgrade numeric form and requires recorded history on a current opening", async () => {
+	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic worker history rollout secret");
+	const form = testUuid("rollout-survey");
+	const field = testUuid("rollout-score");
+	const module = testUuid("rollout-module");
+	const app = "worker-history-rollout";
+	const doc = buildDoc(
+		{
+			appId: app,
+			caseTypes: [
+				{
+					name: "patient",
+					properties: [{ name: "score", label: "Score", data_type: "int" }],
+				},
+			],
+			modules: [
+				{
+					uuid: module,
+					name: "Visits",
+					forms: [
+						{
+							uuid: form,
+							name: "Score a visit",
+							type: "survey",
+							fields: [
+								{
+									uuid: field,
+									kind: "hidden",
+									id: "score",
+									calculate: term(literal(7)),
+								},
+							],
+						},
+					],
+				},
+			],
+		},
+		(draft) => {
+			draft.forms[form].caseOperations = [
+				{
+					uuid: testUuid("rollout-create"),
+					id: "score_visit",
+					action: "create",
+					caseType: "patient",
+					target: { kind: "new" },
+					name: term(literal("Visit")),
+					writes: [{ property: "score", value: term(formField(field)) }],
+				},
+			];
+		},
+	);
+	await h.seedProjectMember(member.id, project, "owner");
+	await h.pool().query(
+		`INSERT INTO auth_session (id, "userId", token, "createdAt", "updatedAt", "expiresAt")
+		VALUES ($1, $2, $1, now(), now(), now() + interval '1 day')`,
+		[member.session, member.id],
+	);
+	await h.seedAppWithBlueprint(doc, {
+		id: app,
+		owner: member.id,
+		projectId: project,
+	});
+	await h.pool().query(
+		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+		VALUES ($1,$2,'unrelated-worker-case','patient','Unrelated','open',$3,'{}')`,
+		[app, project, member.id],
+	);
+	const device = webAppsDevice();
+	const context = await resolveAuthorizedPreviewContext({
+		appId: app,
+		device,
+		loadBlueprint: true,
+		required: "edit",
+	});
+	if (context.kind !== "ready" || !context.blueprint)
+		throw new Error("Expected the committed visit.");
+	const blueprintDigest = await blueprintRevisionDigest(
+		hydratePersistedBlueprint(context.blueprint),
+	);
+	const run = v7();
+	const entry = v7();
+	const currentEntryKey = v7();
+	const request = { app, module, form, blueprintDigest, run, entry };
+	const oldOpening = await readFormOpeningAction(request, device);
+	const current = await readFormOpeningAction(
+		{ ...request, entry: currentEntryKey, workerHistoryProtocol: true },
+		device,
+	);
+	if (oldOpening.kind !== "opening" || current.kind !== "opening")
+		throw new Error(
+			`Expected both entry protocols to open, got ${oldOpening.kind} and ${current.kind}.`,
+		);
+	expect(oldOpening.projection.workerHistoryRequired).toBeUndefined();
+	expect(
+		oldOpening.projection.cases.rows.map(({ case_id }) => case_id),
+	).toContain("unrelated-worker-case");
+	expect(current.projection.workerHistoryRequired).toBe(true);
+	expect(current.projection.cases.rows).toEqual([]);
+	const oldSubmit = {
+		kind: "survey" as const,
+		formUuid: form,
+		entryKey: entry,
+		attachmentRefs: [],
+		operationAnswers: { root: [{ fieldUuid: field, value: "7" }], repeats: [] },
+	};
+	const submit = (
+		mutation: Parameters<typeof submitFormAction>[0],
+		archive?: string,
+	) =>
+		submitFormAction(
+			mutation,
+			app,
+			blueprintDigest,
+			"UTC",
+			undefined,
+			undefined,
+			device,
+			undefined,
+			undefined,
+			undefined,
+			archive,
+		);
+	expect(
+		await submit({ ...oldSubmit, workerHistoryProtocol: true }),
+	).toMatchObject({ kind: "error" });
+	expect(await submit(oldSubmit)).toMatchObject({ kind: "survey" });
+	const currentSubmit = {
+		...oldSubmit,
+		entryKey: currentEntryKey,
+		workerHistoryProtocol: true as const,
+	};
+	const signed = {
+		...currentSubmit,
+		formOpening: { run, module, evidence: current.evidence },
+	};
+	expect(await submit(signed)).toMatchObject({ kind: "error" });
+	const packed = await packSubmissionWorkerHistory({
+		...signed,
+		operationAnswers: {
+			...signed.operationAnswers,
+			workerHistory: {
+				actions: [
+					{ kind: "screen-answers-saved" },
+					{ kind: "submit-prepared" },
+					{ kind: "form-validated" },
+				],
+				reads: [],
+			},
+		},
+	});
+	expect(await submit(packed.mutation, packed.historyData)).toMatchObject({
+		kind: "survey",
+	});
+	const saved = await h
+		.pool()
+		.query(
+			"SELECT properties->>'score' AS score FROM cases WHERE app_id = $1 AND properties ? 'score'",
+			[app],
+		);
+	expect(saved.rows).toEqual([{ score: "7" }, { score: "7" }]);
+}, 20_000);
 
 it("opens assigned lookup choices for the signed Preview worker", async () => {
 	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic signed lookup opening secret");
@@ -337,6 +513,89 @@ async function openPracticeForm(
 		throw new Error(`Could not open first choice: ${first.kind}`);
 	return { app, pool, device, doc, module, request, first, next: first.next };
 }
+
+it("evaluates a ready activity title in the worker's calendar after the final case choice", async () => {
+	const day = testUuid("choice-opening-day");
+	const at = new Date();
+	const zone = at.getUTCHours() < 11 ? "Etc/GMT+12" : "Pacific/Kiritimati";
+	const local = new Intl.DateTimeFormat("en", {
+		timeZone: zone,
+		year: "numeric",
+		month: "2-digit",
+		day: "2-digit",
+	}).formatToParts(at);
+	const expectedDay = ["year", "month", "day"]
+		.map((kind) => local.find(({ type }) => type === kind)?.value)
+		.join("-");
+	expect(expectedDay).not.toBe(at.toISOString().slice(0, 10));
+	const title = testUuid("choice-opening-title");
+	const key = testUuid("choice-opening-key");
+	const window = testUuid("choice-opening-window");
+	const { device, request, first } = await openPracticeForm(2, (doc) => {
+		const form = Object.values(doc.forms).find(
+			(candidate) => candidate.name === "Visit two people",
+		);
+		if (!form) throw new Error("Expected the case choice form.");
+		doc.fields[day] = {
+			uuid: day,
+			id: "opening_day",
+			kind: "hidden",
+			calculate: formatDate(now(), "%Y-%m-%d"),
+		};
+		doc.fields[title] = {
+			uuid: title,
+			id: "opening_title",
+			kind: "text",
+			label: { parts: [{ kind: "field-ref", uuid: day }] },
+		};
+		doc.fields[key] = {
+			uuid: key,
+			id: "opening_key",
+			kind: "text",
+			label: proseText("Visit"),
+		};
+		doc.fields[window] = {
+			uuid: window,
+			id: "opening_window",
+			kind: "text",
+			label: proseText("90"),
+		};
+		doc.fieldOrder[form.uuid].push(day, title, key, window);
+		doc.forms[form.uuid] = {
+			...form,
+			activityKeyText: { carrier: { field: key, role: "field-label" } },
+			activityTitleText: { carrier: { field: title, role: "field-label" } },
+			activityWindowText: { carrier: { field: window, role: "field-label" } },
+		};
+		rebuildFieldParent(doc);
+		expect(
+			evaluateCommit({
+				nextDoc: doc,
+				lookupContext: LOOKUP_CONTEXT_UNAVAILABLE,
+			}),
+		).toEqual({ ok: true });
+	});
+	let pending = first;
+	for (const caseId of ["training-1", "training-2"]) {
+		if (!pending.next) throw new Error("Expected a manual case choice.");
+		const next = await readFormOpeningAction(
+			{
+				...request,
+				previous: pending.evidence,
+				viewerTimeZone: zone,
+				choice: { selection: pending.next.selectionUuid, caseId },
+			},
+			device,
+		);
+		if (next.kind !== "opening")
+			throw new Error(`The case choice was refused: ${next.kind}.`);
+		pending = next;
+	}
+	expect(pending.projection.webActivity).toMatchObject({
+		title: expectedDay,
+		windowSeconds: 90,
+	});
+}, 20_000);
 
 it("rejects an over-limit bound selection before reading the signed worker restore", async () => {
 	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic signed selection secret");

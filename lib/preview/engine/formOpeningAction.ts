@@ -11,6 +11,7 @@ import {
 } from "@/lib/doc/fieldParent";
 import {
 	type BlueprintDoc,
+	CASE_LOADING_FORM_TYPES,
 	caseSelectionMaximum,
 	creationLaunchSchema,
 	entryPointByUuid,
@@ -53,6 +54,7 @@ import { FormEvaluationInputError } from "./formEvaluationTypes";
 import {
 	type FormOpeningAudience,
 	type FormOpeningProjection,
+	formNeedsOpeningEvidence,
 	formSearchFrameReferencesSchema,
 	openingCaseData,
 	restoreOpeningCases,
@@ -100,6 +102,7 @@ const requestSchema = z.strictObject({
 	blueprintDigest: z.string().regex(/^[0-9a-f]{64}$/),
 	persona: uuidSchema.optional(),
 	viewerTimeZone: z.string().max(128).optional(),
+	workerHistoryProtocol: z.literal(true).optional(),
 	bound: z.array(z.string().min(1)).optional(),
 	boundedFlatClose: z.literal(true).optional(),
 	parentChoices: z.record(uuidSchema, z.array(z.string().min(1))).optional(),
@@ -320,10 +323,11 @@ async function readOpening(
 				complete: true,
 				caseListSearchText,
 				entrySupplies,
-				...(formNeedsWorkerHistory(doc, args.form) && {
-					workerHistoryRequired: true,
-					workerIdentity: context.identity,
-				}),
+				...(args.workerHistoryProtocol &&
+					formNeedsWorkerHistory(doc, args.form) && {
+						workerHistoryRequired: true,
+						workerIdentity: context.identity,
+					}),
 				boundedFlatClose: { expiresAt },
 			};
 			return {
@@ -434,10 +438,22 @@ async function readOpening(
 				doc.forms[formContentUuid(doc, args.form)]?.activityKeyText
 					? Date.now()
 					: undefined;
-			const restore = await readCaseDatabaseSnapshot(context.store, {
-				appId: args.app,
-				restoreScope: context.restoreScope,
-			});
+			const historyOnly =
+				args.workerHistoryProtocol &&
+				formNeedsWorkerHistory(doc, args.form) &&
+				!CASE_LOADING_FORM_TYPES.has(doc.forms[args.form].type) &&
+				!formNeedsOpeningEvidence(doc, args.form, { legacyClient: true }) &&
+				!args.bound?.length &&
+				!args.carried?.length &&
+				Object.keys(args.parentChoices ?? {}).length === 0 &&
+				!args.afterSubmission?.length &&
+				formSearchReads(doc, args.form, args.module).size === 0;
+			const restore = historyOnly
+				? { rows: [], indices: [] }
+				: await readCaseDatabaseSnapshot(context.store, {
+						appId: args.app,
+						restoreScope: context.restoreScope,
+					});
 			/* A device keeps what it submitted until it syncs, a case a
 			 * submission closed among it, so the form reads the restore with
 			 * each of those submissions' committed patches, read from this
@@ -783,6 +799,7 @@ async function readOpening(
 			resolvedEntries: { ...reached.resolvedEntryValues },
 			...(!reached.nextSelection &&
 				!prior.complete &&
+				args.workerHistoryProtocol &&
 				formNeedsWorkerHistory(doc, args.form) && {
 					workerHistoryRequired: true,
 					workerIdentity: context.identity,

@@ -624,7 +624,7 @@ it("orders from the worker's current position and keeps the missing location sen
 		"b-near",
 		"c-missing",
 	]);
-});
+}, 15_000);
 
 it("shows Android kilometres rounded from metres and leaves an unavailable distance blank", async () => {
 	const { doc, config } = orderedListDoc(

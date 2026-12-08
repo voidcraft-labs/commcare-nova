@@ -2444,7 +2444,7 @@ export async function submitFormAction(
 	entryGroupOwner?: string,
 	previewRun?: string,
 	receiptRunTransition?: unknown,
-	workerHistoryArchive?: FormData,
+	workerHistoryArchive?: string,
 ): Promise<SubmissionResult> {
 	try {
 		const entryPlaceIds = submittedPlaceIds(workerPlaceIds);
@@ -2454,14 +2454,7 @@ export async function submitFormAction(
 		 * is required: Server Action payloads are untrusted JSON. Consume the
 		 * normalized projection below so missing/stale clients cannot bypass
 		 * receipt, capture-intent, or committed-operation derivation. */
-		const session = await getSession();
-		if (!session) return { kind: "unauthenticated" };
-		const wireMutation = await unpackSubmissionWorkerHistory(
-			mutation as unknown as SubmissionWireMutation,
-			workerHistoryArchive,
-		);
-		const projection = validateCaptureSubmissionProjection(wireMutation);
-		const normalizedMutation = normalizeSubmissionWireMutation(wireMutation);
+		const projection = validateCaptureSubmissionProjection(mutation);
 		if (!/^[a-f0-9]{64}$/.test(expectedBlueprintDigest)) {
 			return {
 				kind: "blueprint-changed",
@@ -2469,6 +2462,13 @@ export async function submitFormAction(
 					"This app changed before the form could submit. Wait for it to finish saving, then try again.",
 			};
 		}
+		const session = await getSession();
+		if (!session) return { kind: "unauthenticated" };
+		const wireMutation = await unpackSubmissionWorkerHistory(
+			mutation as unknown as SubmissionWireMutation,
+			workerHistoryArchive,
+		);
+		const normalizedMutation = normalizeSubmissionWireMutation(wireMutation);
 		const journalRun = requestedReceiptRun(receiptRunTransition, previewRun);
 		const journalScope = (
 			project: string,
@@ -2619,7 +2619,10 @@ export async function submitFormAction(
 		if (
 			!binding &&
 			(boundedFlatClose ||
-				formNeedsOpeningEvidence(committed, projection.formUuid))
+				normalizedMutation.operationAnswers?.workerHistory !== undefined ||
+				formNeedsOpeningEvidence(committed, projection.formUuid, {
+					legacyClient: normalizedMutation.workerHistoryProtocol !== true,
+				}))
 		) {
 			throw new CaptureSubmissionRejectedError(
 				"Reopen this form to load its opening records before submitting.",
