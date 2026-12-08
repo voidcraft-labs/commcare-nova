@@ -375,6 +375,33 @@ describe("planFormCaseWire", () => {
 				held: false,
 			},
 		]);
+		const slot = {
+			entity: "field",
+			uuid: U("flag"),
+			slot: "relevant",
+		} as const;
+		const formula = parseFormExpression(
+			"/data/nova_operations/nova_condition_close/nova_close/case/@case_id != ''",
+			{ doc, slot, lookup: new Map() },
+		);
+		expect(formula).toMatchObject({
+			ok: true,
+			expression: {
+				kind: "neq",
+				left: {
+					kind: "term",
+					term: {
+						kind: "form-node",
+						node: {
+							kind: "form-case-effect",
+							operation: OWN,
+							part: "own-close",
+							facet: { role: "case-id" },
+						},
+					},
+				},
+			},
+		});
 	});
 
 	it("saves the worker's record in its own action", () => {

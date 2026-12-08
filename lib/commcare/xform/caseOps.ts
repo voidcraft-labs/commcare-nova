@@ -249,6 +249,7 @@ export interface CaseOperationSite {
 	readonly creates: boolean;
 	/** The link path of a separate managed update to an ancestor. */
 	readonly via?: string[];
+	readonly part?: "own-close";
 }
 
 export interface CaseOperationsEmission {
@@ -2420,6 +2421,11 @@ export function buildCaseOperations(
 			);
 		const conditionPath = group.path.child(site.condition);
 		const casePath = conditionPath.child(site.name).child("case");
+		operationSites.push({
+			operation: severalOwn.uuid,
+			casePath,
+			creates: false,
+		});
 		const updatePath = casePath.child("update");
 		const selectedRef = (targetPath: FormPath) =>
 			originalContextWirePath(targetPath, selected.idPath);
@@ -2778,6 +2784,16 @@ export function buildCaseOperations(
 	// (`XFormCaseBlock.add_close_block` writes none either).
 	const ownCloseBlock = blockOf.get("own-close");
 	if (ownCloseBlock !== undefined) {
+		const ownOperation = operations.find(({ action }) => action === "own");
+		const recordOwnClose = (casePath: FormPath) => {
+			if (ownOperation !== undefined)
+				operationSites.push({
+					operation: ownOperation.uuid,
+					casePath,
+					creates: false,
+					part: "own-close",
+				});
+		};
 		const site = siteOf(ownCloseBlock);
 		const { group } = site;
 		const condition = ownCloseCondition();
@@ -2826,6 +2842,7 @@ export function buildCaseOperations(
 				blockParentPath = conditionPath;
 			}
 			const casePath = blockParentPath.child(site.name).child("case");
+			recordOwnClose(casePath);
 			binds.push(
 				...caseMetaBinds(casePath, context),
 				xel(
@@ -2846,6 +2863,7 @@ export function buildCaseOperations(
 			const conditionName = site.condition ?? generatedNodes.conditionClose();
 			const conditionPath = group.path.child(conditionName);
 			const casePath = conditionPath.child(site.name).child("case");
+			recordOwnClose(casePath);
 			appendGroup(group, conditionName, [
 				saveToCaseBlock(site.name, moduleCaseType, [el("close", {})]),
 			]);

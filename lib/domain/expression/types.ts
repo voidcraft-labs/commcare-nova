@@ -317,6 +317,8 @@ const caseEffectFacetSchema = z.discriminatedUnion("role", [
 const formCaseEffectRefSchema = z.strictObject({
 	kind: z.literal("form-case-effect"),
 	operation: uuidSchema,
+	/** A form's Close Case action can have its own transaction. */
+	part: z.literal("own-close").optional(),
 	/** An update through a case link has its own transaction in an HQ build. */
 	via: z.array(z.string().regex(XML_NCNAME_PATTERN)).min(1).optional(),
 	facet: caseEffectFacetSchema,
@@ -435,7 +437,7 @@ export function formNodeKey(node: FormNodeRef): string {
 		case "repeat-row":
 			return `repeat-row:${node.repeat}:${node.attribute}`;
 		case "form-case-effect":
-			return `form-case-effect:${node.operation}:${JSON.stringify([node.via ?? [], node.facet])}`;
+			return `form-case-effect:${node.operation}:${JSON.stringify([node.part ?? "", node.via ?? [], node.facet])}`;
 		case "form-root":
 			return `form-root:${node.form}`;
 		case "form-meta":

@@ -148,7 +148,7 @@ export function caseEffectNodes(
 			siblings.set(child, canonical);
 			return coordinates;
 		}
-		for (const { operation, casePath, via } of [
+		for (const { operation, casePath, via, part } of [
 			...device.authoredCaseOperations,
 			...device.managedCaseOperations,
 		]) {
@@ -159,6 +159,7 @@ export function caseEffectNodes(
 				kind: "form-case-effect",
 				operation,
 				...(via === undefined ? {} : { via }),
+				...(part === undefined ? {} : { part }),
 			} as const;
 			const suffix = segments.slice(1);
 			let transactions: readonly DevicePrimaryNode[] = [device.root];
