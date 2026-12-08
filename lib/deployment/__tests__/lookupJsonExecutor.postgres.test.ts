@@ -1278,7 +1278,9 @@ describe("a table published through CommCare HQ's JSON resources", () => {
 		expect(writes).toEqual(renamedIndexes.map((index) => ids[index]));
 		expect(remote.map(({ id }) => id)).toEqual(ids);
 		expect((await journal.read()).writeBatchBinding).toBeUndefined();
-	});
+		/* Twenty-odd publish requests compare 10,001 rows in Postgres-held
+		 * windows, about 100,000 row checks in all. */
+	}, 60_000);
 
 	it("holds earlier resource checks across a multi-table continuation and invalidates them on other writes", async () => {
 		const { key, hq } = await setup();
