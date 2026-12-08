@@ -1176,9 +1176,9 @@ def test_search_heading_shapes_as_nova_and_commcare_read_them(
             assert saved.save is not None and saved.save.status == 200 and not saved.refused, saved.alerts
             kept = [row.to_json() for row in operations.held_app(unit, app_id).get_module(0).search_config.properties]
             record["afterEditor"] = kept
-            headings = [row["group_key"] for row in kept if row.get("is_group")]
+            headings = [row.get("group_key") for row in kept if row.get("is_group")]
             if commcare == "editor":
-                assert headings == [row["group_key"] for row in stored[1:] if row.get("is_group")], kept
+                assert headings == [row.get("group_key") for row in stored[1:] if row.get("is_group")], kept
             else:
-                assert headings == [row["group_key"] for row in stored if row.get("is_group")], kept
+                assert headings == [row.get("group_key") for row in stored if row.get("is_group")], kept
     evidence(f"heading-{shape}", record)
