@@ -20,6 +20,7 @@ import type {
 	WebFormActivityEntry,
 	WebFormActivityNotice,
 } from "@/lib/domain/webFormActivity";
+import { needsAuthoredCaseReadyIds } from "./deviceInstanceTemplate";
 import type { DeviceReceiptRange } from "./deviceJournal";
 import type { EntrySessionData } from "./entrySessionData";
 import { expressionReadsCaseDatabase } from "./expressionCaseReads";
@@ -261,7 +262,8 @@ export function formNeedsOpeningEvidence(
 		form.caseSelections !== undefined ||
 		form.computedDatums?.length ||
 		form.openingAssignments?.length ||
-		formReadsStartingTime(doc, formUuid)
+		formReadsStartingTime(doc, formUuid) ||
+		needsAuthoredCaseReadyIds(doc, formUuid)
 	)
 		return true;
 	const operations = form.caseOperations ?? [];

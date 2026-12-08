@@ -242,7 +242,15 @@ export type CaseOperationBodyChild = {
 	| { readonly placement: "before"; readonly sibling: string }
 );
 
+/** Identity and address of a case transaction written into the XForm source. */
+export interface CaseOperationSite {
+	readonly operation: Uuid;
+	readonly casePath: FormPath;
+	readonly creates: boolean;
+}
+
 export interface CaseOperationsEmission {
+	readonly operations: readonly CaseOperationSite[];
 	readonly dataChildren: readonly CaseOperationDataChild[];
 	readonly binds: readonly Element[];
 	readonly setvalues: readonly Element[];
@@ -1186,6 +1194,10 @@ export function buildCaseOperations(
 			}).includes("selected-cases"),
 	);
 
+	const operationSites: CaseOperationSite[] = [...keptChildLocations].map(
+		([operation, { casePath }]) => ({ operation, casePath, creates: true }),
+	);
+
 	for (const [operationIndex, operation] of operations.entries()) {
 		for (const [uuid, location] of keptChildLocations)
 			if (
@@ -1294,6 +1306,11 @@ export function buildCaseOperations(
 				selectedCaseIdPath: site.selected.idPath,
 			}),
 		};
+		operationSites.push({
+			operation: operation.uuid,
+			casePath,
+			creates: create,
+		});
 		const operationSnapshotTypes = expressionSnapshotTypes.get(operation.uuid);
 		const caseIdPath = casePath.attr("case_id");
 		const selectedCaseRef = (targetPath: FormPath): WireExpr =>
@@ -3097,6 +3114,7 @@ export function buildCaseOperations(
 
 	const heldGroups = [...groupPositions.keys()];
 	return {
+		operations: operationSites,
 		dataChildren: orderHeldCaseChangeSiblings(
 			dataChildren,
 			heldGroups,

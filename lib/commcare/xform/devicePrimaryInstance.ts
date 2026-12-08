@@ -24,6 +24,7 @@ import { addAdvancedCaseBlocksTo } from "./advancedCaseBlocks";
 import { buildXFormTree } from "./builder";
 import type { CaptureUrlTarget } from "./captureUrlNode";
 import { addCaseBlocksTo, CASE_TRANSACTION_XMLNS } from "./caseBlocks";
+import type { CaseOperationSite } from "./caseOps";
 import { linkContextOf } from "./documentFormEmission";
 import { findDataElement, findModelElement } from "./domSplice";
 import { addMetaBlockTo } from "./metaBlock";
@@ -39,8 +40,10 @@ export interface DevicePrimaryNode {
 
 export interface DevicePrimaryInstance {
 	readonly root: DevicePrimaryNode;
+	readonly authoredCaseOperations: readonly CaseOperationSite[];
 	readonly binds: ReadonlyMap<string, Readonly<Record<string, string>>>;
 	readonly setvalues: readonly Readonly<Record<string, string>>[];
+	readonly sourceSetvalueCount: number;
 	readonly bindWires: ReadonlyMap<
 		string,
 		Readonly<Record<string, WireExpr | undefined>>
@@ -100,6 +103,7 @@ export function devicePrimaryInstance(
 		if (element.name === "bind" || element.name === "setvalue")
 			wires.set(element, expressions);
 	};
+	let authoredCaseOperations: readonly CaseOperationSite[] = [];
 	const parsed = new Document([
 		buildXFormTree(doc, formUuid, {
 			xmlns: derivedFormXmlns(formUuid),
@@ -112,8 +116,16 @@ export function devicePrimaryInstance(
 			lookupNaming: naming,
 			attachmentTarget,
 			observeWire: observe,
+			observeCaseOperations: (operations) => {
+				authoredCaseOperations = operations;
+			},
 		}),
 	]);
+	const sourceSetvalueCount = findModelElement(
+		parsed,
+		"devicePrimaryInstance",
+	).children.filter((node) => isTag(node) && node.name === "setvalue").length;
+
 	const plan = planFormCaseWire(doc, formUuid, { attachmentTarget });
 	if (plan.kind === "advanced") {
 		addAdvancedCaseBlocksTo(parsed, plan, {
@@ -161,8 +173,10 @@ export function devicePrimaryInstance(
 	}
 	return {
 		root: primaryNode(data),
+		authoredCaseOperations,
 		binds,
 		setvalues,
+		sourceSetvalueCount,
 		bindWires,
 		setvalueWires,
 	};

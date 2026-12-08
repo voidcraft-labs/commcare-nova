@@ -1,3 +1,4 @@
+import { saveToCaseBlocks } from "@/lib/commcare/casePlacementPlan";
 import type { LookupWireNaming } from "@/lib/commcare/lookup/naming";
 import { PREVIEW_CAPTURE_NAME_ATTRIBUTE } from "@/lib/commcare/xform/captureUrlNode";
 import {
@@ -13,10 +14,16 @@ import {
 import type { WireExpr } from "@/lib/commcare/xpath/wire/tree";
 import {
 	type BlueprintDoc,
+	caseOperationRunsPerSelectedCase,
 	type FieldKind,
 	isCaptureFieldKind,
+	type Uuid,
 } from "@/lib/domain";
-import type { FormStructure } from "@/lib/domain/expression/formStructure";
+import { caseSlotFacts } from "@/lib/domain/basicCaseSlots";
+import {
+	type FormStructure,
+	formStructure,
+} from "@/lib/domain/expression/formStructure";
 import type { Expression } from "@/lib/domain/expression/types";
 import { walkExpressionTerms } from "@/lib/domain/expression/walk";
 import { expressionSlotValues } from "@/lib/domain/referenceSlots";
@@ -47,15 +54,59 @@ export function needsDevicePrimaryTree(
 	);
 }
 
+/** A visible authored transaction ID must be computed at entry and signed
+ * so the browser and the case write use the same initialized case ID. */
+export function needsAuthoredCaseReadyIds(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+): boolean {
+	const structure = formStructure(doc, formUuid);
+	if (structure === undefined || !needsDevicePrimaryTree(doc, structure))
+		return false;
+	const { operations, registration, severalCases } = caseSlotFacts(
+		doc,
+		formUuid,
+	);
+	const creates = new Set(
+		operations.flatMap((operation) => {
+			if (
+				operation.forEach !== undefined ||
+				(severalCases && caseOperationRunsPerSelectedCase(operation))
+			)
+				return [];
+			if (operation.action === "own")
+				return registration ? [operation.uuid] : [];
+			return operation.action === "create" &&
+				operation.target.kind === "new" &&
+				operation.target.idFrom === undefined
+				? [operation.uuid]
+				: [];
+		}),
+	);
+	return (
+		creates.size > 0 &&
+		saveToCaseBlocks(doc, formUuid).some(
+			({ subject }) =>
+				subject.kind === "operation" && creates.has(subject.operationUuid),
+		)
+	);
+}
+
 interface DeviceBind {
 	readonly type: "calculate" | "relevant";
 	readonly source: string;
 	readonly dependencies: readonly string[];
 }
 
-interface ManagedCaseReady {
+interface CaseReadyAction {
 	readonly path: string;
 	readonly source: string;
+	readonly createdCase?: Uuid;
+}
+
+interface ManagedCaseReady extends CaseReadyAction {
+	/** How many HQ case preloads precede this action in the model. */
+	readonly afterPreloads: number;
 }
 
 export interface DeviceFormProgram {
@@ -63,6 +114,9 @@ export interface DeviceFormProgram {
 	readonly rules: ReadonlyMap<string, readonly DeviceBind[]>;
 	readonly relevanceDependencies: ReadonlyMap<string, readonly string[]>;
 	readonly managedCaseReady: readonly ManagedCaseReady[];
+	readonly authoredCaseReady: ReadonlyMap<string, readonly CaseReadyAction[]>;
+	readonly trailingCaseReady: readonly CaseReadyAction[];
+	readonly readyCaseOperations: ReadonlySet<Uuid>;
 }
 
 /** Generated binds use physical paths. Resolve their primary-instance
@@ -119,13 +173,21 @@ export function deviceFormProgram(
 	previewAttachmentPrefix: string,
 ): DeviceFormProgram {
 	const attachmentTarget = { previewAttachmentPrefix };
-	const { root, binds, bindWires, setvalueWires, setvalues } =
-		devicePrimaryInstance(doc, form.formUuid, lookupNaming, attachmentTarget);
+	const {
+		root,
+		binds,
+		bindWires,
+		setvalueWires,
+		setvalues,
+		sourceSetvalueCount,
+		authoredCaseOperations,
+	} = devicePrimaryInstance(doc, form.formUuid, lookupNaming, attachmentTarget);
 	const generated = generatedNodePaths(doc, form.formUuid, attachmentTarget);
 	const fields = new Map<string, FieldKind>();
 	const fieldPaths = new Map<string, string>();
 	const wrappers = new Set<string>();
 	const rows = new Set<string>();
+	const readyFields = new Map<string, string>();
 	const parentAttribute = new Map<
 		string,
 		XPathTemplateNode["parentAttribute"]
@@ -135,6 +197,7 @@ export function deviceFormProgram(
 		if (path !== undefined) {
 			fields.set(path, field.kind);
 			fieldPaths.set(uuid, path);
+			readyFields.set(path, path);
 		}
 		if (field.repeatMode !== "query_bound" || path === undefined) continue;
 		rows.add(path);
@@ -147,9 +210,12 @@ export function deviceFormProgram(
 			attribute: "ids" | "count" | "current_index",
 		) {
 			const node = { kind: "repeat", repeat: uuid, role } as const;
-			if (projection.step(node)?.attribute) return;
 			const property = projection.path(node)?.toXPath();
-			if (property !== undefined) parentAttribute.set(property, attribute);
+			if (property === undefined) return;
+			if (role === "query-ids" && wrapper !== undefined)
+				readyFields.set(property, wrapper);
+			if (!projection.step(node)?.attribute)
+				parentAttribute.set(property, attribute);
 		}
 		queryValue("query-ids", "ids");
 		queryValue("query-count", "count");
@@ -270,14 +336,20 @@ export function deviceFormProgram(
 	}
 
 	const managedCaseReady: ManagedCaseReady[] = [];
+	let afterPreloads = 0;
 	for (const [index, action] of setvalues.entries()) {
 		const path = action.ref;
 		if (
+			index < sourceSetvalueCount ||
 			path === undefined ||
-			action.event !== "xforms-ready" ||
-			!rootCasePaths.has(path)
+			action.event !== "xforms-ready"
 		)
 			continue;
+		if (fields.has(path)) {
+			afterPreloads += 1;
+			continue;
+		}
+		if (!rootCasePaths.has(path)) continue;
 		const wire = setvalueWires[index]?.value;
 		if (
 			wire?.k !== "path" ||
@@ -287,7 +359,52 @@ export function deviceFormProgram(
 			continue;
 		const storage = pathByPhysical.get(path);
 		if (storage !== undefined)
-			managedCaseReady.push({ path: storage, source: serialize(wire) });
+			managedCaseReady.push({
+				path: storage,
+				source: serialize(wire),
+				afterPreloads,
+			});
 	}
-	return { template: children, rules, relevanceDependencies, managedCaseReady };
+	const authoredCaseReady = new Map<string, readonly CaseReadyAction[]>();
+	const readyCaseOperations = new Set<Uuid>();
+	const authoredIdsByPath = new Map(
+		authoredCaseOperations.flatMap(({ operation, casePath, creates }) =>
+			creates ? [[casePath.attr("case_id").toXPath(), operation] as const] : [],
+		),
+	);
+	let pending: CaseReadyAction[] = [];
+	for (let index = 0; index < sourceSetvalueCount; index += 1) {
+		const action = setvalues[index];
+		if (action.event !== "xforms-ready" || action.ref === undefined) continue;
+		const field = readyFields.get(action.ref);
+		const storageField =
+			field === undefined ? undefined : pathByPhysical.get(field);
+		if (storageField !== undefined && pending.length > 0) {
+			authoredCaseReady.set(storageField, [
+				...(authoredCaseReady.get(storageField) ?? []),
+				...pending,
+			]);
+			pending = [];
+		}
+		if (!rootCasePaths.has(action.ref)) continue;
+		const value = setvalueWires[index]?.value;
+		const path = pathByPhysical.get(action.ref);
+		if (value === undefined || path === undefined) continue;
+		const createdCase = authoredIdsByPath.get(action.ref);
+		if (createdCase !== undefined) readyCaseOperations.add(createdCase);
+		pending.push({
+			path,
+			source: serialize(value),
+			...(createdCase !== undefined && { createdCase }),
+		});
+	}
+	return {
+		template: children,
+		rules,
+		relevanceDependencies,
+		managedCaseReady,
+		authoredCaseReady,
+		trailingCaseReady: pending,
+		readyCaseOperations,
+	};
 }

@@ -18,6 +18,7 @@ import {
 	webFormActivityWindow,
 } from "@/lib/domain/webFormActivity";
 import { previewPlatformRules } from "../platform";
+import { needsAuthoredCaseReadyIds } from "./deviceInstanceTemplate";
 import type { EntrySessionData } from "./entrySessionData";
 import { evaluateAuthorizedFormOpeningSnapshot } from "./evaluateFormSnapshot";
 import type { FormOpeningAudience } from "./formOpeningSnapshot";
@@ -64,7 +65,12 @@ export async function evaluateFormOpeningActions(input: {
 			operation.target.kind === "new" &&
 			operation.target.expr !== undefined,
 	);
-	if (!includeActivity && !exactRoot) return undefined;
+	if (
+		!includeActivity &&
+		!exactRoot &&
+		!needsAuthoredCaseReadyIds(doc, content)
+	)
+		return undefined;
 	const { activity, ...opening } = await evaluateAuthorizedFormOpeningSnapshot(
 		doc,
 		{

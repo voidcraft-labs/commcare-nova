@@ -6244,6 +6244,30 @@ export class FormEngine {
 	 * follow settled calculations and primary case preloads, appended last
 	 * by the export boundary. Calculation writes cascade between actions.
 	 * This program is shared by synchronous and worker-backed execution. */
+	private *initializePhysicalCaseValue(
+		action: {
+			readonly path: string;
+			readonly source: string;
+			readonly createdCase?: Uuid;
+		},
+		calculated: Set<string>,
+	): Generator<InitializationRead, void, InitializationValue> {
+		const { path, source } = action;
+		const result = yield { source, path };
+		if (isAsyncNodesetValues(result))
+			throw new Error("Expected a scalar generated case value.");
+		const value = xpathToString(result);
+		this.instance.set(path, value);
+		if (action.createdCase !== undefined) {
+			this.openingCreateIds.set(action.createdCase, value);
+			this.openingOperationIdBindings.set(action.createdCase, w.str(value));
+		}
+		yield* this.initializeExpressions(
+			this.dag.getAffectedInitialization([path], this.repeatCounts),
+			calculated,
+		);
+	}
+
 	private *initializeScope(
 		tree: readonly FieldTreeNode[],
 		prefix = this.rootPath,
@@ -6299,10 +6323,13 @@ export class FormEngine {
 			Uuid,
 			NonNullable<FormEngineInput["rootCaseCreates"]>[number][]
 		>();
+		const program = freshRoot ? this.expressions.deviceProgram() : undefined;
+		const creates = (this.#rootCaseCreates ?? []).filter(
+			({ uuid }) => !program?.readyCaseOperations.has(uuid),
+		);
 		if (freshRoot) {
 			this.openingCreateIds.clear();
 			this.openingOperationIdBindings.clear();
-			const creates = this.#rootCaseCreates ?? [];
 			// Entry datums are already available. The default generated
 			// operation group precedes all authored questions in the XForm.
 			for (const create of creates)
@@ -6322,6 +6349,8 @@ export class FormEngine {
 		}
 		for (const { node, path } of fields) {
 			const field = node.field;
+			for (const action of program?.authoredCaseReady.get(path) ?? [])
+				yield* this.initializePhysicalCaseValue(action, calculated);
 			for (const create of readyCaseIds.get(field.uuid) ?? [])
 				yield* this.initializeCaseId(create, prefix);
 			const source = this.startingValueSource(field);
@@ -6364,20 +6393,14 @@ export class FormEngine {
 			}
 		}
 		if (freshRoot) {
-			for (const create of this.#rootCaseCreates ?? [])
+			for (const action of program?.trailingCaseReady ?? [])
+				yield* this.initializePhysicalCaseValue(action, calculated);
+			for (const create of creates)
 				if (create.atEnd && (create.datum === undefined || create.exact))
 					yield* this.initializeCaseId(create, prefix);
-			for (const { path, source } of this.expressions.deviceProgram()
-				?.managedCaseReady ?? []) {
-				const result = yield { source, path };
-				if (isAsyncNodesetValues(result))
-					throw new Error("Expected a scalar generated case value.");
-				this.instance.set(path, xpathToString(result));
-				yield* this.initializeExpressions(
-					this.dag.getAffectedInitialization([path], this.repeatCounts),
-					calculated,
-				);
-			}
+			const managedReady = program?.managedCaseReady ?? [];
+			let nextReady = 0;
+
 			// HQ appends its case reads after the authored ready actions. At
 			// this event a repeat template alone does not supply a target.
 			// SetValueAction applies the answer cast and fires dependents before
@@ -6388,7 +6411,17 @@ export class FormEngine {
 					{ field: node.field, path },
 				]),
 			);
-			for (const assignment of this.openingAssignments) {
+			for (const [index, assignment] of this.openingAssignments.entries()) {
+				while (
+					nextReady < managedReady.length &&
+					managedReady[nextReady].afterPreloads <= index
+				) {
+					yield* this.initializePhysicalCaseValue(
+						managedReady[nextReady],
+						calculated,
+					);
+					nextReady += 1;
+				}
 				const destination = destinations.get(assignment.field);
 				if (!destination) continue;
 				const { field, path } = destination;
@@ -6404,6 +6437,8 @@ export class FormEngine {
 					calculated,
 				);
 			}
+			for (const action of managedReady.slice(nextReady))
+				yield* this.initializePhysicalCaseValue(action, calculated);
 		}
 		if (insertedPath) {
 			// What the new row triggers, then what it roots, each narrowed to
