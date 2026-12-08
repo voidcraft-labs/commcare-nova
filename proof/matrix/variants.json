@@ -818,6 +818,37 @@
 		]
 	},
 	{
+		"id": "hq-advanced/independent-load-writes-through-its-parent",
+		"base": "hq-advanced",
+		"entry": "forms-and-case-writes/advanced-independent-load-writes-through-a-declared-link",
+		"change": {
+			"op": "named",
+			"name": "independent_load_writes_through_its_parent"
+		},
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [1, 0]
+					}
+				],
+				"pointer": "/caseOperations/2/writes/1/property",
+				"value": "last_visit"
+			},
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [1, 0]
+					}
+				],
+				"pointer": "/caseOperations/2/writes/1/via/0/throughCaseType",
+				"value": "household"
+			}
+		]
+	},
+	{
 		"id": "hq-advanced/first-load-writes-through-an-unbound-parent",
 		"base": "hq-advanced",
 		"entry": "forms-and-case-writes/answer-through-the-selected-records-parent-link",
@@ -2156,6 +2187,103 @@
 		]
 	},
 	{
+		"id": "hq-advanced/earlier-load-writes-a-label",
+		"base": "hq-advanced",
+		"entry": "forms-and-case-writes/a-root-passive-label-on-an-earlier-load-or-an-open-action",
+		"change": {
+			"op": "named",
+			"name": "earlier_load_writes_a_label"
+		},
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [1, 0]
+					}
+				],
+				"pointer": "/caseOperations/1/writes/1/property",
+				"value": "label_copy"
+			},
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [1, 0]
+					}
+				],
+				"pointer": "/caseOperations/1/writes/1/value/term/kind",
+				"value": "field"
+			}
+		]
+	},
+	{
+		"id": "hq-advanced/grouped-label-writes-the-member",
+		"base": "hq-advanced",
+		"entry": "forms-and-case-writes/a-passive-label-in-a-group-on-an-advanced-case-action",
+		"change": {
+			"op": "named",
+			"name": "grouped_label_writes_the_member"
+		},
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [1, 0]
+					}
+				],
+				"pointer": "/caseOperations/0/writes/1/property",
+				"value": "seen"
+			},
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [1, 0]
+					}
+				],
+				"pointer": "/caseOperations/0/writes/1/value/term/kind",
+				"value": "field"
+			}
+		]
+	},
+	{
+		"id": "hq-advanced/opening-repeat-label-writes-each-row",
+		"base": "hq-advanced",
+		"entry": "forms-and-case-writes/a-passive-label-in-an-advanced-case-opening-repeat",
+		"change": {
+			"op": "named",
+			"name": "opening_repeat_label_writes_each_row"
+		},
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [1, 0]
+					}
+				],
+				"pointer": "/caseOperations/2/placement",
+				"value": {
+					"kind": "advanced",
+					"tag": "open_member2",
+					"row": true
+				}
+			},
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [1, 0]
+					}
+				],
+				"pointer": "/caseOperations/2/writes/0/property",
+				"value": "label_copy"
+			}
+		]
+	},
+	{
 		"id": "hq-advanced/load-writes-an-interactive-label",
 		"base": "hq-advanced",
 		"entry": "forms-and-case-writes/an-advanced-follow-up-update-from-its-root-passive-label",
@@ -3317,6 +3445,106 @@
 				],
 				"pointer": "/caseOperations/2/action",
 				"value": "create"
+			}
+		]
+	},
+	{
+		"id": "hq-advanced/load-keeps-an-android-unicode-key",
+		"base": "hq-advanced",
+		"entry": "forms-and-case-writes/advanced-case-property-unicode-name",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/1/forms/0/actions/load_update_cases/1/case_properties/aЖ١",
+			"value": {
+				"question_path": "/data/notes",
+				"update_mode": "always",
+				"doc_type": "ConditionalCaseUpdate"
+			}
+		},
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [1, 0]
+					}
+				],
+				"pointer": "/caseOperations/0/writes/1/property",
+				"value": "aЖ١"
+			}
+		]
+	},
+	{
+		"id": "hq-advanced/open-keeps-an-android-unicode-key",
+		"base": "hq-advanced",
+		"entry": "forms-and-case-writes/advanced-case-property-unicode-name",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/1/forms/0/actions/open_cases",
+			"value": [
+				{
+					"case_type": "member",
+					"case_tag": "open_member_0",
+					"name_update": {
+						"question_path": "/data/notes",
+						"update_mode": "always",
+						"doc_type": "ConditionalCaseUpdate"
+					},
+					"case_properties": {
+						"aéΩ": {
+							"question_path": "/data/notes",
+							"update_mode": "always",
+							"doc_type": "ConditionalCaseUpdate"
+						}
+					},
+					"repeat_context": "",
+					"case_indices": [
+						{
+							"tag": "load_household0",
+							"reference_id": "parent",
+							"relationship": "child",
+							"relationship_question": "",
+							"doc_type": "CaseIndex"
+						}
+					],
+					"open_condition": {
+						"type": "always",
+						"question": null,
+						"answer": null,
+						"operator": "=",
+						"doc_type": "FormActionCondition"
+					},
+					"close_condition": {
+						"type": "never",
+						"question": null,
+						"answer": null,
+						"operator": "=",
+						"doc_type": "FormActionCondition"
+					},
+					"doc_type": "AdvancedOpenCaseAction"
+				}
+			]
+		},
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [1, 0]
+					}
+				],
+				"pointer": "/caseOperations/2/action",
+				"value": "create"
+			},
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [1, 0]
+					}
+				],
+				"pointer": "/caseOperations/2/writes/0/property",
+				"value": "aéΩ"
 			}
 		]
 	},
@@ -19765,6 +19993,34 @@
 		]
 	},
 	{
+		"id": "hq-case-management/child-case-property-with-an-android-unicode-name",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/basic-child-android-case-property-name",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/forms/0/actions/subcases/0/case_properties",
+			"value": {
+				"notaЖ": {
+					"question_path": "/data/first_member",
+					"update_mode": "always",
+					"doc_type": "ConditionalCaseUpdate"
+				}
+			}
+		},
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [0, 0]
+					}
+				],
+				"pointer": "/caseOperations/1/writes/0/property",
+				"value": "notaЖ"
+			}
+		]
+	},
+	{
 		"id": "hq-case-management/child-case-index-is-not-xml",
 		"base": "hq-case-management",
 		"entry": "forms-and-case-writes/subcases-reference-id-invalid-xml-name",
@@ -21129,6 +21385,77 @@
 			{
 				"key": ["form", { "$xmlns": [1, 0] }],
 				"pointer": "/caseOperations/0/writes/1/property",
+				"value": "estado_é"
+			}
+		]
+	},
+	{
+		"id": "hq-case-management/unicode-update-key-mapped-first",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/basic-android-case-property-name",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/1/forms/0/actions/update_case/update",
+			"value": {
+				"aЖ": {
+					"question_path": "/data/status_note",
+					"update_mode": "always",
+					"doc_type": "ConditionalCaseUpdate"
+				},
+				"status_note": {
+					"question_path": "/data/status_note",
+					"update_mode": "always",
+					"doc_type": "ConditionalCaseUpdate"
+				}
+			}
+		},
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [1, 0]
+					}
+				],
+				"pointer": "/caseOperations/0/writes/0/property",
+				"value": "aЖ"
+			},
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [1, 0]
+					}
+				],
+				"pointer": "/caseOperations/0/writes/1/property",
+				"value": "status_note"
+			}
+		]
+	},
+	{
+		"id": "hq-case-management/accented-latin-update-key-alone",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/basic-update-key-with-an-accented-latin-name",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/1/forms/0/actions/update_case/update",
+			"value": {
+				"estado_é": {
+					"question_path": "/data/status_note",
+					"update_mode": "always",
+					"doc_type": "ConditionalCaseUpdate"
+				}
+			}
+		},
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [1, 0]
+					}
+				],
+				"pointer": "/caseOperations/0/writes/0/property",
 				"value": "estado_é"
 			}
 		]
@@ -23231,6 +23558,91 @@
 		]
 	},
 	{
+		"id": "hq-case-management/worker-record-property-with-an-android-unicode-name",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/basic-worker-android-case-property-name",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/forms/1/actions/usercase_update/update/notaЖ",
+			"value": {
+				"question_path": "/data/visit_note",
+				"update_mode": "always",
+				"doc_type": "ConditionalCaseUpdate"
+			}
+		},
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [0, 1]
+					}
+				],
+				"pointer": "/caseOperations/1/target/kind",
+				"value": "worker-record"
+			},
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [0, 1]
+					}
+				],
+				"pointer": "/caseOperations/1/writes/1/property",
+				"value": "notaЖ"
+			}
+		]
+	},
+	{
+		"id": "hq-case-management/worker-record-keeps-the-day-of-a-date-and-time",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/basic-worker-record-stores-a-datetime-calendar-day",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/forms/3/actions/usercase_update",
+			"value": {
+				"update": {
+					"visits": {
+						"question_path": "/data/seen_at",
+						"update_mode": "always",
+						"doc_type": "ConditionalCaseUpdate"
+					}
+				},
+				"condition": {
+					"type": "always",
+					"question": null,
+					"answer": null,
+					"operator": "=",
+					"doc_type": "FormActionCondition"
+				},
+				"conflicts": {},
+				"doc_type": "UpdateCaseAction"
+			}
+		},
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [0, 3]
+					}
+				],
+				"pointer": "/caseOperations/1/target/kind",
+				"value": "worker-record"
+			},
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [0, 3]
+					}
+				],
+				"pointer": "/caseOperations/1/writes/0/property",
+				"value": "visits"
+			}
+		]
+	},
+	{
 		"id": "hq-case-management/worker-record-key-with-slash",
 		"base": "hq-case-management",
 		"entry": "forms-and-case-writes/usercase-update-with-condition-always-or-if-a-key-containing",
@@ -23343,6 +23755,23 @@
 				"value": "visit_day"
 			}
 		]
+	},
+	{
+		"id": "hq-case-management/hidden-clock-converting-unreadable-text",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/typed-hidden-clock-cannot-convert-in-commcare",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "form",
+			"menu": 1,
+			"form": 0,
+			"menuName": "Members",
+			"name": "Followup Form"
+		},
+		"change": {
+			"op": "named",
+			"name": "hidden_clock_converting_unreadable_text"
+		}
 	},
 	{
 		"id": "hq-case-management/write-through-a-typed-user-index",
