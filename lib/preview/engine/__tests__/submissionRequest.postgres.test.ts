@@ -443,10 +443,14 @@ it("tells the worker plainly when checking the entry outlasts the request", asyn
 					},
 					...unpacked.actions,
 				],
-				reads: unpacked.reads.map((read) => ({ ...read, step: read.step + 1 })),
+				// Readings taken while the entry opened stay at step 0.
+				reads: unpacked.reads.map((read) => ({
+					...read,
+					step: read.step > 0 ? read.step + 1 : 0,
+				})),
 				widgetClocks: unpacked.widgetClocks?.map((clock) => ({
 					...clock,
-					step: clock.step + 1,
+					step: clock.step > 0 ? clock.step + 1 : 0,
 				})),
 			},
 		},

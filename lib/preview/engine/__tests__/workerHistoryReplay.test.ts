@@ -703,105 +703,94 @@ it.each([
 );
 
 /* A click on a row's Add, queued behind the removal of that row, reaches no
- * repeat. The entry records only what it did, so its history replays. */
-it.each([
-	["Web Apps", webAppsDevice()],
-	["Android", androidDevice()],
-] as const)(
-	"records no click on a row a queued removal took away in %s",
-	async (_platform, device) => {
-		const repeatForm = testUuid("replay-row-form");
-		const outer = testUuid("replay-row-outer");
-		const inner = testUuid("replay-row-inner");
-		const rowScore = testUuid("replay-row-score");
-		const repeatDoc = buildDoc(
-			{
-				appId: "worker-history-rows",
-				caseTypes: [
-					{
-						name: "patient",
-						properties: [{ name: "score", label: "Score", data_type: "int" }],
-					},
-				],
-				modules: [
-					{
-						name: "Visits",
-						forms: [
-							{
-								uuid: repeatForm,
-								name: "Household",
-								type: "survey",
-								fields: [
-									{
-										kind: "repeat",
-										uuid: outer,
-										id: "outer",
-										repeat_mode: "user_controlled",
-										children: [
-											{ kind: "text", id: "note", label: "Note" },
-											{
-												kind: "repeat",
-												uuid: inner,
-												id: "inner",
-												repeat_mode: "user_controlled",
-												children: [{ kind: "text", id: "item", label: "Item" }],
-											},
-										],
-									},
-									{
-										uuid: rowScore,
-										kind: "hidden",
-										id: "score",
-										calculate: count(term(formField(outer))),
-									},
-								],
-							},
-						],
-					},
-				],
-			},
-			(draft) => {
-				draft.forms[repeatForm].caseOperations = [
-					{
-						uuid: testUuid("replay-row-create"),
-						id: "row_visit",
-						action: "create",
-						caseType: "patient",
-						target: { kind: "new" },
-						name: term(literal("Household")),
-						writes: [{ property: "score", value: term(formField(rowScore)) }],
-					},
-				];
-			},
-		);
-		const mutation = await recordEntry(
-			device,
-			async (controller) => {
-				await controller.addRepeatAsync(outer);
-				await controller.addRepeatAsync(outer);
-				// Android removes a row from its own screen.
-				expect(await controller.enterScreenAsync("/data/outer[1]/note")).toBe(
-					device.platform === "android",
-				);
-				const removal = controller.removeRepeatAsync(outer, 1, "/data/outer");
-				const click = controller.addRepeatAsync(inner, "/data/outer[1]/inner");
-				expect(await removal).toBe(true);
-				expect(await click).toBe(0);
-			},
-			repeatDoc,
-			repeatForm,
-		);
-		const actions = mutation.operationAnswers?.workerHistory?.actions;
-		expect(actions).not.toContainEqual({
-			kind: "repeat-added",
-			path: "/data/outer[1]/inner",
-		});
-		expect(
-			(await submitted(device, mutation, repeatDoc)).program,
-		).toBeDefined();
-	},
-	30_000,
-);
+ * repeat. The entry records only what it did, so its history replays. Only
+ * Web Apps offers Remove; Android draws no remove for a repeat. */
+it("records no click on a row a queued removal took away", async () => {
+	const device = webAppsDevice();
+	const repeatForm = testUuid("replay-row-form");
+	const outer = testUuid("replay-row-outer");
+	const inner = testUuid("replay-row-inner");
+	const rowScore = testUuid("replay-row-score");
+	const repeatDoc = buildDoc(
+		{
+			appId: "worker-history-rows",
+			caseTypes: [
+				{
+					name: "patient",
+					properties: [{ name: "score", label: "Score", data_type: "int" }],
+				},
+			],
+			modules: [
+				{
+					name: "Visits",
+					forms: [
+						{
+							uuid: repeatForm,
+							name: "Household",
+							type: "survey",
+							fields: [
+								{
+									kind: "repeat",
+									uuid: outer,
+									id: "outer",
+									repeat_mode: "user_controlled",
+									children: [
+										{ kind: "text", id: "note", label: "Note" },
+										{
+											kind: "repeat",
+											uuid: inner,
+											id: "inner",
+											repeat_mode: "user_controlled",
+											children: [{ kind: "text", id: "item", label: "Item" }],
+										},
+									],
+								},
+								{
+									uuid: rowScore,
+									kind: "hidden",
+									id: "score",
+									calculate: count(term(formField(outer))),
+								},
+							],
+						},
+					],
+				},
+			],
+		},
+		(draft) => {
+			draft.forms[repeatForm].caseOperations = [
+				{
+					uuid: testUuid("replay-row-create"),
+					id: "row_visit",
+					action: "create",
+					caseType: "patient",
+					target: { kind: "new" },
+					name: term(literal("Household")),
+					writes: [{ property: "score", value: term(formField(rowScore)) }],
+				},
+			];
+		},
+	);
+	const mutation = await recordEntry(
+		device,
+		async (controller) => {
+			await controller.addRepeatAsync(outer);
+			await controller.addRepeatAsync(outer);
+			const removal = controller.removeRepeatAsync(outer, 1, "/data/outer");
+			const click = controller.addRepeatAsync(inner, "/data/outer[1]/inner");
+			expect(await removal).toBe(true);
+			expect(await click).toBe(0);
+		},
+		repeatDoc,
+		repeatForm,
+	);
+	const actions = mutation.operationAnswers?.workerHistory?.actions;
+	expect(actions).not.toContainEqual({
+		kind: "repeat-added",
+		path: "/data/outer[1]/inner",
+	});
+	expect((await submitted(device, mutation, repeatDoc)).program).toBeDefined();
+}, 30_000);
 
 /* The browser evaluates in the zone it reports, whatever its spelling: a
  * name with no slash, an `Area/Location` name, or a fixed offset. The replay
