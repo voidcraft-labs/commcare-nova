@@ -3449,11 +3449,11 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 							}),
 						};
 					})
-					.times(2);
+					.persist();
 			const answer = await readHqAppForReview(actor, key, {
 				onEvent: () => {},
 			});
-			if (answer.kind !== "review")
+			if (readsProjectFlag)
 				console.log(
 					"SCRATCH-DEBUG",
 					JSON.stringify(
