@@ -2868,20 +2868,21 @@ export async function submitFormAction(
 			throw new CaptureSubmissionRejectedError(
 				"Reopen this form to choose the records again.",
 			);
-		const searchReferences =
-			opening?.calculationSearches ?? normalizedMutation.calculationSearches;
-		const searchFrames =
-			opening && searchReferences?.length
-				? await readSubmissionSearchFrames({
-						doc: committed,
-						appId,
-						formUuid: projection.formUuid,
-						moduleUuid: module,
-						device: admitted.device,
-						personaUuid,
-						references: searchReferences,
-					})
-				: undefined;
+		/* The searches a replay reads are the ones the signed opening named,
+		 * never ones the submission names: an opening whose form reads no
+		 * Search signs none, and its submission reads none. */
+		const searchReferences = opening?.calculationSearches;
+		const searchFrames = searchReferences?.length
+			? await readSubmissionSearchFrames({
+					doc: committed,
+					appId,
+					formUuid: projection.formUuid,
+					moduleUuid: module,
+					device: admitted.device,
+					personaUuid,
+					references: searchReferences,
+				})
+			: undefined;
 		const built = await buildSubmissionOperationProgram({
 			opening,
 			searchFrames,

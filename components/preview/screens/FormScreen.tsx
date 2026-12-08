@@ -3306,43 +3306,12 @@ function ReadyFormScreen({
 						} as const;
 					receiptTransition = resumed;
 				}
-				const calculationSearches = [];
-				const calculatedSearchReads =
-					finalSubmitted.formUuid && moduleUuid
-						? formSearchReads(finalDoc, finalSubmitted.formUuid, moduleUuid)
-						: undefined;
-				for (const frame of finalSubmitted.entrySession?.searches ?? []) {
-					if (
-						frame.resultReceipt !== undefined &&
-						calculatedSearchReads?.has(frame.menu)
-					)
-						calculationSearches.push({
-							menu: frame.menu,
-							submission: frame.submission,
-							resultReceipt: frame.resultReceipt,
-						});
-				}
-				if (
-					moduleUuid &&
-					!openedByLink &&
-					searchState?.kind === "completed" &&
-					searchState.resultReceipt !== undefined &&
-					calculatedSearchReads?.has(moduleUuid) &&
-					!calculationSearches.some((frame) => frame.menu === moduleUuid)
-				)
-					calculationSearches.push({
-						menu: moduleUuid,
-						submission: searchState.submission,
-						resultReceipt: searchState.resultReceipt,
-					});
 				const packed = await packSubmissionWorkerHistory(mutation);
 				if (!isCurrent() || !controller.isValidationCurrent(validation))
 					return "stale";
 				return await submitFormAction(
 					{
 						...packed.mutation,
-						...(opening?.projection.calculationSearches === undefined &&
-							calculationSearches.length > 0 && { calculationSearches }),
 						...(entrySupplies && { entrySupplies }),
 						...(opening && { formOpening: opening.binding }),
 						...(recordFix && { locationFix: sensor.fix }),
