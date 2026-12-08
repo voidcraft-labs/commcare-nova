@@ -203,7 +203,7 @@ export interface TermBindings {
 	/** Form-local values keyed by stable field UUID (submission contexts only). */
 	formFields?: ReadonlyMap<string, FormFieldBindingValue>;
 	/** Physical primary-instance case leaves evaluated by this submission. */
-	formNodes?: ReadonlyMap<string, TermBindingValue>;
+	formNodes?: ReadonlyMap<string, readonly string[]>;
 	/** The live row positions of this submission's enclosing repeats. */
 	formRepeatPositions?: ReadonlyMap<Uuid, number>;
 	/** Start of the worker’s signed form entry. */
@@ -467,11 +467,21 @@ export function compileTerm(
 			const group = "level" in field ? "levels" : "properties";
 			return sql<string>`${body} -> ${group}::text ->> ${key}::text`;
 		}
-		case "form-node":
-			return compileBoundValue(
-				ctx.bindings.formNodes?.get(formNodeKey(term.node)),
-				`form node ${formNodeKey(term.node)}`,
+		case "form-node": {
+			const name = formNodeKey(term.node);
+			const nodes = ctx.bindings.formNodes?.get(name);
+			if (nodes !== undefined && nodes.length > 1)
+				throw new Error(
+					"The case calculation reads more than one generated value.",
+				);
+			return eb.cast(
+				compileBoundValue(
+					nodes === undefined ? undefined : (nodes[0] ?? null),
+					`form node ${name}`,
+				),
+				"text",
 			);
+		}
 		case "case-index":
 		case "repeat-row":
 		case "location-level":

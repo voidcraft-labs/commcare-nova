@@ -96,10 +96,12 @@ import type {
 } from "@/lib/domain/expression/types";
 import {
 	DATE_ADD_INTERVALS,
+	formNodeKey,
 	formPositionField,
 	isConditionArm,
 	isRelationPath,
 	restoredCasePosition,
+	submissionCaseLeafOperand,
 	submittedAnswerOperand,
 } from "@/lib/domain/expression/types";
 import { CaseSearchUnavailableError } from "../searchRequest";
@@ -331,6 +333,13 @@ export function compileExpression(
 		case "count": {
 			if (expr.via.kind === "table-rows")
 				return compileLookupRowCount(expr.via, ctx);
+			const caseLeaf = submissionCaseLeafOperand(expr);
+			if (caseLeaf !== undefined) {
+				const count = ctx.bindings.formNodes?.get(
+					formNodeKey(caseLeaf.node),
+				)?.length;
+				return compileBoundValue(count, "the generated case node count");
+			}
 			const answer = submittedAnswerOperand(expr);
 			if (answer !== undefined) {
 				const value = eb.cast(compileTerm(answer, ctx), "text");
@@ -527,7 +536,8 @@ export function compileExpression(
 				return sql<number>`coalesce(octet_length(public.nova_device_utf16((${value})::text)) / 2, 0)`;
 			}
 			if (expr.kind === "call" && expr.fn === "string") {
-				const answer = submittedAnswerOperand(expr);
+				const answer =
+					submissionCaseLeafOperand(expr) ?? submittedAnswerOperand(expr);
 				if (answer !== undefined)
 					return eb.fn.coalesce(compileTerm(answer, ctx), eb.val(""));
 			}

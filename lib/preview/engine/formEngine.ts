@@ -3,6 +3,7 @@ import { moduleUuidOfForm } from "@/lib/domain";
 import {
 	repeatRowCaseId,
 	selectedCaseEffectId,
+	selectedCaseEffectTargets,
 } from "@/lib/domain/entryCaseIdentity";
 import { androidAppInputMember } from "@/lib/domain/fields/androidApp";
 import {
@@ -4463,16 +4464,18 @@ export class FormEngine {
 		const selected = program.selectedCaseIds.get(coordinate);
 		if (selected !== undefined) {
 			const id = this.instance.get(rebaseOntoContext(selected.scope.id, path));
-			if (id === undefined || id === "") return undefined;
-			const row = rows
-				.filter(({ repeat }) => stripIndices(repeat) !== selected.scope.row)
-				.at(-1);
+			const position = rows.findIndex(
+				({ repeat }) => stripIndices(repeat) === selected.scope.row,
+			);
+			if (id === undefined || position < 0) return undefined;
+			const row = rows[position - 1];
 			const key = row === undefined ? undefined : this.caseIdRowKey(row);
 			return selectedCaseEffectId(
 				this.printDoc.appId,
 				this.entryKey,
 				selected.operation,
 				id,
+				rows[position].index,
 				key,
 			);
 		}
@@ -6365,7 +6368,9 @@ export class FormEngine {
 			const path = selection[assign];
 			this.instance.set(
 				path,
-				assign === "ids" ? selected.join(" ") : String(selected.length),
+				assign === "ids"
+					? selected.join(" ")
+					: String(selectedCaseEffectTargets(selected).length),
 			);
 			yield* this.initializeExpressions(
 				this.dag.getAffectedInitialization([path], this.repeatCounts),
@@ -6380,11 +6385,12 @@ export class FormEngine {
 		calculated: Set<string>,
 	): Generator<InitializationRead, void, InitializationValue> {
 		const row = rebaseOntoContext(scope.row, parent);
-		const selected = this.selectedCases[scope.instance] ?? [];
+		const selection = this.selectedCases[scope.instance] ?? [];
+		const selected = selectedCaseEffectTargets(selection);
 		const ids = rebaseOntoContext(scope.ids, parent);
 		const count = rebaseOntoContext(scope.count, parent);
 		if (scope.currentIndex === undefined) {
-			this.instance.set(ids, selected.join(" "));
+			this.instance.set(ids, selection.join(" "));
 			this.instance.set(count, String(selected.length));
 		}
 		this.instance.setRepeatCount(row, 0);

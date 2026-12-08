@@ -113,6 +113,7 @@ import {
 	entryDatumCaseId,
 	repeatRowCaseId,
 	selectedCaseEffectId,
+	selectedCaseEffectTargets,
 } from "@/lib/domain/entryCaseIdentity";
 import { wholeNumberAndTextSum } from "@/lib/domain/expression/caseWriteNumberText";
 import { copiesRestoredCalendarDay } from "@/lib/domain/expression/chosenCase";
@@ -507,6 +508,7 @@ function planPhysicalInstances(
 	program: CaseOperationProgram,
 	steps: readonly ProgramStep[],
 	ordinary: ApplySubmissionArgs["ordinary"],
+	selectedCaseTargets: readonly string[],
 ): Iterable<PhysicalInstance> {
 	const scopes = new Map(program.scopes.map((scope) => [scope.repeat, scope]));
 	const malformed = () =>
@@ -644,7 +646,7 @@ function planPhysicalInstances(
 						sessionCaseId: multiple ? undefined : selectedCases[0],
 					};
 				if (perCase.length === 0) continue;
-				for (const [selection, sessionCaseId] of selectedCases.entries())
+				for (const [selection, sessionCaseId] of selectedCaseTargets.entries())
 					for (const envelope of perCase)
 						yield {
 							...scope,
@@ -738,6 +740,7 @@ function allocateCreateIdentities(
 							entryKey,
 							operation.uuid,
 							instance.sessionCaseId,
+							instance.selection,
 							instance.rowKey,
 						)
 					: undefined
@@ -1075,8 +1078,10 @@ interface EvalRequest {
 
 type SubmissionBindings = ((instance: number) => TermBindings) & {
 	readonly formNodes?: (
-		request: EvalRequest,
-	) => Promise<NonNullable<TermBindings["formNodes"]> | undefined>;
+		requests: readonly EvalRequest[],
+	) => Promise<
+		ReadonlyMap<EvalRequest, NonNullable<TermBindings["formNodes"]>>
+	>;
 };
 
 /** Execute the normal expression compiler against the signed entry's device rows.
@@ -1140,6 +1145,10 @@ async function evaluateBatch(
 	sessionFor: (instance: number) => SessionAnchor | undefined,
 	bindingsFor: SubmissionBindings,
 	requests: readonly EvalRequest[],
+	preparedFormNodes?: ReadonlyMap<
+		EvalRequest,
+		NonNullable<TermBindings["formNodes"]>
+	>,
 ): Promise<unknown[]> {
 	if (
 		program.openingReads &&
@@ -1147,16 +1156,8 @@ async function evaluateBatch(
 		!program.lookupTableSchemas.projection
 	)
 		throw new Error("An opened form needs its captured worker lookup rows.");
-	const formNodes = new Map<
-		EvalRequest,
-		NonNullable<TermBindings["formNodes"]>
-	>();
-	if (bindingsFor.formNodes !== undefined) {
-		for (const request of requests) {
-			const nodes = await bindingsFor.formNodes(request);
-			if (nodes !== undefined) formNodes.set(request, nodes);
-		}
-	}
+	const formNodes =
+		preparedFormNodes ?? (await bindingsFor.formNodes?.(requests));
 
 	const evaluate = (subset: readonly EvalRequest[]) => {
 		const lookup = program.openingReads ? collectWorkerLookupCtes() : undefined;
@@ -1197,7 +1198,7 @@ async function evaluateBatch(
 				...(lookup && { workerLookupRowsSource: lookup.source }),
 				bindings: {
 					...bindingsFor(request.instance),
-					formNodes: formNodes.get(request),
+					formNodes: formNodes?.get(request),
 				},
 			};
 			const mixedSum =
@@ -1897,14 +1898,42 @@ export function prepareSubmissionEnvelope(
 	const program = args.operations;
 	const steps =
 		program === undefined ? [] : programSteps(program, args.ordinary);
+	const multiple =
+		(args.ordinary.kind === "followup" || args.ordinary.kind === "close") &&
+		args.ordinary.selection.kind === "multiple";
+	const effectTargets =
+		multiple &&
+		program?.openingReads &&
+		steps.some(({ operation }) => caseOperationRunsPerSelectedCase(operation))
+			? selectedCaseEffectTargets(selectedCaseIds)
+			: selectedCaseIds;
+	const selected = new Set(selectedCaseIds);
+	const extraTargets = [
+		...new Set(effectTargets.filter((id) => id !== "" && !selected.has(id))),
+	];
+	if (extraTargets.length > 0) {
+		const restored = new Set(
+			program?.openingReads?.cases.rows.map(({ case_id }) => case_id),
+		);
+		if (extraTargets.some((id) => !restored.has(id)))
+			throw new CaptureSubmissionRejectedError(
+				"One selected case ID contains spaces and points to a case this worker cannot access. You can return to the list and choose different cases.",
+			);
+	}
 	return {
 		selectedCaseIds,
+		extraTargets,
 		flatClose,
 		operations:
 			program && steps.length > 0
 				? {
 						program,
-						instances: planPhysicalInstances(program, steps, args.ordinary),
+						instances: planPhysicalInstances(
+							program,
+							steps,
+							args.ordinary,
+							effectTargets,
+						),
 					}
 				: undefined,
 	};
@@ -2034,7 +2063,7 @@ export async function executeSubmissionEnvelope(
 				withoutWorkerProfileRecords: true as const,
 			}),
 		});
-	const sessionAnchors = await loadSelectedCaseAnchors(
+	const selectedAnchors = await loadSelectedCaseAnchors(
 		trx,
 		host,
 		args.appId,
@@ -2044,6 +2073,22 @@ export async function executeSubmissionEnvelope(
 		opening?.submittedCaseIds,
 		opening?.cases.rows,
 	);
+	const sessionAnchors =
+		prepared.extraTargets.length === 0
+			? selectedAnchors
+			: new Map([
+					...selectedAnchors,
+					...(await loadSelectedCaseAnchors(
+						trx,
+						host,
+						args.appId,
+						{ kind: "none" },
+						prepared.extraTargets,
+						currentAccess,
+						opening?.submittedCaseIds,
+						opening?.cases.rows,
+					)),
+				]);
 	if (prepared.flatClose)
 		await host.checkFlatCloseSelection(trx, prepared.flatClose);
 	const operationRecords: OperationEffectRecord[] = [];
@@ -2671,6 +2716,257 @@ function submittedCaptureLink(
 	return { kind: "term", term: { kind: "literal", value } };
 }
 
+interface GeneratedCaseLeaf {
+	readonly guards: readonly EvalRequest[];
+	readonly value: EvalRequest;
+	readonly trimmed: boolean;
+}
+
+/** Collect the generated case leaves a submission reads and execute the
+ * independent guards and calculations in batches against its signed restore.
+ * A consumer and producer correlate on the axes they share. A root or sibling
+ * consumer can therefore read the one row of a singleton repeat. */
+function generatedFormNodeBindings(
+	instances: readonly PhysicalInstance[],
+	evaluate: (
+		requests: readonly EvalRequest[],
+		nodes: ReadonlyMap<EvalRequest, NonNullable<TermBindings["formNodes"]>>,
+	) => Promise<unknown[]>,
+	args: ApplySubmissionArgs,
+): NonNullable<SubmissionBindings["formNodes"]> {
+	const ordinal = (instance: PhysicalInstance, repeat: Uuid) =>
+		instance.repeatPositions?.get(repeat) ??
+		(instance.scopeRepeat === repeat ? instance.iteration : undefined);
+	const byOperation = new Map<Uuid, number[]>();
+	for (const [index, instance] of instances.entries()) {
+		const id = instance.envelope.operation.uuid;
+		const existing = byOperation.get(id);
+		if (existing === undefined) byOperation.set(id, [index]);
+		else existing.push(index);
+	}
+	const scoped = new Map<string, ReadonlyMap<string, readonly number[]>>();
+	const correlated = (node: FormCaseEffectRef, consumer: PhysicalInstance) => {
+		const indices = byOperation.get(node.operation);
+		if (indices === undefined) return [];
+		const first = instances[indices[0]];
+		const axes = [
+			...(first.repeatPositions?.keys() ??
+				(first.scopeRepeat === undefined ? [] : [first.scopeRepeat])),
+		].filter((repeat) => ordinal(consumer, repeat) !== undefined);
+		const selected = first.perSelectedCase && consumer.perSelectedCase;
+		const shape = JSON.stringify([node.operation, axes, selected]);
+		const scopeOf = (instance: PhysicalInstance) =>
+			JSON.stringify([
+				axes.map((repeat) => ordinal(instance, repeat)),
+				selected ? instance.selection : null,
+			]);
+		let index = scoped.get(shape);
+		if (index === undefined) {
+			const grouped = new Map<string, number[]>();
+			for (const candidate of indices) {
+				const key = scopeOf(instances[candidate]);
+				const previous = grouped.get(key);
+				if (previous === undefined) grouped.set(key, [candidate]);
+				else previous.push(candidate);
+			}
+			scoped.set(shape, grouped);
+			index = grouped;
+		}
+		return index.get(scopeOf(consumer)) ?? [];
+	};
+	const done = new Map<string, string | null>();
+	return async (requests) => {
+		const pending = new Map<string, GeneratedCaseLeaf>();
+		const dependencies = new Map<
+			EvalRequest,
+			ReadonlyMap<string, readonly string[]>
+		>();
+		const collect = (request: EvalRequest) => {
+			if (dependencies.has(request)) return;
+			const expression = request.expression ?? request.predicate;
+			if (expression === undefined) return;
+			const bindings = new Map<string, readonly string[]>();
+			dependencies.set(request, bindings);
+			walkExpressionTerms(expression, (term) => {
+				if (term.kind !== "form-node" || term.node.kind !== "form-case-effect")
+					return;
+				const node = term.node;
+				const ref = formNodeKey(node);
+				if (bindings.has(ref)) return;
+				const needed = correlated(node, instances[request.instance]).map(
+					(instance) => {
+						const key = `${instance}:${ref}`;
+						if (done.has(key) || pending.has(key)) return key;
+						const task = generatedCaseLeaf(
+							node,
+							instance,
+							instances[instance],
+							args,
+						);
+						if (task === undefined) done.set(key, null);
+						else {
+							pending.set(key, task);
+							for (const guard of task.guards) collect(guard);
+							collect(task.value);
+						}
+						return key;
+					},
+				);
+				bindings.set(ref, needed);
+			});
+		};
+		for (const request of requests) collect(request);
+		const resolved = (batch: readonly EvalRequest[]) =>
+			new Map(
+				batch.flatMap((request) => {
+					const reads = dependencies.get(request);
+					if (!reads?.size) return [];
+					return [
+						[
+							request,
+							new Map(
+								[...reads].map(([ref, keys]) => [
+									ref,
+									keys.flatMap((key) => done.get(key) ?? []),
+								]),
+							),
+						] as const,
+					];
+				}),
+			);
+		const ready = (request: EvalRequest) =>
+			[...(dependencies.get(request)?.values() ?? [])].every((keys) =>
+				keys.every((key) => done.has(key)),
+			);
+		while (pending.size > 0) {
+			const tasks = [...pending].filter(
+				([, task]) => task.guards.every(ready) && ready(task.value),
+			);
+			if (tasks.length === 0)
+				throw new Error("Case calculations cannot read each other in a cycle.");
+			const guards = tasks.flatMap(([, task]) => task.guards);
+			const results = await evaluate(guards, resolved(guards));
+			let index = 0;
+			const visible = tasks.filter(([key, task]) => {
+				const relevant = task.guards
+					.map(() => results[index++])
+					.every((result) => result === true);
+				if (!relevant) done.set(key, null);
+				return relevant;
+			});
+			const values = visible.map(([, task]) => task.value);
+			const valuesRead = await evaluate(values, resolved(values));
+			for (const [index, [key, task]] of visible.entries()) {
+				const value = evaluatedText(valuesRead[index]);
+				done.set(
+					key,
+					task.trimmed ? normalizeCaseScalarTextValue(value) : value,
+				);
+			}
+			for (const [key] of tasks) pending.delete(key);
+		}
+		return resolved(requests);
+	};
+}
+
+function generatedCaseLeaf(
+	node: FormCaseEffectRef,
+	instance: number,
+	producer: PhysicalInstance,
+	args: ApplySubmissionArgs,
+): GeneratedCaseLeaf | undefined {
+	if (producer.absent) return;
+	const { operation, guardConditions, physicalPlacement } = producer.envelope;
+	const placement =
+		operation.placement?.kind === "save-to-case"
+			? operation.placement
+			: undefined;
+	const facet = node.facet;
+	const update = facet.role === "property" && node.via === undefined;
+	const writeIndex =
+		facet.role === "property"
+			? operation.writes?.findIndex(
+					({ property, via }) =>
+						property === facet.name &&
+						via?.map(({ identifier }) => identifier).join("\0") ===
+							node.via?.join("\0"),
+				)
+			: undefined;
+	const write =
+		writeIndex === undefined ? undefined : operation.writes?.[writeIndex];
+	const capture =
+		writeIndex === undefined
+			? undefined
+			: producer.envelope.captureLinkWrites?.get(writeIndex);
+	if (capture?.omitIfHidden && producer.absentFields?.has(capture.answer))
+		return;
+	const create = operation.action === "create";
+	let expression =
+		capture === undefined
+			? write?.value
+			: submittedCaptureLink(args, producer, capture);
+	let condition = write?.condition;
+	let trimmed =
+		write !== undefined &&
+		(isTextScalarColumnWrite(write.property) ||
+			write.property === "hq_user_id" ||
+			isFacetWriteThroughIndex(write)) &&
+		write.nativeScalar !== "raw";
+	let requiresAnswer = write?.requiresPresentAnswer === true;
+	if (facet.role === "case-name") {
+		expression = operation.name;
+		trimmed =
+			physicalPlacement?.kind === "save-to-case" &&
+			(!create || !operation.keepNameText) &&
+			!placement?.createScalars?.rawName;
+	} else if (
+		update &&
+		facet.name === "case_name" &&
+		operation.rename !== undefined
+	) {
+		expression = operation.rename;
+		condition = operation.renameCondition;
+		trimmed = !placement?.rawRename;
+		requiresAnswer = placement?.renameRequiresPresentAnswer === true;
+	} else if (update && facet.name === "case_type") {
+		expression =
+			operation.retypeExpression ??
+			(operation.retype === undefined
+				? expression
+				: { kind: "term", term: { kind: "literal", value: operation.retype } });
+		condition = operation.retypeCondition ?? condition;
+	} else if (update && facet.name === "owner_id") {
+		expression =
+			(create ? operation.ownerAfterCreate?.value : operation.owner) ??
+			expression;
+		condition =
+			(create
+				? operation.ownerAfterCreate?.condition
+				: operation.ownerCondition) ?? condition;
+		trimmed = !placement?.nativeOwnerUpdate?.raw;
+		requiresAnswer =
+			placement?.nativeOwnerUpdate?.requiresPresentAnswer === true;
+	}
+	if (expression === undefined) return;
+	const answer = requiresAnswer ? caseWriteValueField(expression) : undefined;
+	if (answer?.link === false && producer.absentFields?.has(answer.field))
+		return;
+	const request = {
+		instance,
+		operationUuid: operation.uuid,
+		operationId: operation.id,
+		slot: `generated-${facet.role}`,
+	};
+	return {
+		guards: [...guardConditions, operation.condition, condition].flatMap(
+			(predicate) =>
+				predicate === undefined ? [] : [{ ...request, predicate }],
+		),
+		value: { ...request, expression, savedAsText: true, keepsCaseLeaf: true },
+		trimmed,
+	};
+}
+
 /** Phases 1–4: expand, allocate, evaluate, resolve, and prove the
  * program — everything before the first effect. */
 async function resolveOperationProgram(
@@ -2824,117 +3120,22 @@ async function resolveOperationProgram(
 		};
 	};
 
-	const computedNodes = new Map<string, string | null>();
-	const resolvingNodes = new Set<string>();
-	const readCaseEffect = async (
-		node: FormCaseEffectRef,
-		consumer: PhysicalInstance,
-	): Promise<string | null> => {
-		const candidates = instances.flatMap((producer, instance) =>
-			producer.envelope.operation.uuid === node.operation &&
-			(!producer.perSelectedCase ||
-				(consumer.perSelectedCase &&
-					producer.selection === consumer.selection)) &&
-			[...(producer.repeatPositions ?? [])].every(
-				([repeat, position]) =>
-					consumer.repeatPositions?.get(repeat) === position,
-			)
-				? [instance]
-				: [],
-		);
-		if (candidates.length === 0) return null;
-		const [instance] = candidates;
-		const producer = instances[instance];
-		if (candidates.length !== 1 || producer === undefined)
-			throw new Error(
-				"A generated case leaf has more than one matching transaction.",
-			);
-		const key = `${instance}:${formNodeKey(node)}`;
-		if (computedNodes.has(key)) return computedNodes.get(key) ?? null;
-		if (resolvingNodes.has(key))
-			throw new Error("Case calculations cannot read each other in a cycle.");
-		resolvingNodes.add(key);
-		try {
-			const value = await evaluateCaseEffect(node, producer, instance);
-			computedNodes.set(key, value);
-			return value;
-		} finally {
-			resolvingNodes.delete(key);
-		}
-	};
-	const evaluateCaseEffect = async (
-		node: FormCaseEffectRef,
-		producer: PhysicalInstance,
-		instance: number,
-	): Promise<string | null> => {
-		if (producer.absent) return null;
-		const { operation, guardConditions } = producer.envelope;
-		const facet = node.facet;
-		const write =
-			facet.role === "property"
-				? operation.writes?.find(
-						({ property, via }) =>
-							property === facet.name &&
-							via?.map(({ identifier }) => identifier).join("\0") ===
-								node.via?.join("\0"),
-					)
-				: undefined;
-		const expression =
-			facet.role === "case-name" ? operation.name : write?.value;
-		if (expression === undefined) return null;
-		const request = {
-			instance,
-			operationUuid: operation.uuid,
-			operationId: operation.id,
-			slot: `generated-${facet.role}`,
-		};
-		const conditions = [
-			...guardConditions,
-			operation.condition,
-			write?.condition,
-		];
-		for (const predicate of conditions) {
-			if (predicate === undefined) continue;
-			const [visible] = await evaluateBatch(
-				trx,
-				host,
-				appId,
-				program,
-				sessionFor,
-				bindingsFor,
-				[{ ...request, predicate }],
-			);
-			if (visible !== true) return null;
-		}
-		const [value] = await evaluateBatch(
+	const immediateEvaluation = (
+		requests: readonly EvalRequest[],
+		nodes: ReadonlyMap<EvalRequest, NonNullable<TermBindings["formNodes"]>>,
+	) =>
+		evaluateBatch(
 			trx,
 			host,
 			appId,
 			program,
 			sessionFor,
-			bindingsFor,
-			[{ ...request, expression, savedAsText: true, keepsCaseLeaf: true }],
+			snapshotBindings,
+			requests,
+			nodes,
 		);
-		return evaluatedText(value);
-	};
 	const bindingsFor: SubmissionBindings = Object.assign(snapshotBindings, {
-		async formNodes(request: EvalRequest) {
-			const expression = request.expression ?? request.predicate;
-			if (expression === undefined) return;
-			const leaves = new Map<string, FormCaseEffectRef>();
-			walkExpressionTerms(expression, (term) => {
-				if (term.kind === "form-node" && term.node.kind === "form-case-effect")
-					leaves.set(formNodeKey(term.node), term.node);
-			});
-			if (leaves.size === 0) return;
-			const consumer = instances[request.instance];
-			if (consumer === undefined)
-				throw new Error("The submitting case change has no instance.");
-			const values = new Map<string, string | null>();
-			for (const [key, node] of leaves)
-				values.set(key, await readCaseEffect(node, consumer));
-			return values;
-		},
+		formNodes: generatedFormNodeBindings(instances, immediateEvaluation, args),
 	});
 
 	const repeatedExactExecution = await allocateRepeatedExactIdentities(
@@ -3572,7 +3773,7 @@ async function resolveOperationProgram(
 		appId,
 		{
 			unheldIds: expressionIds.filter((id) => id !== ""),
-			anyIds: [...authoredIds, ...(program.sessionCaseIds ?? [])],
+			anyIds: [...authoredIds, ...sessions.keys()],
 		},
 		currentAccess,
 		opening?.submittedCaseIds,

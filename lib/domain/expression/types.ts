@@ -521,6 +521,35 @@ export function formPositionField(
 		return argument.term;
 }
 
+/** Direct case values whose presence the in-transaction form projection can
+ * distinguish from a present but blank value. */
+export function isSubmissionCaseLeaf(term: Term): term is FormNodeTerm & {
+	node: FormCaseEffectRef;
+} {
+	return (
+		term.kind === "form-node" &&
+		term.node.kind === "form-case-effect" &&
+		(term.node.facet.role === "case-name" ||
+			term.node.facet.role === "property") &&
+		term.filters === undefined &&
+		!term.rootWildcard
+	);
+}
+
+export function submissionCaseLeafOperand(expression: Expression) {
+	const value =
+		expression.kind === "count"
+			? expression.via
+			: expression.kind === "call" &&
+					expression.fn === "string" &&
+					expression.args.length === 1
+				? expression.args[0]
+				: undefined;
+	return value?.kind === "term" && isSubmissionCaseLeaf(value.term)
+		? value.term
+		: undefined;
+}
+
 /** A named submitted value is one node when present, with its original text. */
 export function submittedAnswerOperand(
 	expression: Expression,

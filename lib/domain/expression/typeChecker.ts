@@ -6,6 +6,7 @@ import {
 	isSearchChoiceSlot,
 	restoredCaseAttribute,
 	restoredCasePosition,
+	submissionCaseLeafOperand,
 	submittedAnswerOperand,
 } from "./types";
 /** One semantic walk over the stored expression tree. Slot admission, scalar
@@ -155,6 +156,7 @@ import {
 	isExpression,
 	isFormCaseEffectRead,
 	isRelationPath,
+	isSubmissionCaseLeaf,
 	type Literal,
 	type Term,
 	type TermOfKind,
@@ -1596,7 +1598,11 @@ function admission(
 			submittedAnswerOperand(expression) !== undefined
 		)
 			return undefined;
-		if (profile.scope === "submission" && restoredPropertyById(expression))
+		if (
+			profile.scope === "submission" &&
+			(restoredPropertyById(expression) ||
+				submissionCaseLeafOperand(expression) !== undefined)
+		)
 			return undefined;
 		if (
 			expression.kind === "call" &&
@@ -2219,14 +2225,7 @@ function termAdmission(
 		((term.kind === "form-case" &&
 			!(profile.scope === "case" && profile.formAnswers)) ||
 			(term.kind === "form-node" &&
-				!(
-					profile.scope === "submission" &&
-					term.node.kind === "form-case-effect" &&
-					(term.node.facet.role === "case-name" ||
-						term.node.facet.role === "property") &&
-					term.filters === undefined &&
-					!term.rootWildcard
-				)) ||
+				!(profile.scope === "submission" && isSubmissionCaseLeaf(term))) ||
 			term.kind === "repeat-row" ||
 			(term.kind === "worker-group-field" &&
 				!(searchCollection && row?.kind === "worker-group")) ||

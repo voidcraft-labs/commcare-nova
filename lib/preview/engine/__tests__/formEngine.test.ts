@@ -894,8 +894,8 @@ describe("FormEngine", () => {
 				selectedFirst ? "2" : "0",
 			);
 			expect(engine.getState("/data/seen").value.split(" ")).toEqual(
-				cases.map((id) =>
-					selectedCaseEffectId(input.doc.appId, entryKey, operation, id),
+				cases.map((id, index) =>
+					selectedCaseEffectId(input.doc.appId, entryKey, operation, id, index),
 				),
 			);
 		},

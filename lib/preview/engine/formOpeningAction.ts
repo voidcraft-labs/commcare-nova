@@ -473,7 +473,13 @@ async function readOpening(
 				doc.forms[args.form]?.caseSelections !== undefined)
 		)
 			return reopen;
+		const needsFullSelectedRestore = (
+			args.bound ??
+			previous?.primaryCaseIds ??
+			[]
+		).some((id) => id.includes(" "));
 		if (
+			!needsFullSelectedRestore &&
 			!args.recordSelection &&
 			!previous?.recordSelection &&
 			(profile || args.boundedFlatClose || previous?.boundedFlatClose)

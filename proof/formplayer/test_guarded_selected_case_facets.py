@@ -469,23 +469,36 @@ def test_hq_case_selection_preserves_punctuation_and_handles_delimited_case_keys
     source = _shared_update_source(full_id, "", (), False, "sample")
 
     with hq_check(config) as (unit, _):
-        _, app_id, _ = _build_app(unit, editor_driver, source)
-        with worker_hq.serve(unit, document, app_id, runner=formplayer_runner, database=database, label="selected-case-space") as served:
-            with served.run("selected-case-space"):
-                web = apps.web(formplayer_runner, served)
-                form, selected, _ = _opened(web, "Batch update", choose=[adjacent, full_id])
-                assert selected == [adjacent, full_id]
-                [question] = [item for item in form["tree"] if item["type"] == "question"]
-                reply = web.submit(form["session_id"], {question["ix"]: "Test"})
-                evidence("selected-case-space-reply", reply)
-                assert reply.get("status") == "success", reply
-                [submission] = served.hq.submissions
-                submitted = etree.fromstring(submission.instance)
-                ids = [block.get("case_id") for block in submitted.iter(CASE)]
-                saved = {
-                    case_id: CommCareCase.objects.get_case(case_id, served.domain).case_json.get("village")
-                    for case_id in (adjacent, full_id, *token_ids)
-                }
-                evidence("selected-case-space-effects", {"selection": selected, "targets": ids, "stored": saved})
-                assert ids == [adjacent, *token_ids]
-                assert saved == {adjacent: adjacent, full_id: None, **{key: key for key in token_ids}}
+        author, app_id, _ = _build_app(unit, editor_driver, source)
+
+        def observe(stage):
+            with worker_hq.serve(unit, document, app_id, runner=formplayer_runner, database=database, label=stage) as served:
+                with served.run(stage):
+                    web = apps.web(formplayer_runner, served)
+                    form, selected, _ = _opened(web, "Batch update", choose=[adjacent, full_id])
+                    assert selected == [adjacent, full_id]
+                    [question] = [item for item in form["tree"] if item["type"] == "question"]
+                    if stage == "reopened":
+                        assert question["caption"] == "Record the visit for the linked case"
+                    reply = web.submit(form["session_id"], {question["ix"]: "Test"})
+                    evidence(f"selected-case-space-reply-{stage}", reply)
+                    assert reply.get("status") == "success", reply
+                    [submission] = served.hq.submissions
+                    submitted = etree.fromstring(submission.instance)
+                    ids = [block.get("case_id") for block in submitted.iter(CASE)]
+                    saved = {
+                        case_id: CommCareCase.objects.get_case(case_id, served.domain).case_json.get("village")
+                        for case_id in (adjacent, full_id, *token_ids)
+                    }
+                    evidence(f"selected-case-space-effects-{stage}", {"selection": selected, "targets": ids, "stored": saved})
+                    assert ids == [adjacent, *token_ids]
+                    assert saved == {adjacent: adjacent, full_id: None, **{key: key for key in token_ids}}
+
+        observe("hq-source")
+        later_review = republish_linked_form(
+            author, replace(case_lists.BASE, configuration=config), app_id, 0, 0, VALUE,
+            "batch-delimited-case-keys", capture_source=lambda held: evidence("reader-source", {"input": held}),
+        )
+        ops.builder_save(author, app_id, 0, 0)
+        observe("reopened")
+        later_review()

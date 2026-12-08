@@ -12113,9 +12113,17 @@ it.each([
 	["own-selected-case-id", true, undefined],
 	["batch-fresh-hidden-case-ids", false, undefined],
 	["batch-fresh-hidden-case-ids-in-group", false, undefined],
+	["batch-fresh-hidden-case-ids-before-authored-repeat", false, undefined],
+	["batch-fresh-hidden-case-ids-after-authored-repeat", false, undefined],
+	["own-selected-case-id", true, undefined, "visible"],
+	["own-selected-case-id", true, undefined, "missing"],
+	["own-selected-case-id", true, undefined, "revoked"],
 ] as const)(
-	"runs HQ-authored row-local case changes in signed Preview (%s)",
-	async (witness, ownId, editorCaseType) => {
+	"runs HQ-authored row-local case changes in signed Preview (%s, %s, %s, %s)",
+	async (witness, ownId, editorCaseType, delimiter?:
+		| "visible"
+		| "missing"
+		| "revoked") => {
 		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic selected case facet signing");
 		const fixture = JSON.parse(
 			readFileSync(
@@ -12126,7 +12134,7 @@ it.each([
 		const imported = await readForLane(fixture.input);
 		if (imported.kind !== "read") throw new Error(JSON.stringify(imported));
 		const fresh = witness.startsWith("batch-fresh-hidden-case-ids");
-		const app = `signed-hq-${witness}`;
+		const app = `signed-hq-${witness}${delimiter ? `-${delimiter}` : ""}`;
 		const original = { ...imported.doc, appId: app };
 		const [module] = original.moduleOrder;
 		const [form] = original.formOrder[module];
@@ -12181,6 +12189,23 @@ it.each([
 		       ($1,$2,'sample-3','sample','Third','open',$3,'{}')`,
 			[app, project, member.id],
 		);
+		if (delimiter) {
+			await pool.query(
+				`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+				 SELECT $1,$2,id,'sample',id,'open',$3,'{}' FROM unnest($4::text[]) id`,
+				[
+					app,
+					project,
+					member.id,
+					[
+						"proof left",
+						"proof",
+						"proof–neighbor",
+						...(delimiter === "missing" ? [] : ["left"]),
+					],
+				],
+			);
+		}
 		const device = webAppsDevice();
 		const authorization = await resolveAuthorizedPreviewContext({
 			appId: app,
@@ -12189,7 +12214,9 @@ it.each([
 		});
 		if (authorization.kind !== "ready")
 			throw new Error(JSON.stringify(authorization));
-		const bound = ["sample-2", "sample-1"];
+		const bound = delimiter
+			? ["proof–neighbor", "proof left"]
+			: ["sample-2", "sample-1"];
 		const request = {
 			app,
 			module,
@@ -12251,6 +12278,28 @@ it.each([
 				expect(new Set(generatedIds).size).toBe(bound.length);
 				expect(generatedIds).toHaveLength(bound.length);
 				for (const id of generatedIds) expect(id).toMatch(/^[a-f0-9-]{36}$/);
+				if (witness.endsWith("-authored-repeat")) {
+					const observer = Object.values(doc.fields).find(
+						({ id }) => id === "open_records",
+					);
+					const captured = ready.mutation.operationAnswers?.repeats.flatMap(
+						({ iterations }) =>
+							iterations.flatMap((values) =>
+								values.filter(({ fieldUuid }) => fieldUuid === observer?.uuid),
+							),
+					);
+					const selectedFirst = witness.includes("-before-authored-repeat");
+					expect(captured?.map(({ value }) => value)).toEqual([
+						selectedFirst ? "2" : "0",
+					]);
+				}
+			}
+			if (delimiter === "revoked") {
+				await pool.query(
+					`UPDATE cases SET owner_id='another-worker'
+					 WHERE app_id=$1 AND project_id=$2 AND case_id='left'`,
+					[app, project],
+				);
 			}
 			const result = await submitFormAction(
 				{
@@ -12266,6 +12315,23 @@ it.each([
 				undefined,
 				request.run,
 			);
+			if (delimiter) {
+				if (delimiter === "visible")
+					expect(result).toMatchObject({ kind: "followup", caseIds: bound });
+				else expect(result.kind, JSON.stringify(result)).not.toBe("followup");
+				const { rows } = await pool.query(
+					`SELECT case_id,properties->>'village' AS village
+					 FROM cases WHERE app_id=$1 AND project_id=$2`,
+					[app, project],
+				);
+				const kept =
+					delimiter === "visible"
+						? new Set(["left", "proof", "proof–neighbor"])
+						: new Set();
+				for (const { case_id, village } of rows)
+					expect(village, case_id).toBe(kept.has(case_id) ? case_id : null);
+				return;
+			}
 			expect(result.kind, JSON.stringify(result)).toBe("followup");
 			const { rows } = await pool.query(
 				`SELECT case_id,case_name,owner_id,properties->>'village' AS village

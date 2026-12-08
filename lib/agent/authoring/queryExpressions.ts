@@ -1019,6 +1019,8 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 						"places-root",
 						"worker-groups",
 						"worker-groups-root",
+						"case-change-name",
+						"case-change-property",
 						"search",
 					].includes(operand.name))
 			) {

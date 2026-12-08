@@ -63,6 +63,7 @@ import {
 } from "@/lib/domain";
 import { formEntryRecord } from "@/lib/domain/advancedEntryDatums";
 import type { ActivityFact } from "@/lib/domain/connectSubmissionFacts";
+import { selectedCaseEffectTargets } from "@/lib/domain/entryCaseIdentity";
 import {
 	entryDatumSupplies,
 	loadedSearchModules,
@@ -723,6 +724,51 @@ export function FormScreen(props: FormScreenProps) {
 		/>
 	) : (
 		<ReadyFormScreen {...props} searches={endpointSearches} />
+	);
+}
+
+function SelectedCaseEffectNotice({
+	projection,
+}: {
+	projection: FormOpeningProjection;
+}) {
+	const selected = Object.values(projection.selectedCases ?? {}).find((ids) =>
+		ids.some((id) => id.includes(" ")),
+	);
+	if (selected === undefined) return null;
+	const targets = [...new Set(selectedCaseEffectTargets(selected))].filter(
+		Boolean,
+	);
+	const cases = new Map(
+		projection.cases.rows.map((row) => [row.case_id, row.case_name]),
+	);
+	const available = targets.filter((target) => cases.has(target));
+	return (
+		<div
+			role="status"
+			className="mx-6 mt-4 space-y-1 rounded-lg border border-pv-input-border bg-pv-surface px-3 py-2 text-sm text-nova-text-secondary"
+		>
+			<p>
+				Web Apps splits selected case IDs at spaces. The case changes that run
+				for each selection use these IDs.
+			</p>
+			{available.length > 0 && (
+				<ul className="list-disc pl-4">
+					{available.map((id) => (
+						<li key={id}>
+							{cases.get(id) || id}
+							{cases.get(id) ? ` (${id})` : ""}
+						</li>
+					))}
+				</ul>
+			)}
+			{available.length !== targets.length && (
+				<p>
+					Preview needs every case in the worker’s restored data before it can
+					submit this form.
+				</p>
+			)}
+		</div>
 	);
 }
 
@@ -4281,6 +4327,10 @@ function ReadyFormScreen({
 						: "Nova is preparing the case data this form uses. You can keep editing."}
 				</div>
 			) : null}
+
+			{mode === "preview" && projection?.complete && (
+				<SelectedCaseEffectNotice projection={projection} />
+			)}
 
 			{mode === "preview" && opening?.activityNotice ? (
 				<div
