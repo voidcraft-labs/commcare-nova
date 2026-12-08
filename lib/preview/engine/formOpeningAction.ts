@@ -25,6 +25,7 @@ import {
 	entryPointInventory,
 	formLinkEntries,
 	menuOffersRecordType,
+	moduleFormsReadSearch,
 	resolveFormLinkTarget,
 	type Uuid,
 } from "@/lib/domain";
@@ -114,6 +115,7 @@ import {
 	recordWebActivityOpening,
 } from "./webFormActivityOpening";
 import { workerLocationFixture, workerPlaceIds } from "./workerLocationFixture";
+import { formSearchReads } from "./xpathInstances";
 
 const lookupChoiceSchema = z.strictObject({
 	command: calloutCommandSchema.optional(),
@@ -174,6 +176,16 @@ function tablesForOpening(doc: BlueprintDoc, form: Uuid) {
 			formLogicLookupExpressions(doc, form),
 		),
 	]);
+	const menuId = moduleUuidOfForm(doc, form);
+	const menu = menuId && menuWithInheritedCaseSettings(doc, menuId);
+	if (
+		menuId &&
+		menu &&
+		moduleFormsReadSearch(menu) &&
+		formSearchReads(doc, form, menuId).get(menuId)?.readsAnswers
+	)
+		for (const table of collectConfigLookupTableIds(menu.caseListConfig))
+			tables.add(table);
 	for (const { source } of formCaseSelections(doc, form)) {
 		if (source.kind === "table") tables.add(source.table);
 		if (source.kind === "choose")

@@ -29,8 +29,10 @@ import {
 import { scalarJavaRosaFunctions } from "./scalarJavaRosaFunctions";
 import type { XPathFormText, XPathFunctionInvocation } from "./types";
 import { isXPathDate, XPathDate } from "./types";
+import type { ObserveVolatile } from "./volatileValues";
 
 export interface XPathFunctionContext {
+	readonly observeVolatile?: ObserveVolatile;
 	readonly locale?: string;
 	/** The midnight a day number counts from, which every numeric coercion of
 	 * a date reads (`coreDays.ts::DayNumberEpoch`). */
@@ -79,6 +81,28 @@ export function invokeFunction(
 
 	const fn = registry.get(name);
 	if (typeof fn !== "function") return { kind: "unsupported" };
+	if (context.observeVolatile !== undefined) {
+		if (name === "now" || name === "today") {
+			const instant = Number(context.observeVolatile(name, args, Date.now));
+			return {
+				kind: "handled",
+				value:
+					name === "now"
+						? XPathDate.fromInstant(instant)
+						: XPathDate.localDateOf(instant),
+			};
+		}
+		if (name === "uuid" || name === "random")
+			return {
+				kind: "handled",
+				value: context.observeVolatile(name, args, () => {
+					const value = fn(args, context);
+					if (typeof value !== "number" && typeof value !== "string")
+						throw new Error("Expected the worker's scalar entropy value.");
+					return value;
+				}),
+			};
+	}
 
 	return { kind: "handled", value: fn(args, context) };
 }

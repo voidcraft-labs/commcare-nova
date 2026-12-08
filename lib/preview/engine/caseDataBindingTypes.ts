@@ -518,8 +518,16 @@ export interface SubmissionAnswerEntry {
  * these answer values and iteration counts, deriving everything else
  * from the committed doc.
  */
+export interface SubmissionCalculationObservation {
+	readonly path: string;
+	readonly slot: "calculate" | "relevant";
+	readonly readings: readonly import("../xpath/volatileValues").VolatileObservation[];
+}
+
 export interface SubmissionOperationAnswers {
 	readonly root: ReadonlyArray<SubmissionAnswerEntry>;
+	/** Clock and entropy read by concrete calculated values and relevance. */
+	readonly observations?: readonly SubmissionCalculationObservation[];
 	readonly repeats: ReadonlyArray<{
 		readonly repeat: string;
 		readonly iterations: ReadonlyArray<ReadonlyArray<SubmissionAnswerEntry>>;
@@ -557,7 +565,16 @@ export interface SubmissionAttachmentReference {
  * `multipart/form-data`, whose part headers the edge WAF reads as header
  * injection — which is also why the bytes never travel this way at all.
  */
+/** An ordinary completed Search the running form read. The result rows
+ * and answers stay in the server's worker-scoped receipt. */
+export interface SubmissionSearchReference {
+	readonly menu: import("@/lib/domain").Uuid;
+	readonly submission: string;
+	readonly resultReceipt: string;
+}
+
 interface SubmissionProtocol {
+	readonly calculationSearches?: readonly SubmissionSearchReference[];
 	readonly entrySupplies?: import("@/lib/domain").CaseCreationLaunch;
 	readonly formOpening?: import("./formOpeningSnapshot").FormOpeningBinding;
 	readonly locationFix?: DeviceLocation;

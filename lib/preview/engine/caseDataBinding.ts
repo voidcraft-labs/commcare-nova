@@ -239,6 +239,7 @@ import {
 import {
 	previewCaseStoreBindings,
 	type SearchInputValuesWire,
+	searchInputInstanceValues,
 	searchInputValuesFromWire,
 	withSearchInputExpressionValues,
 } from "./runtimeBindings";
@@ -298,6 +299,7 @@ import {
 	verifyFormOpeningEntry,
 	verifyReceiptRunTransition,
 } from "./signedFormOpening";
+import { readSubmissionSearchFrames } from "./submissionSearchFrames";
 import { submittedDeviceCaseRead } from "./submittedDeviceCaseRead";
 import type { ViewerLocation } from "./viewerLocation";
 import { workerLocationFixture } from "./workerLocationFixture";
@@ -1674,7 +1676,18 @@ export async function loadCasesAction(
 				);
 				if (formulaResult) lookupSearchResults = snapshot;
 				return scope && keepSearchInstance
-					? keepSearchResult(scope, prepared.context, snapshot)
+					? keepSearchResult(scope, prepared.context, {
+							...snapshot,
+							...(answers &&
+								module && {
+									formSearchAnswers: [
+										...searchInputInstanceValues(
+											module.caseListConfig?.searchInputs ?? [],
+											answers,
+										),
+									],
+								}),
+						})
 					: undefined;
 			};
 		if (
@@ -3798,8 +3811,21 @@ export async function submitFormAction(
 			throw new CaptureSubmissionRejectedError(
 				"Reopen this form to choose the records again.",
 			);
+		const searchFrames =
+			opening && normalizedMutation.calculationSearches?.length
+				? await readSubmissionSearchFrames({
+						doc: committed,
+						appId,
+						formUuid: projection.formUuid,
+						moduleUuid: module,
+						device: admitted.device,
+						personaUuid,
+						references: normalizedMutation.calculationSearches,
+					})
+				: undefined;
 		const built = await buildSubmissionOperationProgram({
 			opening,
+			searchFrames,
 			appId,
 			committedApp: authorized.app,
 			blueprintDigest: expectedBlueprintDigest,

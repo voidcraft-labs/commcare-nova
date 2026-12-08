@@ -628,6 +628,7 @@ function SearchBeforeForm({
 						{
 							menu,
 							submission: search.submission,
+							resultReceipt: search.resultReceipt,
 							answers: [
 								...searchInputInstanceValues(
 									source.doc.modules[menu]?.caseListConfig?.searchInputs ?? [],
@@ -3372,9 +3373,39 @@ function ReadyFormScreen({
 					const { caseIds: _caseIds, ...payload } = mutation;
 					submittedMutation = { ...payload, selectionFromOpening: true };
 				}
+				const calculationSearches = [];
+				const calculatedSearchReads =
+					finalSubmitted.formUuid && moduleUuid
+						? formSearchReads(finalDoc, finalSubmitted.formUuid, moduleUuid)
+						: undefined;
+				for (const frame of finalSubmitted.entrySession?.searches ?? []) {
+					if (
+						frame.resultReceipt !== undefined &&
+						calculatedSearchReads?.has(frame.menu)
+					)
+						calculationSearches.push({
+							menu: frame.menu,
+							submission: frame.submission,
+							resultReceipt: frame.resultReceipt,
+						});
+				}
+				if (
+					moduleUuid &&
+					!openedByLink &&
+					searchState?.kind === "completed" &&
+					searchState.resultReceipt !== undefined &&
+					calculatedSearchReads?.has(moduleUuid) &&
+					!calculationSearches.some((frame) => frame.menu === moduleUuid)
+				)
+					calculationSearches.push({
+						menu: moduleUuid,
+						submission: searchState.submission,
+						resultReceipt: searchState.resultReceipt,
+					});
 				return await submitFormAction(
 					{
 						...submittedMutation,
+						...(calculationSearches.length > 0 && { calculationSearches }),
 						...(entrySupplies && { entrySupplies }),
 						...(opening && { formOpening: opening.binding }),
 						...(locationFix !== undefined && { locationFix }),

@@ -820,11 +820,14 @@ export class TriggerDag {
 	 *  choices expression re-evaluates in dependency order, and every
 	 *  required condition refreshes. Defaults and start-of-form setvalues are
 	 *  initialization, not triggerables, so they never run here. */
-	getAllWork(repeatCount: RepeatCountResolver): ExpressionEvaluationPaths {
+	getAllWork(
+		repeatCount: RepeatCountResolver,
+		rowIndices?: ReadonlyMap<string, readonly number[]>,
+	): ExpressionEvaluationPaths {
 		const values: string[] = [];
 		const required: string[] = [];
 		for (const generic of this.sortedPaths) {
-			const concretes = this.materialize(generic, repeatCount);
+			const concretes = this.materialize(generic, repeatCount, rowIndices);
 			values.push(...concretes);
 			if (
 				this.nodes
@@ -869,6 +872,7 @@ export class TriggerDag {
 	private materialize(
 		generic: string,
 		repeatCount: RepeatCountResolver,
+		rowIndices?: ReadonlyMap<string, readonly number[]>,
 	): string[] {
 		let concretes = [""];
 		let genericSoFar = "";
@@ -881,8 +885,12 @@ export class TriggerDag {
 			for (const base of concretes) {
 				const path = `${base}/${segment}`;
 				if (expandsHere) {
-					const count = repeatCount(path);
-					for (let i = 0; i < count; i++) next.push(`${path}[${i}]`);
+					const sparse = rowIndices?.get(path);
+					if (sparse) for (const i of sparse) next.push(`${path}[${i}]`);
+					else {
+						const count = repeatCount(path);
+						for (let i = 0; i < count; i++) next.push(`${path}[${i}]`);
+					}
 				} else {
 					next.push(path);
 				}

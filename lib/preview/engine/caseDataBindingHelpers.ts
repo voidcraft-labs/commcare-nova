@@ -7,11 +7,16 @@ import {
 	datumOwnerPredicate,
 	joinDatumOwnerPredicate,
 } from "./completedSearchRequest";
-import { verifyCaseCalculationAnswers } from "./verifyCaseCalculationAnswers";
+import {
+	type CaseCalculationVerification,
+	verifyCaseCalculationAnswers,
+	verifyCaseCalculationAnswersAsync,
+} from "./verifyCaseCalculationAnswers";
 import {
 	type PreviewLookupScope,
 	readPreviewLookup,
 } from "./workerLookupScope";
+import type { CompletedFormSearch } from "./xpathInstances";
 // lib/preview/engine/caseDataBindingHelpers.ts
 //
 // Server-only I/O helpers the running-app view's data binding wraps
@@ -2529,7 +2534,8 @@ function caseOperationAnswerScopes(
 	appendedRoot: readonly Uuid[] | undefined,
 	placements: ReadonlyMap<Uuid, CasePlacement>,
 	consumedFields: ReadonlySet<Uuid>,
-	verifiedClasses?: ReadonlySet<SubmissionAnswerEntry>,
+	verifiedClasses: ReadonlySet<SubmissionAnswerEntry> | undefined,
+	hasSignedOpening: boolean,
 	serverEvaluatedAnswers = false,
 ): Pick<CaseOperationProgram, "scopes" | "scopeOrder" | "effectOrder"> {
 	const fields = formExpressionFacts(doc, formUuid)?.fields;
@@ -2569,7 +2575,7 @@ function caseOperationAnswerScopes(
 			if (authored?.hiddenValueSource !== "calculate") continue;
 			if (authored.type !== "decimal" && authored.type !== "int") continue;
 			if (
-				calculatedClass === "string" &&
+				(calculatedClass === "string" || hasSignedOpening) &&
 				!serverEvaluatedAnswers &&
 				!verifiedClasses?.has(entry)
 			)
@@ -2954,6 +2960,7 @@ export async function buildSubmissionOperationProgram(args: {
 	readonly committedApp: Pick<AppDoc, "blueprint" | "mutation_seq">;
 	readonly blueprintDigest: string;
 	readonly opening?: FormOpeningProjection;
+	readonly searchFrames?: readonly CompletedFormSearch[];
 	readonly testOpening?: AppTestCaseOpening;
 	/** Set only by the App Test server, which evaluates the form itself. */
 	readonly serverEvaluatedAnswers?: true;
@@ -3010,7 +3017,7 @@ export async function buildSubmissionOperationProgram(args: {
 					blueprint: app.blueprint,
 				})
 			: undefined;
-	const built = buildCaseOperationProgramFromDoc({
+	const built = await buildCaseOperationProgramWithRuntime({
 		workerGroups: args.testWorkerGroups ?? workerScope?.groups,
 		workerScopeRevision: workerScope?.revisions,
 		blueprint: app.blueprint,
@@ -3019,6 +3026,7 @@ export async function buildSubmissionOperationProgram(args: {
 		identity: args.identity,
 		device: args.device,
 		opening: args.opening,
+		searchFrames: args.searchFrames,
 		testOpening: args.testOpening,
 		serverEvaluatedAnswers: args.serverEvaluatedAnswers,
 		...(args.opening && { currentOwnerIds: workerScope?.ownerIds }),
@@ -3322,10 +3330,11 @@ function committedProgramForm(
  * I/O wrapper above owns the doc load; acceptance tests drive this
  * directly against the storage executor.
  */
-export function buildCaseOperationProgramFromDoc(args: {
+interface CaseOperationProgramInput {
 	readonly currentOwnerIds?: readonly string[];
 	readonly blueprint: PersistableDoc;
 	readonly opening?: FormOpeningProjection;
+	readonly searchFrames?: readonly CompletedFormSearch[];
 	readonly testOpening?: AppTestCaseOpening;
 	/** Set only by the App Test server, which evaluates the form itself. */
 	readonly serverEvaluatedAnswers?: true;
@@ -3340,7 +3349,44 @@ export function buildCaseOperationProgramFromDoc(args: {
 	readonly workerScopeRevision?: WorkerRestoreScope["revisions"];
 	readonly workerPlaceIds?: readonly string[];
 	readonly viewerTimeZone?: string;
-}): BuiltSubmissionOperations {
+}
+
+export function buildCaseOperationProgramFromDoc(
+	args: CaseOperationProgramInput,
+): BuiltSubmissionOperations {
+	const program = deriveCaseOperationProgram(args);
+	const request = program.next();
+	if (request.done) return request.value;
+	return finishedCaseOperationProgram(
+		program.next(verifyCaseCalculationAnswers(request.value)),
+	);
+}
+
+export async function buildCaseOperationProgramWithRuntime(
+	args: CaseOperationProgramInput,
+): Promise<BuiltSubmissionOperations> {
+	const program = deriveCaseOperationProgram(args);
+	const request = program.next();
+	if (request.done) return request.value;
+	const verified = await verifyCaseCalculationAnswersAsync(request.value);
+	return finishedCaseOperationProgram(program.next(verified));
+}
+
+function finishedCaseOperationProgram(
+	step: IteratorResult<CaseCalculationVerification, BuiltSubmissionOperations>,
+): BuiltSubmissionOperations {
+	if (!step.done)
+		throw new Error("Expected one calculation verification per submission.");
+	return step.value;
+}
+
+function* deriveCaseOperationProgram(
+	args: CaseOperationProgramInput,
+): Generator<
+	CaseCalculationVerification,
+	BuiltSubmissionOperations,
+	ReadonlySet<SubmissionAnswerEntry> | undefined
+> {
 	const { mutation } = args;
 	const entryUuid = args.projection.formUuid;
 	const blueprint = args.blueprint;
@@ -3946,17 +3992,21 @@ export function buildCaseOperationProgramFromDoc(args: {
 			),
 		),
 		consumedFields,
-		args.opening &&
-			verifyCaseCalculationAnswers({
-				doc,
-				formUuid,
-				answers,
-				consumedFields,
-				opening: args.opening,
-				device: args.device,
-				identity: args.identity,
-				viewerTimeZone: args.viewerTimeZone,
-			}),
+		args.opening && !args.serverEvaluatedAnswers
+			? yield {
+					doc,
+					formUuid,
+					entryUuid,
+					answers,
+					consumedFields,
+					opening: args.opening,
+					searchFrames: args.searchFrames,
+					device: args.device,
+					identity: args.identity,
+					viewerTimeZone: args.viewerTimeZone,
+				}
+			: undefined,
+		args.opening !== undefined,
 		args.serverEvaluatedAnswers,
 	);
 

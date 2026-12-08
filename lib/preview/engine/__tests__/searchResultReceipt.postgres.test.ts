@@ -89,6 +89,7 @@ import {
 	refreshSearchChoices,
 	webSearchOpeningState,
 } from "../searchRunState";
+import { readSubmissionSearchFrames } from "../submissionSearchFrames";
 import { secondaryXPathInstances } from "../xpathInstances";
 import { androidDevice, webAppsDevice } from "./fixtures/previewDevices";
 
@@ -458,6 +459,7 @@ async function checkKeptSearchResponse(
 	mode: "indexed" | "unindexed" | "indexing-unavailable",
 ) {
 	await h.seedProjectMember(ACTOR, PROJECT, "owner");
+	const namePrompt = testUuid("search-response-name");
 	const secondSession = "search-response-second-session";
 	for (const session of [auth.sessionId, secondSession]) {
 		await sql`INSERT INTO auth_session (id, token, "userId", "expiresAt", "createdAt", "updatedAt")
@@ -491,7 +493,7 @@ async function checkKeptSearchResponse(
 					...caseListConfig([{ field: "case_name", header: "Name" }]),
 					searchInputs: [
 						simpleSearchInputDef(
-							testUuid("search-response-name"),
+							namePrompt,
 							"name",
 							"Name",
 							"text",
@@ -503,7 +505,14 @@ async function checkKeptSearchResponse(
 					{
 						name: "Visit",
 						type: "followup",
-						fields: [f({ id: "note", kind: "text" })],
+						fields: [
+							f({ id: "note", kind: "text" }),
+							f({
+								id: "search_name",
+								kind: "hidden",
+								calculate: term(searchInput(namePrompt)),
+							}),
+						],
 					},
 				],
 			},
@@ -546,7 +555,7 @@ async function checkKeptSearchResponse(
 			...webAppsDevice(),
 			searchConfiguration: { target: LOCAL, revision },
 		},
-		inputValues: {},
+		inputValues: { name: "Old name" },
 	};
 	await store.insert({
 		appId: APP,
@@ -619,8 +628,36 @@ async function checkKeptSearchResponse(
 			rows: [{ case_id: "served", case_name: "Old name", status: "open" }],
 		},
 	});
+	const exactFrames = {
+		doc,
+		appId: APP,
+		formUuid: form.formUuid,
+		moduleUuid,
+		device: request.device,
+		references: [
+			{
+				menu: moduleUuid,
+				submission: request.searchSubmission,
+				resultReceipt: results.resultReceipt,
+			},
+		],
+	};
+	expect(await readSubmissionSearchFrames(exactFrames)).toMatchObject([
+		{ menu: moduleUuid, answers: [["name", "Old name"]] },
+	]);
+	await expect(
+		readSubmissionSearchFrames({
+			...exactFrames,
+			references: [
+				{ ...exactFrames.references[0], submission: crypto.randomUUID() },
+			],
+		}),
+	).rejects.toThrow(
+		"The Search that supplied this form is no longer available",
+	);
 	const fresh = await loadCasesAction({
 		...request,
+		inputValues: {},
 		search: true,
 		searchSubmission: crypto.randomUUID(),
 		page: { offset: 0, limit: 10 },

@@ -705,6 +705,31 @@ export function entryCreatedCaseKeys(
 	});
 }
 
+/** Older openings signed the chosen case IDs before they held the projected
+ * selected-entities map. Rebuild just that map using the same entry layout. */
+export function entrySelectedCaseIds(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	primaryIds: readonly string[],
+	parentIds: Readonly<Record<string, readonly string[]>>,
+): EntrySessionData["selectedCases"] {
+	const ctx = formLinkProjectionContext(doc, { entryMetadataOnly: true });
+	const moduleUuid = owningModuleOf(ctx, formUuid);
+	if (moduleUuid === undefined) return {};
+	return Object.fromEntries(
+		entryDatumIds(doc, ctx, moduleUuid, formUuid).flatMap((datum) => {
+			if (datum.scalar) return [];
+			for (const ref of datum.refs) {
+				if (ref.kind !== "selected-case") continue;
+				const ids =
+					ref.module === moduleUuid ? primaryIds : parentIds[ref.module];
+				if (ids?.length) return [[datum.id, ids] as const];
+			}
+			return [];
+		}),
+	);
+}
+
 /** Evaluate one datum function as Core does when the session reaches it: in
  *  the session's scope, over the device's casedb and the datums before it. */
 interface EntryExpressionWorld {

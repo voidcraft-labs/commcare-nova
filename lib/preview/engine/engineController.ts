@@ -1390,6 +1390,7 @@ export class EngineController {
 				| "nodeset-values-or-scalar"
 				| ChoiceProjection = "scalar",
 			stateOverrides?: Parameters<FormEngineAsyncEvaluator>[3],
+			observationSlot?: "calculate" | "relevant",
 		) => {
 			if (this.xpathRuntime === undefined) {
 				throw new Error("The browser XPath runtime is unavailable.");
@@ -1402,6 +1403,7 @@ export class EngineController {
 					source,
 					instances: engine.workerInstances(path, world, stateOverrides),
 					dayNumberEpoch: engine.dayNumberEpoch,
+					...(observationSlot !== undefined && { observeVolatile: true }),
 					resultMode,
 				},
 				{ signal },
@@ -1414,6 +1416,12 @@ export class EngineController {
 				throw new Error("The XPath evaluation revision was retired.");
 			}
 			if (!result.ok) throw workerFailureError(result);
+			if (observationSlot !== undefined)
+				engine.retainVolatileReadings(
+					path,
+					observationSlot,
+					result.observations,
+				);
 			if (result.choices !== undefined) return result.choices;
 			if (
 				resultMode === "nodeset-values-or-scalar" &&

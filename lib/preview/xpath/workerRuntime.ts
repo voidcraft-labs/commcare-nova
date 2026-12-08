@@ -23,6 +23,7 @@ import {
 	XPathNodesetCardinalityError,
 } from "./runtimeValues";
 import type { EvalContext, XPathFormText, XPathValue } from "./types";
+import type { ObserveVolatile, VolatileObservation } from "./volatileValues";
 import {
 	deserializeXPathWorkerValue,
 	serializeXPathWorkerValue,
@@ -42,6 +43,7 @@ import {
 } from "./workerProtocol";
 
 export interface XPathWorkerEvaluationTools {
+	readonly observeVolatile?: ObserveVolatile;
 	readonly signal: AbortSignal;
 	/** Worker-owned timer boundary used by async functions such as sleep(). */
 	delay(milliseconds: number): Promise<void>;
@@ -525,6 +527,7 @@ export async function evaluateXPathWorkerRequest(
 		const formText = request.instances.formText ?? world?.formText;
 		const context: EvalContext = {
 			dayNumberEpoch: request.dayNumberEpoch,
+			observeVolatile: tools.observeVolatile,
 			...(request.instances.locale === undefined
 				? {}
 				: { locale: request.instances.locale }),
@@ -671,12 +674,20 @@ export function createXPathWorkerDispatcher(args: {
 				return;
 			}
 			const controller = new AbortController();
+			const observations: VolatileObservation[] = [];
 			active.set(request.requestId, controller);
 			requestById.set(request.requestId, request);
 			void Promise.resolve()
 				.then(() =>
 					evaluateRequest(request, {
 						signal: controller.signal,
+						...(request.observeVolatile && {
+							observeVolatile: ((name, _args, read) => {
+								const value = read();
+								observations.push({ name, value });
+								return value;
+							}) satisfies ObserveVolatile,
+						}),
 						crypto: globalThis.crypto,
 						delay: async (milliseconds) => {
 							/* The host timeout is a CPU watchdog for synchronous work such as
@@ -729,6 +740,7 @@ export function createXPathWorkerDispatcher(args: {
 						...(isWorkerNodesetValues(value)
 							? { nodesetValues: value.values }
 							: {}),
+						...(observations.length > 0 && { observations }),
 					});
 				})
 				.catch((error: unknown) => {
