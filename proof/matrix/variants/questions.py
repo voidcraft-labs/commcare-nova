@@ -1935,6 +1935,57 @@ def save_to_case_type_expression(authoring, app_id):
     _computed_type_references(authoring, app_id, guard_type="household")
 
 
+def save_to_case_type_expression_beside_label(authoring, app_id):
+    """The create's case type calculated ``concat('house', 'hold')`` beside the saved label ``household``, which
+    HQ's form builder clears as it reads the calculation and neither runtime reads."""
+    _save_to_case(
+        authoring,
+        app_id,
+        "save-to-case-type-expression-beside-label",
+        (
+            STC_TYPE_BIND,
+            f'<bind nodeset="{MAKE}/create/case_type" calculate="concat(&apos;house&apos;, &apos;hold&apos;)"/>',
+            1,
+        ),
+    )
+    _computed_type_references(authoring, app_id, guard_type="household")
+
+
+def save_to_case_type_choice_beside_label(authoring, app_id):
+    """The create's case type chosen by an answer beside the saved label ``household``."""
+    _save_to_case(
+        authoring,
+        app_id,
+        "save-to-case-type-choice-beside-label",
+        (
+            STC_TYPE_BIND,
+            f'<bind nodeset="{MAKE}/create/case_type" calculate="if(/data/age &gt; 5, &apos;household&apos;, &apos;visit&apos;)"/>',
+            1,
+        ),
+    )
+
+
+def save_to_case_type_beside_another_label(authoring, app_id):
+    """The create's type the quoted ``household`` beside the saved label ``visit``, which HQ's form builder
+    replaces with the quoted type as it opens the form."""
+    _save_to_case(
+        authoring,
+        app_id,
+        "save-to-case-type-beside-another-label",
+        (
+            'make_household vellum:role="SaveToCase" vellum:case_type="household"',
+            'make_household vellum:role="SaveToCase" vellum:case_type="visit"',
+            1,
+        ),
+    )
+
+
+def save_to_case_label_without_type(authoring, app_id):
+    """The create's saved label ``household`` with no calculation of its type, so a device submits the empty
+    ``case_type`` the form's data holds, and HQ's form builder writes the label's type on its next save."""
+    _save_to_case(authoring, app_id, "save-to-case-label-without-type", (STC_TYPE_BIND, "", 1))
+
+
 def _computed_type_references(authoring, app_id, *, guard_type):
     # The source upload and the reference rows together reproduce a Vellum save.
     ops.set_json(authoring, app_id, "/modules/0/forms/0/case_references_data/save", {

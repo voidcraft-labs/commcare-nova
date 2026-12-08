@@ -14105,12 +14105,24 @@ def save_to_case_conditionally_replaces_text_with_date(use):
     return writer is not None and bool(writer.get("relevant"))
 
 
+def _create_label_given_way(block):
+    """A create's saved ``vellum:case_type`` that its calculation, which is no
+    quoted type, gives way to: blank, or any label in the case type grammar.
+    HQ's form builder reads such a calculation in place of the label and
+    clears it (``Vellum/src/saveToCase.js::parseBindElement``), and neither
+    runtime reads it, so Nova keeps the label as saved; a label outside the
+    grammar is the grammar class's."""
+    label = block.get(f"{{{VELLUM}}}case_type")
+    return label == "" or (label is not None and len(label) <= 255
+                           and MENU_PAGE_CASE_TYPE.fullmatch(label) is not None)
+
+
 def save_to_case_calculated_create_type(use):
     """The editor saves a computed type in the create's bound case_type leaf."""
     form, block = _form_element(use)
     if form is None or block not in form.paths or block.get(f"{{{VELLUM}}}role") != "SaveToCase":
         return False
-    if block.get(f"{{{VELLUM}}}case_type") != "":
+    if not _create_label_given_way(block):
         return False
     bind = form.bind(f"{form.paths[block]}/case/create/case_type")
     if bind is None or not bind.get("calculate"):
@@ -14516,7 +14528,7 @@ def save_to_case_calculates_create_type(use):
     """A Save to Case create's working type is calculated independently of its editor label."""
     form, block = _form_element(use)
     if (form is None or block not in form.paths or block.get(f"{{{VELLUM}}}role") != "SaveToCase"
-            or block.get(f"{{{VELLUM}}}case_type") != ""):
+            or not _create_label_given_way(block)):
         return False
     path = f"{form.paths[block]}/case/create/case_type"
     bind = form.bind(path)
@@ -14541,7 +14553,7 @@ def guarded_save_to_case_type_choice(use):
     block = case.getparent()
     if (create.tag != f"{{{CASE}}}create" or case.tag != f"{{{CASE}}}case"
             or block.get(f"{{{VELLUM}}}role") != "SaveToCase"
-            or block.get(f"{{{VELLUM}}}case_type") != "" or form.in_repeat(form.paths[block])):
+            or not _create_label_given_way(block) or form.in_repeat(form.paths[block])):
         return None
     calculation = expression_tree(bind.get("calculate") or "")
     if not calculation or calculation[:2] != ["call", "if"] or len(calculation[2]) != 3:

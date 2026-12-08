@@ -1474,6 +1474,100 @@ describe("a Save to Case create's calculated type", () => {
 		);
 	});
 
+	// HQ's form builder reads a create's type from its calculation in place of
+	// the label the block was saved with (`saveToCase.js::parseBindElement`),
+	// and neither runtime reads the label: the type is the calculation's, and
+	// the label is written back as it was saved.
+	const LABEL = '<mk vellum:role="SaveToCase" vellum:case_type="visit">';
+	const OTHER_LABEL =
+		'<mk vellum:role="SaveToCase" vellum:case_type="patient">';
+	const TYPE_BIND =
+		'nodeset="/data/nova_operations/mk/case/create/case_type" calculate="&apos;visit&apos;"';
+
+	it("reads a calculation beside a saved label as the calculation, and writes the label back", async () => {
+		const edits: ExportEdits = {
+			...source("concat(&apos;vi&apos;, &apos;sit&apos;)"),
+			xml: (xml) =>
+				replaceOnce(
+					replaceOnce(xml, LABEL, OTHER_LABEL),
+					TYPE_BIND,
+					'nodeset="/data/nova_operations/mk/case/create/case_type" calculate="concat(&apos;vi&apos;, &apos;sit&apos;)"',
+				),
+		};
+		const outcome = await readBack(doc, edits);
+		expect(outcome.defects).toEqual([]);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		const saved = outcome.draft.doc;
+		expect(
+			saved.forms[FORM].caseOperations?.find((op) => op.id === "mk"),
+		).toMatchObject({
+			action: "create",
+			caseType: "visit",
+			typeCalculation: calculation,
+			placement: { editorCaseType: "patient" },
+		});
+		expect(gateCodes(saved)).toEqual([]);
+		const exported = exportedBody(saved);
+		const original = exportedBody(doc, edits);
+		expect(exported._attachments).toEqual(original._attachments);
+		expect(exported.modules).toEqual(original.modules);
+	});
+
+	it("reads a quoted type beside another saved label as that type, and writes the label back", async () => {
+		const edits: ExportEdits = {
+			xml: (xml) => replaceOnce(xml, LABEL, OTHER_LABEL),
+		};
+		const outcome = await readBack(doc, edits);
+		expect(outcome.defects).toEqual([]);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		const saved = outcome.draft.doc;
+		const operation = saved.forms[FORM].caseOperations?.find(
+			(op) => op.id === "mk",
+		);
+		expect(operation).toMatchObject({
+			action: "create",
+			caseType: "visit",
+			placement: { editorCaseType: "patient" },
+		});
+		expect(operation).not.toHaveProperty("typeCalculation");
+		expect(gateCodes(saved)).toEqual([]);
+		const exported = exportedBody(saved);
+		const original = exportedBody(doc, edits);
+		expect(exported._attachments).toEqual(original._attachments);
+		expect(exported.modules).toEqual(original.modules);
+		// Without the label, the create prints the type as its label.
+		const unlabelled = produce(saved, (draft) => {
+			const create = draft.forms[FORM].caseOperations?.find(
+				(op) => op.id === "mk",
+			);
+			if (create?.placement?.kind === "save-to-case")
+				delete create.placement.editorCaseType;
+		});
+		const forms = Object.values(
+			exportedBody(unlabelled)._attachments as Record<string, string>,
+		);
+		expect(forms.some((xml) => xml.includes(LABEL))).toBe(true);
+		expect(forms.some((xml) => xml.includes(OTHER_LABEL))).toBe(false);
+	});
+
+	it("leaves a saved label with no calculation of the create's type to its entry", async () => {
+		const outcome = await readBack(doc, {
+			xml: (xml) => {
+				const at = xml.indexOf(TYPE_BIND);
+				expect(at).toBeGreaterThan(-1);
+				const start = xml.lastIndexOf("<bind", at);
+				const end = xml.indexOf("/>", at) + 2;
+				return xml.slice(0, start) + xml.slice(end);
+			},
+		});
+		expect(outcome.kind).toBe("account");
+		expect(
+			outcome.kind === "account" ? outcome.findings.map((one) => one.code) : [],
+		).toContain("questions/savetocase-case-type-given-as-an-xpath");
+	});
+
 	it("holds a calculation depending on a form answer at its case change", async () => {
 		const outcome = await readBack(
 			doc,

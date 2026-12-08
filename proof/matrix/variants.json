@@ -41743,6 +41743,92 @@
 		]
 	},
 	{
+		"id": "hq-questions/save-to-case-type-expression-beside-label",
+		"base": "hq-questions",
+		"entry": "questions/savetocase-calculated-create-type",
+		"change": {
+			"op": "named",
+			"name": "save_to_case_type_expression_beside_label"
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/caseType",
+				"value": "household"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/typeCalculation/kind",
+				"value": "concat"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/placement/editorCaseType",
+				"value": "household"
+			}
+		]
+	},
+	{
+		"id": "hq-questions/save-to-case-type-choice-beside-label",
+		"base": "hq-questions",
+		"entry": "questions/savetocase-create-case-type-literal-case-name-owner-id-uuid-case",
+		"change": {
+			"op": "named",
+			"name": "save_to_case_type_choice_beside_label"
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/typeChoice/reapplyPrimaryAtEnd",
+				"value": true
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/placement/editorCaseType",
+				"value": "household"
+			}
+		]
+	},
+	{
+		"id": "hq-questions/save-to-case-type-beside-another-label",
+		"base": "hq-questions",
+		"entry": "questions/savetocase-create-case-type-literal-case-name-owner-id-uuid-case",
+		"change": {
+			"op": "named",
+			"name": "save_to_case_type_beside_another_label"
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/caseType",
+				"value": "household"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/placement/editorCaseType",
+				"value": "visit"
+			}
+		]
+	},
+	{
+		"id": "hq-questions/save-to-case-label-without-type",
+		"base": "hq-questions",
+		"entry": "questions/savetocase-case-type-given-as-an-xpath",
+		"standing": "not-yet",
+		"place": {
+			"kind": "question",
+			"menu": 0,
+			"form": 0,
+			"menuName": "Questions",
+			"formName": "Survey",
+			"path": "nova_operations/make_household"
+		},
+		"change": {
+			"op": "named",
+			"name": "save_to_case_label_without_type"
+		}
+	},
+	{
 		"id": "hq-questions/save-to-case-type-outside-grammar",
 		"base": "hq-questions",
 		"entry": "questions/a-savetocase-case-type-outside-the-case-type-grammar-or-longer-than-255-characters",

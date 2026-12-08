@@ -462,6 +462,10 @@ even if neither has a case list. Preview creates the case with the type selected
 the condition. Choosing a different case type replaces an imported calculation.
 If the imported form sets the primary type again in the same submission,
 Preview and the case list keep that final type.
+A create brought in from CommCare HQ can also keep a case type label that its
+own type calculation replaces, as a form edited outside the form builder can.
+Nova uses the type the calculation gives, as CommCare and the form builder do,
+and publishes the label as it was saved.
 When a case changes type, a Text value it already holds can carry over to a
 whole-number or decimal property. For example, a label still shows `007`,
 and a numeric filter reads it as seven. A value like `blue` stays visible and

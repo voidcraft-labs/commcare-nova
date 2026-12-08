@@ -2331,13 +2331,17 @@ export function buildCaseOperations(
 		// block. HQ's form builder keeps a create's condition as its Open Case
 		// Condition and no condition on an update's or close's block, and a
 		// guard that ran while its operation did not would fail the submission.
+		// The block's type label: blank where the create calculates its type, and
+		// a label the block was saved with where its type comes from elsewhere
+		// (the case it changes, or a create's own calculation, which HQ's form
+		// builder reads in place of the label).
+		const editorCaseType =
+			operation.placement?.kind === "save-to-case"
+				? operation.placement.editorCaseType
+				: undefined;
 		const caseBlock = saveToCaseBlock(
 			site.name,
-			computedType
-				? ""
-				: operation.placement?.kind === "save-to-case"
-					? (operation.placement.editorCaseType ?? caseType)
-					: caseType,
+			editorCaseType ?? (computedType ? "" : caseType),
 			caseChildren,
 		);
 		if (site.authoredPath !== undefined) {

@@ -734,6 +734,29 @@ function literalOf(text: string | undefined): string | undefined {
 	return node?.kind === "string" ? node.value : undefined;
 }
 
+/**
+ * The type label HQ's form builder holds for a create once it opens the form,
+ * from the label the block saved and its `case/create/case_type` calculation
+ * (`Vellum/src/saveToCase.js::parseBindElement`): a calculation that is one
+ * quoted type replaces the saved label, and any other calculation clears it,
+ * so the type is the calculation's; with no calculation, or one Core cannot
+ * parse, the saved label stands. Neither runtime reads the label, so a saved
+ * label a calculation overrides is the editor's alone, which its next save
+ * writes as this one (`proof/editors/test_save_to_case_type_expression.py`).
+ * A blank saved label is returned as saved: a quoted type written in the
+ * editor's expression mode stays a calculation there.
+ */
+export function createTypeLabel(
+	saved: string | undefined,
+	calculate: string | undefined,
+): string | undefined {
+	if (saved === undefined || saved === "") return saved;
+	const node = parse(calculate);
+	if (node === undefined) return saved;
+	if (node.kind !== "string") return "";
+	return node.value === "" ? saved : node.value;
+}
+
 export function readFixedCaseType(
 	text: string | undefined,
 ): CaseTypeCalculation | undefined {
@@ -2090,7 +2113,14 @@ function readBlock(
 	}
 	const createTypeText = creates ? calc("case/create/case_type") : undefined;
 	const literalType = literalOf(createTypeText);
-	const declaredType = block.element.attribs["vellum:case_type"];
+	const savedLabel = block.element.attribs["vellum:case_type"];
+	// A create's saved label its own calculation overrides is the editor's
+	// alone: read the type the calculation gives, and keep the label to write
+	// back as it was saved.
+	const declaredType = creates
+		? createTypeLabel(savedLabel, createTypeText)
+		: savedLabel;
+	const editorLabel = declaredType !== savedLabel ? savedLabel : undefined;
 	const syntax = parse(createTypeText);
 	const branches =
 		syntax?.kind === "call" && syntax.name === "if" && syntax.args.length === 3
@@ -2194,9 +2224,11 @@ function readBlock(
 	// `caseOperationCaseTypeNameProblem`): the block's, and below a `case_type`
 	// row's and a link's.
 	if (
-		typeExpression === undefined &&
-		caseType !== "" &&
-		caseOperationCaseTypeNameProblem(caseType) !== undefined
+		(typeExpression === undefined &&
+			caseType !== "" &&
+			caseOperationCaseTypeNameProblem(caseType) !== undefined) ||
+		(editorLabel !== undefined &&
+			caseOperationCaseTypeNameProblem(editorLabel) !== undefined)
 	)
 		return fail(SAVE_TO_CASE_CLAIMS.caseTypeName);
 	// A bind on the block's own node, and a constraint or a type on a leaf.
@@ -3088,6 +3120,7 @@ function readBlock(
 			RESERVED_CASE_OPERATION_TYPES.has(caseType)
 				? { caseType: "", editorCaseType: caseType }
 				: { caseType }),
+			...(editorLabel !== undefined && { editorCaseType: editorLabel }),
 			block,
 			segments,
 			target,

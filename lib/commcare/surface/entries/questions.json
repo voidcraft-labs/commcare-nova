@@ -3464,7 +3464,7 @@
 		],
 		"valueClass": "savetocase-create",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: `caseOperations[] {action: create}`. A literal-only concatenation stays a calculation and keeps its empty HQ type metadata. Its fixed value is the operation’s catalog type. A standalone Survey can keep a root Text answer as its submitted case name, including its original whitespace and fixed text before or after the answer. A repeated create can explicitly share one case by using a Text key outside the repeat. A typed conditional choosing between two distinct declared types also keeps its empty HQ type metadata, when it creates a new case, writes the same compatible properties, and supplies no later case change. A fresh standalone create keeps a final guard that restores the primary type before the worker can read the case.",
+		"dispositionCell": "**HELD**: `caseOperations[] {action: create}`. A literal-only concatenation stays a calculation and keeps its empty HQ type metadata. A type label the block saved beside a calculation that gives another type (another quoted type, or any expression) is HQ's form builder's alone: it reads the calculation in place of the label (`saveToCase.js::parseBindElement`), neither runtime reads it, and Nova writes it back as saved (`placement.editorCaseType`). Its fixed value is the operation’s catalog type. A standalone Survey can keep a root Text answer as its submitted case name, including its original whitespace and fixed text before or after the answer. A repeated create can explicitly share one case by using a Text key outside the repeat. A typed conditional choosing between two distinct declared types also keeps its empty HQ type metadata, when it creates a new case, writes the same compatible properties, and supplies no later case change. A fresh standalone create keeps a final guard that restores the primary type before the worker can read the case.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -3520,11 +3520,11 @@
 		"id": "questions/savetocase-case-type-given-as-an-xpath",
 		"area": "questions",
 		"section": "Question types",
-		"item": "SaveToCase `case_type` given as an XPath outside the supported typed create range",
+		"item": "a SaveToCase create whose block saves a case type label (`vellum:case_type`) and whose `case/create/case_type` holds no calculation of the type: no bind there, or a bind with no `calculate`",
 		"surfaceKeys": ["mug:SaveToCase"],
 		"valueClass": "xpath-case-type",
 		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: a create with a computed type outside the supported declared range, or a calculated change of type. Every possible type must have a known case schema. Calculations cannot create platform-owned case types.",
+		"dispositionCell": "**HELD-NEW**: a device submits the `case_type` the form's data holds, blank where the data gives none, which Core (`CaseXmlParser.createCase`) and HQ's server (`update_strategy.py::_apply_create_action`) keep as the type, while HQ's form builder writes the label's type as the calculation on its next save (`saveToCase.js::getBindList`). A create whose calculation gives a type is held whatever label it saved, which the form builder replaces with the calculation's and neither runtime reads (`savetocase-calculated-create-type`, `savetocase-create-case-type-literal-case-name-owner-id-uuid-case`).",
 		"subject": "save-to-case",
 		"owner": "xform",
 		"platforms": {
@@ -3551,7 +3551,7 @@
 		"surfaceKeys": ["mug:SaveToCase"],
 		"valueClass": "calculated-create-type",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD** for a text expression that supplies the new case’s type. An undeclared result can carry text properties without adding a type to the app’s case catalog.",
+		"dispositionCell": "**HELD** for a text expression that supplies the new case’s type, beside a blank type label or any label the block saved, which HQ's form builder clears as it reads the expression and Nova writes back as saved. An undeclared result can carry text properties without adding a type to the app’s case catalog.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",

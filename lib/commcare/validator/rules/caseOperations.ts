@@ -835,8 +835,13 @@ function validateOperation(
 	const directWorker =
 		operation.action === "update" && operation.target.kind === "worker-record";
 	const directOpeningChoice = directSelectionId && directlyChosen;
+	// A create's label is HQ's form builder's alone: the editor reads the
+	// create's type from its own calculation in place of it
+	// (`Vellum/src/saveToCase.js::parseBindElement`), and neither runtime
+	// reads it, so any label in the case type grammar keeps the create as it is.
 	if (
 		editorCaseType !== undefined &&
+		operation.action !== "create" &&
 		(!(
 			directlyCreated ||
 			directlySelected ||

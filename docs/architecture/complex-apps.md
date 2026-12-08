@@ -991,6 +991,13 @@ type among those destinations when the condition can be false. For an
 undeclared result, the operation supplies the writable text properties without
 adding a catalog entry or a schema row. HQ keeps the formula in the
 Save to Case block’s type calculation and leaves its editor type label empty.
+A create brought in with a label beside a calculation that gives another type
+(another quoted type, or any expression) keeps that label as
+`placement.editorCaseType`: HQ's form builder reads the calculation in place
+of the label (`Vellum/src/saveToCase.js::parseBindElement`), neither runtime
+reads it, and the emitter writes it back as saved. A label with no type
+calculation beside it is still refused, since a device then submits the type
+the form's data holds while the form builder's next save writes the label's.
 HQ receives the submitted type text. Core trims boundary code units when it
 writes the device row, and Preview uses that spelling in its device receipt
 and restored case instance.
