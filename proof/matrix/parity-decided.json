@@ -282,6 +282,7 @@
 	],
 	"hq-case-management": [
 		"hq-case-management/child-case-index-is-not-xml",
+		"hq-case-management/child-case-index-outside-android-floor",
 		"hq-case-management/child-case-index-with-a-slash",
 		"hq-case-management/child-case-invalid-index-appears-on-editor-save",
 		"hq-case-management/child-case-repeat-context-without-repeat",
@@ -327,7 +328,6 @@
 		"hq-case-management/save-references-differing",
 		"hq-case-management/save-to-case-close-worker-record",
 		"hq-case-management/save-to-case-computed-write-beside-own",
-		"hq-case-management/save-to-case-external-id-beside-own",
 		"hq-case-management/save-to-case-own-case-beside",
 		"hq-case-management/save-to-case-own-case-beside-a-fixed-write",
 		"hq-case-management/save-to-case-positioned-beside-own",
