@@ -13935,7 +13935,10 @@ def _one_save_to_case_write(form, block, case, *, permit_fixed_text=False):
 
 
 def worker_record_save_to_case_shape(use):
-    """An update-only worker block targeting the record selected from the case database."""
+    """An update-only worker block targeting the record selected from the case database: ``"condition"`` at the
+    root under its own condition, ``"repeat"`` in the rows of one repeat and ``"nested"`` in the rows of a repeat
+    inside another (a model iteration inside another repeat is left to that refused class); None for another
+    shape."""
     form, block = _form_element(use)
     if (form is None or block not in form.paths or block.get(f"{{{VELLUM}}}role") != "SaveToCase"
             or block.get(f"{{{VELLUM}}}case_type") != "commcare-user"):
@@ -13951,17 +13954,24 @@ def worker_record_save_to_case_shape(use):
     if selected is None or case_id is None or expression_tree(case_id.get("calculate") or "") != selected:
         return None
     if form.in_repeat(path):
-        scopes = [repeat for repeat in form.repeat_paths if path.startswith(f"{repeat}/")]
+        # One repeat level a scope: a model iteration's container and the body repeat of its rows are one.
+        containers = {form.paths[container] for container in form.model_repeats}
+        levels = [
+            repeat for repeat in form.repeat_paths
+            if path.startswith(f"{repeat}/") and (repeat in containers or repeat.rsplit("/", 1)[0] not in containers)
+        ]
+        if any(container in levels and any(container.startswith(f"{outer}/") for outer in levels)
+               for container in containers):
+            # A model iteration inside another repeat is the refused class of its own row.
+            return None
         parent = block.getparent()
-        if len(scopes) != 1:
-            return "repeat-held"
         if _local(parent).startswith("nova_condition_"):
             guard = form.bind(form.paths[parent])
             if guard is None or not guard.get("relevant"):
                 return None
             parent = parent.getparent()
         if _local(parent).startswith("nova_operations") and len(form.save_to_case) == 1:
-            return "repeat"
+            return "repeat" if len(levels) == 1 else "nested"
         return None
     parent = block.getparent()
     group = parent.getparent()

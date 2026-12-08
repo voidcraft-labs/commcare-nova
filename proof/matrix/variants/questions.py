@@ -3111,6 +3111,64 @@ def save_to_case_worker_in_query_repeat(authoring, app_id):
     _edit(authoring, app_id, "save-to-case-worker-in-query-repeat", transform)
 
 
+CHECK_NOTE_CLOSE = "ref=\"jr:itext('checks/check_note-label')\" />\n\t\t\t\t</input>"
+
+
+def _checks_in_members(text):
+    """``text`` with the counted repeat ``checks`` moved into each row of the counted repeat ``members``, as the
+    form builder writes a repeat dragged into another."""
+    text = _moved(text, '<checks jr:template="">', "</checks>", "<member_name />")
+    text = _moved(text, CHECKS_OPEN[: -len("\n\t\t\t<repeat")], CHECKS_CLOSE, MEMBER_NAME_CLOSE)
+    return _replaced(
+        text, [("/data/checks", "/data/members/checks", None), ("#form/checks", "#form/members/checks", None)]
+    )
+
+
+def save_to_case_worker_in_nested_repeat(authoring, app_id):
+    """In each row of the counted repeat ``checks``, moved into each row of ``members``, a Save to Case update of
+    the worker's record (``commcare-user``) saving the row's ``check_note``."""
+    group = "/data/members/checks/nova_operations"
+    read = "current()/../../../../../check_note"
+    block = _block(
+        "worker", "commcare-user", "<update><last_check/></update>", WORKER_CASE,
+        [("update/last_check", f'relevant="count({read}) &gt; 0" calculate="{read}"')],
+        group=group,
+    )
+
+    def transform(text):
+        return _with_blocks(_checks_in_members(text), [block], data_before="</checks>",
+                            binds_before=FIRST_SETVALUE, group_after=CHECK_NOTE_CLOSE, group=group)
+
+    _edit(authoring, app_id, "save-to-case-worker-in-nested-repeat", transform)
+
+
+def save_to_case_worker_under_nested_repeat_condition(authoring, app_id):
+    """The nested repeated worker update, inside a condition of its own in each inner row."""
+    group = "/data/members/checks/nova_operations"
+    condition = f"{group}/nova_condition_worker"
+    read = "current()/../../../../../../check_note"
+    data, binds = _block(
+        "worker", "commcare-user", "<update><last_check/></update>", WORKER_CASE,
+        [("update/last_check", f'relevant="count({read}) &gt; 0" calculate="{read}"')],
+        group=condition,
+    )
+
+    def transform(text):
+        text = _with_blocks(
+            _checks_in_members(text),
+            [(f"<nova_condition_worker>{data}</nova_condition_worker>",
+              f'<bind nodeset="{condition}" relevant="/data/weight &gt; 0"/>' + binds)],
+            data_before="</checks>",
+            binds_before=FIRST_SETVALUE,
+            group_after=CHECK_NOTE_CLOSE,
+            group=group,
+        )
+        return _replaced(text, [(f'<group ref="{group}"/>',
+                                 f'<group ref="{group}"><group ref="{condition}"/></group>', 1)])
+
+    _edit(authoring, app_id, "save-to-case-worker-under-nested-repeat-condition", transform)
+
+
 def nest_save_to_case_worker_query_repeat(authoring, app_id):
     """Add the worker change, then move its query repeat inside the members repeat."""
     save_to_case_worker_in_query_repeat(authoring, app_id)

@@ -41976,6 +41976,48 @@
 		]
 	},
 	{
+		"id": "hq-questions/save-to-case-worker-in-nested-repeat",
+		"base": "hq-questions",
+		"entry": "questions/a-savetocase-update-of-commcare-user-under-a-condition-or-inside-a-repeat",
+		"change": {
+			"op": "named",
+			"name": "save_to_case_worker_in_nested_repeat"
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/target/kind",
+				"value": "worker-record"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/writes/0/property",
+				"value": "last_check"
+			}
+		]
+	},
+	{
+		"id": "hq-questions/save-to-case-worker-under-nested-repeat-condition",
+		"base": "hq-questions",
+		"entry": "questions/a-savetocase-update-of-commcare-user-under-a-condition-or-inside-a-repeat",
+		"change": {
+			"op": "named",
+			"name": "save_to_case_worker_under_nested_repeat_condition"
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/condition/kind",
+				"value": "gt"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/target/kind",
+				"value": "worker-record"
+			}
+		]
+	},
+	{
 		"id": "hq-questions/save-to-case-worker-in-nested-query-repeat",
 		"base": "hq-questions",
 		"entry": "questions/model-iteration-repeat-nested-in-another-repeat-of-any-kind",

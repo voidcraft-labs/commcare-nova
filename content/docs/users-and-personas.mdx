@@ -148,7 +148,9 @@ A later profile sync can restore the value from the profile.
 A question inside a repeating section can save through a case change. Under
 **How often**, choose to run the change for each entry in one repeating section.
 The entries update the same worker record in the order they appear. If several
-rows save the same property, the last row that sends a value wins. A later
+rows save the same property, the last row that sends a value wins. A repeating
+section inside another works the same way: every entry of the inner section
+runs, outer entry by outer entry, in the order the form shows them. A later
 change to the worker’s record can still run when the repeating section is
 empty. When you bring in an Advanced form, a change that points to its
 automatic worker selection updates that same record. A worker record change

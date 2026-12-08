@@ -269,10 +269,6 @@ export const SAVE_TO_CASE_CLAIMS = defineClaims("caseManagement.saveToCase", {
 		`${F}/a-write-of-the-worker-s-record-to-a-key-no-worker-property-takes`,
 		"xform:model/instance//*",
 	),
-	workerFacet: refuse(
-		`${Q}/a-savetocase-update-of-commcare-user-under-a-condition-or-inside-a-repeat`,
-		MUG,
-	),
 	/** A form that writes the worker's record in a Save to Case block of
 	 *  `commcare-user` and in another update of it, a block or Case
 	 *  Management's (`index.ts::settleCaseChanges`). */
@@ -511,6 +507,11 @@ const REGION = {
 		BLOCK_KEYS,
 	),
 	inRepeat: regionClaims("take", `${Q}/savetocase-inside-a-repeat`, BLOCK_KEYS),
+	nestedWorker: regionClaims(
+		"take",
+		`${Q}/a-savetocase-update-of-commcare-user-under-a-condition-or-inside-a-repeat`,
+		BLOCK_KEYS,
+	),
 	hyphenated: regionClaims(
 		"take",
 		`${Q}/savetocase-property-names-with-hyphens-a-z-w-case-insensitive`,
@@ -1138,6 +1139,23 @@ function localName(element: Element): string {
 }
 
 /** The scope a block stands in, including a group within the form or a row. */
+/** How many repeats a block stands inside: each counted or added repeat, and
+ *  each model iteration, whose container and rows are one repeat. */
+function repeatsAround(xform: ReadXForm, block: ReadSaveToCaseBlock): number {
+	const repeats = new Set<DraftField>();
+	for (
+		let at = xform.nodes.get(block.path.join("/"))?.parent ?? null;
+		at !== null;
+		at = at.parent
+	) {
+		const role = xform.roles.get(at);
+		if (role?.kind === "query-row") repeats.add(role.repeat);
+		else if (role?.kind === "field" && role.field.kind === "repeat")
+			repeats.add(role.field);
+	}
+	return repeats.size;
+}
+
 function scopeOk(xform: ReadXForm, block: ReadSaveToCaseBlock): boolean {
 	const first = block.wrappers[0];
 	if (first === undefined) {
@@ -5297,12 +5315,16 @@ function claimAccepted(
 		...reading.proposals.map((one) => ({
 			block: one.block,
 			links: one.links,
-			// A block is claimed under the entry its own class names: one in a
-			// repeat under the repeat's, one writing a property whose name holds a
-			// hyphen under that one's, any other under its action's.
+			// A block is claimed under the entry its own class names: an update
+			// of the worker's record in a repeat inside another under that one's,
+			// another in a repeat under the repeat's, one writing a property whose
+			// name holds a hyphen under that one's, any other under its action's.
 			claim:
 				one.block.repeat !== null
-					? REGION.inRepeat
+					? one.target.kind === "worker-record" &&
+						repeatsAround(xform, one.block) > 1
+						? REGION.nestedWorker
+						: REGION.inRepeat
 					: one.writes.some((row) => row.property.includes("-"))
 						? REGION.hyphenated
 						: one.action === "create" || one.action === "own"
