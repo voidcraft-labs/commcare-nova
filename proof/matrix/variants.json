@@ -20171,12 +20171,12 @@
 			},
 			{
 				"key": ["form", { "$xmlns": [0, 2] }],
-				"pointer": "/caseOperations/2/placement/slot",
+				"pointer": "/caseOperations/3/placement/slot",
 				"value": "subcase-row"
 			},
 			{
 				"key": ["form", { "$xmlns": [0, 2] }],
-				"pointer": "/caseOperations/2/name/kind",
+				"pointer": "/caseOperations/3/name/kind",
 				"value": "format-date"
 			}
 		]
