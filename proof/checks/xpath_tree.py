@@ -313,7 +313,7 @@ def case_itemset_projection_spelling(before, after, nodesets, instances):
     """Core skips self steps and builds both external ID nodes from the case's value."""
     def leaf(text):
         match tree(text):
-            case ("path", None, None, steps):
+            case ("path", None, None, steps) | ("path", "SLASH", ("call", "current", ()), steps):
                 steps = tuple(step for step in steps if step != ("step", "self", "node()", ()))
                 match steps:
                     case (("step", ("child" | "attribute") as axis, name, ()),) if "*" not in name and not name.endswith("()"):

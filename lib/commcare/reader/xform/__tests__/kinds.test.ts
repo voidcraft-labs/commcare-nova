@@ -1331,7 +1331,7 @@ describe("a select whose choices are the worker's cases, read whole", () => {
 		]);
 	});
 
-	it.each(["", "./", "././"])(
+	it.each(["", "./", "././", "current()/", "current()/./"])(
 		"reads explicit child and attribute axes on case choices with prefix %s",
 		async (prefix) => {
 			const { outcome } = await questionFindings("region = 'north'", {
