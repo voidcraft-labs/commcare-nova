@@ -967,6 +967,60 @@ describe("PostgresCaseStore — atomic case schema changes", () => {
 		expect(indexes).toEqual([]);
 	});
 
+	it.each(["automatic", "manual"] as const)(
+		"restores the original spelling of a parked submitted decimal (%s)",
+		async (recovery) => {
+			const store = makeStore(OWNER_A);
+			const schema = (data_type: "decimal" | "int"): CaseType => ({
+				name: "patient",
+				properties: [{ name: "weight", label: proseText("Weight"), data_type }],
+			});
+			const caseId = "30000000-0000-0000-0000-000000000009";
+			const install = (dataType: "decimal" | "int") =>
+				store.applySchemaChange({
+					appId: APP_ID,
+					caseType: "patient",
+					caseTypeSchemas: buildSchemaMap(schema(dataType)),
+				});
+			await install("decimal");
+			await store.insert({
+				appId: APP_ID,
+				row: {
+					case_id: caseId,
+					case_type: "patient",
+					case_name: "Case",
+					properties: {},
+				},
+			});
+			const db = dbHandle.db as unknown as Kysely<Database>;
+			await db
+				.updateTable("cases")
+				.set({ properties: JSON.stringify({ weight: "7.25" }) })
+				.where("case_id", "=", caseId)
+				.execute();
+			const parked = await install("int");
+			expect(parked.parkedIds).toHaveLength(1);
+			if (recovery === "manual")
+				await db
+					.updateTable("parked_case_values")
+					.set({ dismissed_at: new Date() })
+					.where("id", "in", [...parked.parkedIds])
+					.execute();
+			const changed = await install("decimal");
+			expect(changed.restored).toBe(recovery === "automatic" ? 1 : 0);
+			if (recovery === "manual")
+				await expect(
+					store.unparkValues({ appId: APP_ID, ids: parked.parkedIds }),
+				).resolves.toEqual({ restored: 1, kept: 0 });
+			const row = await db
+				.selectFrom("cases")
+				.select("properties")
+				.where("case_id", "=", caseId)
+				.executeTakeFirstOrThrow();
+			expect(row.properties.weight).toBe("7.25");
+		},
+	);
+
 	it("on multi_select→text retype: array values join space-separated (the XForms wire convention)", async () => {
 		// A multi-select property's stored value is a JSONB array of
 		// selected option values; its string projection is the XForms

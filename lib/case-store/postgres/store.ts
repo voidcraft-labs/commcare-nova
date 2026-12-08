@@ -9,6 +9,7 @@ import {
 	CASE_SELECTION_MAXIMUM,
 } from "@/lib/domain/caseSelectionLimits";
 import { submittedActivityFacts } from "@/lib/domain/connectSubmissionFacts";
+import { numericAnswerText } from "@/lib/domain/expression/numberLiteral";
 import { CaptureSubmissionRejectedError } from "../errors";
 import {
 	FLAT_CLOSE_CASE_BYTES,
@@ -332,6 +333,16 @@ interface ValidatorCacheEntry {
 	/** Property keys the schema declares — the merged-update strip's allowlist. */
 	declared: ReadonlySet<string>;
 	lexicallyRetainedProperties: ReadonlySet<string>;
+}
+
+/** AJV checks the numeric value of a known submitted decimal. Keep the
+ * string itself wherever it is stored, including when a parked value returns. */
+function submittedDecimalValidationValue(value: unknown): unknown {
+	if (typeof value !== "string") return value;
+	const number = Number(value);
+	return Number.isFinite(number) && numericAnswerText(number) === value
+		? number
+		: value;
 }
 
 /** HQ resolves `parent/...` through every live `parent` identifier, regardless
@@ -7110,6 +7121,12 @@ export class PostgresCaseStore implements CaseStore {
 
 		const ajv = createCasePropertyValidator();
 		const validators = new Map<string, ValidateFunction<unknown> | null>();
+		const decimalSchema = schemaForDataType("decimal");
+		const decimalProperties = new Set(
+			Object.entries(args.schema.properties)
+				.filter(([, schema]) => isDeepStrictEqual(schema, decimalSchema))
+				.map(([name]) => name),
+		);
 		const conforms = (property: string, value: unknown): boolean => {
 			let validate = validators.get(property);
 			if (validate === undefined) {
@@ -7117,7 +7134,14 @@ export class PostgresCaseStore implements CaseStore {
 				validate = propSchema !== undefined ? ajv.compile(propSchema) : null;
 				validators.set(property, validate);
 			}
-			return validate !== null && validate(value) === true;
+			return (
+				validate !== null &&
+				validate(
+					decimalProperties.has(property)
+						? submittedDecimalValidationValue(value)
+						: value,
+				) === true
+			);
 		};
 		const candidates = entries.filter((entry) =>
 			conforms(entry.property, entry.original_value),
@@ -7621,7 +7645,12 @@ export class PostgresCaseStore implements CaseStore {
 					cache.set(key, validate);
 				}
 				if (validate === null) return "undeclared";
-				return validate(value) === true ? "fits" : "blocked";
+				const dataType = schemasByType.get(caseType)?.dataTypes.get(property);
+				const candidate =
+					dataType === "decimal"
+						? submittedDecimalValidationValue(value)
+						: value;
+				return validate(candidate) === true ? "fits" : "blocked";
 			},
 			currentTypeOf: (caseType, property) =>
 				schemasByType.get(caseType)?.dataTypes.get(property),
