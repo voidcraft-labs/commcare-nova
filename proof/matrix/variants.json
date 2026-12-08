@@ -44345,6 +44345,93 @@
 		]
 	},
 	{
+		"id": "hq-search/address-picker-with-its-own-address-input",
+		"base": "hq-search",
+		"entry": "case-search/address-picker-redundant-input",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties/1",
+			"value": {
+				"name": "village",
+				"label": {
+					"en": "Village"
+				},
+				"hint": {},
+				"hidden": false,
+				"allow_blank_value": false,
+				"exclude": false,
+				"required": {
+					"test": null,
+					"text": {},
+					"doc_type": "Assertion"
+				},
+				"validations": [],
+				"itemset": {
+					"doc_type": "Itemset"
+				},
+				"is_group": false,
+				"doc_type": "CaseSearchProperty",
+				"appearance": "address",
+				"input_": "address"
+			}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/1/kind",
+				"value": "address"
+			}
+		]
+	},
+	{
+		"id": "hq-search/address-picker-from-a-legacy-address-input",
+		"base": "hq-search",
+		"entry": "case-search/legacy-address-input-kept-as-address-appearance",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties/1",
+			"value": {
+				"name": "village",
+				"label": {
+					"en": "Village"
+				},
+				"hint": {},
+				"hidden": false,
+				"allow_blank_value": false,
+				"exclude": false,
+				"required": {
+					"test": null,
+					"text": {},
+					"doc_type": "Assertion"
+				},
+				"validations": [],
+				"itemset": {
+					"doc_type": "Itemset"
+				},
+				"is_group": false,
+				"doc_type": "CaseSearchProperty",
+				"input_": "address"
+			}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/1/kind",
+				"value": "address"
+			}
+		]
+	},
+	{
 		"id": "hq-search/another-case-type-searched",
 		"base": "hq-search",
 		"entry": "case-search/additional-case-types",
@@ -45378,6 +45465,148 @@
 		}
 	},
 	{
+		"id": "hq-search/translation-choice-label",
+		"base": "hq-search",
+		"entry": "case-search/search-choice-translation-key-label",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties/5",
+			"value": {
+				"name": "district",
+				"label": {
+					"en": "District"
+				},
+				"hint": {},
+				"input_": "select1",
+				"itemset": {
+					"doc_type": "Itemset",
+					"instance_id": "item-list:districts",
+					"nodeset": "instance('item-list:districts')/districts_list/districts",
+					"label": "jr:itext(name)",
+					"value": "id",
+					"sort": "name"
+				},
+				"hidden": false,
+				"allow_blank_value": false,
+				"exclude": false,
+				"required": {
+					"test": null,
+					"text": {},
+					"doc_type": "Assertion"
+				},
+				"validations": [],
+				"is_group": false,
+				"doc_type": "CaseSearchProperty"
+			}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/5/options/kind",
+				"value": "query"
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/5/options/labelAsTranslationId",
+				"value": true
+			}
+		]
+	},
+	{
+		"id": "hq-search/choices-read-another-search-s-answers",
+		"base": "hq-search",
+		"entry": "case-search/choice-reads-an-unavailable-search-answer-instance",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "search",
+			"menu": 0,
+			"name": "Clients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties/5",
+			"value": {
+				"name": "district",
+				"label": {
+					"en": "District"
+				},
+				"hint": {},
+				"input_": "select1",
+				"itemset": {
+					"doc_type": "Itemset",
+					"instance_id": "item-list:districts",
+					"nodeset": "instance('search-input:results:different_query')/input/field[@name = 'seed']",
+					"label": "@name",
+					"value": ".",
+					"sort": "."
+				},
+				"hidden": false,
+				"allow_blank_value": false,
+				"exclude": false,
+				"required": {
+					"test": null,
+					"text": {},
+					"doc_type": "Assertion"
+				},
+				"validations": [],
+				"is_group": false,
+				"doc_type": "CaseSearchProperty"
+			}
+		}
+	},
+	{
+		"id": "hq-search/choices-sorted-by-the-groups-fixture",
+		"base": "hq-search",
+		"entry": "case-search/choice-projection-fixture-is-not-loaded",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "search",
+			"menu": 0,
+			"name": "Clients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties/5",
+			"value": {
+				"name": "district",
+				"label": {
+					"en": "District"
+				},
+				"hint": {},
+				"input_": "select1",
+				"itemset": {
+					"doc_type": "Itemset",
+					"instance_id": "item-list:districts",
+					"nodeset": "instance('item-list:districts')/districts_list/districts",
+					"label": "name",
+					"value": "id",
+					"sort": "instance('groups')/groups"
+				},
+				"hidden": false,
+				"allow_blank_value": false,
+				"exclude": false,
+				"required": {
+					"test": null,
+					"text": {},
+					"doc_type": "Assertion"
+				},
+				"validations": [],
+				"is_group": false,
+				"doc_type": "CaseSearchProperty"
+			}
+		}
+	},
+	{
 		"id": "hq-search/choices-read-from-a-child-of-the-editor-itemset",
 		"base": "hq-search",
 		"entry": "case-search/choice-nodes-from-a-missing-lookup-column",
@@ -46136,6 +46365,59 @@
 				"default_value": "'2024-01-01 to 2024-12-31'"
 			}
 		}
+	},
+	{
+		"id": "hq-search/date-range-matching-a-parent-property",
+		"base": "hq-search",
+		"entry": "case-search/date-range-matching-a-related-case-property",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties/4",
+			"value": {
+				"name": "parent/last_visit",
+				"label": {
+					"en": "Last visit between"
+				},
+				"hint": {},
+				"input_": "daterange",
+				"hidden": false,
+				"allow_blank_value": false,
+				"exclude": false,
+				"required": {
+					"test": null,
+					"text": {},
+					"doc_type": "Assertion"
+				},
+				"validations": [],
+				"itemset": {
+					"doc_type": "Itemset"
+				},
+				"is_group": false,
+				"doc_type": "CaseSearchProperty"
+			}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/4/name",
+				"value": "parent/last_visit"
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/4/kind",
+				"value": "parameter"
+			}
+		]
 	},
 	{
 		"id": "hq-search/default-filter-and-field-sharing-a-name",
@@ -48265,6 +48547,196 @@
 					},
 					"message": "Choose a real village"
 				}
+			}
+		]
+	},
+	{
+		"id": "hq-search/name-check-allows-both-quotes",
+		"base": "hq-search",
+		"entry": "case-search/name-check-allows-both-quote-delimiters",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties/0/validations",
+			"value": [
+				{
+					"doc_type": "Assertion",
+					"test": "regex(if(count(instance('search-input:results')/input/field) > 0, instance('search-input:results')/input/field[@name = 'client_name'], ''), '^.+$')",
+					"text": {
+						"en": "Enter a name to search"
+					}
+				}
+			]
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/0/property",
+				"value": "case_name"
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/0/validation/rule/pattern",
+				"value": "^.+$"
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/0/validation/message",
+				"value": "Enter a name to search"
+			}
+		]
+	},
+	{
+		"id": "hq-search/field-key-with-an-apostrophe",
+		"base": "hq-search",
+		"entry": "case-search/prompt-key-containing-an-apostrophe",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "search",
+			"menu": 0,
+			"name": "Clients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties/1",
+			"value": {
+				"doc_type": "CaseSearchProperty",
+				"name": "worker's zone",
+				"label": {
+					"en": "Zone"
+				},
+				"exclude": true
+			}
+		}
+	},
+	{
+		"id": "hq-legacy-search-group-wording/check-reads-the-original-answer",
+		"base": "hq-legacy-search-group-wording",
+		"entry": "case-search/validation-calls-original-context",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties/1/validations",
+			"value": [
+				{
+					"doc_type": "Assertion",
+					"test": "string-length(current()) < 21",
+					"text": {
+						"en": "Use at most 20 letters"
+					}
+				}
+			]
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/0/validation/rule/kind",
+				"value": "lt"
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/0/validation/message",
+				"value": "Use at most 20 letters"
+			}
+		]
+	},
+	{
+		"id": "hq-legacy-search-group-wording/heading-key-without-wording",
+		"base": "hq-legacy-search-group-wording",
+		"entry": "case-search/search-heading-key-without-wording",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties",
+			"value": [
+				{
+					"name": "g",
+					"label": {
+						"en": "Personal details"
+					},
+					"hint": {},
+					"is_group": true,
+					"group_key": "h",
+					"hidden": false,
+					"allow_blank_value": false,
+					"exclude": false,
+					"required": {
+						"test": null,
+						"text": {},
+						"doc_type": "Assertion"
+					},
+					"validations": [],
+					"itemset": {
+						"doc_type": "Itemset"
+					},
+					"doc_type": "CaseSearchProperty"
+				},
+				{
+					"name": "name",
+					"label": {
+						"en": "Client name"
+					},
+					"hint": {},
+					"group_key": "h",
+					"hidden": false,
+					"allow_blank_value": false,
+					"exclude": false,
+					"required": {
+						"test": null,
+						"text": {},
+						"doc_type": "Assertion"
+					},
+					"validations": [],
+					"itemset": {
+						"doc_type": "Itemset"
+					},
+					"is_group": false,
+					"doc_type": "CaseSearchProperty"
+				}
+			]
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputGroups/0/savedGroupKey",
+				"value": "h"
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputGroups/0/savedLabelKey",
+				"value": "g"
 			}
 		]
 	},
