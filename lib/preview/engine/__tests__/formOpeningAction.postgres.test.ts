@@ -135,6 +135,228 @@ afterEach(() => {
 	vi.unstubAllEnvs();
 });
 
+it.each([
+	{
+		name: "wildcards",
+		slug: "wildcards",
+		fixture: "wildcard-paths-source.json",
+		label: "Patient name for the wildcard visit",
+	},
+	{
+		name: "repeat count",
+		slug: "repeat-count",
+		fixture: "generated-repeat-count-source.json",
+		label: "Patient name for the visit",
+	},
+] as const)(
+	"submits the retained HQ registration with $name through signed Preview",
+	async ({ name, slug, fixture, label }) => {
+		vi.stubEnv(
+			"BETTER_AUTH_SECRET",
+			"synthetic signed generated instance proof",
+		);
+		const retained = JSON.parse(
+			readFileSync(`proof/hq-reads/worker-choice-journeys/${fixture}`, "utf8"),
+		) as LaneReadInput;
+		const imported = await readForLane({ ...retained, claims: "counts" });
+		if (imported.kind !== "read") throw new Error(JSON.stringify(imported));
+		const app = `signed-generated-instance-${slug}`;
+		const source = { ...imported.doc, appId: app };
+		const [module] = source.moduleOrder;
+		const [form] = source.formOrder[module];
+		const roots = new Map(
+			source.fieldOrder[form].map((uuid) => [source.fields[uuid].id, uuid]),
+		);
+		const question = roots.get("patient_name");
+		if (question === undefined)
+			throw new Error("Missing the adopted name question.");
+		const edited = mutationCommitVerdict(
+			source,
+			[
+				{
+					kind: "updateField",
+					uuid: question,
+					targetKind: "text",
+					patch: { label: proseText(label) },
+				},
+			],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (!edited.ok) throw new Error(JSON.stringify(edited.findings));
+		await h.seedProjectMember(member.id, project, "editor");
+		await h.seedAppWithBlueprint(edited.nextDoc, {
+			id: app,
+			owner: member.id,
+			projectId: project,
+		});
+		const pool = h.pool();
+		await pool.query(
+			`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+		 VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+			[member.session, member.id],
+		);
+		await pool.query(
+			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+		 VALUES ($1,$2,'prior-patient','patient','Previously registered','open',$3,'{"unrelated":"retained"}')`,
+			[app, project, member.id],
+		);
+		const device = webAppsDevice();
+		const authorization = await resolveAuthorizedPreviewContext({
+			appId: app,
+			required: "edit",
+			loadBlueprint: true,
+			device,
+		});
+		if (authorization.kind !== "ready" || !authorization.blueprint)
+			throw new Error(JSON.stringify(authorization));
+		const doc = hydratePersistedBlueprint(authorization.blueprint);
+		expect(doc.fields[question]).toMatchObject({ label: proseText(label) });
+		const run = v7();
+		const entry = v7();
+		const digest = await blueprintRevisionDigest(doc);
+		const opening = await readFormOpeningAction(
+			{ app, module, form, run, entry, blueprintDigest: digest },
+			device,
+		);
+		if (opening.kind !== "opening" || !opening.projection.complete)
+			throw new Error(JSON.stringify(opening));
+		const store = createBlueprintDocStore();
+		store.getState().load(doc);
+		const controller = new EngineController();
+		const patientName = "Patient seen by the signed Preview worker";
+		try {
+			controller.setDocStore(store);
+			controller.setPreviewDevice(device);
+			controller.setPreviewIdentity(authorization.identity);
+			await controller.activateFormAsync(
+				form,
+				undefined,
+				restoreOpeningCases(opening.projection.cases, doc.caseTypes),
+				undefined,
+				{
+					appId: app,
+					boundCases: [],
+					openedEntryKey: entry,
+					menuSelections: {},
+					heldEntryValues: opening.projection.resolvedEntries,
+					openingLookup: restoreOpeningLookup(opening.projection.lookup),
+				},
+			);
+			expect(
+				await controller.setValueAtAsync("/data/patient_name", patientName),
+			).toBe(true);
+			const value = (id: string) => {
+				const uuid = roots.get(id);
+				if (uuid === undefined)
+					throw new Error(`Missing imported form value ${id}.`);
+				return controller.store.getState()[uuid]?.value;
+			};
+			if (name === "wildcards") {
+				expect(
+					Object.fromEntries(
+						[
+							"context_count",
+							"context_position",
+							"outside_count",
+							"outside_first",
+							"outside_missing",
+							"outside_reindexed",
+							"outside_second",
+							"outside_third",
+							"relative_position",
+							"root_with_false_predicate",
+							"root_with_position",
+							"root_with_zero_position",
+						].map((id) => [id, value(id)]),
+					),
+				).toEqual({
+					context_count: "1",
+					context_position: "0",
+					outside_count: "2",
+					outside_first: "",
+					outside_missing: "0",
+					outside_reindexed: "third",
+					outside_second: "second",
+					outside_third: "third",
+					relative_position: "1",
+					root_with_false_predicate: "2",
+					root_with_position: "2",
+					root_with_zero_position: "2",
+				});
+			} else {
+				const repeat = roots.get("visit_rows");
+				if (repeat === undefined)
+					throw new Error("Missing the adopted visit rows.");
+				expect(await controller.setValueAtAsync("/data/wanted", "2")).toBe(
+					true,
+				);
+				expect(controller.getRepeatCount(repeat)).toBe(2);
+				expect(
+					await controller.setValueAtAsync(
+						"/data/visit_rows[1]/note",
+						"Second visit",
+					),
+				).toBe(true);
+				expect(await controller.setValueAtAsync("/data/wanted", "-2")).toBe(
+					true,
+				);
+				expect(value("requested_visits")).toBe("-2");
+				expect(controller.getRepeatCount(repeat)).toBe(2);
+				expect(
+					controller.store.getState()["/data/visit_rows[1]/note"]?.value,
+				).toBe("Second visit");
+			}
+			const ready = await controller.computeSubmissionMutationAsync(
+				{ caseIds: [] },
+				entry,
+			);
+			if (!ready) throw new Error("The signed registration could not submit.");
+			const result = await submitFormAction(
+				{
+					...ready.mutation,
+					formOpening: { module, run, evidence: opening.evidence },
+				},
+				app,
+				digest,
+				undefined,
+				undefined,
+				undefined,
+				device,
+				undefined,
+				run,
+			);
+			if (result.kind !== "registration")
+				throw new Error(JSON.stringify(result));
+			const { rows } = await pool.query(
+				`SELECT case_id, case_name, properties->>'requested_visits' AS requested,
+			        properties->>'unrelated' AS unrelated
+			   FROM cases WHERE app_id=$1 AND project_id=$2 AND case_type='patient'`,
+				[app, project],
+			);
+			expect(rows).toEqual(
+				expect.arrayContaining([
+					{
+						case_id: "prior-patient",
+						case_name: "Previously registered",
+						requested: null,
+						unrelated: "retained",
+					},
+					{
+						case_id: result.caseId,
+						case_name: patientName,
+						requested: name === "repeat count" ? "-2" : null,
+						unrelated: null,
+					},
+				]),
+			);
+			expect(rows).toHaveLength(2);
+		} finally {
+			controller.dispose();
+			await controller.awaitSettled();
+		}
+	},
+);
+
 it("restores a differently owned household through an adopted form's claim", async () => {
 	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic signed form claim secret");
 	const input = JSON.parse(
