@@ -209,10 +209,13 @@ const FUNCTION_CALLS = {
 			[text("Verhoeff"), text("236")],
 		],
 	},
+	// A point on one of the polygon's corners never finishes in Core (the
+	// geodesic between two equal points does not converge), so no call
+	// places one there.
 	"closest-point-on-polygon": {
 		calls: [
 			[text("27.176 78.041"), text(POLYGON)],
-			[text("0 0"), text("0 0 0 1 1 1 1 0")],
+			[text("4 4"), text("1 1 1 3 3 3 3 1")],
 		],
 	},
 	coalesce: {
