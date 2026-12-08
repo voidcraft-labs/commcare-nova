@@ -58,6 +58,7 @@ import {
 	switchExpr,
 	term,
 	timeLiteral,
+	valueList,
 	whenInput,
 	within,
 } from "@/lib/domain/expression/builders";
@@ -2537,6 +2538,44 @@ test("search matches numeric property values by stored spelling and orders them 
 		],
 	] as const)
 		expect(await matchedIds(db, predicate)).toEqual(expected);
+});
+
+test("retained decimals compare as restored text on a device and exact keywords in Search", async ({
+	db,
+}) => {
+	await seedProperties(db, [
+		["padded", { bmi: "007", nickname: "7" }],
+		["exact", { bmi: "7", nickname: "7" }],
+		["word", { bmi: "blue", nickname: "blue" }],
+		["number", { bmi: 7, nickname: "7.0" }],
+		["blank", {}],
+	]);
+	const value = prop("patient", "bmi");
+	const caption = prop("patient", "nickname");
+	const device = async (predicate: Expression) =>
+		(
+			await executeAgainstPredicate(
+				db,
+				compilePredicate(predicate, makeCtx(db, { reading: "casedb" })),
+			)
+		)
+			.map(({ case_id }) => case_id)
+			.sort();
+	expect(await device(eq(value, caption))).toEqual(
+		["blank", "exact", "number", "word"].sort(),
+	);
+	expect(await device(eq(value, literal("007")))).toEqual(["padded"]);
+	expect(await matchedIds(db, eq(value, literal(7)))).toEqual([
+		"exact",
+		"number",
+	]);
+	expect(await matchedIds(db, eq(value, literal("007")))).toEqual(["padded"]);
+	expect(
+		await matchedIds(
+			db,
+			eq(value, valueList(term(literal("007")), term(literal("blue")))),
+		),
+	).toEqual(["padded", "word"]);
 });
 
 test("a date or a number equal to text HQ's search does not convert finds the cases holding that exact text", async ({

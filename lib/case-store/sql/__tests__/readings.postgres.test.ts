@@ -634,15 +634,10 @@ test("reads the opaque case-id by its runtime value and keeps the restored owner
 	expect(await read("casedb", "owner_id", "text", "opening")).toBe("7.0");
 });
 
-test("uses JSON numbers for a typed read before a decimal schema becomes an integer schema", async ({
+test("reads retained values while a Decimal declaration becomes Whole number", async ({
 	db,
 }) => {
 	await seed(db);
-	await db
-		.updateTable("cases")
-		.set({ properties: JSON.stringify({ score: 7 }) })
-		.where("case_id", "=", CHILD)
-		.execute();
 	await db
 		.insertInto("case_type_schemas")
 		.values({
@@ -669,14 +664,48 @@ test("uses JSON numbers for a typed read before a decimal schema becomes an inte
 			],
 		]),
 	};
-	const value = compileExpression(term(prop("visit", "score")), ctx);
-	expect(
+	const scoreProperty = prop("visit", "score");
+	const scoreReference = term(scoreProperty);
+	const value = compileExpression(scoreReference, ctx);
+	const direct = compilePredicate(gt(scoreReference, literal(7)), ctx);
+	const afterChoice = compilePredicate(
+		gt(coalesce(scoreReference, term(literal(0))), literal(7)),
+		ctx,
+	);
+	for (const [score, expected] of [
+		[7, 7],
+		["7.0", 7],
+		["007", 7],
+		["7.5", 7.5],
+		["7.000000000000001", 7.000000000000001],
+		["7.000000000000000001", 7],
+		["blue", null],
+		["2147483648", 2147483648],
+		[10_000_000, null],
+		["1.0E7", null],
+	] as const) {
 		await db
-			.selectFrom("cases as c")
-			.where("c.case_id", "=", CHILD)
-			.select(value.as("value"))
-			.executeTakeFirstOrThrow(),
-	).toEqual({ value: 7 });
+			.updateTable("cases")
+			.set({ properties: JSON.stringify({ score }) })
+			.where("case_id", "=", CHILD)
+			.execute();
+		expect(
+			await db
+				.selectFrom("cases as c")
+				.where("c.case_id", "=", CHILD)
+				.select([
+					value.as("value"),
+					sql<boolean>`${direct}`.as("direct"),
+					sql<boolean>`${afterChoice}`.as("afterChoice"),
+				])
+				.executeTakeFirstOrThrow(),
+			JSON.stringify(score),
+		).toEqual({
+			value: expected,
+			direct: expected === null ? null : expected > 7,
+			afterChoice: expected === null ? null : expected > 7,
+		});
+	}
 });
 
 test("compares restored numeric leaves by text until the XPath operator requests a number", async ({

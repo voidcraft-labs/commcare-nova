@@ -10,8 +10,22 @@
 import { type Kysely, sql } from "kysely";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import type { CaseType } from "@/lib/domain";
-import { SEARCH_READING } from "@/lib/domain/expression/temporalType";
+import { type CaseType, calculatedColumn } from "@/lib/domain";
+import {
+	coalesce,
+	concat,
+	eq,
+	gt,
+	ifExpr,
+	isBlank,
+	literal,
+	prop,
+	term,
+} from "@/lib/domain/expression";
+import {
+	CASEDB_READING,
+	SEARCH_READING,
+} from "@/lib/domain/expression/temporalType";
 import { proseText } from "@/lib/domain/prose";
 import {
 	caseRowDisplayValue,
@@ -50,10 +64,7 @@ const PATIENT: CaseType = {
 		{ name: "case-id", label: proseText("Saved ID"), data_type: "text" },
 	],
 };
-const VISIT: CaseType = {
-	name: "visit",
-	properties: [{ name: "notes", label: proseText("Notes"), data_type: "text" }],
-};
+const VISIT: CaseType = { ...PATIENT, name: "visit" };
 const SCHEMAS = buildCaseTypeMap(
 	buildSimpleBlueprint([PATIENT, VISIT], APP_ID),
 );
@@ -177,37 +188,52 @@ async function modifiedOn(
 }
 
 describe("a follow-up that writes nothing", () => {
-	it("records the modifying worker and time on its one selected case", async () => {
-		const store = makeStore();
-		await seedPatient(makeStore(undefined, "original-worker"), ALICE, "Alice");
-		const [before] = await store.query({
-			reading: SEARCH_READING,
-			appId: APP_ID,
-			caseType: "patient",
-			caseIds: [ALICE],
-		});
+	it.each([null, "original-worker"])(
+		"records the modifying worker and time with the original opening worker %j",
+		async (openedBy) => {
+			const store = makeStore();
+			await seedPatient(
+				makeStore(undefined, "original-worker"),
+				ALICE,
+				"Alice",
+			);
+			if (openedBy)
+				await dbHandle.db
+					.updateTable("cases")
+					.set({ opened_by: openedBy })
+					.where("app_id", "=", APP_ID)
+					.where("case_id", "=", ALICE)
+					.execute();
+			const [before] = await store.query({
+				reading: SEARCH_READING,
+				appId: APP_ID,
+				caseType: "patient",
+				caseIds: [ALICE],
+			});
 
-		await submit(store, {
-			kind: "followup",
-			caseIds: [ALICE],
-			selection: { kind: "single", maximum: 1 },
-			caseType: "patient",
-		});
+			await submit(store, {
+				kind: "followup",
+				caseIds: [ALICE],
+				selection: { kind: "single", maximum: 1 },
+				caseType: "patient",
+			});
 
-		const [after] = await store.query({
-			reading: SEARCH_READING,
-			appId: APP_ID,
-			caseType: "patient",
-			caseIds: [ALICE],
-		});
-		expect(after?.modified_on?.getTime()).toBeGreaterThan(BEFORE.getTime());
-		expect(before?.modified_by).toBe("original-worker");
-		expect({ ...after, modified_on: null }).toEqual({
-			...before,
-			modified_by: ACTOR,
-			modified_on: null,
-		});
-	});
+			const [after] = await store.query({
+				reading: SEARCH_READING,
+				appId: APP_ID,
+				caseType: "patient",
+				caseIds: [ALICE],
+			});
+			expect(after?.modified_on?.getTime()).toBeGreaterThan(BEFORE.getTime());
+			expect(before?.modified_by).toBe("original-worker");
+			expect({ ...after, modified_on: null }).toEqual({
+				...before,
+				modified_by: ACTOR,
+				opened_by: openedBy ?? ACTOR,
+				modified_on: null,
+			});
+		},
+	);
 
 	it("keeps an unassigned parent's device owner until sync and assigns the submitted case in HQ", async () => {
 		const store = makeStore();
@@ -476,6 +502,217 @@ describe("a follow-up that writes nothing", () => {
 			);
 			if (property === "userid")
 				expect(persisted.properties).toMatchObject({ userid: expected });
+		},
+	);
+
+	it.each([
+		[7, true, "7.0"],
+		[10_000_000, true, "1.0E7"],
+		["007", true, "007"],
+		["blue", true, "blue"],
+		["", true, "21"],
+		["007", false, "21"],
+	] as const)(
+		"restores the text of a copied decimal leaf (stored %j, copy %j)",
+		async (stored, copy, expected) => {
+			const store = makeStore();
+			await seedPatient(store, ALICE, "Alice");
+			await sql`update cases set properties = properties || ${JSON.stringify({ weight: stored })}::jsonb where app_id = ${APP_ID} and case_id = ${ALICE}`.execute(
+				dbHandle.db,
+			);
+			await submit(
+				store,
+				{
+					kind: "followup",
+					caseType: "patient",
+					caseIds: [ALICE],
+					selection: { kind: "single", maximum: 1 },
+				},
+				[
+					envOp({
+						uuid: testUuid("copy-decimal-property"),
+						id: "copy_decimal",
+						action: "update",
+						caseType: "patient",
+						target: { kind: "session" },
+						writes: ["userid", "notes"].map((property) => ({
+							property,
+							value: ifExpr(
+								eq(literal(copy ? "yes" : "no"), literal("yes")),
+								coalesce(term(prop("patient", "weight")), term(literal(21))),
+								term(literal(21)),
+							),
+						})),
+					}),
+				],
+			);
+			const restored = await store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+			expect(restored.rows[0]?.properties).toEqual({
+				notes: expected,
+				weight: stored,
+				userid: expected,
+			});
+			const label = concat(
+				term(literal("ID ")),
+				coalesce(term(prop("patient", "userid")), term(literal("unknown"))),
+			);
+			const dose = concat(
+				term(literal("Dose ")),
+				coalesce(term(prop("patient", "weight")), term(literal(0.0001))),
+			);
+			const displayed = await store.query({
+				appId: APP_ID,
+				caseType: "patient",
+				reading: CASEDB_READING,
+				caseTypeSchemas: SCHEMAS,
+				calculated: [
+					calculatedColumn(
+						testUuid("copied-case-value"),
+						"Value",
+						term(prop("patient", "userid")),
+					),
+					calculatedColumn(testUuid("calculated-case-label"), "Label", label),
+					calculatedColumn(testUuid("calculated-dose"), "Dose", dose),
+				],
+			});
+			expect(displayed[0]?.calculated).toEqual({
+				[testUuid("copied-case-value")]: expected,
+				[testUuid("calculated-case-label")]: `ID ${expected}`,
+				[testUuid("calculated-dose")]:
+					`Dose ${stored === "" ? "1.0E-4" : stored === 7 ? "7.0" : stored === 10_000_000 ? "1.0E7" : stored}`,
+			});
+			expect(caseRowToFormPreload(restored.rows[0]).get("userid")).toBe(
+				expected,
+			);
+			for (const reading of [CASEDB_READING, SEARCH_READING]) {
+				const matches = await store.query({
+					appId: APP_ID,
+					caseType: "patient",
+					reading,
+					caseTypeSchemas: SCHEMAS,
+					predicate: gt(prop("patient", "userid"), literal(0)),
+				});
+				expect(matches.map((row) => row.case_id)).toEqual(
+					expected === "blue" ||
+						(reading === CASEDB_READING && expected === "1.0E7")
+						? []
+						: [ALICE],
+				);
+			}
+			const fallback = coalesce(
+				term(prop("patient", "weight")),
+				term(literal(21)),
+			);
+			const reused = await store.query({
+				appId: APP_ID,
+				caseType: "patient",
+				reading: CASEDB_READING,
+				caseTypeSchemas: SCHEMAS,
+				predicate: gt(fallback, literal(0)),
+			});
+			expect(reused.map((row) => row.case_id)).toEqual(
+				stored === "blue" || stored === 10_000_000 ? [] : [ALICE],
+			);
+			const blank = await store.query({
+				appId: APP_ID,
+				caseType: "patient",
+				reading: CASEDB_READING,
+				caseTypeSchemas: SCHEMAS,
+				predicate: isBlank(fallback),
+			});
+			expect(blank.map((row) => row.case_id)).toEqual([]);
+			const retained = await store.query({
+				appId: APP_ID,
+				caseType: "patient",
+				reading: CASEDB_READING,
+				caseTypeSchemas: SCHEMAS,
+				predicate: gt(prop("patient", "weight"), literal(0)),
+			});
+			expect(retained.map((row) => row.case_id)).toEqual(
+				stored === "" || stored === "blue" || stored === 10_000_000
+					? []
+					: [ALICE],
+			);
+			const selectedBranch = ifExpr(
+				eq(literal("read"), literal("read")),
+				term(prop("patient", "weight")),
+				term(literal(7)),
+			);
+			const resultComparison = calculatedColumn(
+				testUuid("result-case-leaves"),
+				"Compared values",
+				ifExpr(
+					eq(selectedBranch, term(prop("patient", "userid"))),
+					term(literal("Same")),
+					term(literal("Different")),
+				),
+			);
+			const results = await store.query({
+				appId: APP_ID,
+				caseType: "patient",
+				reading: SEARCH_READING,
+				caseTypeSchemas: SCHEMAS,
+				calculated: [resultComparison],
+			});
+			expect(results[0]?.calculated?.[resultComparison.uuid]).toBe(
+				copy && stored !== "" && typeof stored === "string"
+					? "Same"
+					: "Different",
+			);
+			for (const [other, matches] of [
+				[term(prop("patient", "userid")), copy && stored !== ""],
+				[term(literal(7)), stored === 7 || stored === "007"],
+				[term(literal("7")), false],
+			] as const) {
+				const cases = await store.query({
+					appId: APP_ID,
+					caseType: "patient",
+					reading: CASEDB_READING,
+					caseTypeSchemas: SCHEMAS,
+					predicate: eq(selectedBranch, other),
+				});
+				expect(cases.map((row) => row.case_id)).toEqual(matches ? [ALICE] : []);
+			}
+			await submit(
+				store,
+				{
+					kind: "followup",
+					caseType: "patient",
+					caseIds: [ALICE],
+					selection: { kind: "single", maximum: 1 },
+				},
+				[
+					envOp({
+						uuid: testUuid("retype-with-copied-decimal"),
+						id: "retype_decimal",
+						action: "update",
+						caseType: "patient",
+						target: { kind: "session" },
+						retype: "visit",
+						writes: [
+							{ property: "notes", value: term(literal("Changed type")) },
+						],
+					}),
+				],
+			);
+			const retyped = await store.query({
+				appId: APP_ID,
+				caseType: "visit",
+				reading: SEARCH_READING,
+			});
+			expect(retyped).toEqual([
+				expect.objectContaining({
+					case_id: ALICE,
+					properties: {
+						notes: "Changed type",
+						weight: stored,
+						userid: expected,
+					},
+				}),
+			]);
 		},
 	);
 

@@ -37,6 +37,7 @@ export {
 	compileCaseDatumNodeTest,
 	compileDeviceTextExpression,
 	compileExpression,
+	compileRecordColumnValue,
 	compileSubmissionValue,
 } from "./compileExpression";
 export type { IntervalTextKey } from "./compileIntervalText";

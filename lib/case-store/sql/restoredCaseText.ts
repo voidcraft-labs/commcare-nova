@@ -76,6 +76,28 @@ export interface RestoredPropertyTypes {
 	readonly devicePropertyTypes?: import("../store").DeviceCaseDatabase["propertyTypes"];
 }
 
+/** Inline Search rows use the saved app's property declarations to render
+ * old JSON numbers in the same form as the delivered result instance. */
+export function searchResultCaseText(
+	alias: string,
+	property: string,
+	types: RestoredPropertyTypes,
+	raw: AliasableExpression<unknown>,
+): AliasableExpression<unknown> {
+	const decimalTypes = [...(types.caseTypeSchemas?.values() ?? [])]
+		.filter((type) =>
+			type.properties.some(
+				(field) => field.name === property && field.data_type === "decimal",
+			),
+		)
+		.map((type) => type.name);
+	if (decimalTypes.length === 0) return raw;
+	const json = sql`${sql.ref(`${alias}.properties`)} -> ${property}::text`;
+	return sql`case when jsonb_typeof(${json}) = 'number'
+		and ${caseTypeAt(alias, "results")} = any(${decimalTypes}::text[])
+		then public.nova_device_decimal_text((${json})::float8) else ${raw} end`;
+}
+
 /** The text of an XML case leaf after the device has restored it. */
 export function restoredPropertyText(
 	alias: string,

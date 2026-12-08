@@ -621,6 +621,11 @@ export function canReturnNumericCaseText(
 		return canReturnNumericCaseText(conditionalBranches(expr.args), ctx);
 	switch (expr.kind) {
 		case "term": {
+			if (expr.term.kind === "field")
+				return (
+					ctx.formFieldHeld?.get(expr.term.uuid) === "string" &&
+					isNumericOperand(expr, ctx)
+				);
 			if (expr.term.kind !== "prop") return false;
 			const type = storedTextDataType(expr.term, ctx);
 			return type === "decimal" || type === "int";
@@ -672,6 +677,12 @@ export function compileCaseScalar(
 		if (chosen)
 			return sql`to_jsonb((${compileChosenCaseProperty(chosen, ctx, "stored-text")})::text)`;
 	}
+	if (
+		expr.kind === "term" &&
+		expr.term.kind === "field" &&
+		ctx.formFieldHeld?.get(expr.term.uuid) === "string"
+	)
+		return sql`to_jsonb((${compileTerm(expr.term, ctx)})::text)`;
 	if (isNumericOperand(expr, ctx)) {
 		if (
 			expr.kind === "term" &&
@@ -1022,6 +1033,17 @@ export function compileReadingText(
 		eb.fn<Date>("timezone", [eb.val("UTC"), compiled]),
 		eb.val(HQ_DATETIME_PATTERN),
 	]);
+}
+
+/** A calculated column displays the result's actual restored case text.
+ * Other results keep the projection the column renderer already consumes. */
+export function compileRecordColumnValue(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> {
+	return canReturnNumericCaseText(expr, ctx)
+		? caseScalarText(expr, ctx)
+		: compileExpression(expr, ctx);
 }
 
 /**

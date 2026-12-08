@@ -92,7 +92,7 @@ import {
 	compileRelationPath,
 	relationPathContextFrom,
 } from "./compileRelationPath";
-import { coreNumber, coreSortNumber } from "./coreSortNumber";
+import { coreSortNumber } from "./coreSortNumber";
 import type { Database } from "./database";
 import {
 	JSONB_READ_OPERATOR_FOR_DATA_TYPE,
@@ -107,6 +107,7 @@ import {
 	caseTypeAt,
 	compileStoredDate,
 	restoredPropertyText,
+	searchResultCaseText,
 	storedJsonbText,
 } from "./restoredCaseText";
 import {
@@ -814,8 +815,8 @@ export function compileChosenCaseProperty(
 		anchorAlias: CHOSEN_CASE_ALIAS,
 		caseType,
 		property,
-		read: reading,
 		ctx,
+		read: reading,
 	});
 	return restoredCaseValue(
 		ctx,
@@ -1413,16 +1414,9 @@ function jsonbColumnRead(args: {
 				then (${jsonRead})::double precision end end`;
 	}
 	if (dataType === "int" || dataType === "decimal") {
-		// CommCare retypes leave text untouched. Only read that text as a
-		// number here. Lexical consumers still read the original JSON value.
-		const raw = (eb as DynamicExprBuilder)
-			.ref(propertiesRef, "->")
-			.key(property);
-		const parsed = coreNumber(jsonRead, args.viewerTimeZone);
-		const retained = sql`nullif(${parsed}, 'NaN'::double precision)`;
-		const numeric =
-			dataType === "decimal" ? eb.cast(retained, "numeric") : retained;
-		return sql`(case when jsonb_typeof(${raw}) = 'string' then ${numeric} else ${eb.cast(jsonRead, cast)} end)`;
+		// Numeric consumers see the restored text even when the declaration
+		// has changed. Keep Java's binary64 result for ordered comparisons.
+		return compileDeviceCaseNumber(jsonRead, args.viewerTimeZone);
 	}
 	if (dataType === "datetime") return compileStoredInstant(jsonRead);
 	if (dataType === "multi_select")
@@ -1524,7 +1518,9 @@ function casePropertyText(
 		return sql`coalesce(nullif(${scalarColumnRef(alias, "owner_id")}, ''), ${scalarColumnRef(alias, "modified_by")})`;
 	return reading === "casedb"
 		? restoredPropertyText(alias, property, types, raw, literalOwnerChild)
-		: raw;
+		: reading === "results"
+			? searchResultCaseText(alias, property, types, raw)
+			: raw;
 }
 
 /** A reserved column as the read asks for it. Only a text column has stored

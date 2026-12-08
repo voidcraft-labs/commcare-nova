@@ -142,6 +142,7 @@ import {
 	compileExpression,
 	compileIntervalText,
 	compilePredicate,
+	compileRecordColumnValue,
 	compileRelationPath,
 	expressionContextFor,
 	type PredicateCompileContext,
@@ -1350,7 +1351,9 @@ export class PostgresCaseStore implements CaseStore {
 			const expr =
 				"deviceText" in column
 					? compileDeviceTextExpression(column.expression, columnContext)
-					: compileExpression(column.expression, columnContext);
+					: "kind" in column
+						? compileRecordColumnValue(column.expression, columnContext)
+						: compileExpression(column.expression, columnContext);
 			qb = qb.select(expr.as(aliasFor(column.uuid)));
 		}
 		for (const [id, key] of distances) {
@@ -2047,7 +2050,9 @@ export class PostgresCaseStore implements CaseStore {
 					const value =
 						"deviceText" in column
 							? compileDeviceTextExpression(column.expression, rowContext)
-							: compileExpression(column.expression, rowContext);
+							: "kind" in column
+								? compileRecordColumnValue(column.expression, rowContext)
+								: compileExpression(column.expression, rowContext);
 					rows = rows.select(value.as(aliasFor(column.uuid)));
 				}
 				for (const column of related) {

@@ -145,6 +145,7 @@ import {
 	compileCaseScalar,
 	compileDeviceTextExpression,
 	compileExpression,
+	compileReadingText,
 	compileTemporalValues,
 	type ExpressionCompileContext,
 	orderedCaseNumber,
@@ -2600,8 +2601,8 @@ function compileAbsenceCheck(
 	// '' asks PostgreSQL to cast the empty string to that type and throws.
 	// Casting both uses also gives otherwise-untyped runtime bindings a type
 	// in the IS NULL arm. NULL stays NULL; nonempty values stay nonblank.
-	const operand = eb.cast(compileValueExprOperand(left, ctx), "text");
-	return eb.or([eb(operand, "is", null), eb(operand, "=", eb.val(""))]);
+	const operand = compileReadingText(left, expressionContextFor(ctx));
+	return blankText(eb.cast(operand, "text"));
 }
 
 /**

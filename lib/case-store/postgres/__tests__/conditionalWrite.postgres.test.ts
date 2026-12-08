@@ -622,7 +622,9 @@ describe("conditional numeric writes", () => {
 				return results;
 			});
 			await vi.waitFor(() => expect(submitted).toBe(true));
-			expect(await submission).toMatchObject([{ status: "fulfilled" }]);
+			const [result] = await submission;
+			if (result?.status === "rejected") throw result.reason;
+			expect(result).toMatchObject({ status: "fulfilled" });
 		} finally {
 			releaseWriter.resolve();
 			await submission;
