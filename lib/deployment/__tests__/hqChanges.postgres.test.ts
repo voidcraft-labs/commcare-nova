@@ -3424,19 +3424,9 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 		const key = fixtureKey(E2E_PROJECT);
 		return withHttpPeer(async (peer) => {
 			serveEmission(peer, served, 2);
-			const answer = await readHqAppForReview(actor, key, {
-				onEvent: () => {},
-			});
-			if (answer.kind !== "review")
-				console.log(
-					"SCRATCH-DEBUG",
-					JSON.stringify(
-						(peer.getCallHistory()?.calls() ?? []).map(
-							({ method, fullUrl }) => `${method} ${fullUrl}`,
-						),
-					),
-				);
-			const read = reviewOf(answer);
+			const read = reviewOf(
+				await readHqAppForReview(actor, key, { onEvent: () => {} }),
+			);
 			const created = await createFromReview(actor, createInputFor(key, read), {
 				onEvent: () => {},
 			});
