@@ -2160,3 +2160,320 @@ function initialSessionCaseTypes(
 			]
 		: [primary];
 }
+
+// ---------------------------------------------------------------------------
+// The device's order and HQ's order of one submission's case blocks
+// ---------------------------------------------------------------------------
+
+/** HQ's server applies one case's blocks by the first action each holds,
+ * equal ranks in document order (`casexml/apps/case/xform.py::
+ * get_case_updates`, `order_updates`, `casexml/apps/case/const.py::
+ * CASE_ACTIONS`). A device applies every block in document order (Core's
+ * `CaseXmlParser`, on Android and in Formplayer). */
+const SERVER_BLOCK_RANK = { create: 0, update: 1, index: 2, close: 3 } as const;
+
+type ServerBlockRank = keyof typeof SERVER_BLOCK_RANK;
+
+/**
+ * Two blocks of one submission that may change one case, which a device
+ * applies in one order and HQ's server in the other:
+ *
+ * - `device-refuses`: the earlier block updates, closes or links a case that
+ *   only the later block creates, under an id no earlier submission can have
+ *   made. Core refuses an update or close of a case it does not hold
+ *   (`CaseXmlParser.loadCase`), so the worker cannot submit the form. HQ
+ *   would apply the create first, but never receives the form.
+ * - `after-sync`: both blocks set something of the case (a property, its
+ *   name, owner or type, or a link) to values that may differ. The device
+ *   keeps the later block's value until the worker syncs; HQ applies the
+ *   later block first, so after sync the case holds the earlier block's.
+ * - `same-order`: both blocks set something of the case to values that may
+ *   differ, and HQ keeps the submitted order, so the device and HQ both keep
+ *   the later block's value.
+ */
+export interface CaseEffectOrderDifference {
+	readonly kind: "device-refuses" | "after-sync" | "same-order";
+	/** The block the submission holds first. */
+	readonly earlier: Uuid;
+	/** The block HQ's server applies first. */
+	readonly later: Uuid;
+	/** What both set, for `after-sync`: a property name, `case_name`,
+	 *  `owner_id`, `case_type`, or `index:<identifier>`. */
+	readonly facets: readonly string[];
+	/** Whether the two blocks are rows of one repeat, the earlier block in an
+	 *  earlier row. */
+	readonly acrossRows: boolean;
+}
+
+interface SubmittedCaseBlock {
+	readonly operation: CaseOperation;
+	readonly repeats: readonly Uuid[];
+}
+
+/** The blocks of `layout` in submitted order. HQ's build puts the case block
+ * of a repeat's only Basic child case, and of an advanced open action kept in
+ * a row, at the start of its row (`app_manager/xform.py::XForm.
+ * _create_casexml`, `subcase_node.insert(0, …)`), ahead of the row's authored
+ * blocks. */
+function submittedCaseBlocks(
+	layout: readonly CaseEffectLayoutNode[],
+	placementOf: (operation: CaseOperation) => CasePlacement | undefined,
+	repeats: readonly Uuid[] = [],
+): SubmittedCaseBlock[] {
+	return layout.flatMap((node): SubmittedCaseBlock[] => {
+		if (node.kind === "generated")
+			return node.operations.map((operation) => ({ operation, repeats }));
+		if (node.kind === "positioned")
+			return [{ operation: node.operation, repeats }];
+		if (node.kind === "repeat") {
+			const row = [...repeats, node.repeat];
+			const blocks = submittedCaseBlocks(node.children, placementOf, row);
+			const startsRow = (block: SubmittedCaseBlock) => {
+				const placement = placementOf(block.operation);
+				return (
+					block.repeats.length === row.length &&
+					((placement?.kind === "basic" && placement.slot === "subcase-row") ||
+						(placement?.kind === "advanced" && placement.row === true))
+				);
+			};
+			return [
+				...blocks.filter(startsRow),
+				...blocks.filter((block) => !startsRow(block)),
+			];
+		}
+		return submittedCaseBlocks(node.children, placementOf, repeats);
+	});
+}
+
+function serverBlockRank(
+	operation: CaseOperation,
+	formType: string | undefined,
+): ServerBlockRank {
+	if (operation.action === "create") return "create";
+	if (operation.action === "own") {
+		if (formType === "registration") return "create";
+		if (
+			(operation.writes ?? []).some((write) => write.via === undefined) ||
+			operation.name !== undefined ||
+			operation.owner !== undefined
+		)
+			return "update";
+		if (operation.links?.length) return "index";
+		return formType === "close" ? "close" : "update";
+	}
+	if (
+		(operation.writes ?? []).some((write) => write.via === undefined) ||
+		operation.rename !== undefined ||
+		operation.owner !== undefined ||
+		operation.retype !== undefined ||
+		operation.retypeExpression !== undefined
+	)
+		return "update";
+	if (operation.action === "update" && operation.links?.length) return "index";
+	return operation.action === "close" || operation.closeAfter === true
+		? "close"
+		: "update";
+}
+
+/** The case a block changes, as an order proof names it. */
+function blockTarget(
+	operation: CaseOperation,
+	formType: string | undefined,
+): KnownTarget {
+	if (operation.action === "own")
+		return formType === "registration"
+			? { kind: "op", opUuid: operation.uuid }
+			: { kind: "session" };
+	if (operation.action === "create")
+		return { kind: "op", opUuid: operation.uuid };
+	return operation.target as KnownTarget;
+}
+
+/** What one block sets of its case, with the value it sets where one
+ *  expression or type names it. */
+function blockFacets(
+	operation: CaseOperation,
+): ReadonlyMap<string, Expression | string | undefined> {
+	const facets = new Map<string, Expression | string | undefined>();
+	const set = (facet: string, value: Expression | string | undefined) =>
+		facets.set(facet, facets.has(facet) ? undefined : value);
+	if (operation.action === "create") {
+		set("case_type", operation.typeExpression ?? operation.caseType);
+		set("case_name", operation.name);
+		set("owner_id", operation.owner);
+	}
+	if (operation.action === "own") {
+		if (operation.name !== undefined) set("case_name", operation.name);
+		if (operation.owner !== undefined) set("owner_id", operation.owner);
+	}
+	if (operation.action === "update" || operation.action === "create") {
+		if (operation.rename !== undefined)
+			set(
+				"case_name",
+				operation.renameCondition === undefined ? operation.rename : undefined,
+			);
+		if (operation.action === "update" && operation.owner !== undefined)
+			set(
+				"owner_id",
+				operation.ownerCondition === undefined ? operation.owner : undefined,
+			);
+		if (
+			operation.retype !== undefined ||
+			operation.retypeExpression !== undefined
+		)
+			set(
+				"case_type",
+				operation.retypeCondition === undefined
+					? (operation.retypeExpression ?? operation.retype)
+					: undefined,
+			);
+	}
+	for (const write of operation.writes ?? []) {
+		if (write.via !== undefined) continue;
+		const property = write.property === "name" ? "case_name" : write.property;
+		set(property, write.condition === undefined ? write.value : undefined);
+	}
+	if (operation.action !== "close")
+		for (const link of operation.links ?? [])
+			set(`index:${link.identifier}`, undefined);
+	return facets;
+}
+
+/**
+ * Where the device's order and HQ's server order of one form's case blocks
+ * can leave a case different, or stop the submission on the device
+ * (`CaseEffectOrderDifference`). The blocks stand in the order the form
+ * submits them (`caseEffectLayout`, with the blocks Case Management appends
+ * after the authored content when `appendedRoot` names them). Two blocks of
+ * one repeat are compared in both orders, since a block of an earlier row
+ * precedes every block of a later row.
+ *
+ * Nova holds every such form as written: a worker sees the device's result
+ * until sync, and the case holds HQ's result after it. Only `device-refuses`
+ * is a submission CommCare refuses; `same-order` is where both keep one
+ * result that depends on the blocks' order.
+ */
+export function caseEffectOrderDifferences(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	operations: readonly CaseOperation[] = orderedCaseOperations(
+		doc.forms[formUuid] ?? {},
+	),
+	appendedRoot?: readonly Uuid[],
+	placements?: ReadonlyMap<Uuid, CasePlacement>,
+): readonly CaseEffectOrderDifference[] {
+	const formType = doc.forms[formUuid]?.type;
+	const layout = caseEffectLayout(
+		doc,
+		formUuid,
+		operations,
+		appendedRoot,
+		true,
+		placements,
+	);
+	const blocks =
+		layout !== undefined &&
+		caseOperationsInLayout(layout).length === operations.length
+			? submittedCaseBlocks(
+					layout,
+					(operation) => placements?.get(operation.uuid) ?? operation.placement,
+				)
+			: caseOperationsInSubmissionOrder(doc, formUuid, operations).map(
+					(operation) => ({
+						operation,
+						repeats: operation.forEach ? [operation.forEach.repeat] : [],
+					}),
+				);
+	const creates = new Map<Uuid, CaseOperation>(
+		operations.flatMap((operation) =>
+			operation.action === "create" ||
+			(operation.action === "own" && formType === "registration")
+				? [[operation.uuid, operation] as const]
+				: [],
+		),
+	);
+	const rootFields = fieldsOutsideRepeats(doc, formUuid);
+	const rootTextFields = scalarTextFields(doc, rootFields);
+	const differences: CaseEffectOrderDifference[] = [];
+	const compare = (
+		earlier: SubmittedCaseBlock,
+		later: SubmittedCaseBlock,
+		acrossRows: boolean,
+	) => {
+		const first = earlier.operation;
+		const second = later.operation;
+		const reordered =
+			SERVER_BLOCK_RANK[serverBlockRank(first, formType)] >
+			SERVER_BLOCK_RANK[serverBlockRank(second, formType)];
+		if (!reordered && acrossRows) return;
+		const firstCondition = first.action === "own" ? undefined : first.condition;
+		const secondCondition =
+			second.action === "own" ? undefined : second.condition;
+		if (
+			disjointCaseOperationConditions(
+				firstCondition,
+				secondCondition,
+				rootTextFields,
+			)
+		)
+			return;
+		const firstTarget = blockTarget(first, formType);
+		const secondTarget = blockTarget(second, formType);
+		if (
+			caseOperationTargetsProvablyDistinct(firstTarget, secondTarget, creates)
+		)
+			return;
+		const freshPerRow = (target: KnownTarget) => {
+			const uuid = exactOperationTargetUuid(target);
+			return uuid !== undefined && generatedCreate(creates.get(uuid));
+		};
+		if (acrossRows && (freshPerRow(firstTarget) || freshPerRow(secondTarget)))
+			return;
+		if (
+			reordered &&
+			!acrossRows &&
+			generatedCreate(second) &&
+			exactOperationTargetUuid(firstTarget) === second.uuid
+		) {
+			differences.push({
+				kind: "device-refuses",
+				earlier: first.uuid,
+				later: second.uuid,
+				facets: [],
+				acrossRows,
+			});
+			return;
+		}
+		const secondFacets = blockFacets(second);
+		const invariant = (value: Expression | string) =>
+			typeof value === "string" ||
+			(earlier.repeats.length === 0 && later.repeats.length === 0) ||
+			repeatInvariantValue(value, rootFields);
+		const shared = [...blockFacets(first)].flatMap(([facet, value]) => {
+			if (!secondFacets.has(facet)) return [];
+			const other = secondFacets.get(facet);
+			return value !== undefined &&
+				other !== undefined &&
+				deepEqual(value, other) &&
+				invariant(value)
+				? []
+				: [facet];
+		});
+		if (shared.length > 0)
+			differences.push({
+				kind: reordered ? "after-sync" : "same-order",
+				earlier: first.uuid,
+				later: second.uuid,
+				facets: shared,
+				acrossRows,
+			});
+	};
+	for (const [index, earlier] of blocks.entries()) {
+		for (const later of blocks.slice(index + 1)) {
+			compare(earlier, later, false);
+			if (later.repeats.some((repeat) => earlier.repeats.includes(repeat)))
+				compare(later, earlier, true);
+		}
+	}
+	return differences;
+}

@@ -9,11 +9,12 @@
 "use client";
 
 import {
+	caseChangeOrderNotes,
 	type FormCasePlacementView,
 	formCasePlacementView,
 } from "../casePlacements";
 import type { Uuid } from "../types";
-import { useBlueprintDocEq } from "./useBlueprintDoc";
+import { useBlueprintDoc, useBlueprintDocEq } from "./useBlueprintDoc";
 
 const keys = new WeakMap<FormCasePlacementView, string>();
 
@@ -30,5 +31,16 @@ export function useCasePlacements(formUuid: Uuid): FormCasePlacementView {
 	return useBlueprintDocEq(
 		(doc) => formCasePlacementView(doc, formUuid),
 		(a, b) => a === b || casePlacementViewKey(a) === casePlacementViewKey(b),
+	);
+}
+
+/** How the worker's device and CommCare HQ keep one case change's result
+ *  differently, where they do (`casePlacements.ts::caseChangeOrderNotes`). */
+export function useCaseChangeOrderNote(
+	formUuid: Uuid,
+	operationUuid: Uuid,
+): string | undefined {
+	return useBlueprintDoc((doc) =>
+		caseChangeOrderNotes(doc, formUuid).get(operationUuid),
 	);
 }

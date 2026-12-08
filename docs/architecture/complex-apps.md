@@ -1570,6 +1570,18 @@ Wire facts the envelope rests on:
   `UNOWNED_EXTENSION_OWNER_ID`.
 - Blocks apply create → update → close → index regardless of child order
   (`parser.py::CaseUpdate`, `xform.py::order_updates`).
+- Across one form's blocks of one case, HQ's server sorts by each block's
+  first action (create, update, index, close), equal ranks in submitted order
+  (`casexml/apps/case/xform.py::get_case_updates`, `order_updates`), while
+  Core applies every block in document order and refuses an update or close of
+  a case it does not hold (`CaseXmlParser.loadCase`). Nova holds a form whose
+  two orders leave a case different: the
+  device's result stands until sync and HQ's after it, the envelope's signed
+  receipt keeps the device's rows (`applyServerCaseBlocks`,
+  `projectReceivedCaseIdentities`), and the builder names both results
+  (`lib/doc/caseOperationOrder.ts::caseEffectOrderDifferences`,
+  `lib/doc/casePlacements.ts::caseChangeOrderNotes`). Only an update or close
+  before the create that alone makes its case is refused.
 - An empty index target removes the link (`CaseXmlParser::indexCase`), and
   create-of-existing merges (`acceptCreateOverwrites` is true in every runtime
   caller).

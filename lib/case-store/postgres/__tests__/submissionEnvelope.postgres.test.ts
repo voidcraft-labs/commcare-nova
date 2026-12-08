@@ -4551,6 +4551,69 @@ describe("resolved sequence proof", () => {
 		).toMatchObject(expected);
 	});
 
+	it("keeps the device's name until sync and HQ's create-first name in the store", async () => {
+		// A rename sent before a create of the same existing case: the device
+		// applies the blocks in the order sent, so the create's name stands
+		// on it; HQ applies the create first, so the rename's name stands in
+		// the store (`casexml/apps/case/xform.py::order_updates`).
+		const store = makeStore();
+		await seedSessionPatient(store, { notes: "Before" });
+		const cases = await store.readDeviceCaseDatabase({
+			appId: APP_ID,
+			restoreScope: { ownerIds: [ACTOR] },
+		});
+		const renameBefore = envOp(
+			operation({
+				action: "update",
+				target: { kind: "session" },
+				rename: term(literal("Root name")),
+				writes: literalWrites({ notes: "From the rename" }),
+			}),
+		);
+		const createAfter = envOp(
+			operation({
+				uuid: OP_B,
+				id: "repeat_patient",
+				action: "create",
+				caseType: "patient",
+				target: { kind: "new", expr: term(literal(SESSION_CASE_ID)) },
+				name: term(literal("Create name")),
+			}),
+		);
+		const request = {
+			appId: APP_ID,
+			ordinary: { kind: "none" } as const,
+			operations: {
+				...rootProgram([renameBefore, createAfter]),
+				openingCreateIds: new Map([[OP_B, SESSION_CASE_ID]]),
+				openingReads: { cases, currentOwnerIds: [ACTOR] },
+			},
+		};
+		const result = await submit(store, {
+			...request,
+			submissionReceipt: receiptFor(request),
+		});
+		expect(
+			result.caseDatabasePatch?.rows.find(
+				({ case_id }) => case_id === SESSION_CASE_ID,
+			),
+		).toMatchObject({
+			case_name: "Create name",
+			properties: { notes: "From the rename" },
+		});
+		const stored = await store.query({
+			appId: APP_ID,
+			caseType: "patient",
+			reading: SEARCH_READING,
+		});
+		expect(
+			stored.find(({ case_id }) => case_id === SESSION_CASE_ID),
+		).toMatchObject({
+			case_name: "Root name",
+			properties: { notes: "From the rename" },
+		});
+	});
+
 	it("rejects a retype of a merged duplicate-repeat authored identity", async () => {
 		const store = makeStore();
 
