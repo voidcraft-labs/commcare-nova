@@ -314,7 +314,7 @@ function lookupPredicateText(
 function projectionStep(text: string) {
 	const read = readFormSyntax(text);
 	if (!read.ok || read.node === undefined) return undefined;
-	const step = withoutProjectionSelf(read.node);
+	const step = withoutProjectionSelf(ungroupSyntax(read.node));
 	if (step === undefined) return undefined;
 	const axis = step.kind === "axis" ? step.axis : "child";
 	const name = step.kind === "axis" ? step.value : step;
@@ -325,8 +325,11 @@ function projectionStep(text: string) {
 		: undefined;
 }
 
-function withoutProjectionSelf(input: FormSyntax): FormSyntax | undefined {
-	const node = ungroupSyntax(input);
+function withoutProjectionSelf(node: FormSyntax): FormSyntax | undefined {
+	// A group inside the path is an initial expression in Core, where an
+	// itemset projection requires a location path. Only the whole ref may
+	// have surrounding parentheses.
+	if (node.kind === "group") return undefined;
 	if (
 		node.kind === "axis" &&
 		node.axis === "self" &&
