@@ -20,6 +20,19 @@ capability tables keep independent runtime evidence, but they do not authorize
 an authorable Preview subset. Adding an authorable capability therefore adds
 its Preview implementation and its CommCare proof in the same change.
 
+## Calculated case answers at submission
+
+A case change can save the spelling a Hidden Value read from a case, even
+when the destination property also accepts numeric answers. For a signed
+form entry that uses such answers, Preview keeps the worker's applied edits,
+repeat and screen actions, and readings of the clock or generated values.
+A bounded form worker replays those actions over the signed opening's cases,
+lookup rows, and completed Search responses. It checks the submitted
+instance, including the type of each calculated value, before the case
+transaction. Android's narrowed recalculation can keep the total each
+repeat row saw when added. Web Apps can recalculate all rows on its next
+request. The submission uses the state the chosen platform reaches.
+
 ## Unavailable inline choice answers
 
 `choiceAnswerDiagnostic` is an authoring check around the running form, separate

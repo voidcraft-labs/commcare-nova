@@ -72,7 +72,7 @@ export function formNeedsWorkerHistory(
 				if (term.kind !== "field") return;
 				const field = fields.get(term.uuid);
 				if (
-					field?.hiddenValueSource !== undefined &&
+					field?.kind === "hidden" &&
 					(field.type === "decimal" || field.type === "int")
 				)
 					needed = true;

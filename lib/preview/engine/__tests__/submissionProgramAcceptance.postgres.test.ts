@@ -3715,7 +3715,12 @@ describe("engine → builder → executor acceptance", () => {
 	});
 });
 
-it.each(["user-controlled", "count-bound"] as const)(
+it.each([
+	"user-controlled",
+	"count-bound",
+	"query-model",
+	"query-count",
+] as const)(
 	"verifies the calculations retained when the worker added each %s Android repeat row",
 	async (repeatKind) => {
 		const form = testUuid("historical-repeat-form");
@@ -3723,6 +3728,31 @@ it.each(["user-controlled", "count-bound"] as const)(
 		const value = testUuid("historical-repeat-value");
 		const total = testUuid("historical-repeat-total");
 		const countQuestion = testUuid("historical-repeat-count");
+		const repeatSchedule =
+			repeatKind === "user-controlled"
+				? { repeat_mode: "user_controlled" as const }
+				: repeatKind === "count-bound"
+					? {
+							repeat_mode: "count_bound" as const,
+							repeat_count: term(formField(countQuestion)),
+						}
+					: {
+							repeat_mode: "query_bound" as const,
+							placement:
+								repeatKind === "query-model"
+									? ("model-iteration" as const)
+									: ("count" as const),
+							data_source: {
+								ids_query:
+									repeatKind === "query-model"
+										? term(literal("a b c"))
+										: ifExpr(
+												eq(term(formField(countQuestion)), term(literal(3))),
+												term(literal("a b c")),
+												term(literal("")),
+											),
+							},
+						};
 		const doc = buildDoc(
 			{
 				appId: APP_ID,
@@ -3756,12 +3786,7 @@ it.each(["user-controlled", "count-bound"] as const)(
 										kind: "repeat",
 										uuid: repeat,
 										id: "visits",
-										...(repeatKind === "count-bound"
-											? {
-													repeat_mode: "count_bound" as const,
-													repeat_count: term(formField(countQuestion)),
-												}
-											: { repeat_mode: "user_controlled" as const }),
+										...repeatSchedule,
 
 										children: [
 											f({ kind: "text", id: "note" }),
@@ -3844,7 +3869,7 @@ it.each(["user-controlled", "count-bound"] as const)(
 					await controller.addRepeatAsync(repeat);
 					await controller.enterScreenAsync(`/data/visits[${index}]/note`);
 				}
-			} else {
+			} else if (repeatKind !== "query-model") {
 				await controller.onValueChangeAsync(countQuestion, "3");
 			}
 			expect(controller.getRepeatCount(repeat)).toBe(3);

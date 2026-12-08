@@ -138,22 +138,22 @@ export function hasCaseCalculationsToVerify(
 function caseCalculationRoots(args: CaseCalculationVerification): Uuid[] {
 	const { doc, formUuid, answers, consumedFields } = args;
 	const fields = formExpressionFacts(doc, formUuid)?.fields;
-	const roots = new Set<Uuid>();
-	for (const { fieldUuid, absent, value } of submissionCalculationEntries(
-		answers,
-	)) {
-		const uuid = fieldUuid as Uuid;
-		if (absent || value === "" || !consumedFields.has(uuid)) continue;
+	const candidates =
+		answers.workerHistory === undefined
+			? submissionCalculationEntries(answers).flatMap(
+					({ fieldUuid, absent, value }) =>
+						absent || value === "" ? [] : [fieldUuid as Uuid],
+				)
+			: consumedFields;
+	return [...new Set(candidates)].filter((uuid) => {
+		if (!consumedFields.has(uuid)) return false;
 		const field = fields?.get(uuid);
-		if (
+		return (
 			(field?.hiddenValueSource === "calculate" ||
-				(args.answers.workerHistory !== undefined &&
-					field?.hiddenValueSource === "default_value")) &&
+				(answers.workerHistory !== undefined && field?.kind === "hidden")) &&
 			(field.type === "decimal" || field.type === "int")
-		)
-			roots.add(uuid);
-	}
-	return [...roots];
+		);
+	});
 }
 
 function caseCalculationReads(args: CaseCalculationVerification) {
@@ -447,22 +447,27 @@ async function replaySubmission(
 		replayed: readonly SubmissionAnswerEntry[],
 	) => {
 		const byId = new Map(replayed.map((entry) => [entry.fieldUuid, entry]));
+		if (byId.size !== reported.length) throw invalid();
 		for (const entry of reported) {
-			if (!roots.has(entry.fieldUuid as Uuid)) continue;
 			const value = byId.get(entry.fieldUuid);
+			byId.delete(entry.fieldUuid);
 			if (
 				!value ||
 				value.absent !== entry.absent ||
-				value.value !== entry.value ||
+				JSON.stringify(value.value) !== JSON.stringify(entry.value) ||
 				(entry.calculatedClass !== undefined &&
 					value.calculatedClass !== entry.calculatedClass)
 			)
 				throw invalid();
-			if (value.calculatedClass !== undefined)
+			if (
+				roots.has(entry.fieldUuid as Uuid) &&
+				value.calculatedClass !== undefined
+			)
 				held.set(entry, value.calculatedClass);
 		}
 	};
 	compare(args.answers.root, actual.root);
+	if (args.answers.repeats.length !== actual.repeats.length) throw invalid();
 	for (const report of args.answers.repeats) {
 		const replayed = actual.repeats.find(
 			({ repeat }) => repeat === report.repeat,
