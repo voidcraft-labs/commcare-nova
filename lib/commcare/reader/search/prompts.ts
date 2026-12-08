@@ -1771,11 +1771,9 @@ function readPrompt(
 		prompt.peek("input_") === "daterange" &&
 		isLiteralRelatedDateRangeKey(name) &&
 		(relatedParameter || !prompt.used("allow_blank_value"));
-	// A literal stored key searches itself only where the request sends it: an
-	// excluded prompt's answer reaches the search through the rows that read it.
 	const literalPropertyPrompt =
 		!projectService &&
-		((!exclude && isNativeLiteralSearchProperty(name)) ||
+		(isNativeLiteralSearchProperty(name) ||
 			literalRange ||
 			(parentBinding === undefined && relatedParameter));
 	const hintMap = hintRead.texts;

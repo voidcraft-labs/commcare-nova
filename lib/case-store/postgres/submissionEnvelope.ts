@@ -5656,10 +5656,16 @@ async function resolveOperationProgram(
 				write.untypedAnswer && answerField?.link === false
 					? instance.untypedAnswerClasses?.get(answerField.field)
 					: undefined;
+			// A question's answer the form holds as text is never read as a
+			// number, a text property's linked numeric answer included.
+			const heldText =
+				answerField?.link === false &&
+				program.formFieldHeld?.get(answerField.field) === "string";
 			const numericAnswer =
 				!calculatedAnswer &&
 				(numericQuestion ||
 					(linkedType === "text" &&
+						!heldText &&
 						(linkedWrite?.answerType === "int" ||
 							linkedWrite?.answerType === "decimal"))) &&
 				typeof evaluated === "string" &&
@@ -5774,9 +5780,8 @@ async function resolveOperationProgram(
 					// only an answer the form holds as a number, or a calculation's,
 					// is converted.
 					const keepsHeldText =
-						answerField?.link === false &&
+						heldText &&
 						!calculatedAnswer &&
-						program.formFieldHeld?.get(answerField.field) === "string" &&
 						(submittedType === "int" || submittedType === "decimal") &&
 						typeof evaluated === "string" &&
 						evaluated !== "";
