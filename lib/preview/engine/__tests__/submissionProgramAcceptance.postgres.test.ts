@@ -53,6 +53,7 @@ import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { parseFormExpressionForSlot } from "@/lib/doc/expressionText";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
+import { createBlueprintDocStore } from "@/lib/doc/store";
 import type {
 	BlueprintDoc,
 	CaseOperation,
@@ -71,6 +72,7 @@ import {
 	arith,
 	coalesce,
 	concat,
+	count,
 	dateCoerce,
 	dateLiteral,
 	datetimeCoerce,
@@ -118,6 +120,7 @@ import {
 	submissionEnvelopeArgs,
 } from "../caseDataBindingHelpers";
 import { overlayCaseDatabasePatch } from "../caseDatabasePatch";
+import { EngineController } from "../engineController";
 import { buildEngineInput } from "../engineInput";
 import { entrySessionData } from "../entrySessionData";
 import { FormEngine, type FormEngineAsyncEvaluator } from "../formEngine";
@@ -7144,3 +7147,236 @@ describe("engine → builder → executor acceptance", () => {
 		expect("op_status" in (row?.properties ?? {})).toBe(false);
 	});
 });
+
+it.each(["user-controlled", "count-bound"] as const)(
+	"verifies the calculations retained when the worker added each %s Android repeat row",
+	async (repeatKind) => {
+		const form = testUuid("historical-repeat-form");
+		const repeat = testUuid("historical-repeat");
+		const value = testUuid("historical-repeat-value");
+		const total = testUuid("historical-repeat-total");
+		const countQuestion = testUuid("historical-repeat-count");
+		const doc = buildDoc(
+			{
+				appId: APP_ID,
+				caseTypes: [
+					{
+						name: "patient",
+						properties: [
+							{
+								name: "row_when_added",
+								label: proseText("Row when added"),
+								data_type: "int",
+							},
+						],
+					},
+				],
+				modules: [
+					{
+						name: "Visits",
+						forms: [
+							{
+								uuid: form,
+								name: "Count visits",
+								type: "survey",
+								fields: [
+									f({
+										kind: "int",
+										uuid: countQuestion,
+										id: "ordinary_answer",
+									}),
+									f({
+										kind: "repeat",
+										uuid: repeat,
+										id: "visits",
+										...(repeatKind === "count-bound"
+											? {
+													repeat_mode: "count_bound" as const,
+													repeat_count: term(formField(countQuestion)),
+												}
+											: { repeat_mode: "user_controlled" as const }),
+
+										children: [
+											f({ kind: "text", id: "note" }),
+											f({
+												kind: "hidden",
+												uuid: value,
+												id: "when_added",
+												calculate: term(formField(total)),
+											}),
+										],
+									}),
+									f({
+										kind: "hidden",
+										uuid: total,
+										id: "total",
+										calculate: count(term(formField(repeat))),
+									}),
+								],
+							},
+						],
+					},
+				],
+			},
+			(draft) => {
+				draft.forms[form].caseOperations = [
+					{
+						uuid: OP_REPEAT,
+						id: "new_visit",
+						action: "create",
+						caseType: "patient",
+						target: { kind: "new" },
+						forEach: { repeat },
+						name: term(literal("Visit")),
+						writes: [
+							{ property: "row_when_added", value: term(formField(value)) },
+						],
+					},
+				];
+			},
+		);
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		const store = makeStore(true);
+		await store.applySchemaChange({
+			appId: APP_ID,
+			caseType: "patient",
+			caseTypeSchemas: buildCaseTypeMap(doc),
+		});
+		const cases = await store.readDeviceCaseDatabase({
+			appId: APP_ID,
+			restoreScope: { ownerIds: [ACTOR] },
+		});
+		const opening = {
+			cases: openingCaseData(cases),
+			lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
+			choices: [],
+			primaryCaseIds: [],
+			datums: {},
+			resolvedEntries: {},
+			sessionData: {},
+			complete: true,
+		} satisfies FormOpeningProjection;
+		const docStore = createBlueprintDocStore();
+		docStore.getState().load(doc);
+		docStore.getState().startTracking();
+		const device = androidDevice();
+		const controller = new EngineController(
+			new XPathRuntime({
+				workerFactory: createInProcessXPathWorkerFactory(),
+			}),
+		);
+		try {
+			controller.setDocStore(docStore);
+			controller.setPreviewDevice(device);
+			controller.setPreviewIdentity(IDENTITY);
+			await controller.activateFormAsync(form);
+			const entry = controller.entryKey;
+			if (!entry) throw new Error("The form did not open.");
+			if (repeatKind === "user-controlled") {
+				for (let index = 0; index < 3; index++) {
+					await controller.addRepeatAsync(repeat);
+					await controller.enterScreenAsync(`/data/visits[${index}]/note`);
+				}
+			} else {
+				await controller.onValueChangeAsync(countQuestion, "3");
+			}
+			expect(controller.getRepeatCount(repeat)).toBe(3);
+			const complete = await controller.validateAllAsync();
+			expect(complete.kind).toBe("valid");
+			const authored = await controller.computeSubmissionMutationAsync(
+				{},
+				entry,
+				complete,
+			);
+			const submitted = authored?.mutation;
+			if (!submitted?.operationAnswers)
+				throw new Error("Expected the worker's answers.");
+			const rows = submitted.operationAnswers.repeats[0].iterations;
+			expect(
+				rows.map(
+					(row) => row.find((answer) => answer.fieldUuid === value)?.value,
+				),
+			).toEqual(["1", "2", "3"]);
+			const projection = validateCaptureSubmissionProjection(submitted);
+			const audience = {
+				app: APP_ID,
+				project: PROJECT,
+				actor: ACTOR,
+				worker: ACTOR,
+				session: "worker-history-test",
+				persona: null,
+				device,
+				module: doc.moduleOrder[0],
+				form,
+				entry,
+				run: ENTRY_KEY,
+				revision: 0,
+				blueprintDigest: "a".repeat(64),
+			};
+			const secret = "synthetic repeat history";
+			const signedOpening = await verifyFormOpening(
+				secret,
+				audience,
+				await signFormOpening(secret, audience, opening),
+			);
+			const built = await buildCaseOperationProgramWithRuntime({
+				mutation: submitted,
+				projection,
+				device,
+				blueprint: doc,
+				identity: IDENTITY,
+				opening: signedOpening,
+			});
+			const forged = {
+				...submitted,
+				operationAnswers: {
+					...submitted.operationAnswers,
+					repeats: submitted.operationAnswers.repeats.map((scope) => ({
+						...scope,
+						iterations: scope.iterations.map((row) =>
+							row.map((answer) =>
+								answer.fieldUuid === value ? { ...answer, value: "3" } : answer,
+							),
+						),
+					})),
+				},
+			};
+			await expect(
+				buildCaseOperationProgramWithRuntime({
+					mutation: forged,
+					projection: validateCaptureSubmissionProjection(forged),
+					device,
+					blueprint: doc,
+					identity: IDENTITY,
+					opening: signedOpening,
+				}),
+			).rejects.toMatchObject({ name: "CaptureSubmissionRejectedError" });
+			await store.applySubmission(
+				submissionEnvelopeArgs(submitted, APP_ID, {
+					...built,
+					submissionReceipt: {
+						...buildSubmissionReceiptIdentity({
+							appId: APP_ID,
+							identity: IDENTITY,
+							mutation: submitted,
+							projection,
+						}),
+						expectedAppMutationSeq: 0,
+						blueprintDigest: audience.blueprintDigest,
+					},
+				}),
+			);
+			const created = await store.query({
+				reading: SEARCH_READING,
+				appId: APP_ID,
+				caseType: "patient",
+			});
+			expect(
+				created.map((row) => row.properties.row_when_added).sort(),
+			).toEqual([1, 2, 3]);
+		} finally {
+			controller.dispose();
+			await controller.awaitSettled();
+		}
+	},
+);

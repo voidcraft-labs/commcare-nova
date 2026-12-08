@@ -1,6 +1,9 @@
 import { parentPort, workerData } from "node:worker_threads";
 import { CaptureSubmissionRejectedError } from "@/lib/case-store/errors";
-import { evaluateFormSnapshot } from "./evaluateFormSnapshot";
+import {
+	evaluateAuthorizedFormOpeningSnapshot,
+	evaluateFormSnapshot,
+} from "./evaluateFormSnapshot";
 import {
 	FormEvaluationInputError,
 	FormRefusedError,
@@ -33,7 +36,14 @@ try {
 	const result =
 		workerData.kind === "verify-submission"
 			? await verifiedCalculationIndexes(workerData.input)
-			: await evaluate(workerData.doc, workerData.input, workerData.context);
+			: workerData.kind === "authorized-opening"
+				? await evaluateAuthorizedFormOpeningSnapshot(
+						workerData.doc,
+						workerData.input,
+						workerData.context,
+						workerData.authorized,
+					)
+				: await evaluate(workerData.doc, workerData.input, workerData.context);
 	parentPort?.postMessage({ ok: true, result });
 } catch (error) {
 	/* A refusal of data the device lacks crosses as its reason, since a

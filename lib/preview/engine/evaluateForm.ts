@@ -3,7 +3,11 @@ import { resolve } from "node:path";
 import { Worker } from "node:worker_threads";
 import { CaptureSubmissionRejectedError } from "@/lib/case-store/errors";
 import type { BlueprintDoc } from "@/lib/domain";
-import type { evaluateFormSnapshot } from "./evaluateFormSnapshot";
+import type {
+	AuthorizedOpening,
+	evaluateAuthorizedFormOpeningSnapshot,
+	evaluateFormSnapshot,
+} from "./evaluateFormSnapshot";
 import {
 	EvaluationDeadlineError,
 	remainingEvaluationTime,
@@ -63,6 +67,17 @@ export async function evaluateForm(
 	return evaluateInWorker<EvaluationResult>("form", doc, input, context);
 }
 
+export async function evaluateAuthorizedFormOpening(
+	doc: BlueprintDoc,
+	input: FormEvaluationInput,
+	context: FormEvaluationContext,
+	authorized: AuthorizedOpening,
+) {
+	return evaluateInWorker<
+		Awaited<ReturnType<typeof evaluateAuthorizedFormOpeningSnapshot>>
+	>("authorized-opening", doc, input, context, authorized);
+}
+
 export async function evaluateSearch(
 	doc: BlueprintDoc,
 	input: SearchEvaluationInput,
@@ -100,18 +115,20 @@ export async function verifySubmissionCaseCalculations(
 }
 
 function evaluateInWorker<T>(
-	kind: "form" | "search" | "after-submit",
+	kind: "form" | "search" | "after-submit" | "authorized-opening",
 	doc: BlueprintDoc,
 	input:
 		| FormEvaluationInput
 		| SearchEvaluationInput
 		| PostSubmissionEvaluationInput,
 	context: FormEvaluationContext,
+	authorized?: AuthorizedOpening,
 ): Promise<T> {
 	return runEvaluationWorker<T>({
 		kind,
 		doc,
 		input,
+		authorized,
 		context: {
 			...context,
 			lookup: {

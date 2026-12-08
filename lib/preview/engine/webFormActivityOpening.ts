@@ -20,12 +20,15 @@ import {
 import { previewPlatformRules } from "../platform";
 import { needsAuthoredCaseReadyIds } from "./deviceInstanceTemplate";
 import type { EntrySessionData } from "./entrySessionData";
-import { evaluateAuthorizedFormOpeningSnapshot } from "./evaluateFormSnapshot";
+import { evaluateAuthorizedFormOpening } from "./evaluateForm";
 import type { FormOpeningAudience } from "./formOpeningSnapshot";
 import type { ResolvedPreviewIdentity } from "./identity";
 import type { PreviewLookupData } from "./lookupEvaluation";
 import { previewAppLanguage } from "./previewDevice";
-import type { CaseDatabaseSnapshot } from "./xpathInstances";
+import type {
+	CaseDatabaseSnapshot,
+	CompletedFormSearch,
+} from "./xpathInstances";
 
 /** Formplayer computes volatility before a worker answers the form and
  * keeps that key on submission. A shadow uses its ordinary form's namespace. */
@@ -38,6 +41,7 @@ export async function evaluateFormOpeningActions(input: {
 	readonly caseIds: readonly string[];
 	readonly cases: CaseDatabaseSnapshot;
 	readonly lookup: PreviewLookupData;
+	readonly searches?: readonly CompletedFormSearch[];
 }): Promise<
 	| {
 			readonly activity?: WebFormActivityEntry;
@@ -71,7 +75,8 @@ export async function evaluateFormOpeningActions(input: {
 		!needsAuthoredCaseReadyIds(doc, content)
 	)
 		return undefined;
-	const { activity, ...opening } = await evaluateAuthorizedFormOpeningSnapshot(
+	const search = input.searches?.find(({ menu }) => menu === audience.module);
+	const { activity, ...opening } = await evaluateAuthorizedFormOpening(
 		doc,
 		{
 			formUuid: audience.form,
@@ -84,13 +89,18 @@ export async function evaluateFormOpeningActions(input: {
 			device: audience.device,
 			cases: input.cases,
 			lookup: input.lookup,
-			searchResults: reached.searchResults,
-			searches: reached.searches,
+			searchResults: search?.results ?? reached.searchResults,
+			searches: input.searches ?? reached.searches,
+			searchAnswers: search?.answers.map(([name, value]) => ({ name, value })),
 		},
 		{
 			entryKey: audience.entry,
 			routeModuleUuid: audience.module,
-			session: reached,
+			session: {
+				...reached,
+				searches: input.searches ?? reached.searches,
+				searchResults: search?.results ?? reached.searchResults,
+			},
 			includeActivity,
 		},
 	);

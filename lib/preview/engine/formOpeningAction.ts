@@ -1262,17 +1262,19 @@ async function readOpening(
 		const primaryCaseIds = ownCaseId ? [ownCaseId] : bound;
 		const calculationSearches =
 			previous?.calculationSearches ?? args.calculationSearches;
-		if (calculationSearches?.length && !args.restore)
-			await readSubmissionSearchFrames({
-				doc,
-				appId: args.app,
-				formUuid: args.form,
-				moduleUuid: args.module,
-				device,
-				personaUuid: args.persona,
-				references: calculationSearches,
-				openedCases: { ...parentChoices, [args.module]: primaryCaseIds },
-			});
+		const openingSearches =
+			calculationSearches?.length && !args.restore
+				? await readSubmissionSearchFrames({
+						doc,
+						appId: args.app,
+						formUuid: args.form,
+						moduleUuid: args.module,
+						device,
+						personaUuid: args.persona,
+						references: calculationSearches,
+						openedCases: { ...parentChoices, [args.module]: primaryCaseIds },
+					})
+				: undefined;
 		const actions =
 			!reached.nextSelection && !args.restore
 				? await evaluateFormOpeningActions({
@@ -1284,6 +1286,7 @@ async function readOpening(
 						caseIds: primaryCaseIds,
 						cases: snapshot,
 						lookup: lookupData,
+						searches: openingSearches,
 					})
 				: undefined;
 		const activity = actions?.activity;
@@ -1313,6 +1316,9 @@ async function readOpening(
 			// The session keeps its records without a prototype; a Server
 			// Action answers only with plain objects, so each is copied into one.
 			sessionData: { ...reached.data },
+			...(reached.reachedCaseIds.size > 0 && {
+				reachedCaseIds: [...reached.reachedCaseIds],
+			}),
 			selectedCases: { ...reached.selectedCases },
 			...(reached.nextSelection && {
 				pendingSelectionModule: reached.nextSelection.moduleUuid,

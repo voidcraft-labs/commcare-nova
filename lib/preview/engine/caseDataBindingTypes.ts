@@ -528,6 +528,7 @@ export interface SubmissionOperationAnswers {
 	readonly root: ReadonlyArray<SubmissionAnswerEntry>;
 	/** Clock and entropy read by concrete calculated values and relevance. */
 	readonly observations?: readonly SubmissionCalculationObservation[];
+	readonly workerHistory?: import("./formWorkerHistory").FormWorkerHistory;
 	readonly repeats: ReadonlyArray<{
 		readonly repeat: string;
 		readonly iterations: ReadonlyArray<ReadonlyArray<SubmissionAnswerEntry>>;

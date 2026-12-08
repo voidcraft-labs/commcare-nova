@@ -4003,6 +4003,7 @@ function* deriveCaseOperationProgram(
 					doc,
 					formUuid,
 					entryUuid,
+					entryKey: mutation.entryKey,
 					answers,
 					consumedFields,
 					opening: args.opening,

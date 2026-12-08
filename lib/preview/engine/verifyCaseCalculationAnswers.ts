@@ -5,11 +5,14 @@ import { CaptureSubmissionRejectedError } from "@/lib/case-store/errors";
 import { resolveViewerTimeZone } from "@/lib/case-store/sql/viewerTimeZone";
 import {
 	type BlueprintDoc,
+	caseSelectionCardinality,
 	effectiveAppLocalization,
 	moduleFormsReadSearch,
 	moduleUuidOfForm,
+	reachableCaseTypes,
 	type Uuid,
 } from "@/lib/domain";
+import { formEntryRecord } from "@/lib/domain/advancedEntryDatums";
 import { formExpressionFacts } from "@/lib/domain/expression/context";
 import { formStructure } from "@/lib/domain/expression/formStructure";
 import { walkExpressionTerms } from "@/lib/domain/expression/walk";
@@ -26,19 +29,26 @@ import {
 } from "../xpath/runtimeValues";
 import { dayNumberEpochOf } from "../xpath/types";
 import { matchesVolatileObservation } from "../xpath/volatileValues";
+import { caseDatabaseToFormPreloads } from "./caseDataBindingClient";
 import type {
 	SubmissionAnswerEntry,
 	SubmissionOperationAnswers,
 } from "./caseDataBindingTypes";
 import { buildEngineInput } from "./engineInput";
 import { caseListStepSession, entrySelectedCaseIds } from "./entrySessionData";
-import { type CaseCalculationRead, FormEngine } from "./formEngine";
+import {
+	type CaseCalculationRead,
+	FormEngine,
+	type FormEngineAsyncEvaluator,
+} from "./formEngine";
 import {
 	type FormOpeningProjection,
 	restoreOpeningCases,
 	restoreOpeningLookup,
 } from "./formOpeningSnapshot";
+import { formWorkerHistorySchema } from "./formWorkerHistory";
 import { previewSessionValues, type ResolvedPreviewIdentity } from "./identity";
+import { openingCaseAssignments } from "./openingCaseAssignments";
 import type { PreviewDevice } from "./previewDevice";
 import { searchInputInstanceValues } from "./runtimeBindings";
 import { type CompletedFormSearch, formSearchReads } from "./xpathInstances";
@@ -50,6 +60,7 @@ export interface CaseCalculationVerification {
 	readonly doc: BlueprintDoc;
 	readonly formUuid: Uuid;
 	readonly entryUuid: Uuid;
+	readonly entryKey?: string;
 	readonly answers: SubmissionOperationAnswers;
 	readonly consumedFields: ReadonlySet<Uuid>;
 	readonly opening: FormOpeningProjection;
@@ -100,7 +111,7 @@ function withRetainedObservations(answers: SubmissionOperationAnswers) {
 }
 
 function calculationResult(
-	read: CaseCalculationRead,
+	read: Pick<CaseCalculationRead, "nodeset">,
 	value: XPathRuntimeValue,
 ) {
 	return read.nodeset && isXPathNodeSet(value)
@@ -137,7 +148,9 @@ function caseCalculationRoots(args: CaseCalculationVerification): Uuid[] {
 		if (absent || value === "" || !consumedFields.has(uuid)) continue;
 		const field = fields?.get(uuid);
 		if (
-			field?.hiddenValueSource === "calculate" &&
+			(field?.hiddenValueSource === "calculate" ||
+				(args.answers.workerHistory !== undefined &&
+					field?.hiddenValueSource === "default_value")) &&
 			(field.type === "decimal" || field.type === "int")
 		)
 			roots.add(uuid);
@@ -146,7 +159,7 @@ function caseCalculationRoots(args: CaseCalculationVerification): Uuid[] {
 }
 
 function caseCalculationReads(args: CaseCalculationVerification) {
-	const { doc, formUuid, entryUuid, answers, opening, identity, device } = args;
+	const { doc, formUuid, answers } = args;
 	const roots = caseCalculationRoots(args);
 	if (roots.length === 0) return undefined;
 	const structure = formStructure(doc, formUuid);
@@ -182,6 +195,12 @@ function caseCalculationReads(args: CaseCalculationVerification) {
 	}
 	for (const root of roots) includeField(root);
 	if (neededFields.size === 0) return undefined;
+	const engine = buildCaseCalculationEngine(args);
+	return engine?.caseCalculationReads(answers, neededFields);
+}
+
+function buildCaseCalculationEngine(args: CaseCalculationVerification) {
+	const { doc, entryUuid, opening, identity, device } = args;
 	const localization = effectiveAppLocalization(doc.localization);
 	const language = localization.languageOrder.find(
 		(tag) => localization.wireCodes[tag] === device.appLanguage,
@@ -262,15 +281,46 @@ function caseCalculationReads(args: CaseCalculationVerification) {
 		});
 		if (starting.kind === "read") searchAnswers = starting.value;
 	}
+	const record = formEntryRecord(doc, entryUuid);
+	const own = opening.primaryCaseIds[0];
+	const caseData =
+		own !== undefined &&
+		opening.primaryCaseIds.length === 1 &&
+		caseSelectionCardinality(record.menu ?? {}) === "single"
+			? caseDatabaseToFormPreloads(
+					caseDatabase,
+					own,
+					reachableCaseTypes(record.contentCaseType, doc.caseTypes ?? []),
+				)
+			: undefined;
 	const engine = new FormEngine(
-		input,
-		undefined,
-		undefined,
+		{
+			...input,
+			openingAssignments: openingCaseAssignments(
+				doc,
+				entryUuid,
+				new Map(
+					opening.reachedCaseIds ??
+						opening.choices.map(({ selection, caseId }) => [selection, caseId]),
+				),
+				caseDatabase,
+			),
+		},
+		record.caseType,
+		caseData,
 		identity,
 		lookup,
 		caseDatabase,
 		{
 			stagedAsync: true,
+			entryKey: args.entryKey,
+			...(args.answers.workerHistory !== undefined &&
+				opening.openingCheckpoint && {
+					restoredEntry: {
+						checkpoint: opening.openingCheckpoint,
+						preserveAllValues: true,
+					},
+				}),
 			device,
 			sessionData: opening.sessionData,
 			selectedCases:
@@ -287,9 +337,10 @@ function caseCalculationReads(args: CaseCalculationVerification) {
 			searchAnswers,
 		},
 	);
-	if (opening.openingCheckpoint !== undefined)
-		engine.restoreEntryCheckpoint(opening.openingCheckpoint);
-	else if (
+	if (opening.openingCheckpoint !== undefined) {
+		if (args.answers.workerHistory === undefined)
+			engine.restoreEntryCheckpoint(opening.openingCheckpoint);
+	} else if (
 		opening.caseCreateIds !== undefined ||
 		opening.startedAt !== undefined
 	)
@@ -298,7 +349,7 @@ function caseCalculationReads(args: CaseCalculationVerification) {
 			caseCreateIds: opening.caseCreateIds,
 			startedAt: opening.startedAt,
 		});
-	return engine.caseCalculationReads(answers, neededFields);
+	return engine;
 }
 
 export function verifyCaseCalculationAnswers(
@@ -332,6 +383,11 @@ export async function verifyCaseCalculationAnswersAsync(
 	ReadonlyMap<SubmissionAnswerEntry, "number" | "string"> | undefined
 > {
 	const zone = resolveViewerTimeZone(args.viewerTimeZone);
+	if (
+		args.answers.workerHistory !== undefined &&
+		hasCaseCalculationsToVerify(args)
+	)
+		return replaySubmission(args, zone);
 	const reads = evaluateInDeviceZone(zone, () => caseCalculationReads(args));
 	if (!reads) return undefined;
 	const observe = withRetainedObservations(args.answers);
@@ -352,4 +408,108 @@ export async function verifyCaseCalculationAnswersAsync(
 		);
 	}
 	return read.value;
+}
+
+/** Reconstruct the worker's instance in the actual order actions changed it.
+ * Committed model logic, including hidden starts and generated activity
+ * leaves, is evaluated by the same engine as Preview. */
+async function replaySubmission(
+	args: CaseCalculationVerification,
+	zone: string,
+) {
+	const invalid = () =>
+		new CaptureSubmissionRejectedError(
+			"This form’s earlier answers or calculated values no longer match. You can reopen the form and try again.",
+		);
+	const parsed = formWorkerHistorySchema.safeParse(args.answers.workerHistory);
+	if (!parsed.success) throw invalid();
+	const engine = evaluateInDeviceZone(zone, () =>
+		buildCaseCalculationEngine(args),
+	);
+	if (!engine) throw invalid();
+	const { actions, reads } = parsed.data;
+	let nextReading = 0;
+	let step = 0;
+	const signal = AbortSignal.timeout(30_000);
+	const evaluate = (async (source, path, mode = "scalar", state) => {
+		const context = engine.workerReplayContext(path, state);
+		const candidate = reads[nextReading];
+		const reading =
+			candidate?.step === step &&
+			candidate.path === path &&
+			candidate.source === source
+				? candidate
+				: undefined;
+		let used = 0;
+		const epoch = dayNumberEpochOf(context);
+		context.observeVolatile = (name, operands) => {
+			const observed = reading?.values[used++];
+			if (!matchesVolatileObservation(observed, name, operands, epoch))
+				throw invalid();
+			return observed.value;
+		};
+		const result = await evaluateRuntimeAsync(source, context, {
+			signal,
+			deviceTimeZone: zone,
+			delay: () => Promise.resolve(),
+		});
+		if (reading !== undefined) {
+			if (used !== reading.values.length) throw invalid();
+			nextReading++;
+		}
+		return calculationResult(
+			{ nodeset: mode === "nodeset-values-or-scalar" },
+			result,
+		);
+	}) as FormEngineAsyncEvaluator;
+	await evaluateInDeviceZone(zone, () => engine.initializeAsync(evaluate));
+	for (const action of actions) {
+		step++;
+		await evaluateInDeviceZone(zone, () =>
+			engine.replayWorkerAction(action, evaluate),
+		);
+	}
+	if (nextReading !== reads.length) throw invalid();
+	const actual = engine.computeOperationAnswers();
+	if (!actual) throw invalid();
+	const held = new Map<SubmissionAnswerEntry, "number" | "string">();
+	const roots = new Set(caseCalculationRoots(args));
+	const compare = (
+		reported: readonly SubmissionAnswerEntry[],
+		replayed: readonly SubmissionAnswerEntry[],
+	) => {
+		const byId = new Map(replayed.map((entry) => [entry.fieldUuid, entry]));
+		for (const entry of reported) {
+			if (!roots.has(entry.fieldUuid as Uuid)) continue;
+			const value = byId.get(entry.fieldUuid);
+			if (
+				!value ||
+				value.absent !== entry.absent ||
+				value.value !== entry.value ||
+				(entry.calculatedClass !== undefined &&
+					value.calculatedClass !== entry.calculatedClass)
+			)
+				throw invalid();
+			if (value.calculatedClass !== undefined)
+				held.set(entry, value.calculatedClass);
+		}
+	};
+	compare(args.answers.root, actual.root);
+	for (const report of args.answers.repeats) {
+		const replayed = actual.repeats.find(
+			({ repeat }) => repeat === report.repeat,
+		);
+		if (
+			!replayed ||
+			replayed.iterations.length !== report.iterations.length ||
+			JSON.stringify(replayed.parentIterations) !==
+				JSON.stringify(report.parentIterations) ||
+			JSON.stringify(replayed.instancePositions) !==
+				JSON.stringify(report.instancePositions)
+		)
+			throw invalid();
+		for (const [index, reportRow] of report.iterations.entries())
+			compare(reportRow, replayed.iterations[index]);
+	}
+	return held;
 }
