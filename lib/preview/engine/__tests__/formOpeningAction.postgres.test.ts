@@ -11139,9 +11139,15 @@ it.each([
 
 it.each(
 	[0, 2].flatMap((repeatRows) =>
-		[undefined, "visible-in-data", "case_name", "visit_reason"].map(
-			(facet) => ({ repeatRows, facet }),
-		),
+		[
+			undefined,
+			"visible-in-data",
+			"case_name",
+			"visit_reason",
+			"owner_id",
+			"case_type",
+			"count-blank-property",
+		].map((facet) => ({ repeatRows, facet })),
 	),
 )(
 	"keeps a conditional repeat's generated value on the worker record through signed Preview ($repeatRows rows, facet $facet)",
@@ -11272,14 +11278,17 @@ it.each(
 			);
 			expect(visits).toHaveLength(repeatRows === 2 ? 1 : 0);
 			const visitId = visits[0]?.case_id;
+			const copiedValues: Record<string, string> = {
+				case_name: "member-0",
+				visit_reason: "Initial: member-0",
+				owner_id: member.id,
+				case_type: "visit",
+				"count-blank-property": "1:",
+			};
 			const workerValue =
 				visitId === undefined
 					? "before"
-					: facet === "case_name"
-						? "member-0"
-						: facet === "visit_reason"
-							? "Initial: member-0"
-							: visitId;
+					: (copiedValues[facet ?? ""] ?? visitId);
 			if (repeatRows === 2) {
 				expect(visitId).toEqual(expect.any(String));
 				if (showId) expect(visitId).toBe(observed);
