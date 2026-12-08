@@ -100,7 +100,7 @@ def test_vellum_filters_available_cases_by_survey_readiness(
 
 @pytest.mark.parametrize("projection", ["phase", "restored-owner", "trimmed-phase", "stored-case-id", "padded-case-id", "unassigned-parent",
                                         "explicit-child-label", "explicit-child-sort", "relative-label", "relative-sort",
-                                        "current-label", "current-sort", "current-value"])
+                                        "current-label", "current-sort", "current-value", "grouped-current-label"])
 def test_cross_type_choices_display_and_sort_independent_case_properties(hq, editor_driver, formplayer_runner, projection):
     from proof.matrix.registry import named_change
 
@@ -118,6 +118,8 @@ def test_cross_type_choices_display_and_sort_independent_case_properties(hq, edi
             label_ref = "./survey_phase"
         elif projection == "current-label":
             label_ref = "current()/survey_phase"
+        elif projection == "grouped-current-label":
+            label_ref = "(current())/survey_phase"
         sort_ref = {
             "trimmed-phase": "survey_phase", "explicit-child-sort": "child::case_name", "relative-sort": "./case_name",
             "current-sort": "current()/case_name",
@@ -187,6 +189,7 @@ def test_cross_type_choices_display_and_sort_independent_case_properties(hq, edi
             "relative-label": (["done", "pending"], "pending", "ready-clinic"),
             "relative-sort": (["done", "pending"], "pending", "ready-clinic"),
             "current-label": (["done", "pending"], "pending", "ready-clinic"),
+            "grouped-current-label": (["done", "pending"], "pending", "ready-clinic"),
             "current-sort": (["done", "pending"], "pending", "ready-clinic"),
             "current-value": (["done", "pending"], "pending", "ready-clinic"),
         }[projection]
@@ -194,7 +197,7 @@ def test_cross_type_choices_display_and_sort_independent_case_properties(hq, edi
                            select=selected, database=database, prepare_cases=prepare_cases)
         assert observed == {"choices": choices, "submitted": submitted}
         write_evidence(f"cross-type-case-choice-order-{projection}", observed)
-        if projection.startswith(("explicit-child-", "relative-", "current-")):
+        if projection.startswith(("explicit-child-", "relative-", "current-", "grouped-current-")):
             from dataclasses import replace
 
             from proof.editors.test_first_advanced_parent_write import republish_linked_form
