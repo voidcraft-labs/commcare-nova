@@ -91,7 +91,8 @@ export interface SearchResultRow {
 export interface SearchResultsSnapshot {
 	/** Server matches used to choose cases. Related cases can be read but not selected. */
 	readonly primaryIds?: readonly string[];
-	/** A history replay keeps the form's already confirmed choice from the earlier list. */
+	/** A history replay's confirmed choice: exactly the cases the worker chose
+	 * on the list of the response it replayed, which the form must open on. */
 	readonly confirmedSelectionIds?: readonly string[];
 	readonly rows: readonly SearchResultRow[];
 	readonly totalMatches: number;
@@ -101,6 +102,19 @@ export interface SearchResultsSnapshot {
 	>;
 	/** The submitted prompt values as the form's Search instance reads them. */
 	readonly formSearchAnswers?: readonly [string, string][];
+}
+
+/** The cases a worker can choose from a served response's list: the server's
+ * primary matches, never a related case it returned beside them. */
+export function searchSnapshotSelectableIds(
+	snapshot: SearchResultsSnapshot,
+): readonly string[] {
+	return (
+		snapshot.primaryIds ??
+		snapshot.rows
+			.filter((row) => !row.properties.commcare_is_related_case)
+			.map((row) => row.case_id)
+	);
 }
 
 export type LoadSearchResultsSnapshotResult =

@@ -452,6 +452,7 @@ it("opens a form on the same search response that supplied Results", async () =>
 			searchSubmission: undefined,
 			inputValues: { name: "Never registered" },
 			replayedSearch: calculationSearches[0],
+			replayedSelection: ["served"],
 			formUuid: audience.form,
 		});
 		if (replayed.kind !== "data" || !replayed.keptFrame)
@@ -493,23 +494,35 @@ it("opens a form on the same search response that supplied Results", async () =>
 			message:
 				"The search that supplied this form changed. You can run Search again to open it.",
 		};
+		const chosen = { replayedSelection: ["served"] };
 		for (const forged of [
-			{ replayedSearch: { ...calculationSearches[0], menu: registration } },
 			{
+				...chosen,
+				replayedSearch: { ...calculationSearches[0], menu: registration },
+			},
+			{
+				...chosen,
 				replayedSearch: { ...calculationSearches[0], resultReceipt: "forged" },
 			},
-			{ replayedSearch: { menu: moduleUuid } },
+			{ ...chosen, replayedSearch: { menu: moduleUuid } },
 			{
+				...chosen,
 				replayedSearch: calculationSearches[0],
 				startingSearch: { menu: moduleUuid },
 			},
 			{
+				...chosen,
 				replayedSearch: calculationSearches[0],
 				searchSubmission: request.searchSubmission,
 			},
-			{ replayedSearch: calculationSearches[0], caseIds: ["served"] },
+			{
+				...chosen,
+				replayedSearch: calculationSearches[0],
+				caseIds: ["served"],
+			},
 			{ startingSearch: { menu: registration } },
 			{ startingSearch: { menu: "not a menu" } },
+			{ startingSearch: { menu: moduleUuid }, ...chosen },
 		])
 			expect(
 				await loadSearchResultsSnapshotAction({
@@ -524,6 +537,7 @@ it("opens a form on the same search response that supplied Results", async () =>
 		expect(
 			await loadSearchResultsSnapshotAction({
 				...replay,
+				...chosen,
 				replayedSearch: calculationSearches[0],
 				device: {
 					...androidDevice(),
@@ -534,6 +548,7 @@ it("opens a form on the same search response that supplied Results", async () =>
 		expect(
 			await loadSearchResultsSnapshotAction({
 				...replay,
+				...chosen,
 				replayedSearch: {
 					...calculationSearches[0],
 					submission: otherSearchKey,
@@ -545,6 +560,7 @@ it("opens a form on the same search response that supplied Results", async () =>
 			expect(
 				await loadSearchResultsSnapshotAction({
 					...replay,
+					...chosen,
 					replayedSearch: calculationSearches[0],
 				}),
 			).toEqual(rerunRefused);
@@ -1258,3 +1274,228 @@ async function testStandaloneDetails(branch: (typeof detailVariants)[number]) {
 		await reopen(answered.chosen, answered.opening, { includeHeld: true }),
 	).toEqual({ kind: "missing" });
 }
+
+it.each(["single", "several"] as const)(
+	"confirms only the %s case choice the worker made when history runs the search again past its list",
+	async (selection) => {
+		await h.seedProjectMember(ACTOR, PROJECT, "owner");
+		await sql`INSERT INTO auth_session (id, token, "userId", "expiresAt", "createdAt", "updatedAt")
+			VALUES (${auth.sessionId}, ${auth.sessionId}, ${ACTOR}, now()+interval '1 hour', now(), now())`.execute(
+			h.db(),
+		);
+		const namePrompt = testUuid("replayed-choice-name");
+		const doc = buildDoc({
+			appId: APP,
+			caseTypes: [{ name: "patient", properties: [] }],
+			modules: [
+				{
+					name: "Patients",
+					caseType: "patient",
+					caseListMenuItem: {},
+					caseSearchConfig: { formsReadSearch: true },
+					caseListConfig: {
+						...caseListConfig([{ field: "case_name", header: "Name" }]),
+						...(selection === "several" && {
+							selection: { kind: "multiple" as const, maximum: 4 },
+						}),
+						searchInputs: [
+							simpleSearchInputDef(
+								namePrompt,
+								"name",
+								"Name",
+								"text",
+								"case_name",
+							),
+						],
+					},
+					forms: [
+						{
+							name: "Visit",
+							type: "followup",
+							fields: [
+								f({ id: "note", kind: "text" }),
+								f({
+									id: "search_name",
+									kind: "hidden",
+									calculate: term(input(namePrompt)),
+								}),
+							],
+						},
+					],
+				},
+			],
+		});
+		await h.seedAppWithBlueprint(doc, {
+			id: APP,
+			owner: ACTOR,
+			projectId: PROJECT,
+		});
+		const store = await withProjectContext(PROJECT, ACTOR, ACTOR);
+		await store.applySchemaChange({
+			appId: APP,
+			caseType: "patient",
+			caseTypeSchemas: buildCaseTypeMap(doc),
+		});
+		const saved = await setPreviewSearchSettings(
+			{ appId: APP, projectId: PROJECT },
+			ACTOR,
+			LOCAL,
+			"0",
+			{
+				maximum: 500,
+				propertyMatchers: { ignoredText: [], fuzzyProperties: [] },
+			},
+		);
+		if (saved.kind !== "saved")
+			throw new Error(`Search settings refused: ${saved.kind}`);
+		const revision = resolvePreviewSearchFacts(saved.catalog, LOCAL).revision;
+		for (const [caseId, name] of [
+			["chosen", "Amina"],
+			["second", "Amina"],
+			["third", "Amina"],
+			["outside", "Berta"],
+		])
+			await store.insert({
+				appId: APP,
+				row: {
+					case_id: caseId,
+					case_type: "patient",
+					case_name: name,
+					properties: {},
+				},
+			});
+		const moduleUuid = doc.moduleOrder[0];
+		const formUuid = doc.formOrder[moduleUuid][0];
+		const request = {
+			appId: APP,
+			caseType: "patient",
+			moduleUuid,
+			blueprint: toRscSerializableDoc(doc),
+			caseListConfig: doc.modules[moduleUuid].caseListConfig,
+			device: {
+				...webAppsDevice(),
+				searchConfiguration: { target: LOCAL, revision },
+			},
+		};
+		const submission = crypto.randomUUID();
+		const served = await loadCasesAction({
+			...request,
+			search: true,
+			searchSubmission: submission,
+			inputValues: { name: "Amina" },
+			page: { offset: 0, limit: 10 },
+		});
+		if (served.kind !== "rows" || served.resultReceipt === undefined)
+			throw new Error(JSON.stringify(served));
+		expect(served.rows.map((row) => row.case_id).toSorted()).toEqual([
+			"chosen",
+			"second",
+			"third",
+		]);
+		const original = {
+			menu: moduleUuid,
+			submission,
+			resultReceipt: served.resultReceipt,
+		};
+		/* The worker chose on the list Amina's search served, then history
+		 * gave the search back with Berta's answer past that list. */
+		const chosen = selection === "single" ? ["chosen"] : ["chosen", "second"];
+		// Another case the same list served, standing in for the choice.
+		const substitute =
+			selection === "single" ? ["second"] : ["chosen", "third"];
+		// More or less than the choice, every case of it served.
+		const reshaped = selection === "single" ? ["chosen", "second"] : ["chosen"];
+		const replay = (
+			replayedSearch: typeof original,
+			replayedSelection?: readonly string[],
+		) =>
+			loadSearchResultsSnapshotAction({
+				...request,
+				formUuid,
+				inputValues: { name: "Berta" },
+				replayedSearch,
+				...(replayedSelection && { replayedSelection }),
+			});
+		const rerunRefused = {
+			kind: "invalid-search",
+			message:
+				"The search that supplied this form changed. You can run Search again to open it.",
+		};
+		for (const forged of [
+			undefined,
+			[],
+			["outside"],
+			["chosen", "outside"],
+			["chosen", "chosen"],
+		])
+			expect(await replay(original, forged)).toEqual(rerunRefused);
+		const replayed = await replay(original, chosen);
+		if (replayed.kind !== "data" || !replayed.keptFrame)
+			throw new Error(JSON.stringify(replayed));
+		expect(replayed.snapshot).toMatchObject({
+			totalMatches: 1,
+			primaryIds: ["outside"],
+			confirmedSelectionIds: chosen,
+			formSearchAnswers: [["name", "Berta"]],
+		});
+		const audience = {
+			app: APP,
+			module: moduleUuid,
+			form: formUuid,
+			run: crypto.randomUUID(),
+			blueprintDigest: await blueprintRevisionDigest(doc),
+		};
+		const open = (bound: readonly string[], frame = replayed.keptFrame) =>
+			readFormOpeningAction(
+				{
+					...audience,
+					entry: crypto.randomUUID(),
+					bound: [...bound],
+					calculationSearches: frame ? [frame] : [],
+				},
+				request.device,
+			);
+		vi.stubEnv("BETTER_AUTH_SECRET", "isolated replayed choice proof");
+		try {
+			/* The replay's receipt confirms the choice alone: another case
+			 * the earlier list served, a case the new run found, part of the
+			 * choice or the choice twice over opens nothing. */
+			for (const forged of [
+				substitute,
+				["outside"],
+				reshaped,
+				[...chosen, chosen[0]],
+			])
+				expect(await open(forged)).toMatchObject({ kind: "reopen" });
+			expect(await open(chosen.toReversed())).toMatchObject({
+				kind: "opening",
+				projection: {
+					primaryCaseIds: chosen.toReversed(),
+					calculationSearches: [replayed.keptFrame],
+				},
+			});
+			/* History running it again from the replay keeps the same
+			 * confirmed choice, as no list served the replay. */
+			expect(await replay(replayed.keptFrame, substitute)).toEqual(
+				rerunRefused,
+			);
+			if (selection === "several")
+				expect(await replay(replayed.keptFrame, ["chosen"])).toEqual(
+					rerunRefused,
+				);
+			const again = await replay(replayed.keptFrame, chosen.toReversed());
+			if (again.kind !== "data" || !again.keptFrame)
+				throw new Error(JSON.stringify(again));
+			expect(again.snapshot.confirmedSelectionIds).toEqual(chosen.toReversed());
+			expect(await open(substitute, again.keptFrame)).toMatchObject({
+				kind: "reopen",
+			});
+			expect(await open(chosen, again.keptFrame)).toMatchObject({
+				kind: "opening",
+				projection: { primaryCaseIds: chosen },
+			});
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	},
+);

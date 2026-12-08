@@ -8,7 +8,11 @@ import { formSearchFrameReferencesSchema } from "./formOpeningSnapshot";
 import { resolveAuthorizedPreviewContext } from "./previewAuthorization";
 import type { PreviewDevice } from "./previewDevice";
 import { readKeptSearchResult } from "./searchResultReceipt";
-import { type CompletedFormSearch, formSearchReads } from "./xpathInstances";
+import {
+	type CompletedFormSearch,
+	formSearchReads,
+	searchSnapshotSelectableIds,
+} from "./xpathInstances";
 
 /** Read the answers and results of the Search the worker reached. Receipt
  * lookup checks the caller's session, worker, Search target and revision. */
@@ -73,14 +77,19 @@ export async function readSubmissionSearchFrames(args: {
 		)
 			throw invalid();
 		const selected = args.openedCases?.[menu];
-		if (selected?.length) {
-			const matching = new Set(
-				snapshot.confirmedSelectionIds ??
-					snapshot.primaryIds ??
-					snapshot.rows
-						.filter((row) => !row.properties.commcare_is_related_case)
-						.map((row) => row.case_id),
-			);
+		if (args.openedCases && snapshot.confirmedSelectionIds !== undefined) {
+			// A replay confirmed exactly the cases the worker chose on the
+			// list it replayed, so the form opens on those and no other.
+			const confirmed = new Set(snapshot.confirmedSelectionIds);
+			const opened = new Set(selected);
+			if (
+				selected?.length !== confirmed.size ||
+				opened.size !== confirmed.size ||
+				selected.some((id) => !confirmed.has(id))
+			)
+				throw invalid();
+		} else if (selected?.length) {
+			const matching = new Set(searchSnapshotSelectableIds(snapshot));
 			if (selected.some((id) => !matching.has(id))) throw invalid();
 		}
 		result.push({

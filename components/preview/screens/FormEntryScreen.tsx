@@ -420,7 +420,17 @@ function ConfiguredFormEntry({
 						const blueprint = toRscSerializableDoc(doc);
 						for (const { menu, search } of searchFrames.replays) {
 							const mod = doc.modules[menu];
-							if (!mod?.caseType || search.previousResultReceipt === undefined)
+							/* The cases the worker chose on the list the earlier
+							 * response served, which Web Apps keeps confirmed. */
+							const chosen =
+								menu === screen.moduleUuid
+									? bound?.map((choice) => choice.caseId)
+									: parentChoices[menu];
+							if (
+								!mod?.caseType ||
+								search.previousResultReceipt === undefined ||
+								!chosen?.length
+							)
 								return {
 									kind: "reopen",
 									message: "Open the form again to load its records.",
@@ -450,6 +460,7 @@ function ConfiguredFormEntry({
 									submission: search.submission,
 									resultReceipt: search.previousResultReceipt,
 								},
+								replayedSelection: chosen,
 							});
 							if (replayed.kind !== "data" || !replayed.keptFrame)
 								return replayed.kind === "data-refused"

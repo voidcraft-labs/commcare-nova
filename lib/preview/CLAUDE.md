@@ -2246,11 +2246,15 @@ results again, and one they lack fails the step with "Could not select case"
 Preview does not play. A form opened there runs the search with the latest
 answers on the server (`caseDataBinding.ts::loadSearchResultsSnapshotAction`
 with `replayedSearch`, the response the list served, which the search keeps
-as `previousResultReceipt` through every later rerun): the run is kept under
-a fresh receipt carrying the served response's matches as
-`confirmedSelectionIds`, which `submissionSearchFrames.ts` checks the chosen
-case against in place of the new matches, and which no Register launch after
-an empty result accepts. A rerun reference stands only on its own menu, in
+as `previousResultReceipt` through every later rerun, and `replayedSelection`,
+the cases the worker chose on that list): the choice must be among that
+response's primary matches, as Formplayer checked it when the worker made it,
+and the run is kept under a fresh receipt carrying exactly that choice as
+`confirmedSelectionIds`. A rerun from such a receipt served no list, so it
+takes the same choice and no other. `submissionSearchFrames.ts` opens the form
+only on exactly the confirmed cases, in place of the new matches, so another
+case the earlier list served cannot stand in for the choice, and no Register
+launch after an empty result accepts such a receipt. A rerun reference stands only on its own menu, in
 Web Apps, in the session and for the worker whose response it names, and
 never beside a keyed read or a claim; anything else is refused as a changed
 search. The

@@ -242,7 +242,10 @@ import type {
 	LoadSearchResultsSnapshotResult,
 	SearchResultsSnapshot,
 } from "./xpathInstances";
-import { formReadsSearchScore } from "./xpathInstances";
+import {
+	formReadsSearchScore,
+	searchSnapshotSelectableIds,
+} from "./xpathInstances";
 
 // Errors thrown by the case-store layer are caught and mapped to
 // the `{ kind: "error" }` arm so an unhandled throw never tears
@@ -900,6 +903,12 @@ async function prepareRunningCaseRead(
 }
 
 const startingSearchSchema = z.strictObject({ menu: uuidSchema });
+/** The cases the worker chose on the list a replayed search served. */
+const replayedSelectionSchema = z
+	.array(z.string().min(1).max(255))
+	.min(1)
+	.max(1000)
+	.refine((ids) => new Set(ids).size === ids.length);
 
 function keptInlineSearchAnswers(
 	module: NonNullable<BlueprintDoc["modules"][string]>,
@@ -1130,6 +1139,9 @@ export async function loadSearchResultsSnapshotAction(
 		readonly formUuid?: Uuid;
 		readonly resultReceipt?: string;
 		readonly replayedSearch?: FormSearchFrameReference;
+		/** The cases the worker chose on the list `replayedSearch` served:
+		 *  what the replay keeps as confirmed. */
+		readonly replayedSelection?: readonly string[];
 		/** A form of `menu` opened past a registration's return runs the
 		 *  search again from its starting values (`inputValues`); what it finds
 		 *  is kept for the form's opening. */
@@ -1143,6 +1155,7 @@ export async function loadSearchResultsSnapshotAction(
 			moduleUuid !== undefined &&
 			args.caseIds === undefined &&
 			args.replayedSearch === undefined &&
+			args.replayedSelection === undefined &&
 			args.startingSearch === undefined
 		) {
 			const context = await resolveAuthorizedPreviewContext({
@@ -1175,8 +1188,9 @@ export async function loadSearchResultsSnapshotAction(
 		}
 		/* A form past the list whose search Web Apps runs again as it opens:
 		 * history gave the search back with other answers (`replayedSearch`,
-		 * the response that served the list the worker chose from, whose
-		 * choice Formplayer still holds as confirmed), or a Register action's
+		 * the response that served the list the worker chose from, and
+		 * `replayedSelection`, the choice they made there, which Formplayer
+		 * still holds as confirmed), or a Register action's
 		 * return chose its new case and cleared the answers
 		 * (`startingSearch`), where the case is looked up in what the new run
 		 * finds. Either run is kept for the form's opening. */
@@ -1190,6 +1204,10 @@ export async function loadSearchResultsSnapshotAction(
 			args.startingSearch === undefined
 				? undefined
 				: startingSearchSchema.safeParse(args.startingSearch);
+		const selection =
+			args.replayedSelection === undefined
+				? undefined
+				: replayedSelectionSchema.safeParse(args.replayedSelection);
 		const rerunMenu = replay?.data?.menu ?? starting?.data?.menu;
 		const rerun = replay !== undefined || starting !== undefined;
 		const rerunRefused = {
@@ -1202,6 +1220,8 @@ export async function loadSearchResultsSnapshotAction(
 			(replay?.success === false ||
 				starting?.success === false ||
 				(replay !== undefined && starting !== undefined) ||
+				(replay === undefined) !== (selection === undefined) ||
+				selection?.success === false ||
 				args.caseIds !== undefined ||
 				args.searchSubmission !== undefined ||
 				rerunMenu !== moduleUuid)
@@ -1235,13 +1255,27 @@ export async function loadSearchResultsSnapshotAction(
 					prepared.context,
 					replay.data.resultReceipt,
 				);
-				if (!original) return rerunRefused;
-				confirmedSelectionIds =
-					original.confirmedSelectionIds ??
-					original.primaryIds ??
-					original.rows
-						.filter((row) => !row.properties.commcare_is_related_case)
-						.map(({ case_id }) => case_id);
+				const chosen = selection?.data;
+				if (!original || !chosen) return rerunRefused;
+				/* Formplayer confirms the selection the worker made: checked
+				 * against the list that served it as they made it
+				 * (`MenuSession.handleInput`, `EntityScreen.setSelectedEntity`),
+				 * then held by its address alone
+				 * (`RestoreFactory.isConfirmedSelection`). A response that was
+				 * itself a replay served no list, so its choice stands as it
+				 * was confirmed. */
+				if (original.confirmedSelectionIds !== undefined) {
+					const confirmed = new Set(original.confirmedSelectionIds);
+					if (
+						chosen.length !== confirmed.size ||
+						chosen.some((id) => !confirmed.has(id))
+					)
+						return rerunRefused;
+				} else {
+					const served = new Set(searchSnapshotSelectableIds(original));
+					if (chosen.some((id) => !served.has(id))) return rerunRefused;
+				}
+				confirmedSelectionIds = chosen;
 			}
 		}
 		let snapshot: SearchResultsSnapshot;

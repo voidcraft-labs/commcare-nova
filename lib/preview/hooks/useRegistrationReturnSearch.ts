@@ -43,7 +43,10 @@ import {
 	useDeviceCaseDatabaseLoad,
 	useNavigationDeviceCases,
 } from "@/lib/preview/engine/useNavigationDeviceCases";
-import type { SearchResultsSnapshot } from "@/lib/preview/engine/xpathInstances";
+import {
+	type SearchResultsSnapshot,
+	searchSnapshotSelectableIds,
+} from "@/lib/preview/engine/xpathInstances";
 import { usePreviewDevice } from "@/lib/session/hooks";
 import {
 	searchWorld,
@@ -57,18 +60,16 @@ import { useSelectedPreviewIdentity } from "./useSelectedPreviewIdentity";
  * registered case. The registration's commit cleared the selections
  * Formplayer held as confirmed (`RestoreFactory.commit`), so it looks the
  * chosen case up in what the new run finds, and a case the run lacks fails
- * the step (`EntityScreen.setSelectedEntity`).
+ * the step (`EntityScreen.setSelectedEntity`): Web Apps opens no form and
+ * shows "Could not select case" (`proof/formplayer/test_search.py::
+ * test_the_visit_after_registration_fails_where_the_starting_search_lacks_the_new_case`,
+ * `proof/webapps/test_empty_search_registration.py`).
  */
 export function searchFindsRegisteredCase(
 	snapshot: SearchResultsSnapshot,
 	caseId: string,
 ): boolean {
-	const found =
-		snapshot.primaryIds ??
-		snapshot.rows
-			.filter((row) => !row.properties.commcare_is_related_case)
-			.map((row) => row.case_id);
-	return found.includes(caseId);
+	return searchSnapshotSelectableIds(snapshot).includes(caseId);
 }
 
 export const REGISTERED_CASE_NOT_FOUND =
