@@ -1922,7 +1922,7 @@ function settleUntoldChecks(
 				!joined &&
 				codes.every((code) => stored[code]?.trim());
 			const fieldMessages = keepOwnMessage ? stored : ownMessages;
-			let kept =
+			const kept =
 				usesNativeMessage ||
 				(ending.whole
 					? codes.every(
@@ -1932,27 +1932,41 @@ function settleUntoldChecks(
 			if (kept && rule) {
 				const registration = ctx.pending.list()[index];
 				const { deferRefusal: _defer, ...own } = registration;
+				// The first attempt may have removed the unbound validation. Reopen
+				// its slot without changing the surrounding Search field.
+				const trial = withCandidate(held, (draft) => {
+					const field = draft.modules[
+						module.uuid
+					]?.caseListConfig?.searchInputs.find(
+						(one) => one.uuid === prompt.uuid,
+					);
+					if (field && field.kind !== "hidden" && !field.validation)
+						field.validation = { rule: pendingPlaceholder("condition") };
+				});
 				const result = readExpressions(
-					held,
+					trial,
 					[{ ...own, text: rule }],
 					expressionEnvOf(ctx),
 				);
 				const expression = result.bound[0];
-				if (expression === undefined) kept = false;
-				else {
-					ctx.doc = result.doc;
-					const claims = result.claims.filter((claim) => claim.source === 0);
-					const level = result.levels.get(0);
-					ctx.pending.replaceOutcome(index, {
-						expression,
-						claims,
-						claim: claims.find((claim) => claim.key === own.key),
-						...(level === undefined ? {} : { level }),
-					});
-					for (const claim of claims) applyExpressionClaim(ctx, claim, point);
-					for (const { source, ...rewrite } of result.rewrites)
-						if (source === 0) recordExpressionRewrite(ctx, index, rewrite);
+				if (expression === undefined) {
+					// The text can be retained. Report only the authored rule's
+					// failure so the transport and its message don't hide it.
+					settleDeferredRefusal(ctx, index);
+					continue;
 				}
+				ctx.doc = result.doc;
+				const claims = result.claims.filter((claim) => claim.source === 0);
+				const level = result.levels.get(0);
+				ctx.pending.replaceOutcome(index, {
+					expression,
+					claims,
+					claim: claims.find((claim) => claim.key === own.key),
+					...(level === undefined ? {} : { level }),
+				});
+				for (const claim of claims) applyExpressionClaim(ctx, claim, point);
+				for (const { source, ...rewrite } of result.rewrites)
+					if (source === 0) recordExpressionRewrite(ctx, index, rewrite);
 			}
 			if (!kept) {
 				const place = searchPlace(module);
