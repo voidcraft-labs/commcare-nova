@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   typecheck:
-    name: Typecheck
+    name: Typecheck and lint
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -37,32 +37,8 @@ jobs:
           restore-keys: npm-${{ runner.os }}-
       - run: npm ci
       - run: npm run typecheck
-  lint:
-    name: Lint
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .nvmrc
-          package-manager-cache: false
-      - name: Install pinned npm
-        run: |
-          npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
-          cd "$RUNNER_TEMP"
-          for attempt in 1 2 3; do
-            if npm install --global "npm@$npm_version" --ignore-scripts 2> "$RUNNER_TEMP/npm-self-install.log"; then break; fi
-            cat "$RUNNER_TEMP/npm-self-install.log" >&2
-            if [ "$attempt" = 3 ] || ! grep -q ECONNRESET "$RUNNER_TEMP/npm-self-install.log"; then exit 1; fi
-          done
-      - uses: actions/cache@v6
-        with:
-          path: ~/.npm
-          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: npm-${{ runner.os }}-
-      - run: npm ci
       - run: npm run lint
+        if: always() && !cancelled()
   tests:
     name: Focused tests
     runs-on: ubuntu-latest
