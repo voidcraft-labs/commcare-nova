@@ -345,14 +345,11 @@ export const PLATFORM_CAUSE_WORDS: Readonly<Record<string, string>> = {
 		"Details fields that show submitted Search answers",
 	"case-list-lookup-count": "reads of the companion lookup count",
 	"case-list-search-text": "reads of the case list's search text",
-	"forms-read-search": "menus whose forms read the search",
 	"list-first": "menus that open on their case list first",
 	"several-cases": "menus that choose several cases",
 	"search-field-single-date": "date search fields",
 	"search-field-multiple-choice": "multiple-choice search fields",
 	"window-width": "reads of the window's width",
-	"raw-grouped-tile-body-field":
-		"Android-only fields below tile group headings",
 	"answer-root-name-requires-android":
 		"forms with non-ASCII characters in their submitted answer root",
 	"worker-distance": "distances from the worker",
@@ -364,15 +361,31 @@ export const PLATFORM_CAUSE_WORDS: Readonly<Record<string, string>> = {
 		"forms that write connection names with non-ASCII characters",
 	"answer-name-requires-android":
 		"answers whose IDs Web Apps reads as instructions",
+	"advanced-case-property-name-requires-android":
+		"forms that save case property names with non-ASCII characters",
+	"web-tile-connection-name":
+		"tile groups named by a connection name Android can't read",
+	"search-choice-translation-label":
+		"Search choices labeled by translation keys",
+	"search-unmatched-heading":
+		"Search fields under a heading the screen doesn't have",
+	"search-missing-heading-wording": "Search headings with no wording",
+	"search-original-validation-context":
+		"Search checks that call the original context",
 };
 
 /** Cause ids a stored notice row may carry that no current feature reads
  *  `unavailable` with: step 4's cutover wrote `search-first` for the inline
- *  shape, which step 5 renamed `forms-read-search`. Read after
+ *  shape, which step 5 renamed `forms-read-search`; Android now opens such a
+ *  menu's forms for a case the phone holds, and Web Apps now shows a tile
+ *  group's Search Only and address fields. Read after
  *  `PLATFORM_CAUSE_WORDS`, so a stored row renders as it did. */
 export const HISTORICAL_PLATFORM_CAUSE_WORDS: Readonly<Record<string, string>> =
 	{
 		"search-first": "menus that use Search first",
+		"forms-read-search": "menus whose forms read the search",
+		"raw-grouped-tile-body-field":
+			"Android-only fields below tile group headings",
 	};
 
 /** "its date-and-time questions and date search fields", or "part of it". */

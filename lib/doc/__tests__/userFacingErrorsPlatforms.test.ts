@@ -52,10 +52,6 @@ describe("each refusable structural feature in the builder's words", () => {
 			'"Intake" uses non-ASCII characters in its submitted answer root. Web Apps can\'t open the form. You can use an answer root with ASCII characters, or set the app to run only on Android in App settings.',
 		],
 		[
-			"forms-read-search",
-			"\"Patients\" has its forms read the search, which on Android can't open a case the phone doesn't hold. You can turn off Forms read the search, or set the app to run only in Web Apps in App settings.",
-		],
-		[
 			"list-first",
 			'"Patients" opens on its case list first, which CommCare HQ no longer offers in Web Apps. You can open it on Search first, or set the app to run only on Android in App settings.',
 		],
@@ -81,6 +77,20 @@ describe("each refusable structural feature in the builder's words", () => {
 		],
 	] as const)("%s", (feature, sentence) => {
 		expect(userFacingError(finding(feature))).toBe(sentence);
+	});
+
+	it("refuses no menu whose forms read the search, which Android opens for a case the phone holds", () => {
+		// `platforms.ts`: Android reads `forms-read-search` as different, not
+		// unavailable (8f35eec3, `proof/android/test_case_lists.py`).
+		const doc: BlueprintDoc = {
+			...PLATFORM_FEATURE_FIXTURES["forms-read-search"].with(),
+			appSettings: { ...NEW_APP_SETTINGS },
+		};
+		expect(
+			platformFeatureAvailability(doc).filter(
+				(error) => error.details?.feature === "forms-read-search",
+			),
+		).toEqual([]);
 	});
 
 	it("gives the generic line for a feature this build doesn't know", () => {
