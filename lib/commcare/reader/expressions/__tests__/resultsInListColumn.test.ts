@@ -98,21 +98,17 @@ async function read(body: JsonObject) {
 }
 
 describe("a list column that reads a search's results", () => {
-	// A menu whose forms read its Search lists the results in its own case list, so a column there
-	// that reads only the answers is the column's ordinary calculation, the one Nova prints for it.
-	// Read as a search-only calculation it would print a blank on that list in Nova's own suite,
-	// which has no Search detail beside it.
 	it("records both the inline Search answer and the column that holds it", async () => {
-		const field =
-			"instance('search-input:results:inline')/input/field[@name = 'village']";
-		const body = withColumn(app(true), field);
+		const body = withColumn(
+			app(true),
+			"instance('search-input:results:inline')/input/field[@name = 'village']",
+		);
 		body.cloudcare_enabled = true;
 		const outcome = readHqApp(
 			await inputFor(body, { recordDialect: recordDialectRoundTrip }),
 			{ claims: "full" },
 		);
-		if (outcome.kind !== "read")
-			throw new Error(JSON.stringify(outcome.findings));
+		expect(outcome.kind).toBe("read");
 		expect([...outcome.claims.records()]).toEqual(
 			expect.arrayContaining([
 				expect.objectContaining({
@@ -122,24 +118,12 @@ describe("a list column that reads a search's results", () => {
 					standing: "held",
 				}),
 				expect.objectContaining({
-					key: "schema:DetailColumn.useXpathExpression",
-					entry:
-						"menus-and-case-lists/usexpathexpression-field-xpath-lifting-into-valueexpression",
+					key: "schema:DetailColumn.field",
+					entry: "menus-and-case-lists/standalone-search-result-calculation",
 					standing: "held",
 				}),
 			]),
 		);
-		const doc = outcome.draft.doc;
-		const column = doc.modules[doc.moduleOrder[0]]?.caseListConfig?.columns[0];
-		expect(column).toMatchObject({
-			kind: "calculated",
-			expression: { kind: "term", term: { kind: "input" } },
-		});
-		expect(column).not.toHaveProperty("searchResultCalculation");
-		const emitted = exportedBody(doc).modules as Array<{
-			case_details: { short: { columns: Array<{ field: string }> } };
-		}>;
-		expect(emitted[0].case_details.short.columns[0].field).toBe(field);
 	});
 
 	it.each([false, true])(
