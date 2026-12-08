@@ -475,8 +475,11 @@ def test_vellum_and_native_workers_apply_one_worker_update_per_repeat_row(
     (False, "create/owner_id"),
     (False, "create/case_type"),
     (False, "count-blank-property"),
+    (False, "index/worker"),
+    (False, "worker-index-attributes"),
 ], ids=["internal", "hidden-value", "copy-created-name", "copy-case-property",
-        "copy-created-owner", "copy-created-type", "count-blank-property"])
+        "copy-created-owner", "copy-created-type", "count-blank-property", "copy-index-id",
+        "copy-index-attributes"])
 def test_repeated_worker_update_keeps_the_case_id_of_a_conditional_create(
     hq, core_runner, editor_driver, tmp_path, expose_id, facet,
 ):
@@ -498,10 +501,21 @@ def test_repeated_worker_update_keeps_the_case_id_of_a_conditional_create(
             '<bind nodeset="/data/members/nova_operations/visit/case/update/visit_reason" '
             f'calculate="{formula}" relevant="string-length(/data/members/member_name) &gt; 0"/>'
         )
+    link_node = ""
+    link_binding = ""
+    if facet in ("index/worker", "worker-index-attributes"):
+        link_node = '<index><worker case_type="commcare-user" relationship="child"/></index>'
+        link_binding = (
+            '<bind nodeset="/data/members/nova_operations/visit/case/index/worker" '
+            f'calculate="{TARGET}"/>'
+        )
     visit_value = f"current()/../../../../../visit/case/{facet}"
     if facet == "count-blank-property":
         path = "current()/../../../../../visit/case/update/visit_reason"
         visit_value = f"concat(count({path}), ':', string({path}))"
+    if facet == "worker-index-attributes":
+        path = "current()/../../../../../visit/case/index/worker"
+        visit_value = f"concat({path}/@case_type, ':', {path}/@relationship)"
     with hq_check(config) as (state, record):
         author, app_id = _new_worker_survey(state, editor_driver, base)
         form = operations.held_app(state, app_id).modules[0].forms[0]
@@ -514,7 +528,7 @@ def test_repeated_worker_update_keeps_the_case_id_of_a_conditional_create(
             '<nova_operations><worker',
             f"""<nova_operations><visit vellum:role="SaveToCase" vellum:case_type="visit">
               <case xmlns="{CASE}" case_id="" date_modified="" user_id="">
-                <create><case_type/><case_name/><owner_id/></create>{property_node}
+                <create><case_type/><case_name/><owner_id/></create>{property_node}{link_node}
               </case>
             </visit><nova_condition_worker><worker""",
         ).replace("</worker></nova_operations>", "</worker></nova_condition_worker></nova_operations>")
@@ -534,6 +548,7 @@ def test_repeated_worker_update_keeps_the_case_id_of_a_conditional_create(
             <bind nodeset="{create}/create/case_name" calculate="{MEMBER_NAME}"/>
             <bind nodeset="{create}/create/owner_id" calculate="/data/meta/userID"/>
             {property_binding}
+            {link_binding}
             <bind nodeset="{worker_group}" relevant="{worker_guard}"/>
             <bind nodeset="{worker}/update/visits" calculate="{visit_value}"/>""",
         )
@@ -579,6 +594,8 @@ def test_repeated_worker_update_keeps_the_case_id_of_a_conditional_create(
                             "create/owner_id": created.findtext(f"{{{CASE}}}create/{{{CASE}}}owner_id"),
                             "create/case_type": "visit",
                             "count-blank-property": "1:",
+                            "index/worker": WORKER_CASE,
+                            "worker-index-attributes": "commcare-user:child",
                         }[facet]
                         assert updated.findtext(f"{{{CASE}}}update/{{{CASE}}}visits") == expected
                         if expose_id:
@@ -602,6 +619,11 @@ def test_repeated_worker_update_keeps_the_case_id_of_a_conditional_create(
                         assert set(applied.touched) == {WORKER_CASE, case_id}
                         assert applied.touched[WORKER_CASE].case.case_json["visits"] == expected
                         assert applied.touched[case_id].case.type == "visit"
+                        if link_node:
+                            [index] = applied.touched[case_id].case.indices
+                            assert (index.identifier, index.referenced_id, index.referenced_type) == (
+                                "worker", WORKER_CASE, "commcare-user",
+                            )
                     else:
                         assert not applied.touched
 
