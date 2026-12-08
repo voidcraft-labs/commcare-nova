@@ -4346,6 +4346,50 @@ def _search_and_menus():
                 f"{config}/default_properties/0/property",
             ),
         ),
+        "case-search/x-commcare-custom-related-case-property-in-two-default-filters": (
+            *(refused(
+                "app",
+                search(_search_module(default_properties=[
+                    _default("x_commcare_custom_related_case_property", first),
+                    _default("x_commcare_custom_related_case_property", second),
+                ])),
+                "schema:DefaultCaseSearchProperty.property",
+                f"{config}/default_properties/1/property",
+            ) for first, second in (("'care'", "'care'"), ("''", "'care'"), ("'care'", "concat('a', 'b')"))),
+            accepted(
+                "app",
+                search(_search_module(default_properties=[
+                    _default("status", "'open'"),
+                    _default("x_commcare_custom_related_case_property", "'care'"),
+                ])),
+                "schema:DefaultCaseSearchProperty.property",
+                f"{config}/default_properties/1/property",
+            ),
+            # Another default filter beside the two keyed so is in no such class.
+            accepted(
+                "app",
+                search(_search_module(default_properties=[
+                    _default("status", "'open'"),
+                    _default("x_commcare_custom_related_case_property", "'care'"),
+                    _default("x_commcare_custom_related_case_property", "'other'"),
+                ])),
+                "schema:DefaultCaseSearchProperty.property",
+                f"{config}/default_properties/0/property",
+            ),
+            # Beside the dedicated setting the key is the together-with entry's.
+            accepted(
+                "app",
+                search(_search_module(
+                    custom_related_case_property="care",
+                    default_properties=[
+                        _default("x_commcare_custom_related_case_property", "'care'"),
+                        _default("x_commcare_custom_related_case_property", "'other'"),
+                    ],
+                )),
+                "schema:DefaultCaseSearchProperty.property",
+                f"{config}/default_properties/1/property",
+            ),
+        ),
         "case-search/default-properties-entry-keyed-x-commcare-data-registry": (
             refused(
                 "app",

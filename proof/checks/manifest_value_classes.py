@@ -5855,12 +5855,33 @@ def related_case_property_twice(use, manifest):
     return keyed and bool(config.get("custom_related_case_property"))
 
 
+def related_case_property_in_two_filters(use, manifest):
+    """``case-search/x-commcare-custom-related-case-property-in-two-default-filters``: two or more default filters
+    keyed ``x_commcare_custom_related_case_property`` on a search without ``custom_related_case_property`` (beside
+    that setting the key is ``related_case_property_twice``'s). Core sends every default filter's value, a blank one
+    too (``ValueQueryData.getValues``), so HQ receives the key twice whatever the values. A use inside a default
+    filter is in the class only where that filter is one keyed so (``_default_entries``), as Nova's reader refuses
+    each such filter (``search/index.ts::keyFinding``)."""
+    at, config = _search(use)
+    if config is None:
+        return None
+    if config.get("custom_related_case_property"):
+        return False
+    keyed = [
+        each for each in config.get("default_properties") or []
+        if isinstance(each, dict) and each.get("property") == "x_commcare_custom_related_case_property"
+    ]
+    return len(keyed) > 1 and any(
+        each.get("property") == "x_commcare_custom_related_case_property" for each in _default_entries(at, config)
+    )
+
+
 def related_case_device_only_property(use, manifest):
     """HQ follows a case ID from case_json, which omits the case's location column."""
     at, config = _search(use)
     if config is None:
         return None
-    if related_case_property_twice(use, manifest):
+    if related_case_property_twice(use, manifest) or related_case_property_in_two_filters(use, manifest):
         return False
     if use.key == "schema:CaseSearch.custom_related_case_property":
         value = config.get("custom_related_case_property")
@@ -17981,6 +18002,7 @@ VALUE_CLASSES = {
     "case-search/default-order-with-an-unmapped-comparison": default_order_unmapped_comparison,
     "case-search/a-related-record-property-only-devices-hold": related_case_device_only_property,
     "case-search/an-x-commcare-custom-related-case-property-entry-together-with": related_case_property_twice,
+    "case-search/x-commcare-custom-related-case-property-in-two-default-filters": related_case_property_in_two_filters,
     "case-search/default-properties-entry-keyed-x-commcare-data-registry": data_registry_key,
     "case-search/data-registry-data-registry-workflow-additional-registry-cases": registry_named,
     "case-search/default-properties-entry-keyed-x-commcare-endpoint-id": endpoint_id_key,

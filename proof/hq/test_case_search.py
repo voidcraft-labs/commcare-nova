@@ -1206,3 +1206,53 @@ def test_raw_prompts_and_sorts_use_all_indexed_entries_but_primary_result_uses_h
         assert primary.name == "Zulu"
         assert "name" not in primary.case_json and "case_name" not in primary.case_json
         assert primary.case_json["stops"] == "red blue"
+
+
+def test_hq_follows_a_related_record_property_by_its_saved_name_and_refuses_it_sent_twice(hq):
+    """HQ reads the related record property from the request (``case_search/models.py::CaseSearchRequestConfig``)
+    and follows the ID each match saved under that exact name among its own saved properties
+    (``utils.py::get_expanded_case_results``, ``get_case_property(..., dynamic_only=True)``), only for a nonempty
+    value (``get_and_tag_related_cases``). Two values of the key, which two default filters always send since Core
+    sends a blank value too (``ValueQueryData.getValues``), are refused before any search. The plausible failure:
+    HQ reading the record's own name or ID as a saved property, or taking the first of two values."""
+    import hashlib
+
+    from casexml.apps.case.mock import CaseBlock
+    from corehq.apps.case_search.exceptions import CaseSearchUserError
+    from corehq.apps.case_search.utils import _get_helper, get_expanded_case_results
+    from corehq.apps.hqcase.utils import submit_case_blocks
+
+    from proof.hq import redis as hq_redis
+
+    key = "x_commcare_custom_related_case_property"
+    with hq_check(Configuration(case_search_enabled=True)) as (state, _):
+        with hq_redis.shared(None), state.committing():
+            with state.operation("related record names", hashlib.sha256(b"related record names").digest()):
+                blocks = [
+                    CaseBlock(case_id="supporting", create=True, case_name="supporting", case_type="support_record",
+                              owner_id="worker").as_text(),
+                    # The match's name and saved properties under three spellings all hold the supporting ID.
+                    CaseBlock(case_id="primary", create=True, case_name="supporting", case_type="patient",
+                              owner_id="worker", external_id="supporting",
+                              update={"care_record": "supporting", "date-opened": "supporting"}).as_text(),
+                ]
+                submit_case_blocks(blocks, state.domain, user_id="worker", device_id="proof")
+
+        helper = _get_helper(None, state.domain, ["patient"], None)
+        matches = [helper.wrap_case(hit) for hit in _built_search(state, []).run().hits]
+        assert [case.case_id for case in matches] == ["primary"]
+
+        def followed(*values):
+            config = operations.search_request_config(
+                state, "search-app", [("case_type", "patient"), *((key, value) for value in values)],
+            )
+            name = config.custom_related_case_property
+            return sorted(case.case_id for case in get_expanded_case_results(helper, name, matches)) if name else []
+
+        assert followed("care_record") == ["supporting"]
+        assert followed("date-opened") == ["supporting"]
+        for unsaved in ("name", "external_id", "case_name", "", " ", "5"):
+            assert followed(unsaved) == [], unsaved
+        for pair in (("care_record", "care_record"), ("care_record", ""), ("", "")):
+            with pytest.raises(CaseSearchUserError, match="custom_related_case_property must be a string"):
+                followed(*pair)
