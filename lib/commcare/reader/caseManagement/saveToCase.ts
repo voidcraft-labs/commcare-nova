@@ -1138,7 +1138,6 @@ function localName(element: Element): string {
 	return colon < 0 ? element.name : element.name.slice(colon + 1);
 }
 
-/** The scope a block stands in, including a group within the form or a row. */
 /** How many repeats a block stands inside: the repeat it stands in and each
  *  repeat above that one. A model iteration is one repeat. */
 function repeatsAround(block: ReadSaveToCaseBlock): number {
@@ -1148,6 +1147,7 @@ function repeatsAround(block: ReadSaveToCaseBlock): number {
 	return count;
 }
 
+/** The scope a block stands in, including a group within the form or a row. */
 function scopeOk(xform: ReadXForm, block: ReadSaveToCaseBlock): boolean {
 	const first = block.wrappers[0];
 	if (first === undefined) {
