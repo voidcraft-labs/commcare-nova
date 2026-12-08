@@ -389,6 +389,15 @@ export const CASE_UTF16_REWRITE_CALLS: ReadonlySet<string> = new Set([
 	"substring-before",
 	"substring-after",
 	"translate",
+	"selected-at",
+	"sort",
+	"sort-by",
+	"join-chunked",
+]);
+
+export const CASE_SELECTION_CALLS: ReadonlySet<string> = new Set([
+	"count-selected",
+	"is-selected",
 ]);
 
 /** Pure scalar calls shared by the worker's Search settings and form XPath.
@@ -410,6 +419,7 @@ export const WORKER_SEARCH_SCALAR_CALLS: ReadonlySet<string> = new Set([
 	"substr",
 	"count-selected",
 	"selected-at",
+	"is-selected",
 ]);
 
 /** Query expressions share ordinary operations with forms. Relationships and
@@ -442,6 +452,7 @@ export const QUERY_FUNCTIONS: ReadonlyMap<string, FunctionArity> = new Map([
 		"join",
 		"starts-with",
 		...CASE_UTF16_REWRITE_CALLS,
+		...CASE_SELECTION_CALLS,
 	].map((name): [string, FunctionArity] => {
 		const spec = FUNCTION_REGISTRY.get(name);
 		if (!spec) throw new Error(`Missing shared expression signature: ${name}`);

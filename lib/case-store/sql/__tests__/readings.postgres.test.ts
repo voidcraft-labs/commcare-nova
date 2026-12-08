@@ -1057,6 +1057,21 @@ test("rewrites complete and intermediate UTF-16 strings in calculated case colum
 		[call("translate", text("aaa"), text("aa"), text("b")), ""],
 		[call("translate", text("abc"), text("aac"), text("pqr")), "pbr"],
 		[call("translate", text("😀🚂😀"), text("😀"), text("🚂")), "🚂🚂🚂"],
+		[call("count-selected", text(" a  b  ")), "3"],
+		[call("count-selected", text("    ")), "0"],
+		[call("selected-at", text(" a  b  "), num(0)), ""],
+		[call("selected-at", text(" a  b  "), num(2.9)), "b"],
+		[call("is-selected", text("A B"), text("\tB\n")), "true"],
+		[call("is-selected", text("AB B"), text("A")), "false"],
+		[call("sort", text("😀 A \ue000")), "A 😀 \ue000"],
+		[call("sort-by", text("b a c"), text("1 1 0")), "c a b"],
+		[
+			call("sort-by", text("b a c b"), text("1 1 0 1"), { kind: "match-none" }),
+			"b b a c",
+		],
+		[call("sort", text("b a"), text("false")), "a b"],
+		[call("join-chunked", text("/"), num(-2), text("😀A"), text("B")), "😀/AB"],
+		[call("join-chunked", text("/"), num(0), text(""), text("A")), "A"],
 		[
 			call(
 				"string-length",

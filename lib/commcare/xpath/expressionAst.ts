@@ -729,8 +729,16 @@ export function bindFormSyntax(
 					node,
 				);
 			}
-			case "selected":
-			case "is-selected": {
+			case "is-selected":
+				return remember(
+					{
+						kind: "call",
+						fn: "is-selected",
+						args: [args[0], choiceFor(args[1], args[0], ctx)],
+					},
+					node,
+				);
+			case "selected": {
 				const selected = choiceFor(args[1], args[0], ctx);
 				return remember(
 					{

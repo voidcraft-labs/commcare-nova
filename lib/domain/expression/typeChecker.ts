@@ -21,6 +21,7 @@ import { reachedPropertyType } from "../columnRelation";
 import { COMMCARE_DATE_PATTERN_REGEX } from "../commCareDatePattern";
 import {
 	CASE_DATUM_NUMERIC_CALLS,
+	CASE_SELECTION_CALLS,
 	CASE_UTF16_REWRITE_CALLS,
 	FUNCTION_REGISTRY,
 	type FunctionSpec,
@@ -1607,6 +1608,7 @@ function admission(
 			expression.kind === "call" &&
 			(expression.fn === "string" ||
 				expression.fn === "substr" ||
+				CASE_SELECTION_CALLS.has(expression.fn) ||
 				CASE_DATUM_NUMERIC_CALLS.has(expression.fn) ||
 				CASE_UTF16_REWRITE_CALLS.has(expression.fn))
 		)

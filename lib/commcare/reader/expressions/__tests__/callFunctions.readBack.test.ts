@@ -57,6 +57,7 @@ const CALLS: Readonly<Record<(typeof CALCULATION_CALLS)[number], string>> = {
 	"format-date-for-calendar": "format-date-for-calendar(#form/day, 'nepali')",
 	"id-compress": "id-compress(#form/n, 'ABC', 'DEF', 'GHJ', 3)",
 	"index-of": "index-of(#form/r/rt, #form/t)",
+	"is-selected": "is-selected(#form/ms, 'a')",
 	int: "int(#form/x)",
 	"is-point-inside-polygon": "is-point-inside-polygon(#form/g, #form/t)",
 	join: "join(' ', #form/r/rt)",

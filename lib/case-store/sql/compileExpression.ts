@@ -108,6 +108,7 @@ import {
 import {
 	CASE_DATUM_NUMERIC_CALLS,
 	CASE_MATH_FUNCTIONS,
+	CASE_SELECTION_CALLS,
 	CASE_UTF16_REWRITE_CALLS,
 } from "@/lib/domain/expressionFunctions";
 import { CaseSearchUnavailableError } from "../searchRequest";
@@ -544,6 +545,17 @@ export function compileExpression(
 				CASE_UTF16_REWRITE_CALLS.has(expr.fn)
 			)
 				return utf16Text(compileCaseUtf16Rewrite(expr.fn, expr.args, ctx));
+			if (
+				expr.kind === "call" &&
+				ctx.reading !== "search" &&
+				CASE_SELECTION_CALLS.has(expr.fn)
+			) {
+				const first = compileCaseUtf16Value(expr.args[0], ctx);
+				if (expr.fn === "count-selected")
+					return sql<number>`cardinality(public.nova_device_selection(${first}))`;
+				const trimmed = sql`public.nova_device_utf16_java_trim(${compileCaseUtf16Value(expr.args[1], ctx)})`;
+				return sql<boolean>`public.nova_device_utf16_index(${JAVA_SPACE} || ${first} || ${JAVA_SPACE}, ${JAVA_SPACE} || ${trimmed} || ${JAVA_SPACE}) >= 0`;
+			}
 			if (expr.kind === "call" && expr.fn === "string-length") {
 				if (carriesCaseUtf16(expr.args[0]))
 					return sql<number>`coalesce(octet_length(${compileCaseUtf16(expr.args[0], ctx)}) / 2, 0)`;
@@ -1059,12 +1071,40 @@ function compileCaseUtf16Rewrite(
 	args: readonly DomainExpression[],
 	ctx: ExpressionCompileContext,
 ) {
-	const operands = args.map(
-		(arg) => sql`coalesce(${compileCaseUtf16(arg, ctx)}, ''::bytea)`,
-	);
+	const [first, second, third] = args;
+	const input = compileCaseUtf16Value(first, ctx);
+	const selection = sql`public.nova_device_selection(${input})`;
+	if (operation === "selected-at")
+		return sql`public.nova_device_select_at(${selection}, ${javaIntOperand(second, ctx)})`;
+	if (operation === "sort" || operation === "sort-by") {
+		const order = operation === "sort" ? second : third;
+		const direction =
+			order === undefined ? sql`true` : compileCaseNodeTestTruth(order, ctx);
+		if (operation === "sort")
+			return sql`(select public.nova_device_sort_selection(selected, selected, ${direction})
+				from (select ${selection} as selected offset 0) as core_selection)`;
+		const keys = sql`public.nova_device_selection(${compileCaseUtf16Value(second, ctx)})`;
+		return sql`public.nova_device_sort_selection(${selection}, ${keys}, ${direction})`;
+	}
+	if (operation === "join-chunked") {
+		const joined = sql.join(
+			args.slice(2).map((arg) => compileCaseUtf16Value(arg, ctx)),
+			sql` || `,
+		);
+		return sql`public.nova_device_join_chunked(${joined}, ${input}, ${javaIntOperand(second, ctx)})`;
+	}
 	return sql`public.nova_device_utf16_rewrite(
-		${operation}, ${operands[0]}, ${operands[1]}, ${operands[2] ?? sql`''::bytea`}
+		${operation}, ${input}, ${compileCaseUtf16Value(second, ctx)}, ${third ? compileCaseUtf16Value(third, ctx) : sql`''::bytea`}
 	)`;
+}
+
+const JAVA_SPACE = sql`decode('0020', 'hex')`;
+
+function compileCaseUtf16Value(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+) {
+	return sql`coalesce(${compileCaseUtf16(expr, ctx)}, ''::bytea)`;
 }
 
 /** Core's offsets are zero-based UTF-16 boundaries. A GUID's unobserved

@@ -2167,6 +2167,10 @@ def test_case_views_evaluate_numeric_functions_on_the_restored_case_value(
         "translate(phone_number, '07', 'xy')",
         "concat(substring-after(substr('A😀B', 1, 2), ''), substr('A😀B', 2, 3))",
         "translate('aaa', 'aa', 'b')",
+        "count-selected(concat(phone_number, '  active'))",
+        "selected-at(concat(phone_number, '  active'), 0)",
+        "sort-by('b a c b', '1 1 0 1', false())",
+        "join-chunked('/', -2, '😀A', 'B')",
     )
     fields = ", '|', ".join((*[f"{function}(phone_number)" for function in calculations], *extended, *text))
     with webapps_hq.authored_project(webapps_documents["hq-advanced"], "A", configure=enable_web_apps) as project:
@@ -2190,7 +2194,7 @@ def test_case_views_evaluate_numeric_functions_on_the_restored_case_value(
         def exercise(stage, menu_name):
             with project.released(formplayer_runner, database=database, label=stage) as release:
                 observed = {}
-                for label, _, expected, rewritten in examples:
+                for label, source, expected, rewritten in examples:
                     run = Session(release, editor_driver).run([
                         *steps.open_app("Member visits"), *steps.choose(menu_name), *steps.choose(followup),
                         {"eval": f"() => document.querySelector('#row-numeric-{label}').innerText"},
@@ -2200,7 +2204,7 @@ def test_case_views_evaluate_numeric_functions_on_the_restored_case_value(
                     listed = run.value(-4)
                     details = run.screens[0]["detail"]
                     observed[label] = {"list": listed, "details": details}
-                    values = f"{expected}|{derived}|{rewritten}|😀|"
+                    values = f"{expected}|{derived}|{rewritten}|😀||2|{source or ''}|b b a c|😀/AB"
                     assert f"List: {values}" in listed, listed
                     assert any(cell["value"] == f"Details: {values}" for cell in details["rows"]), details
                 evidence(stage, observed)

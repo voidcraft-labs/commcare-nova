@@ -987,6 +987,7 @@ export const CALL_FUNCTIONS = [
 	"index-of",
 	"int",
 	"is-point-inside-polygon",
+	"is-selected",
 	"join",
 	"join-chunked",
 	"json-property",

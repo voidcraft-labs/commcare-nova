@@ -763,6 +763,21 @@ const CASE_MATH_ROUTINE = {
 const DEVICE_UTF16_ROUTINES = [
 	{ name: "nova_device_utf16", identityArguments: "value text" },
 	{ name: "nova_device_utf16_text", identityArguments: "value bytea" },
+	{ name: "nova_device_selection", identityArguments: "value bytea" },
+	{
+		name: "nova_device_select_at",
+		identityArguments: "value bytea[], item_index bigint",
+	},
+	{
+		name: "nova_device_sort_selection",
+		identityArguments:
+			"values_to_sort bytea[], sort_keys bytea[], ascending_order boolean",
+	},
+	{
+		name: "nova_device_join_chunked",
+		identityArguments: "value bytea, separator bytea, chunk_size bigint",
+	},
+	{ name: "nova_device_utf16_java_trim", identityArguments: "value bytea" },
 	{
 		name: "nova_device_utf16_index",
 		identityArguments: "value bytea, needle bytea",
