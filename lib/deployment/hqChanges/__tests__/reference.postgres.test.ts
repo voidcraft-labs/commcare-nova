@@ -69,10 +69,7 @@ import {
 	scanDeploymentFold,
 	writeDeploymentAwareFold,
 } from "@/scripts/lib/deploymentFold";
-import {
-	type DeploymentFoldMigration,
-	sameRepresentationFold,
-} from "@/scripts/lib/deploymentFoldArtifacts";
+import { sameRepresentationFold } from "@/scripts/lib/deploymentFoldArtifacts";
 import {
 	appMappingToken,
 	birthAdoptedApp,
@@ -108,7 +105,6 @@ import { bringInHqChanges } from "../bringIn";
 import { planFromDocuments } from "../plan";
 import { loadReferenceDocument, usablePair } from "../reference";
 import { reviewHqChanges } from "../review";
-import { withReleasedFoldReader } from "./releasedFoldReader";
 
 vi.mock("@/lib/commcare/encryption", () => ({
 	decrypt: async () => "fixture-key",
@@ -822,7 +818,7 @@ it.each<RenameJourney>([
 	30000,
 );
 
-async function mixedReleasedHolds(migration: DeploymentFoldMigration) {
+it("keeps displayed and live renames of two case types through two folds over held answers", async () => {
 	const household = (from: string, to: string) => ({
 		caseType: "household",
 		from,
@@ -909,14 +905,7 @@ async function mixedReleasedHolds(migration: DeploymentFoldMigration) {
 		"hq-round-trip-expressions",
 		"hq-round-trip-case-writes",
 	] as const) {
-		await certifyFold(
-			h.db(),
-			appId,
-			cutover,
-			cutover === "hq-round-trip-expressions"
-				? migration
-				: sameRepresentationFold,
-		);
+		await certifyFold(h.db(), appId, cutover);
 		const held = await h
 			.db()
 			.selectFrom("app_deployment_fold_references")
@@ -953,152 +942,7 @@ async function mixedReleasedHolds(migration: DeploymentFoldMigration) {
 			).properties,
 		).toEqual(expected);
 	}
-}
-
-it("carries live saved values across the released decoder even when its displayed rename survives a removal", async () => {
-	await withReleasedFoldReader(async (migration) => {
-		const outward = [move("a", "b"), move("c", "d")],
-			back = [move("b", "a"), move("d", "c")];
-		// The release cuts straddle the removal and reuse of b. A writer in
-		// the control keeps that very same storage slot alive at both cuts.
-		for (const writer of [false, true])
-			for (const cut of [1, 2, 3, 4, 5]) {
-				const before: Record<string, string> = writer
-					? { a: "Original A", c: "Independent C" }
-					: { c: "Independent C" };
-				const throughHq = cut >= 4;
-				const published = await publishedRenameCase(writer, before, throughHq);
-				const { appId, revision, store, db, caseId } = published;
-				const nextCase = crypto.randomUUID();
-				const mutations: Mutation[] = [
-					rename(...outward),
-					remove("b"),
-					{
-						kind: "addCaseProperty",
-						caseType: "patient",
-						after: null,
-						property: {
-							name: "b",
-							label: proseText("Worker response"),
-							data_type: "text",
-						},
-					},
-					rename(...back),
-					{ kind: "setAppName", name: "Edited in Nova" },
-				];
-				for (let index = 0; index <= mutations.length; index++) {
-					if (index === cut) {
-						// The selected source release kept both a→b and c→d on its review,
-						// even after the empty b was retired. The operator preserves that
-						// exact decision through an immediate second fold with no suffix.
-						for (const cutover of [
-							"hq-round-trip-expressions",
-							"hq-round-trip-case-writes",
-						] as const) {
-							await certifyFold(
-								h.db(),
-								appId,
-								cutover,
-								cutover === "hq-round-trip-expressions"
-									? migration
-									: sameRepresentationFold,
-							);
-							const state = await h
-								.db()
-								.selectFrom("app_deployment_fold_references")
-								.select("state")
-								.where("app_id", "=", appId)
-								.orderBy("fold_seq", "desc")
-								.executeTakeFirstOrThrow();
-							const displayed = cut < 4 ? outward : [];
-							const active =
-								cut < 4
-									? writer || cut === 1
-										? outward
-										: [move("c", "d")]
-									: writer
-										? []
-										: [move("b", "a")];
-							expect(state.state).toMatchObject({
-								kind: "ok",
-								renamesSince: displayed,
-								activeRenames: active,
-							});
-							const { ref } = await reviewRenameCase(published);
-							expect(ref.renamesSince).toEqual(cut < 4 ? outward : active);
-						}
-					}
-					const command = mutations[index];
-					if (!command) break;
-					await applyBlueprintChangeProposal({
-						appId,
-						userId: index % 2 ? OWNER : COLLEAGUE,
-						expectedProjectId: PROJECT,
-						batchId: crypto.randomUUID(),
-						kind: "autosave",
-						guard: { mutations: [command] },
-					});
-					if (index === 2) {
-						const current = await head(appId);
-						await store.applySchemaChange({
-							appId,
-							caseType: "patient",
-							caseTypeSchemas: buildCaseTypeMap(current.doc),
-							syncedSeq: current.seq,
-						});
-						await store.insert({
-							appId,
-							row: {
-								case_id: nextCase,
-								case_type: "patient",
-								case_name: "Later case",
-								modified_on: new Date(),
-								properties: { b: "Later B" },
-							},
-						});
-					}
-				}
-				const { ref, plan } = await reviewRenameCase(published);
-				expect(ref.actors).toEqual([COLLEAGUE, OWNER]);
-				const moves = writer ? [] : [move("b", "a")];
-				expect(ref.renamesSince).toEqual(moves);
-				expect(
-					plan,
-					plan.kind === "changes"
-						? undefined
-						: JSON.stringify({ writer, cut, plan }),
-				).toMatchObject({
-					kind: "changes",
-					appliedTo: "published",
-					renamedInNova: moves,
-				});
-				if (plan.kind !== "changes") throw new Error("Expected a review.");
-				if (writer) expect(plan.batch.length).toBeGreaterThan(0);
-				else expect(plan.batch).toEqual([]);
-				expect(
-					(await readAppBaseline(published.scope, published.target))
-						?.novaRevision,
-				).toBe(revision);
-				if (throughHq) await takeRenameCase(published, moves);
-				for (const [id, saved] of [
-					[caseId, before],
-					[nextCase, { a: "Later B" }],
-				] as const) {
-					expect(
-						(
-							await db
-								.selectFrom("cases")
-								.select("properties")
-								.where("app_id", "=", appId)
-								.where("case_id", "=", id)
-								.executeTakeFirstOrThrow()
-						).properties,
-					).toEqual(saved);
-				}
-			}
-		await mixedReleasedHolds(migration);
-	});
-}, 240_000);
+}, 60_000);
 
 describe("published comparisons at a new fold", () => {
 	it("keeps two targets’ original revisions, composes the next edits and rebinds only the fresh reads", async () => {

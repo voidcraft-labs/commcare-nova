@@ -333,16 +333,18 @@ concurrent same-batch retry that races past the read is caught by the constraint
 and converges on the deduped result). A blueprint-shape migration converts every replayable app change; no runtime
 reader accepts an alternate stored dialect. Advancing the fold horizon is not a
 route a future migration can simply take: the admit routine
-`nova_admit_app_change_fold_baseline_insert` accepts exactly six identities:
+`nova_admit_app_change_fold_baseline_insert` accepts exactly seven identities:
 the frozen `fold-baseline:canonical-identity-foundation` marker and the
 sequence-one `genesis:<app_id>`, the paired
 `fold-baseline:unified-authoring` / `system:unified-authoring` operator cutover,
 the paired `fold-baseline:hq-round-trip-emission` /
 `system:hq-round-trip-emission` operator cutover, the paired
 `fold-baseline:hq-round-trip-expressions` / `system:hq-round-trip-expressions`
-operator cutover, and the paired `fold-baseline:hq-round-trip-case-writes` /
-`system:hq-round-trip-case-writes` operator cutover, each of the last three
-starting each app from the document its transform yields.
+operator cutover, the paired `fold-baseline:hq-round-trip-case-writes` /
+`system:hq-round-trip-case-writes` operator cutover, and the paired
+`fold-baseline:hq-round-trip-completion` / `system:hq-round-trip-completion`
+operator cutover, each of the last four starting each app from the document
+its transform yields.
 The `unified-authoring` cutover repairs incomplete historical SQL projections by
 starting from the unchanged canonical document, preserving old rows and refusing
 live holders.
@@ -380,7 +382,7 @@ A deployment's reference document
 review of changes made in CommCare HQ measures changes in Nova against) is a
 fold at the revision the deployment's baseline describes. An incompatible cutover
 can certify that deployment’s prior comparison in `app_deployment_fold_references`.
-The operator scopes the prior root, baseline snapshot, certificate and bounded change rows in SQL. Its selected source-release decoder receives their original JSON text and applies the old mutation grammar before conversion. The candidate validates only the converted documents and the new fold. The certificate holds the source review’s displayed rename list and its independently reconstructed live property moves. Both are required, and each live move names a distinct destination within its case type. The serving role can read that table. Its baseline’s digest and fold bind the
+The fold writer (`scripts/lib/deploymentFold.ts`) scopes the prior root, baseline snapshot, certificate and bounded change rows in SQL and validates the folded documents and the new fold. The certificate holds the source review’s displayed rename list and its independently reconstructed live property moves. Both are required, and each live move names a distinct destination within its case type. The serving role can read that table. Its baseline’s digest and fold bind the
 certificate to the published revision and active mapping. Release and reclaim each rotate the mapping token, so an HQ read that crossed either transition cannot update the source or side records. A released claim keeps its certificate for a later reclaim. Without a certificate, a fold horizon
 above that revision hides it: `usablePair` answers false and the review is
 unavailable until the deployment's next publish writes a revision at or after
