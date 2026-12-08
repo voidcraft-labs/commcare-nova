@@ -349,6 +349,34 @@ it("matches each recorded random() reading to the evaluation that ran it, past a
 	expect((await submitted(webAppsDevice(), mutation)).program).toBeDefined();
 });
 
+/* Core runs an answer's cascade once, in dependency order, and Formplayer
+ * loads the form again for every request, running each calculation once more
+ * before the request's change; the device runs nothing an answer does not
+ * reach. `proof/native/core/BranchEvaluationRuntimeTest.java`
+ * (`aCascadeRunsEachCalculationOnceInDependencyOrder`) holds Core to both on
+ * this form's calculations. */
+it.each([
+	["Android", androidDevice(), [1]],
+	["Web Apps", webAppsDevice(), [1, 2]],
+] as const)(
+	"draws random() where %s evaluates the score: once for its answer, and again for an unrelated one only in Web Apps",
+	async (_platform, device, steps) => {
+		const mutation = await recordEntry(device, async (controller) => {
+			expect(await controller.setValueAtAsync("/data/amount", "5")).toBe(true);
+			expect(await controller.setValueAtAsync("/data/code", "unrelated")).toBe(
+				true,
+			);
+		});
+		const reads = mutation.operationAnswers?.workerHistory?.reads ?? [];
+		expect(
+			reads
+				.filter(({ step }) => step <= 2)
+				.map(({ step, path }) => ({ step, path })),
+		).toEqual(steps.map((step) => ({ step, path: "/data/score" })));
+		expect((await submitted(device, mutation)).program).toBeDefined();
+	},
+);
+
 it.each([
 	["a question that is never shown", [{ path: "/data/locked", value: "9" }]],
 	["the Hidden Value itself", [{ path: "/data/score", value: "9" }]],
