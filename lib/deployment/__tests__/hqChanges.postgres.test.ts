@@ -3417,7 +3417,8 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 	 * production read and create. `readsProjectFlag` is a source whose Search
 	 * asks CommCare HQ to index properties: the read asks for the key's project
 	 * spaces and the list filtered by the custom properties flag, which here,
-	 * in HQ's own answers, names no project space, so indexing is off. */
+	 * in HQ's own answers, names no project space, so indexing is off. The
+	 * create reads CommCare HQ again, both lists included. */
 	async function broughtIn(
 		doc: BlueprintDoc,
 		served = emission(doc, 2),
@@ -3438,11 +3439,13 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 						...body,
 						objects: [{ domain_name: FIXTURE_DOMAIN, project_name: "Clinic" }],
 					})),
+					2,
 				);
 				serveAnswer(
 					peer,
 					`${PROJECT_SPACES}&feature_flag=${domainFeatureFlag("CUSTOM_PROPERTIES").slug}`,
 					retainedReadingRead("project-spaces-flag-off"),
+					2,
 				);
 			}
 			const read = reviewOf(
