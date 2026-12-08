@@ -5765,6 +5765,18 @@ async function resolveOperationProgram(
 									submittedType,
 									program.viewerTimeZone ?? "UTC",
 								);
+				// A computed answer is written through an untyped XForm bind.
+				// Core submits infinity as text and a NaN calculation as a blank.
+				// Numeric questions still pass the ordinary answer validation.
+				if (
+					(dataType === "int" || dataType === "decimal") &&
+					(answerField === undefined || calculatedAnswer) &&
+					typeof value === "number" &&
+					!Number.isFinite(value)
+				) {
+					value = submittedNumberText(value);
+					preserveCaseLeaf = true;
+				}
 				// An untyped case bind submits the JavaRosa answer's lexical
 				// value. Retain it on the durable row so the next restore reads
 				// the same value as the device that submitted it.

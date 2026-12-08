@@ -390,7 +390,7 @@ describe("conditional numeric writes", () => {
 				{
 					...capturedProgram,
 					caseTypeSchemas,
-					scopes: program("yes", "1", "0").scopes,
+					scopes: program("yes", "1", "invalid decimal").scopes,
 					operations: [
 						{
 							...create,
@@ -424,10 +424,10 @@ describe("conditional numeric writes", () => {
 				"late-failing-slot",
 			),
 		).rejects.toMatchObject({
-			cause: { code: "22012" },
+			cause: { code: "22P02" },
 			rejection: {
 				kind: "expression",
-				reason: "division-by-zero",
+				reason: "invalid-value",
 				operationUuid: OP_UUID,
 				slot: "property: flow",
 				fieldUuids: [DURATION_FIELD],
@@ -975,8 +975,26 @@ describe("conditional numeric writes", () => {
 	);
 
 	it.each([
+		["7.5", "0", "Infinity"],
+		["-7.5", "0", "-Infinity"],
+		["0", "0", ""],
+	] as const)(
+		"keeps the native result of %s divided by %s",
+		async (volume, duration, written) => {
+			const store = makeStore();
+			await submit(store, program("yes", volume, duration));
+			const [row] = await store.query({
+				reading: SEARCH_READING,
+				appId: APP_ID,
+				caseType: INSPECTION.name,
+			});
+			expect(row.properties).toEqual({ flow: written, note: "retained" });
+		},
+	);
+
+	it.each([
 		["", "", "22P02"],
-		["7.5", "0", "22012"],
+		["7.5", "invalid decimal", "22P02"],
 	])(
 		"retains real errors and rolls back when the guard is true (%s, %s)",
 		async (volume, duration, code) => {
