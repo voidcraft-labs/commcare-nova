@@ -18,9 +18,9 @@ export function submissionRequestBudgetMs(): number {
 const REPLAY_BASE_MS = 30_000;
 /** The replay's allowance for each recorded worker action. On a hosted
  * runner, a Web Apps form with 300 calculations and conditions replays at
- * about 50 ms per action, since each answer reruns every one of them
- * (`workerHistoryReplay.test.ts`); the allowance is ten times that, for
- * heavier forms and a busier server. */
+ * 50 to 100 ms per action, since each answer reruns every one of them
+ * (`workerHistoryReplay.test.ts`); the allowance is five to ten times that,
+ * for heavier forms and a busier server. */
 const REPLAY_STEP_MS = 500;
 
 /** How long the server may spend replaying a recorded history: an allowance
