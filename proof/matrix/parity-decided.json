@@ -282,6 +282,7 @@
 	],
 	"hq-case-management": [
 		"hq-case-management/child-case-index-is-not-xml",
+		"hq-case-management/child-case-index-outside-android-floor",
 		"hq-case-management/child-case-index-with-a-slash",
 		"hq-case-management/child-case-invalid-index-appears-on-editor-save",
 		"hq-case-management/child-case-repeat-context-without-repeat",
