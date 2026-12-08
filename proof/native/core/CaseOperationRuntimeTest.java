@@ -95,6 +95,13 @@ public class CaseOperationRuntimeTest {
                     record.setProperty("defaulted_at", "2026-04-17T16:53:41+05:30");
                     record.setProperty("visible_at", "2026-04-17T16:53:41+05:30");
                 }
+                if ("relation".equals(scenario) && "patient-1".equals(seed[0])) {
+                    record.setProperty("proof_decimal_text", "007");
+                    record.setProperty("proof_plain_number", "7");
+                    record.setProperty("proof_exponent", "1.0E7");
+                    record.setProperty("proof_precise", "7.000000000000001");
+                    record.setProperty("proof_unparsed", "blue");
+                }
                 sandbox.getCaseStorage().write(record);
             }
             if ("relation".equals(scenario) || "query".equals(scenario)) {
@@ -766,6 +773,25 @@ public class CaseOperationRuntimeTest {
 		assertEquals("patient-1", run.record("household-1").getPropertyString("last_patient_id"));
         assertEquals("Old nickname", run.record("patient-2").getPropertyString("nickname"));
     }
+    @Test public void numericConsumersReadTheActualRestoredCaseText() throws Exception {
+        Run run = run("relation");
+        String row = "instance('casedb')/casedb/case[@case_id = 'patient-1']/";
+        String original = row + "proof_decimal_text";
+        String selected = "coalesce(" + original + ", 21)";
+        String exponent = row + "proof_exponent";
+        String precise = row + "proof_precise";
+        String unparsed = row + "proof_unparsed";
+        assertEquals("007", run.eval("string(" + selected + ")"));
+        assertEquals(Boolean.FALSE, run.eval(selected + " = " + row + "proof_plain_number"));
+        assertEquals(Boolean.TRUE, run.eval(selected + " = 7"));
+        assertEquals(Boolean.FALSE, run.eval(exponent + " > 0"));
+        assertEquals(Boolean.FALSE, run.eval("coalesce(" + unparsed + ", 21) > 0"));
+        assertEquals(Boolean.TRUE, run.eval("string-length(string(coalesce(" + unparsed + ", 21))) > 0"));
+        assertEquals(Boolean.TRUE, run.eval(precise + " > 7"));
+        assertEquals(Boolean.TRUE, run.eval("coalesce(" + precise + ", 21) > 7"));
+        assertEquals("Dose 1.0E-4", run.eval("concat('Dose ', coalesce(" + row + "proof_missing, 0.0001))"));
+    }
+
     @Test public void relationUsesCandidatePropertiesAndSelectedParent() throws Exception {
         Run run = run("relation");
         run.answer("/data/answer", "Visit 2");
