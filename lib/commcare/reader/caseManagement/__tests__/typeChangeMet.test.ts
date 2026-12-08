@@ -60,7 +60,7 @@ function app(
 	operations: CaseOperation[],
 	visitOutcome: {
 		readonly data_type?: CasePropertyDataType;
-		readonly options?: { value: string; label: string }[];
+		readonly options?: readonly { value: string; label: string }[];
 	} = {},
 ): BlueprintDoc {
 	return buildDoc(

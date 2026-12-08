@@ -61,6 +61,7 @@ import type {
 	Uuid,
 } from "@/lib/domain";
 import { formCaseSelections } from "@/lib/domain/advancedEntryDatums";
+import { authoredCaseIdPrefix } from "@/lib/domain/caseOperationIdentity";
 import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
 import {
 	entryDatumSupplies,
@@ -5706,20 +5707,21 @@ describe("engine → builder → executor acceptance", () => {
 		},
 	);
 
-	// A create whose case ID is an answer can name the case the worker chose,
-	// and gives that case its own type and name on a device
+	// A create whose case ID an answer keys can name the case the worker
+	// chose, and gives that case its own type and name on a device
 	// (`CaseXmlParser.createCase` under `acceptCreateOverwrites`) and on HQ's
 	// server (`update_strategy.py::_apply_create_action`). The later update
 	// of the chosen case then writes to that case as the new type; a text
 	// answer stays its text where the new type keeps the property as a
-	// number. Under another ID the create makes a separate visit and the
+	// number. Under another key the create makes a separate visit and the
 	// update writes the chosen patient.
 	it.each([
-		["names the chosen case", SESSION_CASE],
-		["names a case of its own", "a-separate-visit"],
+		["names the chosen case", "m1"],
+		["names a case of its own", "other"],
 	] as const)(
 		"saves a later update of the chosen case as the type a create of its ID gives it (%s)",
 		async (_name, key) => {
+			const createUuid = testUuid("type-met-create");
 			const doc = buildDoc(
 				{
 					appName: "Type met",
@@ -5774,20 +5776,15 @@ describe("engine → builder → executor acceptance", () => {
 					const note = field("note");
 					const keyField = field("key");
 					if (form === undefined || note === undefined || !keyField) return;
-					const answer = term(formField(note.uuid));
 					draft.forms[form].caseOperations = [
+						{ uuid: testUuid("type-met-own"), id: "patient", action: "own" },
 						{
-							uuid: testUuid("type-met-own"),
-							id: "patient",
-							action: "own",
-						},
-						{
-							uuid: testUuid("type-met-create"),
+							uuid: createUuid,
 							id: "mk",
 							action: "create",
 							caseType: "visit",
 							name: term(literal("Visit")),
-							target: { kind: "new", expr: term(formField(keyField.uuid)) },
+							target: { kind: "new", idFrom: keyField.uuid },
 						},
 						{
 							uuid: testUuid("type-met-later"),
@@ -5795,12 +5792,21 @@ describe("engine → builder → executor acceptance", () => {
 							action: "update",
 							caseType: "patient",
 							target: { kind: "session" },
-							writes: [{ property: "outcome", value: answer }],
+							writes: [
+								{ property: "outcome", value: term(formField(note.uuid)) },
+							],
 						},
 					];
 				},
 			);
 			const formUuid = Object.keys(doc.forms)[0] as Uuid;
+			const prefix = authoredCaseIdPrefix({
+				appId: APP_ID,
+				formUuid,
+				operationUuid: createUuid,
+				caseType: "visit",
+			});
+			const chosen = `${prefix}m1`;
 			const store = makeStore();
 			await seedSessionCase(store, doc);
 			await store.applySchemaChange({
@@ -5808,10 +5814,46 @@ describe("engine → builder → executor acceptance", () => {
 				caseType: "visit",
 				caseTypeSchemas: buildCaseTypeMap(doc),
 			});
+			await store.insert({
+				appId: APP_ID,
+				row: {
+					case_id: chosen,
+					case_type: "patient",
+					case_name: "Ada",
+					status: "open",
+					properties: {},
+				},
+			});
 			const engine = engineFor(doc, formUuid);
 			engine.setValue("/data/note", "007");
 			engine.setValue("/data/key", key);
-			await submit(doc, engine, store);
+			const mutation = engine.computeSubmissionMutation({
+				caseIds: [chosen],
+				entryKey: ENTRY_KEY,
+			});
+			const projection = validateCaptureSubmissionProjection(mutation);
+			const built = buildCaseOperationProgramFromDoc({
+				device: webAppsDevice(),
+				blueprint: doc,
+				mutation,
+				projection,
+				identity: IDENTITY,
+			});
+			await store.applySubmission(
+				submissionEnvelopeArgs(mutation, APP_ID, {
+					...built,
+					submissionReceipt: {
+						...buildSubmissionReceiptIdentity({
+							appId: APP_ID,
+							identity: IDENTITY,
+							mutation,
+							projection,
+						}),
+						expectedAppMutationSeq: 0,
+						blueprintDigest: "0".repeat(64),
+					},
+				}),
+			);
 			const rows = (
 				await Promise.all(
 					["patient", "visit"].map((caseType) =>
@@ -5823,11 +5865,10 @@ describe("engine → builder → executor acceptance", () => {
 				const one = rows.find((candidate) => candidate.case_id === caseId);
 				return [one?.case_type, one?.case_name, one?.properties.outcome];
 			};
-			if (key === SESSION_CASE)
-				expect(row(SESSION_CASE)).toEqual(["visit", "Visit", "007"]);
+			if (key === "m1") expect(row(chosen)).toEqual(["visit", "Visit", "007"]);
 			else {
-				expect(row(SESSION_CASE)).toEqual(["patient", "Ada", "007"]);
-				expect(row(key)).toEqual(["visit", "Visit", undefined]);
+				expect(row(chosen)).toEqual(["patient", "Ada", "007"]);
+				expect(row(`${prefix}other`)).toEqual(["visit", "Visit", undefined]);
 			}
 		},
 	);
