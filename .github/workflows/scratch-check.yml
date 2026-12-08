@@ -103,64 +103,6 @@ jobs:
           name: shard6-whole
           path: test-results/
           retention-days: 7
-  profile:
-    # Scratch-only: CPU profiles of the Vitest selections `.scratch-profile` lists, one worker each.
-    name: Profile selections
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v7
-      - name: Read the selections
-        id: plan
-        run: |
-          if [ -f .scratch-profile ] && grep -qEv '^\s*(#|$)' .scratch-profile; then echo "run=true" >> "$GITHUB_OUTPUT"; else echo "run=false" >> "$GITHUB_OUTPUT"; fi
-      - uses: actions/setup-node@v7
-        if: steps.plan.outputs.run == 'true'
-        with:
-          node-version-file: .nvmrc
-          package-manager-cache: false
-      - name: Install pinned npm
-        if: steps.plan.outputs.run == 'true'
-        run: |
-          npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
-          cd "$RUNNER_TEMP"
-          for attempt in 1 2 3; do
-            if npm install --global "npm@$npm_version" --ignore-scripts 2> "$RUNNER_TEMP/npm-self-install.log"; then break; fi
-            cat "$RUNNER_TEMP/npm-self-install.log" >&2
-            if [ "$attempt" = 3 ] || ! grep -q ECONNRESET "$RUNNER_TEMP/npm-self-install.log"; then exit 1; fi
-          done
-      - uses: actions/cache@v6
-        if: steps.plan.outputs.run == 'true'
-        with:
-          path: ~/.npm
-          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: npm-${{ runner.os }}-
-      - run: npm ci
-        if: steps.plan.outputs.run == 'true'
-      - uses: ./.github/actions/pull-test-image
-        if: steps.plan.outputs.run == 'true'
-      - run: npm run build:xpath-worker && npm run build:office-parser
-        if: steps.plan.outputs.run == 'true'
-      - name: Profile each selection
-        if: steps.plan.outputs.run == 'true'
-        run: |
-          n=0
-          while IFS= read -r line || [ -n "$line" ]; do
-            case "$line" in ''|'#'*) continue ;; esac
-            n=$((n + 1))
-            mkdir -p "prof/$n"
-            echo "$line" > "prof/$n/selection.txt"
-            echo "::group::profile $n: $line"
-            NOVA_SCRATCH_PROFILE_DIR="$PWD/prof/$n" eval "node_modules/.bin/vitest run --config .github/scratch/profile.config.mts --maxWorkers=1 $line" || true
-            echo "::endgroup::"
-          done < .scratch-profile
-      - name: Upload the profiles
-        if: ${{ always() && steps.plan.outputs.run == 'true' }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: profiles
-          path: prof/
-          retention-days: 7
   tests:
     name: Focused tests
     runs-on: ubuntu-latest

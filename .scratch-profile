@@ -1,2 +1,0 @@
-# One line of `vitest run` arguments per profiled selection. Removed before the PR heads.
-lib/deployment/hqChanges/__tests__/cap.test.ts -t "just under the cap"
