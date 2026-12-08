@@ -1008,7 +1008,10 @@ function ReadyFormScreen({
 			return undefined;
 		if (endpointSearch)
 			return { kind: "read", value: new Map(endpointSearch.answers) } as const;
-		if (opening?.projection.startingSearchAnswers && noMatchesAdmission.kind === "not-applicable")
+		if (
+			opening?.projection.startingSearchAnswers &&
+			noMatchesAdmission.kind === "not-applicable"
+		)
 			return {
 				kind: "read" as const,
 				value: new Map(opening.projection.startingSearchAnswers),
