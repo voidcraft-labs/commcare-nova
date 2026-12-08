@@ -674,6 +674,16 @@ A type change keeps existing answers in their original form. For example,
 reads it as 7. Existing text such as `unknown` stays visible and has no numeric
 value. A new answer saved to the numeric property still needs to be a number.
 
+A create whose case ID comes from an answer, rather than a new ID, can name a
+case that already exists. If that is the case the worker selected, the create
+gives it the new case type, and a later change of the selected case saves to it
+as that type. The worker's device and CommCare HQ both do this, and Preview
+does the same. The later change's settings name the create and the type it may
+meet under **Which case type it may meet**. Each property the later change
+saves needs the same kind of value on both types. A property one type keeps as
+text and the other as a number is the exception: a text answer stays the text
+it is, and only an answer that is a number saves as a number.
+
 On Android, before Sync, Preview can show the text a worker submitted and the
 worker’s local transaction date. After Sync, it shows the values and dates
 CommCare HQ restores.

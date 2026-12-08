@@ -1032,11 +1032,23 @@ A change that holds one removes its line.
   earlier one**: one finding at the form under
   `questions/a-savetocase-change-of-a-case-s-type-another-change-of-the-form-may-read-as-its-earlier-type`
   (`caseManagement/index.ts::settleCaseChanges`, over the gate's own
-  `caseOperationTargetTypeOrderViolations`, reason `type-change`): a create keyed by an answer of a
-  type other than the form's loaded case beside Case Management's change of that case, or a
-  `case_type` row on a case a later change reads as its earlier type. A keyed id may name a case an
-  earlier submission made, and a device and HQ's server both give a case that exists the type its
-  create names, so Nova cannot prove the later change is of another case.
+  `caseOperationTargetTypeOrderViolations`, reason `type-change`): a link to a case an earlier
+  create or `case_type` row may give another type, a later block that selects such a case by type,
+  a `case_type` row in a repeat on a case other than its row's, or a later change that writes a
+  property the types hold as different kinds other than text and a number. A keyed id may name a
+  case an earlier submission made, and a device and HQ's server both give a case that exists the
+  type its create names, so Nova cannot prove the later change is of another case.
+- **A Save to Case change of a case it names directly after an earlier change that may give that
+  case another type**: held under
+  `questions/a-savetocase-change-of-a-case-an-earlier-change-of-the-form-may-give-another-type`
+  (`operationOrder.ts::ORDER_CLAIMS.typeChangeMet`, at the later block and the earlier change's
+  block, from `lib/doc/caseOperationOrder.ts::analyzeCaseOperationTargetOrder`'s `typeChangesMet`).
+  An update of the case a menu chose, a case a create of the form makes or a case an opening step
+  chooses submits that case's id and nothing of its type, and both runtimes apply it to the case of
+  whatever type an earlier create of a case that exists or a type change left
+  (`CaseXmlParser.updateCase`, `update_strategy.py::_apply_update_action`). The gate holds it with
+  every type the case may hold there (`directTargetTypes`), each property it writes declared alike
+  on each, or as text on one and a number on another, where a text answer stays its text.
 - **A Save to Case update, close or link that names its case by a type the case does not hold**,
   with no change of its type before it (a link's `case_type` other than the menu's case type, an
   update of a case a create of the form makes as another type): one finding at the block under

@@ -5706,6 +5706,132 @@ describe("engine → builder → executor acceptance", () => {
 		},
 	);
 
+	// A create whose case ID is an answer can name the case the worker chose,
+	// and gives that case its own type and name on a device
+	// (`CaseXmlParser.createCase` under `acceptCreateOverwrites`) and on HQ's
+	// server (`update_strategy.py::_apply_create_action`). The later update
+	// of the chosen case then writes to that case as the new type; a text
+	// answer stays its text where the new type keeps the property as a
+	// number. Under another ID the create makes a separate visit and the
+	// update writes the chosen patient.
+	it.each([
+		["names the chosen case", SESSION_CASE],
+		["names a case of its own", "a-separate-visit"],
+	] as const)(
+		"saves a later update of the chosen case as the type a create of its ID gives it (%s)",
+		async (_name, key) => {
+			const doc = buildDoc(
+				{
+					appName: "Type met",
+					caseTypes: [
+						{
+							name: "patient",
+							properties: [
+								{
+									name: "outcome",
+									label: proseText("Outcome"),
+									data_type: "text",
+								},
+							],
+						},
+						{
+							name: "visit",
+							properties: [
+								{
+									name: "outcome",
+									label: proseText("Outcome"),
+									data_type: "int",
+								},
+							],
+						},
+					],
+					modules: [
+						{
+							uuid: "60000000-0000-4000-8000-00000000a040",
+							name: "Patients",
+							caseType: "patient",
+							caseListConfig: caseListConfig([
+								{ field: "case_name", header: "Name" },
+							]),
+							forms: [
+								{
+									uuid: "60000000-0000-4000-8000-00000000a041",
+									name: "Review",
+									type: "followup",
+									fields: [
+										f({ kind: "text", id: "note", label: proseText("Note") }),
+										f({ kind: "text", id: "key", label: proseText("Key") }),
+									],
+								},
+							],
+						},
+					],
+				},
+				(draft) => {
+					const [form] = Object.keys(draft.forms);
+					const field = (id: string) =>
+						Object.values(draft.fields).find((one) => one.id === id);
+					const note = field("note");
+					const keyField = field("key");
+					if (form === undefined || note === undefined || !keyField) return;
+					const answer = term(formField(note.uuid));
+					draft.forms[form].caseOperations = [
+						{
+							uuid: testUuid("type-met-own"),
+							id: "patient",
+							action: "own",
+						},
+						{
+							uuid: testUuid("type-met-create"),
+							id: "mk",
+							action: "create",
+							caseType: "visit",
+							name: term(literal("Visit")),
+							target: { kind: "new", expr: term(formField(keyField.uuid)) },
+						},
+						{
+							uuid: testUuid("type-met-later"),
+							id: "later",
+							action: "update",
+							caseType: "patient",
+							target: { kind: "session" },
+							writes: [{ property: "outcome", value: answer }],
+						},
+					];
+				},
+			);
+			const formUuid = Object.keys(doc.forms)[0] as Uuid;
+			const store = makeStore();
+			await seedSessionCase(store, doc);
+			await store.applySchemaChange({
+				appId: APP_ID,
+				caseType: "visit",
+				caseTypeSchemas: buildCaseTypeMap(doc),
+			});
+			const engine = engineFor(doc, formUuid);
+			engine.setValue("/data/note", "007");
+			engine.setValue("/data/key", key);
+			await submit(doc, engine, store);
+			const rows = (
+				await Promise.all(
+					["patient", "visit"].map((caseType) =>
+						store.query({ reading: SEARCH_READING, appId: APP_ID, caseType }),
+					),
+				)
+			).flat();
+			const row = (caseId: string) => {
+				const one = rows.find((candidate) => candidate.case_id === caseId);
+				return [one?.case_type, one?.case_name, one?.properties.outcome];
+			};
+			if (key === SESSION_CASE)
+				expect(row(SESSION_CASE)).toEqual(["visit", "Visit", "007"]);
+			else {
+				expect(row(SESSION_CASE)).toEqual(["patient", "Ada", "007"]);
+				expect(row(key)).toEqual(["visit", "Visit", undefined]);
+			}
+		},
+	);
+
 	it("applies the authored update before the appended Case Management update", async () => {
 		const { doc, formUuid } = acceptanceDoc((ids) => [
 			{

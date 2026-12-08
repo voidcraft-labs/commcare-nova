@@ -904,6 +904,26 @@ of that query's type. Quantified rows and runtime targets are not promoted to
 proven record identity or a complete read inventory. The own arm's writes are
 reported like every other operation's.
 
+An authored key or an exact case ID expression can name the case a menu chose,
+and a create of a case that exists gives it the create's type on a device
+(`CaseXmlParser.createCase` under `acceptCreateOverwrites`) and on HQ's server
+(`update_strategy.py::_apply_create_action`). A later change that names its case
+directly (the selected case, a case a create of the form makes, a case an
+opening step chooses) submits only that case's ID, and both runtimes write its
+properties to the case whatever type it then holds. The order analysis
+(`lib/doc/caseOperationOrder.ts::analyzeCaseOperationTargetOrder`) therefore
+adds every type an earlier create or type change of a case it cannot prove is
+another one may leave to that change's `directTargetTypes`, and names the
+earlier changes in `typeChangesMet`, rather than refusing the alias. The gate
+requires each written property to mean the same on every such type, a type
+that declares it nowhere taking the write's own declaration, except that text
+on one type and a number on another is admitted: a text answer is saved as
+written, as a retype's retained text is, and only an answer Nova can prove is a
+number is saved as a number. Preview converts the write against the type the
+executed prefix left on the concrete case ID. A link to such a case, a block
+that selects its case by type, and a repeated type change on a case its row
+does not create still refuse.
+
 A saved Basic case action can be inactive and still allocate a case ID when
 the form opens. Nova preserves the action slot, including its name question
 and any name check HQ adds. A Save to Case block can create the record under
