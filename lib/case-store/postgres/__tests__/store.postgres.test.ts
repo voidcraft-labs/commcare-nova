@@ -664,6 +664,79 @@ describe("PostgresCaseStore — atomic case schema changes", () => {
 		expect(indexes).toEqual([]);
 	});
 
+	it("converts retained whole decimals and parks fractional, opaque, and out-of-range leaves", async () => {
+		const store = makeStore(OWNER_A);
+		const schema = (data_type: "decimal" | "int"): CaseType => ({
+			name: "patient",
+			properties: [{ name: "weight", label: proseText("Weight"), data_type }],
+		});
+		const install = (type: "decimal" | "int") =>
+			store.applySchemaChange({
+				appId: APP_ID,
+				caseType: "patient",
+				caseTypeSchemas: buildSchemaMap(schema(type)),
+			});
+		await install("decimal");
+		const db = dbHandle.db as unknown as Kysely<Database>;
+		const cases = [
+			["7.0", 7],
+			["1.0E7", 10000000],
+			["-2147483648.0", -2147483648],
+			["2147483648.0", undefined],
+			["7.1", undefined],
+			["7.000000000000000001", undefined],
+			["blue", undefined],
+		] as const;
+		for (const [index, [weight]] of cases.entries()) {
+			const caseId = `30000000-0000-0000-0000-00000000001${index}`;
+			await store.insert({
+				appId: APP_ID,
+				row: {
+					case_id: caseId,
+					case_type: "patient",
+					case_name: String(index),
+					properties: {},
+				},
+			});
+			await db
+				.updateTable("cases")
+				.set({ properties: JSON.stringify({ weight }) })
+				.where("case_id", "=", caseId)
+				.execute();
+		}
+		expect(
+			await store.conversionImpact({
+				appId: APP_ID,
+				caseType: "patient",
+				property: "weight",
+				toType: "int",
+			}),
+		).toMatchObject({ totalWithValue: 7, uncastable: 4 });
+		const report = await install("int");
+		expect(report.parkedIds).toHaveLength(4);
+		const rows = await db
+			.selectFrom("cases")
+			.select("properties")
+			.where("app_id", "=", APP_ID)
+			.orderBy("case_name")
+			.execute();
+		expect(rows.map(({ properties }) => properties.weight)).toEqual(
+			cases.map(([, expected]) => expected),
+		);
+		const parked = await db
+			.selectFrom("parked_case_values")
+			.select("original_value")
+			.where("id", "in", [...report.parkedIds])
+			.execute();
+		expect(parked.map((entry) => entry.original_value)).toEqual(
+			expect.arrayContaining(
+				cases.flatMap(([spelling, expected]) =>
+					expected === undefined ? [spelling] : [],
+				),
+			),
+		);
+	});
+
 	it.each(
 		(["automatic", "manual"] as const).flatMap((recovery) =>
 			["7.25", "7.0", "007", "blue"].map((spelling) => ({

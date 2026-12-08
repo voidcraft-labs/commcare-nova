@@ -1,6 +1,9 @@
 import { recordWebFormActivity } from "@/lib/db/previewWebActivity";
 import { submittedActivityFacts } from "@/lib/domain/connectSubmissionFacts";
-import { numericAnswerText } from "@/lib/domain/expression/numberLiteral";
+import {
+	exactWholeDecimal,
+	numericAnswerText,
+} from "@/lib/domain/expression/numberLiteral";
 import { CaptureSubmissionRejectedError } from "../errors";
 import {
 	FLAT_CLOSE_CASE_BYTES,
@@ -3983,20 +3986,40 @@ export class PostgresCaseStore implements CaseStore {
 		// identifier.
 		const rows = await this.db
 			.selectFrom("cases as c")
+			.leftJoin("case_type_schemas as s", (join) =>
+				join
+					.onRef("s.app_id", "=", "c.app_id")
+					.onRef("s.case_type", "=", "c.case_type"),
+			)
 			.select("c.case_id")
 			.select(sql<JsonValue>`c.properties -> ${args.property}`.as("value"))
+			.select(
+				sql<JsonValue | null>`s.schema -> 'properties' -> ${args.property}`.as(
+					"property_schema",
+				),
+			)
 			.where("c.app_id", "=", args.appId)
 			.where("c.case_type", "=", args.caseType)
 			.where(sql<boolean>`c.properties ? ${args.property}`)
 			.execute();
 
+		const propertySchema = rows[0]?.property_schema;
+		const fromType =
+			propertySchema == null
+				? undefined
+				: strictStoredDataType(
+						args.appId,
+						args.caseType,
+						args.property,
+						propertySchema,
+					);
 		let totalWithValue = 0;
 		const failingCaseIds: string[] = [];
 		const samples: JsonValue[] = [];
 		for (const row of rows) {
 			if (hasNoDataToKeep(row.value)) continue;
 			totalWithValue++;
-			const cast = tryCastValue(row.value, args.toType);
+			const cast = tryCastValue(row.value, args.toType, fromType);
 			if (cast.ok) continue;
 			failingCaseIds.push(row.case_id);
 			if (samples.length < CONVERSION_IMPACT_SAMPLE_CAP) {
@@ -5082,7 +5105,7 @@ export class PostgresCaseStore implements CaseStore {
 					next = withoutKey(source, retype.property);
 					continue;
 				}
-				const cast = tryCastValue(value, retype.toType);
+				const cast = tryCastValue(value, retype.toType, retype.fromType);
 				if (cast.ok) {
 					next = { ...source, [retype.property]: cast.value as JsonValue };
 				} else {
@@ -6584,8 +6607,9 @@ const castConformance = (() => {
 function tryCastValue(
 	value: unknown,
 	toType: CasePropertyDataType,
+	fromType?: CasePropertyDataType,
 ): CastResult {
-	const candidate = normalizeValueForType(value, toType);
+	const candidate = normalizeValueForType(value, toType, fromType);
 	if (!candidate.ok) return candidate;
 	if (!castConformance(toType)(candidate.value)) {
 		return {
@@ -6607,6 +6631,7 @@ function tryCastValue(
 function normalizeValueForType(
 	value: unknown,
 	toType: CasePropertyDataType,
+	fromType?: CasePropertyDataType,
 ): CastResult {
 	// A multi-select value is a JSONB array of selected option values; its
 	// string projection is the XForms wire convention — space-separated —
@@ -6625,7 +6650,13 @@ function normalizeValueForType(
 			return { ok: true, value: stringValue.trim() };
 		case "int": {
 			const trimmed = stringValue.trim();
-			if (!/^-?\d+$/.test(trimmed)) {
+			const whole =
+				fromType === "decimal"
+					? exactWholeDecimal(trimmed)
+					: /^-?\d+$/.test(trimmed)
+						? Number.parseInt(trimmed, 10)
+						: undefined;
+			if (whole === undefined) {
 				return {
 					ok: false,
 					reason: `value ${JSON.stringify(stringValue)} is not a whole number`,
@@ -6633,7 +6664,7 @@ function normalizeValueForType(
 			}
 			// int4 range enforcement is the conformance check's job —
 			// `schemaForDataType` bounds the integer schema to int4.
-			return { ok: true, value: Number.parseInt(trimmed, 10) };
+			return { ok: true, value: whole };
 		}
 		case "decimal": {
 			const trimmed = stringValue.trim();
