@@ -1,7 +1,11 @@
 import type { CasePropertyDataType } from "../casePropertyTypes";
 import type { Uuid } from "../uuid";
 import type { SearchInputDecl } from "./context";
-import { siteFacts, slotSite } from "./vocabulary/sites";
+import {
+	type ExpressionSlotName,
+	siteFacts,
+	slotSite,
+} from "./vocabulary/sites";
 
 export type RuleSet = "record" | "form";
 export type ExpressionTarget = "XF" | "SU" | "HQ" | "CS" | "PG" | "PV";
@@ -97,11 +101,15 @@ export function slotProfile(
 }
 
 /** Both constraints evaluate over the Search screen and the worker's restore. */
-export function isSearchPromptConstraint(slot: string): boolean {
+export function isSearchPromptConstraint(slot: ExpressionSlotName): boolean {
 	return slotSite(slot) === "search-prompt-check";
 }
 
-export function isSearchPromptDeviceExpression(slot: string): boolean {
+/** Expressions the device evaluates on a Search prompt against its current
+ * restore. */
+export function isSearchPromptDeviceExpression(
+	slot: ExpressionSlotName,
+): boolean {
 	return siteFacts(slot).devicePrompt;
 }
 

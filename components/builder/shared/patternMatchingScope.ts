@@ -14,7 +14,7 @@ import type { PredicateEditContext } from "./editorSchemas";
 /** Whether a pattern match can run in this slot: only where the device's
  *  Pattern engine evaluates the rule. */
 export function patternMatchingInScope(ctx: PredicateEditContext): boolean {
-	return held(patternCell(ctx.expressionContext.slot.slot));
+	return held(patternCell(ctx.expressionContext.slot.slot, "record"));
 }
 
 /** Why a pattern match is withheld everywhere else. Shared by the verb

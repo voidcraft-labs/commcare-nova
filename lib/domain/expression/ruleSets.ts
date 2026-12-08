@@ -16,6 +16,7 @@ import {
 	type MatchMode,
 	restoredCasePosition,
 } from "./types";
+import { type ExpressionSlotName, siteFacts } from "./vocabulary/sites";
 import { walkExpression } from "./walk";
 
 export const ANY_TYPE = "_any" as const;
@@ -583,26 +584,17 @@ export function readsRestoredCaseCount(expression: Expression): boolean {
 	return reads;
 }
 
-/** A worker computes these Search values on-device. HQ evaluates the
- * server query in other slots with its own comparison rules. */
-export function workerSearchValue(slot: string): boolean {
-	return [
-		"search_input_default",
-		"search_input_hidden_value",
-		"search_input_options",
-		"search_input_required_when",
-		"search_input_validation_rule",
-		"excluded_owner_ids",
-		"search_filter_value",
-		"project_search_parameter",
-		"search_button_display_condition",
-	].includes(slot);
+/** A worker computes these Search values on-device (the sites whose record
+ * calls are the worker's Search scalars, `vocabulary/sites.ts`). HQ
+ * evaluates the server query in other slots with its own comparison rules. */
+export function workerSearchValue(slot: ExpressionSlotName): boolean {
+	return siteFacts(slot).calls === "worker-search";
 }
 
 /** XPathCmpExpr converts both scalar operands to numbers in either order.
  * Keep the ordinary date and instant contracts for typed calendar values. */
 export function ordersSearchText(
-	slot: string,
+	slot: ExpressionSlotName,
 	kind: ComparisonKind,
 	left?: ScalarType,
 	right?: ScalarType,

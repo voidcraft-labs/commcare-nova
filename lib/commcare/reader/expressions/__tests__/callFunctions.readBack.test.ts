@@ -3,9 +3,11 @@
  * back from Nova's own export. The failures this holds: a function whose
  * print the reader leaves unbound, binds to another tree, or binds without
  * the claim of its own surface entry; a function added to the vocabulary
- * with no reading here. The record check holds the checker to the admission
- * table's calculated-column cells (`vocabulary/cells.ts::callCell`), which
- * the characterization holds to the recorded baseline.
+ * with no reading here. The record check pins, by hand and apart from the
+ * admission table, the calls a calculated case column holds: each one Core
+ * and Web Apps case views evaluate on the restored value and the case store
+ * compiles, so a table edit that drops one fails here before a saved app
+ * with it fails the commit gate.
  */
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
@@ -19,7 +21,6 @@ import {
 	type CallFunction,
 	type Expression,
 } from "@/lib/domain/expression/types";
-import { callCell, held } from "@/lib/domain/expression/vocabulary/cells";
 import { functionNames } from "@/lib/domain/expression/vocabulary/functions";
 import { walkExpressionNodes } from "@/lib/domain/expression/walk";
 import { FUNCTION_REGISTRY } from "@/lib/domain/expressionFunctions";
@@ -211,7 +212,56 @@ describe("every form-logic function, read back from Nova's own export", () => {
 });
 
 describe("a function call in a record slot", () => {
-	it("admits exactly the functions the admission table holds in a calculated column", () => {
+	it("admits only the functions the calculated case column can evaluate", () => {
+		const calculatedColumns = new Set<CallFunction>([
+			"abs",
+			"acos",
+			"asin",
+			"atan",
+			"atan2",
+			"ceiling",
+			"cos",
+			"exp",
+			"floor",
+			"int",
+			"log",
+			"log10",
+			"max",
+			"min",
+			"number",
+			"pi",
+			"pow",
+			"round",
+			"sin",
+			"sqrt",
+			"tan",
+			"string",
+			"string-length",
+			"substr",
+			"substring-before",
+			"substring-after",
+			"translate",
+			"count-selected",
+			"is-selected",
+			"selected-at",
+			"sort",
+			"sort-by",
+			"join",
+			"join-chunked",
+			// Core's case views evaluate these on the restored value
+			// (`proof/core/test_evaluate.py`, `proof/webapps/test_tiles.py`).
+			"boolean",
+			"boolean-from-string",
+			"checklist",
+			"contains",
+			"ends-with",
+			"weighted-checklist",
+			"checksum",
+			"id-compress",
+			"json-property",
+			"distinct-values",
+			"index-of",
+		]);
 		const column = testUuid("calls-column");
 		const doc = buildDoc({
 			caseTypes: [{ name: "patient", properties: [{ name: "p", label: "P" }] }],
@@ -267,7 +317,7 @@ describe("a function call in a record slot", () => {
 						error.reason === (fn === "device-datetime-default" ? fn : "call"),
 				),
 				fn,
-			).toBe(!held(callCell("column", fn)));
+			).toBe(!calculatedColumns.has(fn));
 		}
 	});
 });

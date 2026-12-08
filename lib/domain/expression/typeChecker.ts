@@ -137,7 +137,6 @@ import {
 	TEXT_SHAPED_TYPES,
 	TIME_ORDERING_MESSAGE,
 	typesCompatible,
-	workerSearchValue,
 } from "./ruleSets";
 import {
 	isSearchSystemDateText,
@@ -164,6 +163,7 @@ import {
 	type TermOfKind,
 } from "./types";
 import {
+	type CallFacts,
 	callCell,
 	conditionalConditionCell,
 	held,
@@ -987,6 +987,19 @@ export function heldTypeOf(
 	return infer(expression, ctx, undefined, true).type?.held;
 }
 
+/** Where a slot's whole expression stands in a record rule: a test of each
+ * device case row for a case list filter the device evaluates, otherwise the
+ * slot's condition or value. */
+export function wholeExpressionPosition(
+	ctx: ExpressionContext,
+): RecordPosition {
+	return ctx.slot.slot === "case_list_filter" && !ctx.profile.targets.has("CS")
+		? "case-node-test"
+		: ctx.profile.expectation.kind === "condition"
+			? "condition"
+			: "value";
+}
+
 export function checkExpression(
 	expression: Expression,
 	ctx: ExpressionContext,
@@ -1006,11 +1019,7 @@ export function checkExpression(
 	const outcome = infer(
 		expression,
 		ctx,
-		ctx.slot.slot === "case_list_filter" && !ctx.profile.targets.has("CS")
-			? "case-node-test"
-			: expectation.kind === "condition"
-				? "condition"
-				: "value",
+		wholeExpressionPosition(ctx),
 		true,
 		numericDestination || undefined,
 	);
@@ -1406,6 +1415,80 @@ function effectiveBooleanOfAnswer(
 	);
 }
 
+/** The facts of the place a call stands that its admission cell reads
+ * (`vocabulary/cells.ts`). */
+function callFacts(
+	expression: Extract<Expression, { kind: "call" }>,
+	ctx: ExpressionContext,
+	position: RecordPosition | undefined,
+): CallFacts {
+	return {
+		ruleSet: ctx.ruleSet,
+		nodeTest: position === "case-node-test",
+		serverSearch: ctx.profile.targets.has("CS"),
+		serverOnly: serverOnlySearchSlot(ctx.profile),
+		shape: effectiveBooleanOfAnswer(expression, position)
+			? "answer-condition"
+			: submissionCaseLeafOperand(expression) !== undefined
+				? "case-leaf-text"
+				: searchResultCollectionArgument(expression) !== undefined
+					? "search-result-sequence"
+					: undefined,
+	};
+}
+
+/** Whether the row a `position()` call reads is in scope where it stands: a
+ * form step test's entry, an entry of a repeat the rule sits in, a queried
+ * choice list's candidate, a restored record or case row a Search prompt
+ * reads, or the case row a device case list filter tests. Core's
+ * one-argument form reads the first named node and fails if it is absent. */
+function rowPositionInScope(
+	expression: Extract<Expression, { kind: "call" }>,
+	ctx: ExpressionContext,
+): boolean {
+	const profile = ctx.profile;
+	if (
+		profile.scope === "submission" &&
+		ctx.inFormStepTest &&
+		expression.args.length === 0
+	)
+		return true;
+	if (profile.scope === "submission" && ctx.sourceNode?.kind === "field") {
+		const repeat = formPositionField(expression)?.uuid;
+		const source = ctx.sourceNode.uuid;
+		if (
+			repeat !== undefined &&
+			ctx.form?.fields.get(repeat)?.kind === "repeat" &&
+			(repeat === source ||
+				ctx.form.fields.get(source)?.repeats.includes(repeat))
+		)
+			return true;
+	}
+	if (choiceCandidatePositionAvailable(ctx)) {
+		const argument = expression.args[0];
+		if (
+			argument === undefined ||
+			(expression.args.length === 1 &&
+				argument.kind === "term" &&
+				argument.term.kind === "field" &&
+				argument.term.role === undefined &&
+				argument.term.filters === undefined &&
+				choiceQuestionPositionAvailable(ctx, argument.term.uuid))
+		)
+			return true;
+	}
+	if (isSearchPromptDeviceExpression(ctx.slot.slot)) {
+		const row = activeRowScope(ctx);
+		if (
+			ctx.projectedRestoredCase ||
+			ctx.projectedNode === "session-context" ||
+			(row?.kind === "case" && row.root === "casedb")
+		)
+			return true;
+	}
+	return expression.args.length === 0 && caseDatumPositionAvailable(ctx);
+}
+
 function expressionPlatformRefusal(
 	feature: PlatformFeatureId,
 	platforms: readonly Platform[],
@@ -1476,11 +1559,17 @@ function admission(
 	if (expression.kind === "call") {
 		if (
 			expression.fn === "device-datetime-default" &&
-			(!whole ||
-				ctx.ruleSet !== "form" ||
-				ctx.slot.entity !== "field" ||
-				ctx.slot.slot !== "default_value" ||
-				ctx.form?.fields.get(ctx.slot.uuid)?.type !== "datetime")
+			!(
+				held(
+					callCell(
+						expression.fn,
+						ctx.slot.slot,
+						callFacts(expression, ctx, position),
+					),
+				) &&
+				whole &&
+				ctx.form?.fields.get(ctx.slot.uuid)?.type === "datetime"
+			)
 		)
 			return refusal(
 				"arm-unavailable",
@@ -1639,12 +1728,30 @@ function admission(
 		);
 
 	if (ctx.ruleSet === "record") {
-		if (
-			ctx.slot.slot === "case_list_column_expression" &&
-			expression.kind === "call" &&
-			held(callCell("column", expression.fn))
-		)
-			return undefined;
+		// A call stands where its cell holds it, within the scope the cell
+		// still asks for.
+		if (expression.kind === "call") {
+			const cell = callCell(
+				expression.fn,
+				ctx.slot.slot,
+				callFacts(expression, ctx, position),
+			);
+			if (
+				cell.verdict === "held" &&
+				(cell.within !== "row-position" ||
+					rowPositionInScope(expression, ctx)) &&
+				(cell.within !== "search-results" ||
+					(ctx.slot.slot === "case_list_column_expression" &&
+						ctx.slot.member.branch === "search-result" &&
+						ctx.supplies.searchResults !== undefined))
+			)
+				return undefined;
+			return refusal(
+				"arm-unavailable",
+				"This expression is not available in a record rule.",
+				expression.kind,
+			);
+		}
 		if (
 			ctx.slot.entity === "module" &&
 			ctx.slot.slot === "case_list_column_expression" &&
@@ -1658,52 +1765,6 @@ function admission(
 				submissionCaseLeafOperand(expression) !== undefined)
 		)
 			return undefined;
-		if (
-			expression.kind === "call" &&
-			((ctx.slot.slot === "case_operation_write_value" &&
-				held(callCell("write-value", expression.fn))) ||
-				(position === "case-node-test" &&
-					held(callCell("node-test", expression.fn))))
-		)
-			return undefined;
-		if (
-			profile.scope === "submission" &&
-			ctx.inFormStepTest &&
-			expression.kind === "call" &&
-			expression.fn === "position" &&
-			expression.args.length === 0
-		)
-			return undefined;
-		if (profile.scope === "submission" && ctx.sourceNode?.kind === "field") {
-			const repeat = formPositionField(expression)?.uuid;
-			const source = ctx.sourceNode.uuid;
-			if (
-				repeat !== undefined &&
-				ctx.form?.fields.get(repeat)?.kind === "repeat" &&
-				(repeat === source ||
-					ctx.form.fields.get(source)?.repeats.includes(repeat))
-			)
-				return undefined;
-		}
-		// The no-argument position reads the current choice candidate. Core's
-		// one-argument form reads the first named node and fails if it is absent.
-		if (
-			expression.kind === "call" &&
-			expression.fn === "position" &&
-			choiceCandidatePositionAvailable(ctx)
-		) {
-			const argument = expression.args[0];
-			if (
-				argument === undefined ||
-				(expression.args.length === 1 &&
-					argument.kind === "term" &&
-					argument.term.kind === "field" &&
-					argument.term.role === undefined &&
-					argument.term.filters === undefined &&
-					choiceQuestionPositionAvailable(ctx, argument.term.uuid))
-			)
-				return undefined;
-		}
 		// The case chosen in an earlier menu, read through its id: the one query a record slot evaluated after that
 		// choice admits.
 		if (
@@ -1780,21 +1841,6 @@ function admission(
 			)
 				return undefined;
 		}
-		if (
-			isSearchPromptDeviceExpression(ctx.slot.slot) &&
-			expression.kind === "call" &&
-			expression.fn === "position"
-		) {
-			const row = activeRowScope(ctx);
-			if (
-				ctx.projectedRestoredCase ||
-				ctx.projectedNode === "session-context" ||
-				(row?.kind === "case" && row.root === "casedb")
-			)
-				return undefined;
-		}
-		if (serverOnlySearchSlot(profile) && expression.kind === "call")
-			return undefined;
 
 		const restoredQuery =
 			ctx.slot.slot === "case_list_filter" && !profile.targets.has("CS")
@@ -1803,13 +1849,6 @@ function admission(
 						ctx.slot.slot === "case_list_filter"
 					? isRestoredCaseCountSource
 					: undefined;
-		if (
-			expression.kind === "call" &&
-			expression.fn === "position" &&
-			expression.args.length === 0 &&
-			caseDatumPositionAvailable(ctx)
-		)
-			return undefined;
 		if (
 			restoredQuery !== undefined &&
 			(restoredQuery(expression) ||
@@ -1891,21 +1930,9 @@ function admission(
 					["cases", "table-rows"].includes(expression.via.kind)))
 		)
 			return undefined;
-		const supportedSubmissionCall =
-			expression.kind === "call" &&
-			held(callCell("operation", expression.fn)) &&
-			ctx.slot.entity === "form" &&
-			"member" in ctx.slot &&
-			"operationUuid" in ctx.slot.member;
 		if (
-			(["call", "project", "worker-groups"].includes(expression.kind) &&
-				!supportedSubmissionCall &&
-				!(
-					expression.kind === "call" &&
-					workerSearchValue(ctx.slot.slot) &&
-					held(callCell("worker-search", expression.fn))
-				) &&
-				!effectiveBooleanOfAnswer(expression, position)) ||
+			expression.kind === "project" ||
+			expression.kind === "worker-groups" ||
 			(!tabCollection &&
 				(expression.kind === "cases" || expression.kind === "table-rows")) ||
 			(expression.kind === "count" && !isRelationPath(expression.via))
@@ -6993,7 +7020,7 @@ function checkPatternMatch(
 ): void {
 	if (typeof p.pattern !== "string")
 		inferScalar(p.pattern, ctx, errors, [...path, "pattern"]);
-	if (!("profile" in ctx && held(patternCell(ctx.slot.slot)))) {
+	if (!("profile" in ctx && held(patternCell(ctx.slot.slot, ctx.ruleSet)))) {
 		errors.push({
 			path,
 			code: "pattern-match-unavailable",

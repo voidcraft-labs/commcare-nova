@@ -8,9 +8,9 @@
  *
  * Every other list of functions is a projection of this table:
  * `expressionFunctions.ts` (`FUNCTION_REGISTRY` and the record dialect's
- * Core names), `types.ts::CALL_FUNCTIONS` (`names.generated.ts`),
- * `capabilities/*` and `lib/commcare/xpath/functionCapabilities.ts`. Where a
- * function may stand is decided by `cells.ts`, never here.
+ * Core names), `types.ts::CALL_FUNCTIONS` (`names.generated.ts`) and
+ * `lib/commcare/xpath/functionCapabilities.ts`. Where a function may stand
+ * is decided by `cells.ts` from these facts, never here.
  *
  * Arities are each Core class's `EXPECTED_ARG_COUNT` / `validateArgCount`
  * (held equal to the surface's `acceptedArgCounts` by
@@ -140,6 +140,13 @@ export interface FunctionRow extends FunctionSpec {
 	/** A pure scalar call the worker's Search settings and form XPath share;
 	 *  its caller still supplies the slot's scope and cardinality checks. */
 	readonly searchScalar?: true;
+	/** A form's case change computes the call as the submission is saved
+	 *  (`lib/case-store/submissionEnvelope.ts`): in any of its members, or
+	 *  only as the value a write saves. */
+	readonly caseChange?: "member" | "write-value";
+	/** The case store tests a device case row with the call outside its
+	 *  compiler group (`compileExpression.ts`, the `cond` arm). */
+	readonly caseRowTest?: true;
 }
 
 /** The case store's compiler groups: `math` and `datum-numeric` compile with
@@ -213,6 +220,7 @@ const armed = (
 const dialect = { recordDialect: true } as const;
 const caseStore = (group: CaseStoreGroup) => ({ caseStore: group }) as const;
 const searchScalar = { searchScalar: true } as const;
+const caseChange = { caseChange: "member" } as const;
 
 /**
  * Every row, in the order the authoring surfaces list functions. Core rows
@@ -352,7 +360,13 @@ export const FUNCTION_ROWS = {
 	// XPathStringLengthFunc: Double.valueOf(s.length()).
 	"string-length": row(
 		{ ...num(1, 1, ["string"]), integral: true },
-		called("text", dialect, caseStore("datum-numeric"), searchScalar),
+		called(
+			"text",
+			dialect,
+			caseStore("datum-numeric"),
+			searchScalar,
+			caseChange,
+		),
 	),
 	"upper-case": row(str(1, 1, ["string"]), called("text", searchScalar)),
 	"lower-case": row(str(1, 1, ["string"]), called("text", searchScalar)),
@@ -388,7 +402,7 @@ export const FUNCTION_ROWS = {
 	replace: row(str(3, 3, ["string", "string", "string"]), called("text")),
 	substr: row(
 		str(2, 3, ["string", "number"]),
-		called("text", dialect, caseStore("scalar"), searchScalar),
+		called("text", dialect, caseStore("scalar"), searchScalar, caseChange),
 	),
 	regex: row(
 		bool(2, 2, ["string", "string"]),
@@ -511,12 +525,18 @@ export const FUNCTION_ROWS = {
 					),
 				),
 		},
-		called("conditional", dialect),
+		called("conditional", dialect, {
+			caseChange: "write-value",
+			caseRowTest: true,
+		}),
 	),
 
 	// ── Volatile ──────────────────────────────────────────────────────
 	random: row(num(0, 0), { ...called("random"), effect: "fresh" }),
-	uuid: row(str(0, 1), { ...called("random", dialect), effect: "fresh" }),
+	uuid: row(str(0, 1), {
+		...called("random", dialect, caseChange),
+		effect: "fresh",
+	}),
 	// A saved starting value whose DateTime cast belongs to XForms setvalue:
 	// printed as its argument alone (`fromExpression.ts::toWire`).
 	"device-datetime-default": row(any(1, 1), {
@@ -641,7 +661,8 @@ export const FUNCTION_ROWS = {
 		...pure("date"),
 		surface: { kind: "handler", installedBy: "detail-text" },
 	}),
-	dow: row(num(0, 0), {
+	// `Text.evaluate` returns `String.valueOf(Calendar.DAY_OF_WEEK)`.
+	dow: row(str(0, 0), {
 		...pure("date"),
 		surface: { kind: "handler", installedBy: "detail-text" },
 	}),

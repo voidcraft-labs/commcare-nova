@@ -113,7 +113,9 @@ export function editorAxesOf(
 		caseDataScope: caseDataScopeOf(context),
 		evaluationTarget: evaluationTargetOf(context),
 		ownerValues: context.profile.ownerValues,
-		...(held(patternCell(context.slot.slot)) && { patternMatching: true }),
+		...(held(patternCell(context.slot.slot, "record")) && {
+			patternMatching: true,
+		}),
 		...(table !== undefined && {
 			tableScope: { tableId: table.id, columns: table.columns },
 		}),

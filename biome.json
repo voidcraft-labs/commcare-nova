@@ -15,6 +15,7 @@
 			"!!config/commcare-classic-languages.json",
 			"!!lib/commcare/surface/surface.json",
 			"!!lib/domain/expression/vocabulary/*.generated.json",
+			"!!lib/domain/expression/vocabulary/*.frozen.json",
 			"!!lib/commcare/hq/__tests__/fixtures",
 			"!!lib/media/__tests__/fixtures",
 			"!!lib/case-store/migrations/20260728000000_canonical_identity_foundation/*.generated.mjs",
