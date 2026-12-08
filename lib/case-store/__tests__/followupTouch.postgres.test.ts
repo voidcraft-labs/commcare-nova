@@ -14,12 +14,16 @@ import type { CaseType } from "@/lib/domain";
 import {
 	coalesce,
 	eq,
+	gt,
 	ifExpr,
 	literal,
 	prop,
 	term,
 } from "@/lib/domain/expression";
-import { SEARCH_READING } from "@/lib/domain/expression/temporalType";
+import {
+	CASEDB_READING,
+	SEARCH_READING,
+} from "@/lib/domain/expression/temporalType";
 import { proseText } from "@/lib/domain/prose";
 import {
 	caseRowDisplayValue,
@@ -58,10 +62,7 @@ const PATIENT: CaseType = {
 		{ name: "case-id", label: proseText("Saved ID"), data_type: "text" },
 	],
 };
-const VISIT: CaseType = {
-	name: "visit",
-	properties: [{ name: "notes", label: proseText("Notes"), data_type: "text" }],
-};
+const VISIT: CaseType = { ...PATIENT, name: "visit" };
 const SCHEMAS = buildCaseTypeMap(
 	buildSimpleBlueprint([PATIENT, VISIT], APP_ID),
 );
@@ -447,6 +448,55 @@ describe("a follow-up that writes nothing", () => {
 			expect(caseRowToFormPreload(restored.rows[0]).get("userid")).toBe(
 				expected,
 			);
+			for (const reading of [CASEDB_READING, SEARCH_READING]) {
+				const matches = await store.query({
+					appId: APP_ID,
+					caseType: "patient",
+					reading,
+					caseTypeSchemas: SCHEMAS,
+					predicate: gt(prop("patient", "userid"), literal(0)),
+				});
+				expect(matches.map((row) => row.case_id)).toEqual(
+					expected === "blue" ? [] : [ALICE],
+				);
+			}
+			await submit(
+				store,
+				{
+					kind: "followup",
+					caseType: "patient",
+					caseIds: [ALICE],
+					selection: { kind: "single", maximum: 1 },
+				},
+				[
+					envOp({
+						uuid: testUuid("retype-with-copied-decimal"),
+						id: "retype_decimal",
+						action: "update",
+						caseType: "patient",
+						target: { kind: "session" },
+						retype: "visit",
+						writes: [
+							{ property: "notes", value: term(literal("Changed type")) },
+						],
+					}),
+				],
+			);
+			const retyped = await store.query({
+				appId: APP_ID,
+				caseType: "visit",
+				reading: SEARCH_READING,
+			});
+			expect(retyped).toEqual([
+				expect.objectContaining({
+					case_id: ALICE,
+					properties: {
+						notes: "Changed type",
+						weight: stored,
+						userid: expected,
+					},
+				}),
+			]);
 		},
 	);
 

@@ -664,16 +664,23 @@ describe("PostgresCaseStore — atomic case schema changes", () => {
 		expect(indexes).toEqual([]);
 	});
 
-	it.each(["automatic", "manual"] as const)(
-		"restores the original spelling of a parked submitted decimal (%s)",
-		async (recovery) => {
+	it.each(
+		(["automatic", "manual"] as const).flatMap((recovery) =>
+			["7.25", "7.0", "007", "blue"].map((spelling) => ({
+				recovery,
+				spelling,
+			})),
+		),
+	)(
+		"restores a parked submitted decimal leaf ($recovery, $spelling)",
+		async ({ recovery, spelling }) => {
 			const store = makeStore(OWNER_A);
-			const schema = (data_type: "decimal" | "int"): CaseType => ({
+			const schema = (data_type: "decimal" | "date"): CaseType => ({
 				name: "patient",
 				properties: [{ name: "weight", label: proseText("Weight"), data_type }],
 			});
 			const caseId = "30000000-0000-0000-0000-000000000009";
-			const install = (dataType: "decimal" | "int") =>
+			const install = (dataType: "decimal" | "date") =>
 				store.applySchemaChange({
 					appId: APP_ID,
 					caseType: "patient",
@@ -692,10 +699,10 @@ describe("PostgresCaseStore — atomic case schema changes", () => {
 			const db = dbHandle.db as unknown as Kysely<Database>;
 			await db
 				.updateTable("cases")
-				.set({ properties: JSON.stringify({ weight: "7.25" }) })
+				.set({ properties: JSON.stringify({ weight: spelling }) })
 				.where("case_id", "=", caseId)
 				.execute();
-			const parked = await install("int");
+			const parked = await install("date");
 			expect(parked.parkedIds).toHaveLength(1);
 			if (recovery === "manual")
 				await db
@@ -714,7 +721,7 @@ describe("PostgresCaseStore — atomic case schema changes", () => {
 				.select("properties")
 				.where("case_id", "=", caseId)
 				.executeTakeFirstOrThrow();
-			expect(row.properties.weight).toBe("7.25");
+			expect(row.properties.weight).toBe(spelling);
 		},
 	);
 

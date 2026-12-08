@@ -184,6 +184,11 @@ export interface SubmissionEnvelopeHost {
 		appId: string,
 		caseType: string,
 	): Promise<ReadonlySet<string>>;
+	declaredDecimals(
+		trx: Transaction<Database>,
+		appId: string,
+		caseType: string,
+	): Promise<ReadonlySet<string>>;
 	/** Single-row insert core: validation, creation stamps, parent
 	 * edge — with the envelope's explicit id and owner override. */
 	insertCase(
@@ -3972,12 +3977,22 @@ async function applyRetypeEffect(
 	for (const [key, value] of Object.entries(row.properties)) {
 		if (key !== overwritten && sourceDeclared.has(key)) retained[key] = value;
 	}
+	// A preexisting decimal is still a decimal when both record types
+	// declare the property that way, including its restored text spelling.
+	const sourceDecimals = await host.declaredDecimals(trx, appId, row.case_type);
+	const retainedDecimals = new Set(
+		Object.keys(retained).filter((property) => sourceDecimals.has(property)),
+	);
 	try {
-		await host.validateProperties(trx, {
-			appId,
-			caseType: toCaseType,
-			properties: retained,
-		});
+		await host.validateProperties(
+			trx,
+			{
+				appId,
+				caseType: toCaseType,
+				properties: retained,
+			},
+			retainedDecimals,
+		);
 	} catch (err) {
 		if (err instanceof CasePropertiesValidationError) {
 			throw new SubmissionRejectedError({
@@ -3995,6 +4010,10 @@ async function applyRetypeEffect(
 	const finalDocument: JsonObject = { ...retained, ...patch };
 	for (const key of removals) delete finalDocument[key];
 	if (Object.keys(patch).length > 0) {
+		for (const property of Object.keys(patch))
+			retainedDecimals.delete(property);
+		for (const property of part.copiedCaseLeaves)
+			retainedDecimals.add(property);
 		await host.validateProperties(
 			trx,
 			{
@@ -4002,7 +4021,7 @@ async function applyRetypeEffect(
 				caseType: toCaseType,
 				properties: finalDocument,
 			},
-			part.copiedCaseLeaves,
+			retainedDecimals,
 		);
 	}
 	await trx

@@ -3189,6 +3189,8 @@ export class PostgresCaseStore implements CaseStore {
 				}),
 			declaredProperties: async (trx, appId, caseType) =>
 				(await this.getValidator(appId, caseType, trx)).declared,
+			declaredDecimals: async (trx, appId, caseType) =>
+				(await this.getValidator(appId, caseType, trx)).decimal,
 			insertCase: (trx, a, copiedCaseLeaves) =>
 				this.insertRowInTransaction(trx, {
 					appId: a.appId,
@@ -5335,15 +5337,25 @@ export class PostgresCaseStore implements CaseStore {
 				.filter(([, schema]) => isDeepStrictEqual(schema, decimalSchema))
 				.map(([name]) => name),
 		);
-		const conforms = (property: string, value: unknown): boolean => {
+		const conforms = (
+			property: string,
+			value: unknown,
+			fromType: string,
+		): boolean => {
 			let validate = validators.get(property);
 			if (validate === undefined) {
 				const propSchema = args.schema.properties[property];
 				validate = propSchema !== undefined ? ajv.compile(propSchema) : null;
 				validators.set(property, validate);
 			}
+			if (validate === null) return false;
+			if (
+				decimalProperties.has(property) &&
+				fromType === "decimal" &&
+				typeof value === "string"
+			)
+				return true;
 			return (
-				validate !== null &&
 				validate(
 					decimalProperties.has(property)
 						? submittedDecimalValidationValue(value)
@@ -5352,7 +5364,7 @@ export class PostgresCaseStore implements CaseStore {
 			);
 		};
 		const candidates = entries.filter((entry) =>
-			conforms(entry.property, entry.original_value),
+			conforms(entry.property, entry.original_value, entry.from_type),
 		);
 		if (candidates.length === 0) return 0;
 
@@ -5534,8 +5546,12 @@ export class PostgresCaseStore implements CaseStore {
 				continue;
 			}
 			if (
-				classify(entry.case_type, entry.property, entry.original_value) !==
-				"fits"
+				classify(
+					entry.case_type,
+					entry.property,
+					entry.original_value,
+					entry.from_type,
+				) !== "fits"
 			) {
 				kept++;
 				continue;
@@ -5648,7 +5664,12 @@ export class PostgresCaseStore implements CaseStore {
 					toType: row.to_type as CasePropertyDataType,
 					createdAt: row.created_at,
 					dismissedAt: row.dismissed_at,
-					standing: classify(row.case_type, row.property, row.original_value),
+					standing: classify(
+						row.case_type,
+						row.property,
+						row.original_value,
+						row.from_type,
+					),
 				}));
 			});
 	}
@@ -5807,6 +5828,7 @@ export class PostgresCaseStore implements CaseStore {
 			caseType: string,
 			property: string,
 			value: unknown,
+			fromType: string,
 		) => "fits" | "blocked" | "undeclared";
 		/** The CURRENT declared type token for a property, from the same
 		 *  stored schema the classifier validates against — `undefined`
@@ -5835,7 +5857,7 @@ export class PostgresCaseStore implements CaseStore {
 		const ajv = buildAjv();
 		const cache = new Map<string, ValidateFunction<unknown> | null>();
 		return {
-			classify: (caseType, property, value) => {
+			classify: (caseType, property, value, fromType) => {
 				const key = `${caseType}\u0000${property}`;
 				let validate = cache.get(key);
 				if (validate === undefined) {
@@ -5846,6 +5868,12 @@ export class PostgresCaseStore implements CaseStore {
 				}
 				if (validate === null) return "undeclared";
 				const dataType = schemasByType.get(caseType)?.dataTypes.get(property);
+				if (
+					dataType === "decimal" &&
+					fromType === "decimal" &&
+					typeof value === "string"
+				)
+					return "fits";
 				const candidate =
 					dataType === "decimal"
 						? submittedDecimalValidationValue(value)

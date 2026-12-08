@@ -1193,10 +1193,21 @@ function jsonbColumnRead(args: {
 	const raw = (eb as DynamicExprBuilder)
 		.ref(propertiesRef, readOperator)
 		.key(property);
-	// Typed numeric reads use the stored JSON value. The restored decimal
-	// spelling is for text slots, where Java's 7.0 is worker-visible.
+	if (dataType === "decimal") {
+		const stored = (eb as DynamicExprBuilder)
+			.ref(propertiesRef, "->")
+			.key(property);
+		const retained =
+			args.reading === "search"
+				? sql`case when pg_input_is_valid(${raw}, 'numeric') then
+				nullif((${raw})::numeric, 'NaN'::numeric) end`
+				: sql`nullif(${coreSortNumber(raw, "decimal", args.viewerTimeZone)[0]}, 'NaN'::double precision)::numeric`;
+		return sql`case when jsonb_typeof(${stored}) = 'string' then ${retained}
+			else ${eb.cast(raw, cast)} end`;
+	}
+	// Integer reads use the stored numeric value.
 	const jsonRead =
-		readOperator === "->>" && dataType !== "int" && dataType !== "decimal"
+		readOperator === "->>" && dataType !== "int"
 			? casePropertyText(sourceAlias, property, args.reading, raw, args.types)
 			: raw;
 	if (dataType === "datetime") return compileStoredInstant(jsonRead);
