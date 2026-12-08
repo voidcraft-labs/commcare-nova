@@ -6704,6 +6704,11 @@ def required_condition_counts_restored_cases(use, manifest):
     return contains_count(expression)
 
 
+ADDRESS_PICKER_SELECTOR = re.compile(
+    "(?:--|-[A-Za-z_\u0080-\U0010ffff]|[A-Za-z_\u0080-\U0010ffff])[A-Za-z0-9_\u0080-\U0010ffff-]*"
+)
+
+
 def address_picker_name_begins_with_a_digit(use, manifest):
     """The unescaped CSS ID cannot mount the Web Apps address widget."""
     at = _json(use)
@@ -6712,6 +6717,24 @@ def address_picker_name_begins_with_a_digit(use, manifest):
         return False
     name = prompt.get("name")
     return (isinstance(name, str) and bool(re.match(r"[0-9]", name))
+            and not prompt.get("is_group")
+            and prompt.get("input_") in (None, "", "address")
+            and not (prompt.get("required") or {}).get("test")
+            and not prompt.get("validations"))
+
+
+def address_picker_name_web_apps_cannot_select(use, manifest):
+    """Web Apps finds the address picker's place by ``#<name>_mapbox``, unescaped
+    (``query.js::initMapboxWidget``, ``utils.js::renderMapboxInput``), which names that place only where
+    ``<name>_mapbox`` is a plain CSS identifier (``lib/domain/modules.ts::isSearchAddressPickerSelectable``); a
+    leading digit is ``address_picker_name_begins_with_a_digit``'s."""
+    at = _json(use)
+    prompt = at.nearest("CaseSearchProperty") if at is not None else None
+    if prompt is None or at.key != "appearance" or at.value != "address":
+        return False
+    name = prompt.get("name")
+    return (isinstance(name, str) and not re.match(r"[0-9]", name)
+            and not ADDRESS_PICKER_SELECTOR.fullmatch(f"{name}_mapbox")
             and not prompt.get("is_group")
             and prompt.get("input_") in (None, "", "address")
             and not (prompt.get("required") or {}).get("test")
@@ -6857,16 +6880,29 @@ def editor_appearance(prompt):
 # ``receiver_expression`` only for appearance ``fixture`` or none).
 RECEIVER_REFUSED_APPEARANCES = frozenset({"barcode_scan", "address", "date", "daterange", "checkbox"})
 
+def receiver_unbuilt(prompt):
+    """HQ's build writes ``receive`` only for a prompt with no appearance or with a choice list
+    (``remote_requests.py::build_query_prompts``: ``if not prop.appearance or prop.itemset.nodeset``), so beside a
+    stored appearance and no choice list the ``receiver_expression`` reaches no runtime: the INERT
+    ``case-search/receiver-expression-hq-s-build-never-writes``."""
+    appearance = prompt.get("appearance")
+    itemset = prompt.get("itemset")
+    nodeset = itemset.get("nodeset") if isinstance(itemset, dict) else None
+    return isinstance(appearance, str) and appearance != "" and not (isinstance(nodeset, str) and nodeset)
+
+
 receiver_on_another_appearance = _prompt_reader(
     lambda prompt: (
         prompt.get("receiver_expression") not in (None, "")
         and editor_appearance(prompt) in RECEIVER_REFUSED_APPEARANCES
+        and not receiver_unbuilt(prompt)
     )
 )
 receiver_on_another_appearance.__doc__ = """``case-search/receiver-expression-on-a-prompt-whose-editor-…``: a
-``receiver_expression`` holding text on a prompt whose appearance in HQ's Case List page is neither a plain text
-field nor a lookup or Mobile UCR selection (``editor_appearance``); a blank one is no value, and on any other prompt
-the expression is ``case-search/receiver-expression``'s."""
+``receiver_expression`` holding text, which HQ's build writes, on a prompt whose appearance in HQ's Case List page is
+neither a plain text field nor a lookup or Mobile UCR selection (``editor_appearance``); a blank one is no value, one
+HQ's build never writes is INERT (``receiver_unbuilt``), and on any other prompt the expression is
+``case-search/receiver-expression``'s."""
 
 ADDRESS_TOPIC_PART = r"[A-Za-z0-9_-􏿿]+"
 ADDRESS_TOPIC = re.compile(rf"{ADDRESS_TOPIC_PART}(?:\|\|{ADDRESS_TOPIC_PART})*")
@@ -18100,6 +18136,7 @@ VALUE_CLASSES = {
     "case-search/a-default-filter-and-a-search-property-sharing-one-name": shared_by_filter_and_prompt,
     "case-search/legacy-address-input-without-address-appearance": legacy_address_input_without_appearance,
     "case-search/address-picker-name-begins-with-a-digit": address_picker_name_begins_with_a_digit,
+    "case-search/address-picker-name-web-apps-cannot-select": address_picker_name_web_apps_cannot_select,
     "case-search/appearance-address-with-required-or-validations": address_with_required_or_validations,
     "case-search/hidden-together-with-required-or-validations": hidden_with_required_or_validations,
     "case-search/additional-record-type-without-menu": additional_record_type_without_menu,

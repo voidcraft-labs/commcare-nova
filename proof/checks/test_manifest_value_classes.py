@@ -4630,6 +4630,20 @@ def _search_and_menus():
                 f"{prompts}/appearance",
             ),
         ),
+        "case-search/address-picker-name-web-apps-cannot-select": (
+            *(refused("app", search(_search_module(properties=[_prompt(name, appearance="address", **fields)])),
+                      "schema:CaseSearchProperty.appearance", f"{prompts}/appearance")
+              for name, fields in (("-1home", {}), ("home.address", {}), ("home address", {}), ("a:b", {}),
+                                   ("home.address", {"input_": "address"}),
+                                   ("home.address", {"receiver_expression": "home-city"}),
+                                   ("home.address", {"itemset": {"doc_type": "Itemset", "nodeset": "x"}}))),
+            # A leading digit, a check and another input are other classes'; a plain identifier holds.
+            *(accepted("app", search(_search_module(properties=[_prompt(name, appearance="address", **fields)])),
+                       "schema:CaseSearchProperty.appearance", f"{prompts}/appearance")
+              for name, fields in (("1home", {}), ("home", {}), ("été", {}), ("-", {}), ("--x", {}),
+                                   ("home.address", {"input_": "select1"}),
+                                   ("home.address", {"validations": [{"doc_type": "Assertion", "test": "true()"}]}))),
+        ),
         "case-search/appearance-address-with-required-or-validations": (
             refused(
                 "app",
@@ -5048,10 +5062,14 @@ def _search_and_menus():
                 f"{prompts}/receiver_expression",
             )
             for make, fields in (
-                (refused, {"appearance": "barcode_scan"}),
                 (refused, {"input_": "daterange"}),
-                # the date input HQ's page shows over a stored address appearance
-                (refused, {"appearance": "address", "input_": "date"}),
+                (refused, {"input_": "date"}),
+                # a barcode field with a choice list, whose receiver HQ's build writes
+                (refused, {"appearance": "barcode_scan", "itemset": {"doc_type": "Itemset", "nodeset": "x"}}),
+                # HQ's build writes no receiver beside a stored appearance and no choice list: INERT
+                (accepted, {"appearance": "barcode_scan"}),
+                (accepted, {"appearance": "address", "input_": "date"}),
+                (accepted, {"appearance": "address"}),
                 (accepted, {}),  # a plain text field
                 # a selection's lookup choice shows over a stored barcode appearance
                 (

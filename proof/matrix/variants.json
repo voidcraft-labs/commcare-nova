@@ -43520,6 +43520,87 @@
 		}
 	},
 	{
+		"id": "hq-search/address-picker-named-with-a-dot",
+		"base": "hq-search",
+		"entry": "case-search/address-picker-name-web-apps-cannot-select",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "search",
+			"menu": 0,
+			"name": "Clients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties/1",
+			"value": {
+				"doc_type": "CaseSearchProperty",
+				"name": "home.address",
+				"label": { "en": "Home address" },
+				"appearance": "address"
+			}
+		}
+	},
+	{
+		"id": "hq-search/address-appearance-on-a-district-choice",
+		"base": "hq-search",
+		"entry": "case-search/appearance-address-beside-an-input-hq-s-build-writes-over-it",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties/5/appearance",
+			"value": "address"
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/5/type",
+				"value": "select"
+			}
+		]
+	},
+	{
+		"id": "hq-search/received-value-on-an-address-picker",
+		"base": "hq-search",
+		"entry": "case-search/receiver-expression-hq-s-build-never-writes",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties/1",
+			"value": {
+				"doc_type": "CaseSearchProperty",
+				"name": "village",
+				"label": { "en": "Village" },
+				"appearance": "address",
+				"receiver_expression": "office-city"
+			}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/1/kind",
+				"value": "address"
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/1/addressReceiver",
+				"value": null
+			}
+		]
+	},
+	{
 		"id": "hq-search/address-picker-with-stored-default",
 		"base": "hq-search",
 		"entry": "case-search/address-picker-with-a-saved-text-default",
@@ -52786,13 +52867,7 @@
 	{
 		"id": "hq-search/value-received-on-a-barcode-field",
 		"base": "hq-search",
-		"entry": "case-search/receiver-expression-on-a-prompt-whose-editor-appearance-is",
-		"standing": "fix-in-hq",
-		"place": {
-			"kind": "search",
-			"menu": 0,
-			"name": "Clients"
-		},
+		"entry": "case-search/receiver-expression-hq-s-build-never-writes",
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/0/search_config/properties/2",
@@ -52819,6 +52894,44 @@
 				"doc_type": "CaseSearchProperty",
 				"receiver_expression": "home-address"
 			}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/2/type",
+				"value": "barcode"
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/2/addressReceiver",
+				"value": null
+			}
+		]
+	},
+	{
+		"id": "hq-search/value-received-on-a-date-field",
+		"base": "hq-search",
+		"entry": "case-search/receiver-expression-on-a-prompt-whose-editor-appearance-is",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "search",
+			"menu": 0,
+			"name": "Clients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties/3/receiver_expression",
+			"value": "home-address"
 		}
 	},
 	{
