@@ -48,7 +48,7 @@ import {
 	phoneColumn,
 	plainColumn,
 } from "@/lib/domain";
-import { concat, literal, term } from "@/lib/domain/expression";
+import { concat, literal, term, today } from "@/lib/domain/expression";
 import { independentChoicesBlueprint } from "@/proof/targeted/documents/independentFormChoices";
 import type { HqLocationType } from "../../hq/locations";
 import {
@@ -310,7 +310,7 @@ const NOVA_APPS: Readonly<Record<string, NovaApp>> = {
 							{
 								name: "region",
 								uuid: uuid(2),
-								formula: term(literal("north")),
+								formula: today(),
 							},
 						],
 					},
@@ -612,9 +612,16 @@ describe("the keys a reading of Nova's own export mints", () => {
 		expect(ordinals("caseListColumn")).toContain(1);
 		expect(ordinals("formLink")).toContain(2);
 		expect(ordinals("projectSearchParameter")).toEqual([0, 1]);
-		expect(ordinals("searchInputGroup")).toEqual([
+		// A group HQ saved a heading for is keyed by its first member and by
+		// the heading row it was saved as (1053fb16).
+		const groups = entries.filter((entry) => entry.kind === "searchInputGroup");
+		expect(groups.map((entry) => entry.parts[1])).toEqual([
 			["member", "case_name"],
 			["member", "first_name"],
+		]);
+		expect(ordinals("searchInputGroup")).toEqual([
+			["heading-row", 1, "group_header_2", "Case details", ["case_name"]],
+			["heading-row", 0, "group_header_0", "Personal details", ["first_name"]],
 		]);
 		expect(ordinals("projectSearch")).toEqual([REGIONAL_SEARCH_ENDPOINT_ID]);
 		expect(ordinals("installationProfile")).toEqual([TEAM_PROFILE_KEY]);
