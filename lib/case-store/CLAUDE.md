@@ -156,6 +156,15 @@ With no live entries the transaction skips the lookup and still checks the signe
 opening.
 App Tests supplies the corresponding snapshot from its server-held journey state.
 
+A linked write (`fromLinkedRecord`) follows the signed opening's route and
+rechecks every record on it under the current scope. Its destination may be
+the worker's own `commcare-user` record, eligible only as the acting worker's
+open record (`workerRowAvailable`), as on every other route to a worker
+record. The write keeps the worker record's key rules
+(`workerRecordWriteNameAllowed`) and learns an undeclared key on that record
+as a linked write learns one on any type (`linkedPropertyType`). A claim or
+owner-mapping record is never a linked destination.
+
 A basic single-case follow-up can write through a declared parent and then a
 literal user index. The program retains the typed route even when no routed
 answer participates. Both retained endpoint IDs and their current case types

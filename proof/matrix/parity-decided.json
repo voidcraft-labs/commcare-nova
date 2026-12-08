@@ -345,6 +345,7 @@
 		"hq-case-management/worker-record-preload-alone",
 		"hq-case-management/write-through-a-typed-parent-user-index",
 		"hq-case-management/write-through-a-user-index",
+		"hq-case-management/write-through-a-user-index-to-the-worker-record",
 		"hq-case-management/write-through-an-unfixed-host",
 		"hq-case-management/write-through-an-unfixed-parent",
 		"hq-case-management/write-through-an-unknown-index",

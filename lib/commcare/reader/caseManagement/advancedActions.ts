@@ -30,6 +30,7 @@ import {
 	RESERVED_CASE_OPERATION_TYPES,
 	type TargetedCaseOperation,
 	type Term,
+	USERCASE_CASE_TYPE,
 	type Uuid,
 } from "@/lib/domain";
 import {
@@ -1196,13 +1197,17 @@ function readProperties(
 				firstUserIndex &&
 				steps !== undefined &&
 				steps.types[0] === steps.types[1];
-			// A key read from an upload takes the attachment branch, the upload
-			// question's own row, whatever the path.
+			// A step the app types as the worker's own record (a case's `user`
+			// link to it) names no authorable case type: the restored link names
+			// the record, and the submission applies the worker record's own key
+			// rules to it. A key read from an upload takes the attachment branch,
+			// the upload question's own row, whatever the path.
 			fromLinkedRecord =
 				(slashes.kind === "automatic" ||
 					sameTypeUserLink ||
 					steps === undefined ||
 					mixedUserRoute ||
+					steps.types.slice(1).includes(USERCASE_CASE_TYPE) ||
 					indices.some(
 						(identifier) =>
 							identifier !== "parent" &&

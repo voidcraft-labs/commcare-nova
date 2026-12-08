@@ -28,6 +28,7 @@ import {
 	ownCaseOperationId,
 	RESERVED_CASE_OPERATION_TYPES,
 	type RelationStep,
+	USERCASE_CASE_TYPE,
 	type Uuid,
 } from "@/lib/domain";
 import { advancedCasePropertyNeedsAndroid } from "@/lib/domain/casePropertyName";
@@ -2290,12 +2291,16 @@ function readUpdateMap(
 				steps !== undefined &&
 				new Set(steps.types).size === steps.types.length &&
 				!steps.types.some((type) => RESERVED_CASE_OPERATION_TYPES.has(type));
-			// A key read from an upload takes the attachment branch, the upload
-			// question's own row, whatever the path.
+			// A step the app types as the worker's own record (a case's `user`
+			// link to it) names no authorable case type: the restored link names
+			// the record, and the submission applies the worker record's own key
+			// rules to it. A key read from an upload takes the attachment branch,
+			// the upload question's own row, whatever the path.
 			fromLinkedRecord =
 				(steps === undefined ||
 					mixedUserRoute ||
-					(parentUserIndex && !typedParentUser)) &&
+					(parentUserIndex && !typedParentUser) ||
+					steps.types.slice(1).includes(USERCASE_CASE_TYPE)) &&
 				!RESERVED_CASE_OPERATION_TYPES.has(r.caseType) &&
 				(r.type === "followup" || r.type === "close");
 			if (fromLinkedRecord) via = route;

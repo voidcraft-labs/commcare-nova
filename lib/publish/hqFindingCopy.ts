@@ -636,11 +636,11 @@ export const FIX_IN_HQ_ENTRY_SENTENCES: Readonly<Record<string, string>> = {
 
 const NOT_YET_ENTRY_SENTENCES: Readonly<Record<string, string>> = {
 	"forms-and-case-writes/update-key-whose-index-segments-include-user-each-parent-host-or":
-		"This change follows a case link named user. A direct user link can carry this change when the app declares one ordinary destination case type. You can check which case type the case-opening form links to in CommCare HQ. If the change belongs on the worker’s own case, use the worker record action.",
+		"This change follows a case link named user that starts at, or reaches, a record CommCare keeps for case claims or case ownership. Nova can’t save through that link yet. In CommCare HQ, you can save the change from a form that opens the linked case itself. If the change belongs on the worker’s own case, use the worker record action.",
 	"forms-and-case-writes/index-path-through-a-case-type-the-app-does-not-fix":
 		"This change needs a link that identifies one destination case. In CommCare HQ, you can declare one destination case type for each link in the case-opening form. If the path can still reach more than one case of that type, select the destination case directly.",
 	"forms-and-case-writes/loadupdateaction-case-properties-key-with-on-a-load-with-no-case":
-		"This change saves through a link from a loaded record. In CommCare HQ, you can choose the starting record first and declare the destination of each parent or host link, or of one direct user link to a different ordinary case type when saving a regular property. For other links, select the destination record directly. If the change belongs on the worker’s own case, use the worker record action.",
+		"This change saves through a link that starts at the worker’s own record, uses a link name Nova can’t write yet, or reaches a record CommCare keeps for case claims or case ownership. In CommCare HQ, you can save the change from the selected case that holds the link, or select the destination record directly.",
 	"questions/a-savetocase-update-of-commcare-user-under-a-condition-or-inside-a-repeat":
 		"This form saves to the worker’s record from inside two repeats. In CommCare HQ, you can move the inner repeat to the form’s top level or save a single worker update after the repeats.",
 	"questions/savetocase-update-owner-condition":

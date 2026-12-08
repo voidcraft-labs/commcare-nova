@@ -249,6 +249,35 @@ def write_through_typed_user_index(authoring, app_id):
     )
 
 
+def write_through_a_user_index_to_the_worker_record(authoring, app_id):
+    """A member opened under the worker's own record by ``user`` (an advanced open action indexing the usercase
+    load, ``case_config_ui.js::addFormAction`` with ``auto_select`` mode ``usercase``), so the app types the
+    member's ``user`` link as ``commcare-user``; the member follow-up saves ``user/status_note``."""
+    from corehq.apps.app_manager.xform_builder import XFormBuilder
+
+    from proof.matrix.bases.hq_advanced import new_advanced_module
+
+    def registration(name):
+        form = XFormBuilder(name)
+        form.new_question("member_name", "Member name", "string")
+        return form.tostring(xml_declaration=True).decode("utf-8")
+
+    new_advanced_module(authoring, app_id, "Register my members")
+    ops.upload_form_source(authoring, app_id, 2, 0, registration, "worker-user-index-registration")
+    ops.set_json(authoring, app_id, "/modules/2/case_type", "member")
+    ops.set_json(authoring, app_id, "/modules/2/forms/0/actions/load_update_cases", [
+        {**_worker_load(), "case_properties": {}},
+    ])
+    ops.set_json(authoring, app_id, "/modules/2/forms/0/actions/open_cases", [
+        _open("open_member_0", "member", "/data/member_name",
+              [{**_index(_WORKER_TAG), "reference_id": "user"}]),
+    ])
+    ops.set_json(
+        authoring, app_id, "/modules/1/forms/0/actions/update_case/update/user~1status_note",
+        _update("/data/status_note"),
+    )
+
+
 def update_through_an_unfixed_host_from_a_photo(authoring, app_id):
     """``hq-case-management``'s member follow-up form given an image question ``photo``, whose answer the form saves
     through ``host``, a link no form of the app types, to ``host/photo``."""

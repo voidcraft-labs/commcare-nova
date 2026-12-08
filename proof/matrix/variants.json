@@ -22987,6 +22987,22 @@
 		]
 	},
 	{
+		"id": "hq-case-management/write-through-a-user-index-to-the-worker-record",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/answer-through-the-selected-records-user-link",
+		"change": {
+			"op": "named",
+			"name": "write_through_a_user_index_to_the_worker_record"
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [1, 0] }],
+				"pointer": "/caseOperations/0/writes/1/fromLinkedRecord",
+				"value": true
+			}
+		]
+	},
+	{
 		"id": "hq-case-management/write-through-a-typed-parent-user-index",
 		"base": "hq-case-management",
 		"entry": "forms-and-case-writes/update-key-through-a-typed-user-index",

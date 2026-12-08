@@ -962,6 +962,73 @@ describe("CommCare HQ's spellings of a basic form's case actions", () => {
 			}
 		});
 
+		// A case can link to the worker's own record by `user` (a Nova link to
+		// the worker record, or HQ's open action indexing the usercase load).
+		// The record is no authorable type, so the write follows the restored
+		// link, and the submission applies the worker record's key rules.
+		it("holds a save through a user link the app types as the worker's record", async () => {
+			const doc = produce(app([visit]), (draft) => {
+				draft.caseTypes = [
+					{
+						name: "patient",
+						properties: [],
+						relations: [
+							{
+								identifier: "user",
+								targetType: "commcare-user",
+								relationship: "child",
+							},
+						],
+					},
+				];
+			});
+			for (const key of ["user/size", "user/parent/size"]) {
+				const reading = await readCases(doc, {
+					edit: (json) => {
+						const update = actionsOf(json).update_case.update as Record<
+							string,
+							unknown
+						>;
+						update[key] = { question_path: "/data/other" };
+					},
+				});
+				expect(codes(reading), key).toEqual([]);
+				expect(ownWrites(reading), key).toContainEqual(
+					expect.objectContaining({
+						property: "size",
+						via: key
+							.split("/")
+							.slice(0, -1)
+							.map((identifier) => ({ identifier })),
+						fromLinkedRecord: true,
+					}),
+				);
+				expect(
+					entriesAt(
+						reading.ctx.close(),
+						"/modules/0/forms/0/actions/update_case/update",
+					),
+					key,
+				).toContain(
+					key === "user/size"
+						? `${F}/answer-through-the-selected-records-user-link`
+						: `${F}/answer-through-an-ordered-case-link-path`,
+				);
+				if (reading.whole?.kind !== "read")
+					throw new Error(JSON.stringify(reading.whole));
+				const kept = reading.whole.draft.doc;
+				const wire = planFormCaseWire(
+					kept,
+					kept.formOrder[kept.moduleOrder[0]][0],
+				);
+				if (wire.kind !== "basic")
+					throw new Error("Expected basic Case Management.");
+				expect(wire.actions.update_case.update[key]).toMatchObject({
+					question_path: "/data/other",
+				});
+			}
+		});
+
 		// HQ's build writes a key read from an `<upload>` into the reached case
 		// block's `<attachment>` (`XFormCaseBlock.add_case_updates` over
 		// `is_attachment`, which `make_parent_case_block` shares), so a key

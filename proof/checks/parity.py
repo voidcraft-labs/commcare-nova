@@ -736,14 +736,20 @@ def _unbound_write_uses(use, wanted, by_id):
         ):
             continue
         current = origin
+        reached = []
         for hop in route:
             targets = edges.get((current, hop), ())
             if len(targets) != 1:
                 break
             current, = targets
+            reached.append(current)
         else:
-            if not (advanced and any(hop not in {"parent", "host", "user"} for hop in route)) and ("user" not in route or len(route) == 1 or
-                    (use.key == "schema:UpdateCaseAction.update" and route == ["parent", "user"])):
+            # A route the app types through the worker's own record (a ``user`` link to it) names no authorable
+            # type: it still reaches its destination only by the restored link.
+            if ("commcare-user" not in reached
+                    and not (advanced and any(hop not in {"parent", "host", "user"} for hop in route))
+                    and ("user" not in route or len(route) == 1 or
+                         (use.key == "schema:UpdateCaseAction.update" and route == ["parent", "user"]))):
                 continue
         entry = UNBOUND_WRITES.get(route[0], ORDERED_LINK_WRITE) if len(route) == 1 else ORDERED_LINK_WRITE
         if entry in wanted:

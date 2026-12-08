@@ -7654,6 +7654,161 @@ describe("the form's own case", () => {
 			expect(held.properties).toMatchObject({ visits: "1" });
 		}
 	});
+
+	it("writes through a restored link to the acting worker's own record and refuses another worker's", async () => {
+		const store = makeStore();
+		const blueprint = buildSimpleBlueprint(
+			[
+				...ALL_TYPES,
+				{
+					name: USERCASE_CASE_TYPE,
+					properties: [
+						{ name: "visits", label: proseText("Visits"), data_type: "text" },
+					],
+				},
+			],
+			APP_ID,
+		);
+		const visitsUuid = testUuid("linked-worker-visits-property");
+		blueprint.userProperties = {
+			[visitsUuid]: { uuid: visitsUuid, slug: "visits", label: "Visits" },
+		};
+		blueprint.userPropertyOrder = [visitsUuid];
+		const schemas = buildCaseTypeMap(blueprint);
+		await store.applySchemaChange({
+			appId: APP_ID,
+			caseType: USERCASE_CASE_TYPE,
+			caseTypeSchemas: schemas,
+		});
+		const OWN_RECORD = "00000000-0000-7000-8000-00000000e001";
+		const OTHER_RECORD = "00000000-0000-7000-8000-00000000e002";
+		await store.insert({
+			appId: APP_ID,
+			row: {
+				case_id: OWN_RECORD,
+				case_type: USERCASE_CASE_TYPE,
+				case_name: "Worker one",
+				status: "open",
+				properties: JSON.stringify({ hq_user_id: ACTOR, visits: "1" }),
+			},
+		});
+		await makeStore(PROJECT_A, ACTOR, "another-worker").insert({
+			appId: APP_ID,
+			row: {
+				case_id: OTHER_RECORD,
+				case_type: USERCASE_CASE_TYPE,
+				case_name: "Worker two",
+				status: "open",
+				properties: JSON.stringify({ hq_user_id: "another-worker" }),
+			},
+		});
+		await seedSessionPatient(store);
+		await seedPatient(store, SECOND_SESSION_CASE_ID, "Bea");
+		await sql`INSERT INTO case_indices (case_id, ancestor_id, depth, identifier, relationship, target_case_type)
+			VALUES (${SESSION_CASE_ID}, ${OWN_RECORD}, 1, 'user', 'child', ${USERCASE_CASE_TYPE}),
+				(${SECOND_SESSION_CASE_ID}, ${OTHER_RECORD}, 1, 'user', 'child', ${USERCASE_CASE_TYPE})`.execute(
+			dbHandle.db,
+		);
+		const throughUser = (
+			sessionCaseId: string,
+			properties: readonly string[],
+			cases: Awaited<ReturnType<PostgresCaseStore["readCaseDatabasePatch"]>>,
+		) =>
+			submit(store, {
+				appId: APP_ID,
+				ordinary: { kind: "none" },
+				operations: {
+					...rootProgram(
+						[
+							envOp(
+								operation({
+									uuid: OP_C,
+									id: "visit_worker",
+									writes: properties.map((property) => ({
+										property,
+										value: term(formField(FLAG_FIELD)),
+										via: [{ identifier: "user" }],
+										fromLinkedRecord: true,
+									})),
+								}),
+							),
+						],
+						{ sessionCaseId, formFields: [[FLAG_FIELD, "2"]] },
+					),
+					caseTypeSchemas: schemas,
+					formFieldTypes: new Map([[FLAG_FIELD, "text"]]),
+					openingReads: { cases, currentOwnerIds: [ACTOR] },
+				},
+			});
+		const ownOpening = await store.readCaseDatabasePatch({
+			appId: APP_ID,
+			caseIds: [SESSION_CASE_ID, OWN_RECORD],
+		});
+		// A declared worker property and a key the record learns, as a key
+		// any other linked record learns.
+		const written = await throughUser(
+			SESSION_CASE_ID,
+			["visits", "last_visit_note"],
+			ownOpening,
+		);
+		expect(written.caseDatabasePatch?.rows).toContainEqual(
+			expect.objectContaining({
+				case_id: OWN_RECORD,
+				case_type: USERCASE_CASE_TYPE,
+				properties: expect.objectContaining({
+					visits: "2",
+					last_visit_note: "2",
+				}),
+			}),
+		);
+		const [record] = await store.query({
+			reading: SEARCH_READING,
+			appId: APP_ID,
+			caseType: USERCASE_CASE_TYPE,
+		});
+		expect(record?.properties).toEqual({
+			hq_user_id: ACTOR,
+			visits: "2",
+			last_visit_note: "2",
+		});
+		expect(await patientRow(store, SESSION_CASE_ID)).toMatchObject({
+			properties: { notes: "original" },
+		});
+
+		// A transaction key keeps the worker record's own refusal.
+		expect(
+			(await rejection(throughUser(SESSION_CASE_ID, ["case_type"], ownOpening)))
+				.rejection,
+		).toMatchObject({
+			kind: "target",
+			reason: "managed-worker-record",
+			slot: "write:0",
+		});
+		// Another worker's record is outside the acting worker's eligibility,
+		// whatever link names it.
+		const otherOpening = await store.readCaseDatabasePatch({
+			appId: APP_ID,
+			caseIds: [SECOND_SESSION_CASE_ID, OTHER_RECORD],
+		});
+		expect(
+			(
+				await rejection(
+					throughUser(SECOND_SESSION_CASE_ID, ["visits"], otherOpening),
+				)
+			).rejection,
+		).toMatchObject({
+			kind: "target",
+			reason: "not-found-or-out-of-scope",
+			slot: "write:0",
+		});
+		const other = await (dbHandle.db as Kysely<Database>)
+			.selectFrom("cases")
+			.select("properties")
+			.where("case_id", "=", OTHER_RECORD)
+			.where("app_id", "=", APP_ID)
+			.executeTakeFirstOrThrow();
+		expect(other.properties).toEqual({ hq_user_id: "another-worker" });
+	});
 });
 
 // ---------------------------------------------------------------

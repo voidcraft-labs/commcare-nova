@@ -426,7 +426,7 @@ describe("findingLine", () => {
 		).toBe(fixInHqSentence("repeats", "breaks-when-run"));
 	});
 
-	it("names the saved key and points to the app's declaration of a direct user link", () => {
+	it("names the saved key and the platform-owned record its user link starts at or reaches", () => {
 		expect(
 			findingLine({
 				code: "forms-and-case-writes/update-key-whose-index-segments-include-user-each-parent-host-or",
@@ -442,7 +442,7 @@ describe("findingLine", () => {
 				detail: { name: "user/status_note" },
 			}),
 		).toEqual({
-			sentence: expect.stringContaining("one ordinary destination case type"),
+			sentence: expect.stringContaining("case claims or case ownership"),
 			named: "user/status_note",
 		});
 	});
