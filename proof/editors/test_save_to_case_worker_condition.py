@@ -472,7 +472,11 @@ def test_vellum_and_native_workers_apply_one_worker_update_per_repeat_row(
     (True, "@case_id"),
     (False, "create/case_name"),
     (False, "update/visit_reason"),
-], ids=["internal", "hidden-value", "copy-created-name", "copy-case-property"])
+    (False, "create/owner_id"),
+    (False, "create/case_type"),
+    (False, "count-blank-property"),
+], ids=["internal", "hidden-value", "copy-created-name", "copy-case-property",
+        "copy-created-owner", "copy-created-type", "count-blank-property"])
 def test_repeated_worker_update_keeps_the_case_id_of_a_conditional_create(
     hq, core_runner, editor_driver, tmp_path, expose_id, facet,
 ):
@@ -486,14 +490,18 @@ def test_repeated_worker_update_keeps_the_case_id_of_a_conditional_create(
     journey = "worker-write-from-conditional-repeat-create" + ("-visible-in-data" if expose_id else "")
     if facet != "@case_id":
         journey += "-" + facet.rsplit("/", 1)[-1]
-    property_node = "<update><visit_reason/></update>" if facet == "update/visit_reason" else ""
+    property_node = "<update><visit_reason/></update>" if facet in ("update/visit_reason", "count-blank-property") else ""
     property_binding = ""
     if property_node:
+        formula = "&apos;&apos;" if facet == "count-blank-property" else "concat(&apos;Initial: &apos;, /data/members/member_name)"
         property_binding = (
             '<bind nodeset="/data/members/nova_operations/visit/case/update/visit_reason" '
-            'calculate="concat(&apos;Initial: &apos;, /data/members/member_name)" '
-            'relevant="string-length(/data/members/member_name) &gt; 0"/>'
+            f'calculate="{formula}" relevant="string-length(/data/members/member_name) &gt; 0"/>'
         )
+    visit_value = f"current()/../../../../../visit/case/{facet}"
+    if facet == "count-blank-property":
+        path = "current()/../../../../../visit/case/update/visit_reason"
+        visit_value = f"concat(count({path}), ':', string({path}))"
     with hq_check(config) as (state, record):
         author, app_id = _new_worker_survey(state, editor_driver, base)
         form = operations.held_app(state, app_id).modules[0].forms[0]
@@ -527,7 +535,7 @@ def test_repeated_worker_update_keeps_the_case_id_of_a_conditional_create(
             <bind nodeset="{create}/create/owner_id" calculate="/data/meta/userID"/>
             {property_binding}
             <bind nodeset="{worker_group}" relevant="{worker_guard}"/>
-            <bind nodeset="{worker}/update/visits" calculate="current()/../../../../../visit/case/{facet}"/>""",
+            <bind nodeset="{worker}/update/visits" calculate="{visit_value}"/>""",
         )
         if expose_id:
             source = source.replace("<note/><member_name/>", "<note/><member_name/><observed_case_id/>")
@@ -568,6 +576,9 @@ def test_repeated_worker_update_keeps_the_case_id_of_a_conditional_create(
                             "@case_id": case_id,
                             "create/case_name": "member-0",
                             "update/visit_reason": "Initial: member-0",
+                            "create/owner_id": created.findtext(f"{{{CASE}}}create/{{{CASE}}}owner_id"),
+                            "create/case_type": "visit",
+                            "count-blank-property": "1:",
                         }[facet]
                         assert updated.findtext(f"{{{CASE}}}update/{{{CASE}}}visits") == expected
                         if expose_id:
