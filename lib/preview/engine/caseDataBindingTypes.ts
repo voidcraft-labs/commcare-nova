@@ -471,6 +471,8 @@ export type PopulateSampleCasesResult =
 export interface SubmissionAnswerEntry {
 	readonly fieldUuid: string;
 	readonly value: string | readonly string[];
+	/** The runtime class the calculation actually held in this repeat row. */
+	readonly calculatedClass?: "number" | "string";
 	/** The question does not take part in the submission (it, or a group or
 	 *  repeat around it, is not relevant). Its value reads blank; a write that
 	 *  saves its answer as it is to a case the form updates saves nothing. */

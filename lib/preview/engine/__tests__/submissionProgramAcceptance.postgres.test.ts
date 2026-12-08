@@ -2,6 +2,7 @@ import {
 	linkedExamples,
 	readLinkedExample,
 } from "@/lib/commcare/reader/caseManagement/__tests__/linkedRecordExamples";
+import { runValidation } from "@/lib/commcare/validator/runner";
 import { proseText } from "@/lib/domain/prose";
 import { findCaseTypeSchemaRetirementFindings } from "../../../../scripts/lib/caseTypeSchemaRetirement";
 import { computeSchemaDrift } from "../../../../scripts/lib/schemaDrift";
@@ -55,6 +56,7 @@ import {
 	eq,
 	formatDate,
 	formField,
+	ifExpr,
 	literal,
 	matchNone,
 	or,
@@ -1080,6 +1082,11 @@ describe("engine → builder → executor acceptance", () => {
 								label: proseText("Retained weight"),
 								data_type: "decimal" as const,
 							},
+							{
+								name: "use_reference_weight",
+								label: proseText("Use reference weight"),
+								data_type: "text" as const,
+							},
 						],
 					},
 				];
@@ -1124,11 +1131,22 @@ describe("engine → builder → executor acceptance", () => {
 								? {
 										...convertedField,
 										kind: "hidden",
-										calculate: term({
-											kind: "form-case",
-											caseType: "household",
-											property: "retained_weight",
-										}),
+										calculate: ifExpr(
+											eq(
+												term({
+													kind: "form-case",
+													caseType: "household",
+													property: "use_reference_weight",
+												}),
+												term(literal("yes")),
+											),
+											term(literal(21)),
+											term({
+												kind: "form-case",
+												caseType: "household",
+												property: "retained_weight",
+											}),
+										),
 									}
 								: options.decimalAnswer === undefined
 									? { ...sourceField, relevant: matchNone() }
@@ -1184,6 +1202,10 @@ describe("engine → builder → executor acceptance", () => {
 							],
 						},
 					];
+				if (options.copySavedDecimal)
+					expect(runValidation(scopedDoc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual(
+						[],
+					);
 				const entry = testUuid(id + label);
 				const snapshot = await store.readDeviceCaseDatabase({
 					appId: APP_ID,
@@ -1489,10 +1511,14 @@ describe("engine → builder → executor acceptance", () => {
 					db,
 				);
 				await connect(copyTarget, "copied_decimal");
-				for (const saved of ["007", "blue"]) {
-					await sql`update cases set properties = properties || ${JSON.stringify({ retained_weight: saved })}::jsonb
+				for (const [saved, useReference, expected] of [
+					["007", "no", "007"],
+					["blue", "no", "blue"],
+					["blue", "yes", "21"],
+				]) {
+					await sql`update cases set properties = properties || ${JSON.stringify({ retained_weight: saved, use_reference_weight: useReference })}::jsonb
 						where app_id = ${APP_ID} and case_id = ${household}`.execute(db);
-					await submit(`copied-decimal-${saved}`, undefined, {
+					await submit(`copied-decimal-${saved}-${useReference}`, undefined, {
 						copySavedDecimal: true,
 					});
 					const persisted = await db
@@ -1502,7 +1528,7 @@ describe("engine → builder → executor acceptance", () => {
 						.executeTakeFirstOrThrow();
 					expect(persisted.properties).toEqual({
 						contact: "keep",
-						[property]: saved,
+						[property]: expected,
 					});
 				}
 			}

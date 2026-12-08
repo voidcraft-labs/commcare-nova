@@ -132,6 +132,8 @@ type RuntimeBindingValue = TermBindingValue | FormFieldBindingValue;
  * must thread runtime values before calling the term compiler.
  */
 export interface TermBindings {
+	/** Actual held classes validated for this submission row. */
+	calculatedFieldClasses?: ReadonlyMap<Uuid, ScalarHeld>;
 	/** Values actually reached on the server-verified form entry. */
 	entryDatums?: ReadonlyMap<string, string>;
 	/** Search-input values keyed by immutable authored identity. */

@@ -373,6 +373,7 @@ interface PhysicalInstance {
 	readonly perSelectedCase: boolean;
 	readonly sessionCaseId: string | undefined;
 	readonly formFields: ReadonlyMap<Uuid, FormFieldBindingValue>;
+	readonly calculatedClasses?: OperationIterationBindings["calculatedClasses"];
 	readonly absentFields?: ReadonlySet<Uuid>;
 }
 
@@ -505,6 +506,7 @@ function planPhysicalInstances(
 					scopeRepeat: repeat,
 					iteration,
 					formFields: bindings.formFields,
+					calculatedClasses: bindings.calculatedClasses,
 					absentFields: bindings.absentFields,
 				};
 				for (const envelope of once)
@@ -878,6 +880,13 @@ async function evaluateBatch(
 		const selections = subset.map((request, offset) => {
 			const alias = `e${offset}`;
 			const session = sessionFor(request.instance);
+			const bindings = bindingsFor(request.instance);
+			const formFieldHeld = bindings.calculatedFieldClasses
+				? new Map([
+						...(program.formFieldHeld ?? []),
+						...bindings.calculatedFieldClasses,
+					])
+				: program.formFieldHeld;
 			const ctx: PredicateCompileContext = {
 				// An operation's values and conditions are the form's, which a
 				// device evaluates over its casedb.
@@ -892,9 +901,7 @@ async function evaluateBatch(
 					devicePropertyTypes: program.openingReads.cases.propertyTypes ?? {},
 				}),
 				formFieldTypes: program.formFieldTypes,
-				...(program.formFieldHeld === undefined
-					? {}
-					: { formFieldHeld: program.formFieldHeld }),
+				...(formFieldHeld === undefined ? {} : { formFieldHeld }),
 				...(program.organizationLevels === undefined
 					? {}
 					: { organizationLevels: program.organizationLevels }),
@@ -908,7 +915,7 @@ async function evaluateBatch(
 					? {}
 					: { lookupTableSchemas: program.lookupTableSchemas }),
 				...(lookup && { workerLookupRowsSource: lookup.source }),
-				bindings: bindingsFor(request.instance),
+				bindings,
 			};
 			const mixedSum =
 				request.savedAsText === true && request.expression !== undefined
@@ -1835,6 +1842,7 @@ async function resolveOperationProgram(
 		}
 		return {
 			formFields: instance.formFields,
+			calculatedFieldClasses: instance.calculatedClasses,
 			operationIds: operationIdsFor(instances, allocations, index),
 			actingUserId: host.actingUserId,
 			...(program.entryDatums && { entryDatums: program.entryDatums }),
@@ -3018,7 +3026,8 @@ async function resolveOperationProgram(
 					: undefined;
 			const held =
 				source && !source.link
-					? program.formFieldHeld?.get(source.field)
+					? (instance.calculatedClasses?.get(source.field) ??
+						program.formFieldHeld?.get(source.field))
 					: undefined;
 			const isNumericAnswer =
 				held === undefined
@@ -3139,9 +3148,7 @@ async function resolveOperationProgram(
 				const numericComparison =
 					!isScalarColumnWrite(write.property) &&
 					!isFacetWriteThroughIndex(write) &&
-					(source === undefined ||
-						(!source.link &&
-							program.formFieldHeld?.get(source.field) === "number")) &&
+					(source === undefined || (!source.link && held === "number")) &&
 					typeof numericAnswer === "number";
 				if (numericComparison) {
 					numericComparisonZone ??= resolveViewerTimeZone(

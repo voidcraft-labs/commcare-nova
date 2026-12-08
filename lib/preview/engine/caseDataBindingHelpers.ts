@@ -34,6 +34,7 @@ import {
 
 import "server-only";
 
+import { restoredCasePropertyText } from "@/lib/case-store/restoredCaseValue";
 import { workerDistanceValueId } from "@/lib/domain";
 import {
 	caseWriteLabelSavesEmpty,
@@ -52,7 +53,10 @@ import {
 	externalIdCalendarDayField,
 } from "@/lib/domain/basicCaseSlots";
 import { caseContextLine } from "@/lib/domain/caseFormContext";
+import { normalizeCaseScalarTextValue } from "@/lib/domain/caseScalarText";
 import { columnReadsDetailTabRow } from "@/lib/domain/detailTabs";
+import { readChosenCaseProperty } from "@/lib/domain/expression/chosenCase";
+import { visitAssignmentOutputs } from "@/lib/domain/expression/typeChecker";
 import { formContentUuid } from "@/lib/domain/formEntryCases";
 import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import type { FormOpeningProjection } from "./formOpeningSnapshot";
@@ -196,7 +200,7 @@ import { compilerBugMessage } from "@/lib/domain/expression/errors";
 import { mapExpressionAst } from "@/lib/domain/expression/mapAst";
 import { resolveRelationDestination } from "@/lib/domain/expression/relationDestination";
 import { effectiveFilterForEmission } from "@/lib/domain/expression/simplify";
-import { isExpression } from "@/lib/domain/expression/types";
+import { datumRefKey, isExpression } from "@/lib/domain/expression/types";
 import {
 	capturesDeviceLocation,
 	deviceLocationSchema,
@@ -2086,22 +2090,100 @@ export function buildSubmissionReceiptIdentity(args: {
 /** Build the schedule from committed repeat nesting and paired concrete rows.
  * Parent positions come with the submitted instance, and cannot supply a
  * different enclosing answer or change the repeat-definition order. */
+/** Claiming that a numeric calculation kept text cannot turn free text
+ * entered in a numeric question into a valid case write. The committed
+ * calculation must allow a case copy and the signed restore must hold it. */
+function calculatedCaseAnswerIsText(
+	doc: BlueprintDoc,
+	field: Uuid,
+	value: string,
+	opening: FormOpeningProjection | undefined,
+): boolean {
+	if (!opening) return false;
+	const { cases: restore, datums } = opening;
+	const seen = new Set<Uuid>();
+	function readsSavedText(id: Uuid): boolean {
+		if (seen.has(id)) return false;
+		seen.add(id);
+		const question = doc.fields[id];
+		if (question?.kind !== "hidden" || question.calculate === undefined)
+			return false;
+		let matches = false;
+		visitAssignmentOutputs(question.calculate, [], (output) => {
+			if (matches) return;
+			const term = output.kind === "term" ? output.term : undefined;
+			if (term?.kind === "field") {
+				matches = readsSavedText(term.uuid);
+				return;
+			}
+			const chosen = readChosenCaseProperty(output);
+			const source =
+				term?.kind === "form-case" || term?.kind === "prop" ? term : chosen;
+			if (!source) return;
+			const chosenId = chosen
+				? datums[datumRefKey(chosen.datum.datum)]
+				: undefined;
+			matches = restore.rows.some(
+				(row) =>
+					(!chosen || row.case_id === chosenId) &&
+					(source.caseType === undefined ||
+						row.case_type === source.caseType) &&
+					Object.hasOwn(row.properties, source.property) &&
+					normalizeCaseScalarTextValue(
+						restoredCasePropertyText(
+							row.properties[source.property],
+							restore.propertyTypes?.[row.case_type]?.[source.property],
+						),
+					) === value,
+			);
+		});
+		return matches;
+	}
+	return readsSavedText(field);
+}
+
 function caseOperationAnswerScopes(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 	answers: SubmissionOperationAnswers,
 	operations: readonly CaseOperation[],
 	appendedRoot?: readonly Uuid[],
+	opening?: FormOpeningProjection,
 ): Pick<CaseOperationProgram, "scopes" | "scopeOrder" | "effectOrder"> {
+	const fields = formExpressionFacts(doc, formUuid)?.fields;
 	const bindings = (entries: readonly SubmissionAnswerEntry[]) => {
 		const formFields = new Map<Uuid, SubmissionAnswerEntry["value"]>();
 		const absentFields = new Set<Uuid>();
-		for (const { fieldUuid, value, absent } of entries) {
+		const calculatedClasses = new Map<
+			Uuid,
+			NonNullable<SubmissionAnswerEntry["calculatedClass"]>
+		>();
+		for (const { fieldUuid, value, absent, calculatedClass } of entries) {
 			const field = asUuid(fieldUuid);
 			formFields.set(field, value);
 			if (absent) absentFields.add(field);
+			if (
+				absent ||
+				typeof value !== "string" ||
+				value === "" ||
+				!calculatedClass
+			)
+				continue;
+			const authored = fields?.get(field);
+			if (authored?.hiddenValueSource !== "calculate") continue;
+			if (authored.type !== "decimal" && authored.type !== "int") continue;
+			if (
+				(calculatedClass === "string" &&
+					calculatedCaseAnswerIsText(doc, field, value, opening)) ||
+				(calculatedClass === "number" && Number.isFinite(Number(value)))
+			)
+				calculatedClasses.set(field, calculatedClass);
 		}
-		return { formFields, ...(absentFields.size > 0 && { absentFields }) };
+		return {
+			formFields,
+			...(absentFields.size > 0 && { absentFields }),
+			...(calculatedClasses.size > 0 && { calculatedClasses }),
+		};
 	};
 	const repeats = caseOperationRepeatScopes(doc, formUuid);
 	const supplied = new Map(
@@ -3064,6 +3146,7 @@ export function buildCaseOperationProgramFromDoc(args: {
 		answers,
 		envelopeOperations.map(({ operation }) => operation),
 		overlap?.appended,
+		args.opening,
 	);
 
 	/* The same staleness one level finer. A peer can add a FIELD an operation

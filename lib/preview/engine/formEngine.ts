@@ -3622,6 +3622,21 @@ export class FormEngine {
 		): SubmissionAnswerEntry => {
 			const participates = relevant.has(concretePath);
 			const raw = participates ? (this.instance.get(concretePath) ?? "") : "";
+			const answerType = this.answerTypeOf(field);
+			const scalar =
+				participates &&
+				field.kind === "hidden" &&
+				field.calculate &&
+				(answerType === "int" ||
+					answerType === "long" ||
+					answerType === "decimal")
+					? this.instance.calculatedScalar(concretePath)
+					: undefined;
+			const scalarType = typeof scalar;
+			const calculatedClass =
+				scalarType === "number" || scalarType === "string"
+					? scalarType
+					: undefined;
 			return {
 				fieldUuid: field.uuid as string,
 				value:
@@ -3629,6 +3644,7 @@ export class FormEngine {
 						? raw.split(/\s+/).filter(Boolean)
 						: raw,
 				...(participates ? {} : { absent: true as const }),
+				...(calculatedClass && { calculatedClass }),
 			};
 		};
 
