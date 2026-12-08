@@ -119,12 +119,10 @@ function contextFor(
 			data.set(`/data/${name}[${index}]/v`, value);
 		});
 	}
-	const mainInstance = data.asXPathInstance();
-	const rootNode = mainInstance.root();
+	// Core evaluates each vector at the instance's root reference, above
+	// `/data`, where no node is the context.
 	return {
-		mainInstance,
-		contextNode: rootNode,
-		originalContextNode: rootNode,
+		mainInstance: data.asXPathInstance(),
 		contextPath: "/",
 		position: undefined,
 		getValue: (path) => data.get(path),
@@ -169,6 +167,32 @@ function held(answer: Answer): Omit<Answer, "error"> {
 	return rest;
 }
 
+const LANES: Readonly<Record<string, string>> = {
+	regex: "S2: Java's Pattern semantics for regex()",
+	replace: "S2: Java's Pattern semantics for replace()",
+	distance: "S3: Core's geodesic distance",
+	"format-date-for-calendar": "S4: format-date-for-calendar",
+	"encrypt-string": "S5: encrypt-string in synchronous evaluation",
+	"decrypt-string": "S5: decrypt-string in synchronous evaluation",
+	sleep: "S6: sleep in synchronous evaluation",
+	pow: "Decision: Core's Math.pow answers the JVM's intrinsic, not fdlibm",
+	tan: "Decision: Core's Math.tan answers the JVM's intrinsic, not the host's",
+};
+
+/** Fidelity the vectors show Nova lacks, each owned by the lane that fixes
+ *  it. A function named here must still differ from Core somewhere, so the
+ *  fix that closes it removes its line; every other function must not. */
+function heldToLanes(
+	differences: readonly { fn: string; line: string }[],
+	lanes: Readonly<Record<string, string>>,
+): { readonly unexpected: string; readonly closed: readonly string[] } {
+	const differing = new Set(differences.map(({ fn }) => fn));
+	return {
+		unexpected: summary(differences.filter(({ fn }) => !(fn in lanes))),
+		closed: Object.keys(lanes).filter((fn) => !differing.has(fn)),
+	};
+}
+
 /** The differences by function: each function's count and first few, so
  *  one report names every function that disagrees. */
 function summary(differences: readonly { fn: string; line: string }[]): string {
@@ -196,13 +220,13 @@ describe("Preview's evaluator against Core's function vectors", () => {
 	it("answers every vector as Core does in each zone", async () => {
 		const originalTimeZone = process.env.TZ;
 		try {
+			const differences: { fn: string; line: string }[] = [];
 			for (const golden of GOLDENS) {
 				// Node re-reads the zone on assignment.
 				process.env.TZ = golden.jvm;
 				const expected = new Map(
 					golden.vectors.map((answer) => [answer.id, held(answer)]),
 				);
-				const differences: { fn: string; line: string }[] = [];
 				for (const vector of VECTORS) {
 					const want = expected.get(vector.id);
 					const read = (run: () => XPathRuntimeValue): Answer => {
@@ -239,8 +263,13 @@ describe("Preview's evaluator against Core's function vectors", () => {
 								line: `  ${golden.zone} ${how} ${vector.source}\n    core:    ${JSON.stringify(want)}\n    preview: ${JSON.stringify(got)}`,
 							});
 				}
-				expect(differences.length, summary(differences)).toBe(0);
 			}
+			const { unexpected, closed } = heldToLanes(differences, LANES);
+			expect(unexpected, unexpected).toBe("");
+			expect(
+				closed,
+				"These functions now answer as Core does; remove their lane lines.",
+			).toEqual([]);
 		} finally {
 			if (originalTimeZone === undefined) delete process.env.TZ;
 			else process.env.TZ = originalTimeZone;

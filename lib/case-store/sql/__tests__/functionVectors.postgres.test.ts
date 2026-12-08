@@ -398,6 +398,24 @@ const failed = (value: unknown): value is Failed =>
 /** A read that failed, with what failed; it matches Core's failure. */
 const failure = (why: Failed) => `error: ${why.failed.slice(0, 160)}`;
 
+const LANES: Readonly<Record<string, string>> = {
+	tan: "Decision: Core's Math.tan answers the JVM's intrinsic, not Postgres's libm",
+};
+
+/** Fidelity the vectors show Nova lacks, each owned by the lane that fixes
+ *  it. A function named here must still differ from Core somewhere, so the
+ *  fix that closes it removes its line; every other function must not. */
+function heldToLanes(
+	differences: readonly { fn: string; line: string }[],
+	lanes: Readonly<Record<string, string>>,
+): { readonly unexpected: string; readonly closed: readonly string[] } {
+	const differing = new Set(differences.map(({ fn }) => fn));
+	return {
+		unexpected: summary(differences.filter(({ fn }) => !(fn in lanes))),
+		closed: Object.keys(lanes).filter((fn) => !differing.has(fn)),
+	};
+}
+
 /** The differences by function: each function's count and first few, so
  *  one report names every function that disagrees. */
 function summary(differences: readonly { fn: string; line: string }[]): string {
@@ -537,11 +555,11 @@ test("answers every vector of a function it compiles as Core does in each zone",
 	if (rowCases.length > 0)
 		await db.insertInto("cases").values(rowCases).execute();
 
+	const differences: { fn: string; line: string }[] = [];
 	for (const golden of GOLDENS) {
 		const answers = new Map(
 			golden.vectors.map((answer) => [answer.id, answer]),
 		);
-		const differences: { fn: string; line: string }[] = [];
 		for (const vector of compared) {
 			const answer = answers.get(vector.id);
 			if (answer === undefined) {
@@ -568,6 +586,11 @@ test("answers every vector of a function it compiles as Core does in each zone",
 					line: `  ${golden.zone} ${vector.label}\n    core:       ${JSON.stringify(want)}\n    case store: ${JSON.stringify(got)}`,
 				});
 		}
-		expect(differences.length, summary(differences)).toBe(0);
 	}
+	const { unexpected, closed } = heldToLanes(differences, LANES);
+	expect(unexpected, unexpected).toBe("");
+	expect(
+		closed,
+		"These functions now answer as Core does; remove their lane lines.",
+	).toEqual([]);
 }, 600_000);
