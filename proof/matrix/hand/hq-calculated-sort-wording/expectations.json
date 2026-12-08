@@ -1,0 +1,39 @@
+[
+	{
+		"id": "visit-count-used-by-calculated-sort",
+		"entry": "menus-and-case-lists/sort-calculation-authored-calculation-row-field",
+		"form": {
+			"menu": 0,
+			"form": 0
+		},
+		"restore": "restore.xml",
+		"request": {
+			"session": {
+				"data": {
+					"case_id_new_patient_0": "new-patient"
+				}
+			},
+			"answers": [
+				{
+					"path": "/data/patient_name",
+					"value": "Amina"
+				},
+				{
+					"path": "/data/visits",
+					"value": "3"
+				}
+			],
+			"expressions": ["/data/patient_name", "/data/visits"]
+		},
+		"expect": [
+			{
+				"pointer": "/values/0/value",
+				"value": "Amina"
+			},
+			{
+				"pointer": "/values/1/value",
+				"value": "3"
+			}
+		]
+	}
+]
