@@ -622,6 +622,44 @@ function compileEquality(
 		return compileValueListEquality(left, right, ctx);
 	if (left.kind === "value-list")
 		return compileValueListEquality(right, left, ctx);
+	const leftLeaf = directStoredProperty(left);
+	const rightLeaf = directStoredProperty(right);
+	const lexical = (leaf: PropertyRef) =>
+		eb.fn.coalesce(compileStoredText(leaf, ctx), eb.val(""));
+	if (
+		ctx.reading === "casedb" &&
+		leftLeaf &&
+		rightLeaf &&
+		!SYSTEM_DATETIME_CASE_PROPERTIES.has(leftLeaf.property) &&
+		!SYSTEM_DATETIME_CASE_PROPERTIES.has(rightLeaf.property) &&
+		(storedTextDataType(leftLeaf, ctx) === "decimal" ||
+			storedTextDataType(rightLeaf, ctx) === "decimal")
+	)
+		return eb(lexical(leftLeaf), "=", lexical(rightLeaf));
+	for (const [leaf, other] of [
+		[leftLeaf, right],
+		[rightLeaf, left],
+	] as const) {
+		if (!leaf) continue;
+		const type = storedTextDataType(leaf, ctx);
+		if (type !== "int" && type !== "decimal") continue;
+		const value = decidedListItem(other, ctx);
+		if (
+			typeof value === "string" &&
+			(ctx.reading === "search" || isTextValue(other, ctx))
+		)
+			return eb(lexical(leaf), "=", eb.val(value));
+		if (ctx.reading === "search" && typeof value === "number")
+			return eb(
+				compileStoredText(leaf, ctx),
+				"=",
+				eb.val(
+					Number.isInteger(value)
+						? formatNumeric(value)
+						: openJdk17DoubleToString(value),
+				),
+			);
+	}
 	const coerced = coercedEqualityOf(left, right, ctx);
 	if (coerced?.kind === "integer-text")
 		return compileEquality(coerced.number, coerced.literal, ctx);
@@ -643,6 +681,19 @@ function compileEquality(
 		typed,
 		eb.and([compileAbsenceCheck(left, ctx), compileAbsenceCheck(right, ctx)]),
 	]);
+}
+
+function directStoredProperty(expr: DomainExpression): PropertyRef | undefined {
+	if (expr.kind === "term" && expr.term.kind === "prop") return expr.term;
+}
+
+function isTextValue(
+	value: DomainExpression,
+	ctx: PredicateCompileContext,
+): boolean {
+	return (
+		scalarDataType(typeOf(value, recordQueryContextFor(ctx))?.data) === "text"
+	);
 }
 
 /**
@@ -905,13 +956,7 @@ function compileValueListEquality(
 				),
 			);
 	} else {
-		const numeric = dataType === "int" || dataType === "decimal";
-		const spelled = [
-			...new Set(
-				filled.map((text) => (numeric ? storedNumberText(text) : text)),
-			),
-		];
-		if (spelled.length > 0) matches.push(eb(stored, "in", spelled));
+		if (filled.length > 0) matches.push(eb(stored, "in", filled));
 	}
 	if (texts.has("")) {
 		matches.push(
@@ -937,19 +982,6 @@ function listItemText(value: FormFieldBindingValue): string | undefined {
 	if (typeof value === "string") return value;
 	if (typeof value === "boolean") return String(value);
 	return undefined;
-}
-
-/**
- * The text a number property holds once Nova stores `text` for it: the
- * number `storageValueFromEvaluation` reads it as (`Number`), spelled as
- * Postgres prints that JSONB number, which is `formatNumeric`'s spelling. An
- * item that reads as no finite number is no stored number's text, and is
- * kept as it is.
- */
-function storedNumberText(text: string): string {
-	if (text.trim() === "") return text;
-	const value = Number(text);
-	return Number.isFinite(value) ? formatNumeric(value) : text;
 }
 
 /** A list item's value when it is decided before the query runs. */

@@ -399,6 +399,12 @@ export function compileDeviceTextExpression(
 	const compiled = compileReadingText(expr, ctx);
 	const data = scalarDataType(typeOf(expr, recordQueryContextFor(ctx))?.data);
 	if (
+		(data === "int" || data === "decimal") &&
+		expr.kind === "term" &&
+		expr.term.kind === "prop"
+	)
+		return compileStoredText(expr.term, ctx);
+	if (
 		data === "datetime" &&
 		expr.kind === "term" &&
 		expr.term.kind === "prop" &&

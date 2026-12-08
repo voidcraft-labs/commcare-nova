@@ -174,16 +174,12 @@ it.each([
 );
 
 it.each([
-	["age", ["5.0", "05", " 5", "5e0", 5], ["5"]],
-	["bmi", ["1.10", "2.50", 2.5, "1e-7"], ["1.1", "2.5", "0.0000001"]],
+	["age", ["5.0", "05", " 5", "5e0", 5], ["5.0", "05", " 5", "5e0", "5"]],
+	["bmi", ["1.10", "2.50", 2.5, "1e-7"], ["1.10", "2.50", "2.5", "1e-7"]],
 	["age", ["five", "5"], ["five", "5"]],
 ] as const)(
-	"compares a list with %s's stored number by the text Nova stores for each item",
+	"uses the original keyword of each Search list item for %s",
 	(property, items, texts) => {
-		// Nova stores a number property's value as the JSONB number, whose
-		// text is its canonical spelling: a device's `1.10` is stored `1.1`,
-		// so the item `'1.10'` is compared as `'1.1'`. An item that reads as
-		// no number is kept as written.
 		const compiled = compiledWhere(
 			eq(prop("patient", property), valueList(...items)),
 		);
