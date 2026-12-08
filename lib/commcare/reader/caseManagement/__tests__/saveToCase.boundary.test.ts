@@ -164,10 +164,18 @@ it("flags a guard whose block moved without it", async () => {
 		throw new Error("The detached guard lost its target.");
 	expect(reading.defects).toEqual([]);
 	// The saved form metadata still names the old path, and the guard's
-	// relative target still looks for the create beside the guard.
-	expect(reading.findings.map((one) => one.code)).toEqual([
-		"forms-and-case-writes/case-references-data-save-differing-from-that-computation",
-		"questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id",
+	// relative target still looks for the create beside the guard: a path
+	// that reaches no node, which Core reads as empty
+	// (`expressions/findings.ts`, `relative-unknown`).
+	expect(reading.findings.map((one) => [one.code, one.detail.reason])).toEqual([
+		[
+			"forms-and-case-writes/case-references-data-save-differing-from-that-computation",
+			undefined,
+		],
+		[
+			"expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant",
+			"parse:relative-unknown",
+		],
 	]);
 });
 
