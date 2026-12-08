@@ -63,6 +63,8 @@ import { previewAsMe, previewAsPersona } from "@/lib/preview/engine/identity";
 import { packSubmissionWorkerHistory } from "@/lib/preview/engine/workerHistoryTransport";
 import { previewPlatformRules } from "@/lib/preview/platform";
 import { previewCaseChoiceOf } from "@/lib/preview/searchClaims";
+import { createInProcessXPathWorkerFactory } from "@/lib/preview/xpath/inProcessWorkerClient";
+import { XPathRuntime } from "@/lib/preview/xpath/workerClient";
 import { platformOutBlock } from "@/lib/publish/bringInCopy";
 import { noMatchesActionAvailable } from "@/lib/session/previewSearchState";
 import {
@@ -2067,7 +2069,13 @@ it.each(["copy-restored-case", "copy-restored-case-hidden"])(
 			expect(
 				snapshot.rows.find((row) => row.case_id === id)?.properties.kept,
 			).toBe(id === "held-number" ? "007" : "blue");
-			const controller = new EngineController();
+			// Preview evaluates the form in its XPath worker, which records the
+			// worker's history (`FormScreen.tsx`).
+			const controller = new EngineController(
+				new XPathRuntime({
+					workerFactory: createInProcessXPathWorkerFactory(),
+				}),
+			);
 			try {
 				controller.setDocStore(store);
 				controller.setPreviewDevice(device);
