@@ -33,7 +33,6 @@ import {
 	rootInstance,
 } from "../../xpath/formSyntax";
 import { instanceForRead } from "../../xpath/instanceSources";
-import { w } from "../../xpath/wire/builders";
 import { casePropertyStep } from "../../xpath/wire/rowScope";
 import type { Accounting } from "../accounting";
 import { lookupNameRefusal } from "../lookupNames";
@@ -311,27 +310,38 @@ function lookupPredicateText(
 	return undefined;
 }
 
-/** A ref that is one name step: the column's or the property's name. */
-function singleName(text: string, storedName = false): string | undefined {
-	const read = storedName ? readStoredNameSyntax(text) : readFormSyntax(text);
+/** A compact projection names one case leaf. Core skips self node steps. */
+function projectionStep(text: string) {
+	const read = readFormSyntax(text);
 	if (!read.ok || read.node === undefined) return undefined;
-	const step = ungroupSyntax(read.node);
-	const named =
-		step.kind === "axis" && step.axis === "child" ? step.value : step;
-	return named.kind === "name" && !named.wildcard ? named.name : undefined;
+	const step = withoutProjectionSelf(read.node);
+	if (step === undefined) return undefined;
+	const axis = step.kind === "axis" ? step.axis : "child";
+	const name = step.kind === "axis" ? step.value : step;
+	return (axis === "child" || axis === "attribute") &&
+		name.kind === "name" &&
+		!name.wildcard
+		? { axis, name: name.name }
+		: undefined;
 }
 
-/** A ref that is one attribute step `@name`. */
-function singleAttribute(text: string): string | undefined {
-	const read = readFormSyntax(text);
-	const node =
-		read.ok && read.node !== undefined ? ungroupSyntax(read.node) : undefined;
-	return node?.kind === "axis" &&
-		node.axis === "attribute" &&
-		node.value.kind === "name" &&
-		!node.value.wildcard
-		? node.value.name
-		: undefined;
+function withoutProjectionSelf(input: FormSyntax): FormSyntax | undefined {
+	const node = ungroupSyntax(input);
+	if (
+		node.kind === "axis" &&
+		node.axis === "self" &&
+		node.value.kind === "call" &&
+		node.value.name === "node" &&
+		node.value.args.length === 0
+	)
+		return { kind: "self", from: node.from, to: node.to };
+	if (node.kind !== "child") return node;
+	if (node.left === undefined || node.descendant) return undefined;
+	const left = withoutProjectionSelf(node.left);
+	const right = withoutProjectionSelf(node.step);
+	if (left?.kind === "self") return right;
+	if (right?.kind === "self") return left;
+	return undefined;
 }
 
 /** Whether a ref calls `jr:itext`. */
@@ -698,6 +708,7 @@ function readItemset(
 	}
 
 	// The worker's cases, in the shape Nova writes (`caseOptions.ts::caseOptionsNodeset`).
+	const valueStep = projectionStep(valueRef);
 	if (
 		chain !== undefined &&
 		runtime.ok &&
@@ -707,13 +718,12 @@ function readItemset(
 		chain.steps[0] === "casedb" &&
 		chain.steps[1] === "case" &&
 		chain.predicates.length <= 2 &&
-		singleAttribute(valueRef) === "case_id"
+		valueStep?.axis === "attribute" &&
+		valueStep.name === "case_id"
 	) {
-		const labelProperty = singleName(labelRef) ?? singleAttribute(labelRef);
+		const labelProperty = projectionStep(labelRef)?.name;
 		const sortProperty =
-			sortRef === undefined
-				? undefined
-				: (singleName(sortRef) ?? singleAttribute(sortRef));
+			sortRef === undefined ? undefined : projectionStep(sortRef)?.name;
 		if (
 			labelProperty === undefined ||
 			!matchesCaseChoiceProperty(labelRef, labelProperty) ||
@@ -865,9 +875,11 @@ function caseTypeTest(predicate: FormSyntax): string | undefined {
 
 /** Core builds both external ID nodes from the same Case property. */
 function matchesCaseChoiceProperty(ref: string, property: string): boolean {
+	const step = projectionStep(ref);
 	return (
-		sameTree(ref, w.context([casePropertyStep(property)])) ||
-		(property === "external_id" && sameTree(ref, w.context([w.attr(property)])))
+		step?.name === property &&
+		(step.axis === casePropertyStep(property).axis ||
+			property === "external_id")
 	);
 }
 

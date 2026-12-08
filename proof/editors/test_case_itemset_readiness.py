@@ -99,7 +99,7 @@ def test_vellum_filters_available_cases_by_survey_readiness(
 
 
 @pytest.mark.parametrize("projection", ["phase", "restored-owner", "trimmed-phase", "stored-case-id", "padded-case-id", "unassigned-parent",
-                                        "explicit-child-label", "explicit-child-sort"])
+                                        "explicit-child-label", "explicit-child-sort", "relative-label", "relative-sort"])
 def test_cross_type_choices_display_and_sort_independent_case_properties(hq, editor_driver, formplayer_runner, projection):
     from proof.matrix.registry import named_change
 
@@ -113,11 +113,13 @@ def test_cross_type_choices_display_and_sort_independent_case_properties(hq, edi
         label_ref = {"restored-owner": "userid", "unassigned-parent": "userid", "stored-case-id": "case-id", "padded-case-id": "case-id"}.get(projection, "survey_phase")
         if projection == "explicit-child-label":
             label_ref = "child::survey_phase"
+        elif projection == "relative-label":
+            label_ref = "./survey_phase"
         sort_ref = {
-            "trimmed-phase": "survey_phase", "explicit-child-sort": "child::case_name",
+            "trimmed-phase": "survey_phase", "explicit-child-sort": "child::case_name", "relative-sort": "./case_name",
         }.get(projection, "case_name")
         if projection != "phase":
-            property_ref = "sortRef" if projection in ("trimmed-phase", "explicit-child-sort") else "labelRef"
+            property_ref = "sortRef" if projection == "trimmed-phase" or projection.endswith("-sort") else "labelRef"
             edited = ops.builder_save(authoring, app_id, 0, 0, edit={
                 "way": "itemset-property", "path": "/data/district", "property": property_ref,
                 "value": sort_ref if property_ref == "sortRef" else label_ref,
@@ -172,12 +174,14 @@ def test_cross_type_choices_display_and_sort_independent_case_properties(hq, edi
             "unassigned-parent": ([casedata.USER_ID, "last-editing-worker"], "last-editing-worker", "ready-clinic"),
             "explicit-child-label": (["done", "pending"], "pending", "ready-clinic"),
             "explicit-child-sort": (["done", "pending"], "pending", "ready-clinic"),
+            "relative-label": (["done", "pending"], "pending", "ready-clinic"),
+            "relative-sort": (["done", "pending"], "pending", "ready-clinic"),
         }[projection]
         observed = _worker(unit, app_id, document, formplayer_runner, f"cross-type-label-sort-{projection}",
                            select=selected, database=database, prepare_cases=prepare_cases)
         assert observed == {"choices": choices, "submitted": submitted}
         write_evidence(f"cross-type-case-choice-order-{projection}", observed)
-        if projection.startswith("explicit-child-"):
+        if projection.startswith(("explicit-child-", "relative-")):
             from dataclasses import replace
 
             from proof.editors.test_first_advanced_parent_write import republish_linked_form
