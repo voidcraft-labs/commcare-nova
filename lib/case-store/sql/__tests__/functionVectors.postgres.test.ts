@@ -36,6 +36,7 @@ import { join } from "node:path";
 import { type Expression as SqlExpression, sql } from "kysely";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import type { CaseType } from "@/lib/domain";
+import { COMMCARE_DATE_PATTERN_REGEX } from "@/lib/domain/commCareDatePattern";
 import {
 	arith,
 	coalesce,
@@ -51,6 +52,7 @@ import {
 	prop,
 	term,
 } from "@/lib/domain/expression/builders";
+import { fixedDatePattern } from "@/lib/domain/expression/datePattern";
 import { resolveCaseListTemporalType } from "@/lib/domain/expression/temporalType";
 import {
 	CALL_FUNCTIONS,
@@ -292,6 +294,19 @@ function vectorExpression(vector: FunctionVector): Built {
 		const built = builtValue(arg, position, VECTOR_TYPE);
 		if (!built.ok) return built;
 		args.push(built.expression);
+	}
+	// The checker's `format-date-pattern-not-fixed` keeps every pattern but a
+	// fixed one of CommCare's out of a case list, which compiles it to SQL.
+	if (vector.function === "format-date") {
+		const pattern = args[1] && fixedDatePattern(args[1]);
+		if (
+			pattern === undefined ||
+			pattern.length === 0 ||
+			!COMMCARE_DATE_PATTERN_REGEX.test(pattern)
+		)
+			return unbuilt(
+				"the checker refuses a format-date pattern that is not a fixed one of CommCare's",
+			);
 	}
 	return callOf(vector.function, args);
 }

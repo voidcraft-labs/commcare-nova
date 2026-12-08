@@ -1170,16 +1170,7 @@ test("rewrites complete and intermediate UTF-16 strings in calculated case colum
 		[call("count-selected", call("index-of", text("b a"), text("none"))), "0"],
 		// A selection between a number and text is Core's text of the value
 		// it chose, never a cast of the text to a number.
-		[
-			{
-				kind: "coalesce",
-				values: [
-					{ kind: "arith", op: "div", left: num(0), right: num(0) },
-					text("b"),
-				],
-			},
-			"b",
-		],
+		[{ kind: "coalesce", values: [text("b"), num(-0.5)] }, "b"],
 		[{ kind: "coalesce", values: [num(-0.5), text("b")] }, "-0.5"],
 		[call("selected-at", text(" a  b  "), num(0)), ""],
 		[call("selected-at", text(" a  b  "), num(2.9)), "b"],

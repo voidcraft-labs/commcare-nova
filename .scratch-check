@@ -1,4 +1,6 @@
 # One line of `vitest run` arguments per selection. Removed before the PR heads.
---project postgres lib/case-store/sql/__tests__
---project postgres lib/case-store/postgres/__tests__ lib/case-store/__tests__ lib/case-store/migrations/__tests__ lib/db/__tests__/privilegeConvergence.postgres.test.ts
+--project postgres lib/case-store/sql/__tests__/functionVectors.postgres.test.ts
+--project postgres lib/case-store/sql/__tests__/readings.postgres.test.ts lib/case-store/sql/__tests__/compileExpression.harness.postgres.test.ts lib/case-store/sql/__tests__/harness.postgres.test.ts lib/case-store/sql/__tests__/coreDayNumber.postgres.test.ts
+--project postgres lib/case-store/sql/__tests__/instantOrdering.postgres.test.ts lib/case-store/sql/__tests__/recordCoercions.postgres.test.ts lib/case-store/sql/__tests__/csqlComposition.postgres.test.ts
+--project postgres lib/case-store/postgres/__tests__/submissionEnvelope.postgres.test.ts lib/db/__tests__/privilegeConvergence.postgres.test.ts
 --project unit lib/case-store lib/domain/expression lib/preview/__tests__ lib/preview/xpath lib/preview/engine/__tests__/caseListFilterFields.test.ts components/builder/shared/__tests__ lib/commcare/reader/expressions lib/commcare/xpath
