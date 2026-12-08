@@ -1403,8 +1403,8 @@ it.each(["single", "several"] as const)(
 		// Another case the same list served, standing in for the choice.
 		const substitute =
 			selection === "single" ? ["second"] : ["chosen", "third"];
-		// More or less than the choice, every case of it served.
-		const reshaped = selection === "single" ? ["chosen", "second"] : ["chosen"];
+		// Part of a several-case choice.
+		const reshaped = ["chosen"];
 		const replay = (
 			replayedSearch: typeof original,
 			replayedSelection?: readonly string[],
@@ -1458,15 +1458,34 @@ it.each(["single", "several"] as const)(
 		vi.stubEnv("BETTER_AUTH_SECRET", "isolated replayed choice proof");
 		try {
 			/* The replay's receipt confirms the choice alone: another case
-			 * the earlier list served, a case the new run found, part of the
-			 * choice or the choice twice over opens nothing. */
+			 * the earlier list served, a case the new run found, or part of
+			 * the choice opens nothing. */
 			for (const forged of [
 				substitute,
 				["outside"],
-				reshaped,
-				[...chosen, chosen[0]],
+				...(selection === "several" ? [reshaped] : []),
 			])
 				expect(await open(forged)).toMatchObject({ kind: "reopen" });
+			/* Nor does more than the choice, or the choice twice over, which
+			 * an opening refuses before it reads the Search: the receipt's
+			 * own check refuses them as well. */
+			const frames = (opened: readonly string[]) =>
+				readSubmissionSearchFrames({
+					doc,
+					appId: APP,
+					formUuid,
+					moduleUuid,
+					device: request.device,
+					references: [replayed.keptFrame],
+					openedCases: { [moduleUuid]: opened },
+				});
+			for (const forged of [[...chosen, "third"], ["chosen", "chosen"], []])
+				await expect(frames(forged)).rejects.toThrow(
+					"The Search that supplied this form is no longer available",
+				);
+			expect(await frames(chosen.toReversed())).toMatchObject([
+				{ menu: moduleUuid, answers: [["name", "Berta"]] },
+			]);
 			expect(await open(chosen.toReversed())).toMatchObject({
 				kind: "opening",
 				projection: {
