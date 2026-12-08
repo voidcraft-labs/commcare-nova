@@ -3412,10 +3412,15 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 		actorUserId: MEMBER,
 	});
 
-	/** `doc`'s emission (as `served` where given) brought in through the production read and create. */
+	/** `doc`'s emission (as `served` where given) brought in through the
+	 * production read and create. `readsProjectFlag` is a source whose Search
+	 * depends on the project's additional Search choices setting: the read
+	 * asks for the key's project spaces and the list filtered by that flag,
+	 * which here names no project space, so the setting is off. */
 	async function broughtIn(
 		doc: BlueprintDoc,
 		served = emission(doc, 2),
+		readsProjectFlag = false,
 	): Promise<string> {
 		await h.seedProjectMember(MEMBER, E2E_PROJECT, "owner");
 		await seedFixtureConnection(MEMBER);
@@ -3424,6 +3429,27 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 		const key = fixtureKey(E2E_PROJECT);
 		return withHttpPeer(async (peer) => {
 			serveEmission(peer, served, 2);
+			if (readsProjectFlag)
+				peer
+					.get(FIXTURE_HOST)
+					.intercept({
+						path: (path) => path.startsWith(PROJECT_SPACES),
+						method: "GET",
+					})
+					.reply((request) => {
+						const objects =
+							request.path === PROJECT_SPACES
+								? [{ domain_name: FIXTURE_DOMAIN, project_name: "Clinic" }]
+								: [];
+						return {
+							statusCode: 200,
+							data: JSON.stringify({
+								meta: { next: null, total_count: objects.length },
+								objects,
+							}),
+						};
+					})
+					.times(2);
 			const read = reviewOf(
 				await readHqAppForReview(actor, key, { onEvent: () => {} }),
 			);
@@ -4207,7 +4233,7 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 						),
 					]
 				: [];
-			const appId = await broughtIn(doc);
+			const appId = await broughtIn(doc, undefined, prompt);
 			const native = emission(
 				produce(doc, (draft) => {
 					const edited = draft.modules[menu.uuid];
