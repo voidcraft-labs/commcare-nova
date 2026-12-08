@@ -267,10 +267,11 @@ def test_vellum_and_native_workers_apply_one_worker_update_per_repeat_row(
 
 @pytest.mark.reader("android")
 @pytest.mark.parametrize("counted", [False, True], ids=["user-controlled", "count-bound"])
-def test_android_sends_the_total_each_repeat_row_saw_when_created(hq, editor_driver, counted):
+def test_android_sends_the_total_each_repeat_row_saw_when_created(hq, editor_driver, monkeypatch, counted):
     from corehq.form_processor.models import CommCareCase
 
     from proof.android import observe
+    from proof.android.hq import DevicePeer
     from proof.formplayer import hq as formplayer
     from proof.observe.record import Blobs
 
@@ -291,6 +292,16 @@ def test_android_sends_the_total_each_repeat_row_saw_when_created(hq, editor_dri
         saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
         assert saved.loaded and saved.saved, (saved.load_error, saved.save_refusal, saved.form_errors)
         with formplayer.serve(state, document, app_id, platforms={"android"}) as served:
+            case_id = served.usercase_id
+            read_receipts = DevicePeer._stored
+
+            def capture_worker_case(peer, submissions):
+                receipts = read_receipts(peer, submissions)
+                for receipt in receipts:
+                    receipt["workerProperties"] = dict(CommCareCase.objects.get_case(case_id, state.domain).case_json)
+                return receipts
+
+            monkeypatch.setattr(DevicePeer, "_stored", capture_worker_case)
             blobs, sent, stored = Blobs(), [], []
             answer = observe.app(
                 served, blobs, label="repeat-retained-totals",
@@ -306,13 +317,12 @@ def test_android_sends_the_total_each_repeat_row_saw_when_created(hq, editor_dri
             assert len(sent) == len(stored) == 1, evidence
             (xml,), (kept,) = sent, stored
             instance = etree.fromstring(xml)
-            case_id = served.usercase_id
             values = instance.xpath("./*[local-name()='members']/*[local-name()='member_name']/text()")
             writes = [
                 (block.get("case_id"), block.findtext(f"{{{CASE}}}update/{{{CASE}}}visits"))
                 for block in instance.iter(f"{{{CASE}}}case")
             ]
-            final = CommCareCase.objects.get_case(case_id, state.domain).case_json
+            final = kept["workerProperties"]
             evidence.update(values=values, writes=writes, caseAfter=final, normal=kept["form"]["normal"])
             write_evidence(proof_name, evidence)
             assert case_id and kept["form"]["normal"], evidence
