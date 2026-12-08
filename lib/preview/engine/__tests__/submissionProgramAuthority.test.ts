@@ -401,7 +401,23 @@ describe("committed program input rejection", () => {
 			usercase: { role: "admin" },
 			closeConditionAnswers: { fieldUuid: formUuid, values: ["done"] },
 		} as SubmissionMutation;
-		expect(build(forged)).toEqual(built);
+		// The program's form node graph is a reader over the committed form,
+		// so each build holds its own: everything else is data and must be
+		// equal, and the two graphs answer alike for every node of the form.
+		const { program: forgedProgram, ...forgedRest } = build(forged);
+		const { program: builtProgram, ...builtRest } = built;
+		expect(forgedRest).toEqual(builtRest);
+		const { formNodeGraph: forgedGraph, ...forgedData } = forgedProgram ?? {};
+		const { formNodeGraph: builtGraph, ...builtData } = builtProgram ?? {};
+		expect(forgedData).toEqual(builtData);
+		expect(forgedGraph === undefined).toBe(builtGraph === undefined);
+		for (const field of Object.values(doc.fields)) {
+			const node = { kind: "field", uuid: field.uuid } as const;
+			expect(forgedGraph?.path(node)).toEqual(builtGraph?.path(node));
+			expect(forgedGraph?.selectedCaseRow?.(node)).toEqual(
+				builtGraph?.selectedCaseRow?.(node),
+			);
+		}
 		expect(built.ordinaryAction).toEqual({ kind: "registration" });
 		expect(
 			built.program?.operations.map(({ operation }) => [

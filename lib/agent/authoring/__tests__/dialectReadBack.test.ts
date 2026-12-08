@@ -180,11 +180,13 @@ describe("a tree the dialect has no spelling for", () => {
 			],
 		});
 		const menu = doc.moduleOrder[0] as Uuid;
+		const search = "6f0c1d2e-3a4b-4c5d-8e9f-0a1b2c3d4e5f" as Uuid;
 		const query = (source: "casedb" | "search-results"): Expression => ({
 			kind: "count",
 			via: {
 				kind: "cases",
 				source,
+				...(source === "search-results" && { supplier: search }),
 				where: [
 					{
 						kind: "eq",
@@ -210,7 +212,8 @@ describe("a tree the dialect has no spelling for", () => {
 			);
 		// A menu counts the records restored to the device, and reads that count back.
 		expect(judge("casedb")).toBeUndefined();
-		// No menu reads a search's results, so the dialect has no spelling for them.
+		// The dialect spells the current Search's results, never those of a
+		// search named by its supplier (`printQueryExpression.ts::queryPrinter`).
 		expect(judge("search-results")).toBe("cases");
 	});
 });

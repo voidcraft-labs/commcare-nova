@@ -77,8 +77,20 @@ describe("whole-rule expression admission used by the workbench", () => {
 				slot,
 			),
 		).toEqual({ admitted: true });
+		// A device list tests each case node the way CommCare's bracket does,
+		// so a number there picks a case by position
+		// (`caseDatumNodeTest.ts`); where Search reads the filter, the whole
+		// rule is a condition and a number is refused.
 		expect(
-			workbenchExpressionAdmission(first, [], term(literal(3)), slot).admitted,
+			workbenchExpressionAdmission(first, [], term(literal(3)), slot),
+		).toEqual({ admitted: true });
+		expect(
+			workbenchExpressionAdmission(
+				first,
+				[],
+				term(literal(3)),
+				context("on-device-and-case-search"),
+			).admitted,
 		).toBe(false);
 	});
 	it.each(["case-search", "on-device-and-case-search"] as const)(

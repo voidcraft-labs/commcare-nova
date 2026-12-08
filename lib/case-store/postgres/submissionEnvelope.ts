@@ -1548,6 +1548,9 @@ function localDayText(value: Date): string {
 /** The text a device submits for a calculated number: `wrapData`'s data
  * uncast (`numericAnswerText`), and `Double.toString` of an infinity. NaN
  * is `wrapData`'s blank. */
+/** `Double.toString` of a nonfinite double. */
+const JAVA_NONFINITE_TEXT = new Set(["Infinity", "-Infinity", "NaN"]);
+
 function submittedNumberText(value: number): string | undefined {
 	if (Number.isNaN(value)) return undefined;
 	if (!Number.isFinite(value)) return value > 0 ? "Infinity" : "-Infinity";
@@ -5776,10 +5779,17 @@ async function resolveOperationProgram(
 								);
 				// A computed answer is written through an untyped XForm bind.
 				// Core submits infinity as text and a NaN calculation as a blank.
-				// Numeric questions still pass the ordinary answer validation.
+				// Only a nonfinite number the calculation produced reads this
+				// way, as a number or as Java's spelling of one: other text that
+				// names no number is what the bind would submit, and the
+				// property's validation refuses it. Numeric questions still pass
+				// the ordinary answer validation.
 				if (
 					(dataType === "int" || dataType === "decimal") &&
 					(answerField === undefined || calculatedAnswer) &&
+					(typeof numericAnswer === "number" ||
+						(typeof numericAnswer === "string" &&
+							JAVA_NONFINITE_TEXT.has(numericAnswer.trim()))) &&
 					typeof value === "number" &&
 					!Number.isFinite(value)
 				) {

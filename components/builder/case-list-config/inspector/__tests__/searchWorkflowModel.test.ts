@@ -272,13 +272,16 @@ describe("each disabled reason comes from the platform or the gate", () => {
 		).toBe("a gate sentence");
 	});
 
-	it("the switch takes the forms-read-search picker line where Android is declared", () => {
-		for (const platforms of [BOTH, ANDROID]) {
-			const refusal = platformRefusal("forms-read-search", platforms);
-			if (refusal === undefined)
-				throw new Error("forms-read-search runs here.");
+	it("turning the switch on is withheld by the gate alone wherever the app runs", () => {
+		// Android opens a form for a case the phone already holds
+		// (`platforms.ts`, 8f35eec3), so no platform refuses the switch.
+		for (const platforms of [BOTH, ANDROID, WEB_APPS]) {
+			expect(platformRefusal("forms-read-search", platforms)).toBeUndefined();
 			expect(formsReadSearchRefusal(false, platforms, undefined)).toBe(
-				platformPickerLine(refusal),
+				undefined,
+			);
+			expect(formsReadSearchRefusal(false, platforms, "a gate sentence")).toBe(
+				"a gate sentence",
 			);
 		}
 	});

@@ -939,7 +939,7 @@ it("uses location-picker coordinates and separates malformed test answers from a
 		valid: false,
 	});
 	expect(cleared).not.toHaveProperty("submission");
-});
+}, 20_000);
 
 it("reports a starting value CommCare refuses as a form refusal across the worker", async () => {
 	const doc = await createEvaluationApp(

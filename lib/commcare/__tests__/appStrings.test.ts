@@ -186,6 +186,7 @@ function partsTable(
 				]),
 		),
 		units: parts.appStringUnits,
+		imageLocales: parts.imageLocales,
 		wordingUnits: parts.wordingUnits,
 	};
 }

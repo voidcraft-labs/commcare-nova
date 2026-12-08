@@ -2489,11 +2489,21 @@ it.each([
 					});
 				}
 			});
-			expect(requests(peer)).toEqual([
-				...paths.map((path) => `GET ${HOST}${path}`),
+			const emptyText = `GET ${HOST}/api/user_domains/v1/?limit=100&feature_flag=empty_case_list_text`;
+			const sent = requests(peer);
+			/* The membership read comes first. The flag and Search probes then
+			 * go out together (`client.ts::probeHqProjectSpaceCompatibility`),
+			 * so they are compared as one set. */
+			expect(sent[0]).toBe(`GET ${HOST}${paths[0]}`);
+			expect(sent.slice(1, paths.length + 1).sort()).toEqual(
+				[
+					...paths.slice(1).map((path) => `GET ${HOST}${path}`),
+					emptyText,
+				].sort(),
+			);
+			expect(sent.slice(paths.length + 1)).toEqual([
 				/* Unanswered here, so sent twice (`hq/readJson.ts`). */
-				`GET ${HOST}/api/user_domains/v1/?limit=100&feature_flag=empty_case_list_text`,
-				`GET ${HOST}/api/user_domains/v1/?limit=100&feature_flag=empty_case_list_text`,
+				emptyText,
 				...(ready
 					? [
 							`POST ${HOST}${IMPORT}`,

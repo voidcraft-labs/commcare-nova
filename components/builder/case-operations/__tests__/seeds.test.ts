@@ -125,10 +125,11 @@ describe("case-operation seeds", () => {
 		});
 	}
 
-	it("a close of the case this form opened is the form's own case, so the gate refuses it with the way forward", () => {
-		// A follow-up form's own case is the case it opened, and a close form
-		// is what closes it, so the add chooser offers this seed disabled with
-		// the gate's sentence.
+	it("a close of the case this form opened commits beside the form's own update", () => {
+		// A follow-up's managed update runs after the authored blocks, still
+		// writes a closed case and never reopens it, so a separate close of
+		// the case the form opened keeps both effects
+		// (`caseOperations.ts::closeBesideManagedOwnCase`, 9c9d655b).
 		const { doc, formUuid } = caseFirstDoc();
 		expect(
 			caseOperationAddVerdict(
@@ -139,10 +140,7 @@ describe("case-operation seeds", () => {
 					new Set(),
 				),
 			),
-		).toMatchObject({
-			ok: false,
-			reason: expect.stringContaining("a close form"),
-		});
+		).toMatchObject({ ok: true });
 	});
 
 	it("declares a brand-new case type in the same batch", () => {

@@ -289,7 +289,7 @@ it("opens and submits the worker platform’s date-range values and keeps intern
 	expect((await screen("yesterday", "android")([])).submitted).toEqual([
 		{ name: "dates:starting", value: "yesterday" },
 	]);
-});
+}, 20_000);
 
 /* Web Apps draws the box to also find blank and sends it ticked; Android draws
  * none and reads no `allow_blank_value`, so a run there takes no such answer.

@@ -627,7 +627,7 @@ function formHoldsPlacement(form: {
 }
 
 const HELD_FORM_PLACEMENT_MESSAGE =
-	"A new form uses the placements its shape gives. Leave out `heldSelectionTags`, `ownClosePlacement`, `heldBasicOpening`, `caseChangeGroups` and each case change's `placement`.";
+	"A new form can't hold where a published app keeps its case changes, since no edit chooses that. Leave out `heldSelectionTags`, `ownClosePlacement`, `heldBasicOpening`, `caseChangeGroups` and each case change's `placement`, and the form takes the placements its shape gives.";
 
 /**
  * `addModule`'s module: any module, holding no kind. Whether CommCare HQ

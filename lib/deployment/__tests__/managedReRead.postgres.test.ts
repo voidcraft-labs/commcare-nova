@@ -126,28 +126,36 @@ function pagedRows(changed?: number) {
 
 /**
  * Serve `objects` in pages of `PAGE`, and the table's definition, as CommCare
- * HQ answers a paged read of a table; each fixture page read is counted.
+ * HQ answers a paged read of a table; each fixture page read and each
+ * definition read is counted.
  */
 function servePaged(
 	peer: Parameters<Parameters<typeof withHttpPeer>[0]>[0],
 	objects: readonly object[],
-): { readonly pages: () => number } {
+): { readonly pages: () => number; readonly definitions: () => number } {
 	const host = peer.get("https://india.commcarehq.org");
 	const headers = { authorization: "ApiKey account:fixture-key" };
+	let definitions = 0;
 	host
 		.intercept({
 			path: `/a/clinic/api/lookup_table/v1/${facilities.id}/`,
 			method: "GET",
 			headers,
 		})
-		.reply(200, {
-			id: facilities.id,
-			tag: facilities.tag,
-			is_global: true,
-			fields: facilities.fields.map((field) => ({
-				field_name: field,
-				properties: [],
-			})),
+		.reply(() => {
+			definitions += 1;
+			return {
+				statusCode: 200,
+				data: JSON.stringify({
+					id: facilities.id,
+					tag: facilities.tag,
+					is_global: true,
+					fields: facilities.fields.map((field) => ({
+						field_name: field,
+						properties: [],
+					})),
+				}),
+			};
 		})
 		.persist();
 	let pages = 0;
@@ -175,7 +183,7 @@ function servePaged(
 			})
 			.persist();
 	}
-	return { pages: () => pages };
+	return { pages: () => pages, definitions: () => definitions };
 }
 
 /**
@@ -529,7 +537,7 @@ describe("a table managed in the target", () => {
 		await storePagedDigest(copy, served);
 		const before = await rowsOf(copy);
 		let checks = 0;
-		const { result, pages } = await withHttpPeer(async (peer) => {
+		const { result, pages, definitions } = await withHttpPeer(async (peer) => {
 			serveTableList(peer, "clinic", [facilities]);
 			const paged = servePaged(peer, served);
 			const answer = readOf(
@@ -537,14 +545,20 @@ describe("a table managed in the target", () => {
 					checks += 1;
 				}),
 			);
-			return { result: answer, pages: paged.pages() };
+			return {
+				result: answer,
+				pages: paged.pages(),
+				definitions: paged.definitions(),
+			};
 		});
 		expect(result).toMatchObject({ blocking: [], refreshed: [], stale: [] });
 		expect(await rowsOf(copy)).toEqual(before);
-		/* One inline look at the first page, then each paged page read only
-		 * after the publisher's check passed. */
-		expect(checks).toBeGreaterThan(0);
-		expect(checks).toBe(pages - 1);
+		/* One inline look at the first page, then every request of the paged
+		 * read only after the publisher's check passed (6fadb8ae): the
+		 * definition before and after, and each page of both passes. */
+		expect(definitions).toBe(2);
+		expect(pages - 1).toBe(2 * Math.ceil(PAGED_ROWS / PAGE));
+		expect(checks).toBe(pages - 1 + definitions);
 	});
 
 	it("stops on a table past one inline read whose rows changed since the copy took it", async () => {

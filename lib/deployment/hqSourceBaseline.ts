@@ -15,6 +15,10 @@
 
 import { translationKeyOwner } from "@/lib/commcare/appStringKeys";
 import {
+	NOVA_OWNED_DERIVED_PROFILE_PROPERTY_KEYS,
+	profileRequestsSearchIndexing,
+} from "@/lib/commcare/derivedProfile";
+import {
 	type HqMediaMapItem,
 	readMultimediaMap,
 	unreadableMediaIdentity,
@@ -281,17 +285,6 @@ function ownedTranslations(
 	return owned;
 }
 
-/** The old adopted-app ownership could omit this property before Nova held
- * the result tree. Compare its effective request on both reads in that case
- * too. HQ only enables this profile setting for the exact value "yes". */
-function searchIndexRequest(source: unknown): boolean {
-	if (!isObject(source) || !isObject(source.profile)) return false;
-	const properties = source.profile.custom_properties;
-	return (
-		isObject(properties) && properties["cc-index-case-search-results"] === "yes"
-	);
-}
-
 function sourceOffersSearch(source: unknown): boolean {
 	return (
 		isObject(source) &&
@@ -301,7 +294,9 @@ function sourceOffersSearch(source: unknown): boolean {
 }
 
 export function sourceRequestsSearchIndexing(source: unknown): boolean {
-	return sourceOffersSearch(source) && searchIndexRequest(source);
+	// The old adopted-app ownership could omit the profile key before Nova
+	// held the result tree, so its effective request is compared on both reads.
+	return sourceOffersSearch(source) && profileRequestsSearchIndexing(source);
 }
 
 function project(
@@ -857,7 +852,10 @@ export function diffHqAppSource(input: {
 		? {
 				...input.ownership,
 				profileCustomProperties: input.ownership.profileCustomProperties.filter(
-					(key) => key !== "cc-index-case-search-results",
+					(key) =>
+						!(
+							NOVA_OWNED_DERIVED_PROFILE_PROPERTY_KEYS as readonly string[]
+						).includes(key),
 				),
 			}
 		: input.ownership;
@@ -957,7 +955,8 @@ export function diffHqAppSource(input: {
 	if (
 		appKeysDiffer("settings") ||
 		(compareSearchRequest &&
-			searchIndexRequest(input.baseline) !== searchIndexRequest(input.current))
+			profileRequestsSearchIndexing(input.baseline) !==
+				profileRequestsSearchIndexing(input.current))
 	)
 		parts.push({ kind: "settings" });
 	if (appKeysDiffer("text")) parts.push({ kind: "text" });

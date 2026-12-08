@@ -1873,6 +1873,9 @@ it.each([
 				assignmentDigest: expect.stringMatching(/^[0-9a-f]{64}$/),
 			});
 	},
+	/* A recovery stages, rechecks and transfers the workbook through Postgres;
+	 * the detached-properties case does it for 128 rich rows. */
+	30_000,
 );
 
 it.each(["user", "location"] as const)(

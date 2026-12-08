@@ -116,6 +116,9 @@ export function everyKindDocument(): BlueprintDoc {
 		},
 	];
 	config.searchFilters = [{ uuid: U("search-filter") }];
+	config.deviceLookup = {
+		extras: [{ uuid: U("device-lookup-extra"), name: "region" }],
+	};
 	module.entryPoint = { uuid: U("menu-entry") };
 	const form = forms[formUuid] as Record<string, unknown>;
 	form.caseOperations = [{ uuid: U("operation"), id: "patient" }];

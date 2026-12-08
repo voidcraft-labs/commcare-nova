@@ -668,11 +668,15 @@ it("serves the four other bring-in tools as closed objects", () => {
 	});
 	expect(inputShape("set_lookup_table_management")).toEqual({
 		properties: [
+			"cancel_hand_back_generation",
+			"cancel_hand_back_workbook_upload",
 			"confirmed_current_workbook",
 			"current_workbook_base64",
 			"current_workbook_upload_id",
 			"managed_by",
+			"open_hand_back_workbook_review",
 			"project_id",
+			"restart_workbook_review",
 			"review_digest",
 			"source_domain",
 			"source_review_token",

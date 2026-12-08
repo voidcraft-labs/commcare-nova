@@ -510,13 +510,16 @@ describe("turning Connect on", () => {
 			),
 		).toBe(false);
 
-		const readsSearch = stored(
-			"search-inline",
-			searchEmissionFixture("inline"),
+		// A list that lets workers choose several cases cannot run on Android
+		// (`platforms.ts`, several-cases). An inline Search a form reads now
+		// runs there with its differences explained (8f35eec3).
+		const choosesSeveral = stored(
+			"search-multiple",
+			searchEmissionFixture("multiple"),
 		);
 		const refused = admitEditBatch(
-			readsSearch,
-			mutationsOf(proposals(readsSearch)[0]),
+			choosesSeveral,
+			mutationsOf(proposals(choosesSeveral)[0]),
 		);
 		expect(refused.ok).toBe(false);
 		if (!refused.ok)

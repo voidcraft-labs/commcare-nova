@@ -21,8 +21,9 @@
  *   where Nova uses that spelling. A Save to Case calculate keeps `cond`.
  * - is-selected: `is-selected(a, b)` and `selected(a, b)`: Core's parser
  *   builds one function for either name (`parser/ast/ASTNodeFunctionCall.java`,
- *   `selected` falling through to `is-selected` and `XPathSelectedFunc`): the
- *   source's `is-selected` becomes `selected`.
+ *   `selected` falling through to `is-selected` and `XPathSelectedFunc`): on
+ *   either side, `is-selected` becomes `selected`, since Nova's print can
+ *   write either name.
  *
  * A case row's `name` step is no spelling of `case_name`: Core's `casedb`
  * holds the case's name as `case_name` and answers any other step with a
@@ -169,10 +170,10 @@ function readSyntax(
 	}
 }
 
-/** A tree normalized by the table. The source side alone takes the local
- *  name maps, the `cond` row and the `is-selected` row, since Nova's print
- *  spells its own names and never writes `is-selected`. A Save to Case
- *  calculate compares `cond` on both sides as written. */
+/** A tree normalized by the table. Both sides take the `is-selected` row.
+ *  The source side alone takes the local name maps and the `cond` row, since
+ *  Nova's print spells its own names. A Save to Case calculate compares
+ *  `cond` on both sides as written. */
 function comparable(
 	node: FormSyntax,
 	options: CompareOptions,

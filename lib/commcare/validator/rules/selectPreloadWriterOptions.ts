@@ -321,7 +321,6 @@ export function selectPreloadWriterOptions(
 		const visit = (
 			expression: Expression,
 			writer?: Writer,
-			indirect = false,
 			trimOutput = false,
 		): void => {
 			const outputValue = (text: string): void =>
@@ -372,7 +371,7 @@ export function selectPreloadWriterOptions(
 					// String coercion of an answer node keeps its held answer text.
 					// Numeric expressions are deliberately not treated this way:
 					// XPath string() and setvalue's numeric cast spell them differently.
-					visit(coerced[0], writer, true, trimOutput);
+					visit(coerced[0], writer, trimOutput);
 					return;
 				}
 				if (output.kind !== "term") {
@@ -381,9 +380,10 @@ export function selectPreloadWriterOptions(
 				}
 				const term = output.term;
 				if (term.kind === "literal") {
-					// The slot checker already judges literals returned directly by
-					// the default. This rule owns values reached through references.
-					if (!indirect) return;
+					// The slot checker refuses a default only where no branch can
+					// show a choice on the platforms the app runs on; a starting
+					// value it refused never reaches this audit. A branch it admits
+					// can still return an unoffered answer when a worker reaches it.
 					if (typeof term.value === "string") outputValue(term.value);
 					else if (typeof term.value === "number")
 						outputValue(numericAnswerText(term.value));
@@ -415,7 +415,7 @@ export function selectPreloadWriterOptions(
 					const field = doc.fields[term.uuid];
 					if (field?.kind === "hidden") {
 						const value = field.calculate ?? field.default_value;
-						if (value !== undefined) visit(value, writer, true, trimOutput);
+						if (value !== undefined) visit(value, writer, trimOutput);
 					} else if (
 						(field?.kind === "single_select" ||
 							field?.kind === "multi_select") &&
@@ -507,7 +507,6 @@ export function selectPreloadWriterOptions(
 						visit(
 							write.expression,
 							write.source,
-							true,
 							trimOutput ||
 								["case_name", "external_id", "owner_id"].includes(
 									term.property,

@@ -475,10 +475,12 @@ export function handBackWhilePublishing(domain: string): string {
 export const MANAGEMENT_REVIEW_MOVED =
 	"This table, or the apps that read it, changed while you were deciding, so Nova changed nothing. Here is how it stands now.";
 
-/** A refresh that met a table someone had just taken over. */
+/** A refresh or a take-over of a table that declares one field more than
+ *  once, where the device data doesn't say which declarations HQ indexes. */
 export const HQ_GLOBAL_INDEX_WORKBOOK_REQUIRED =
-	"CommCare HQ uses the same name for several field declarations. You can open a workbook review to verify which declarations are indexed.";
+	"This table declares the same field more than once in CommCare HQ, and Nova couldn't tell which of those declarations HQ indexes. You can open the workbook review in Manage in Nova, which records it.";
 
+/** A refresh that met a table someone had just taken over. */
 export const TABLE_TAKEN_OVER_MEANWHILE =
 	"Someone chose Manage in Nova for this table a moment ago, so there was nothing to refresh.";
 
