@@ -43,6 +43,17 @@
  *
  * A name counts as a write of `case_name`; an owner is no property a field
  * kind types, so the owner slot is outside the rule.
+ *
+ * The recorded opening day (`date_opened`) holds a day. A question a case
+ * change of Nova's own saves there gives a date. A Save to Case block from
+ * CommCare HQ's form builder saves any question there, and the rule holds
+ * that write as written, as the write's own slot does
+ * (`expression/context.ts::slotContext`, `savedScalar`): CommCare HQ's
+ * server parses the value as an ISO 8601 date and refuses the submission
+ * when it can't (`update_strategy.py::_convert_type_check_length`,
+ * `PROPERTY_TYPE_MAPPING["opened_on"]`), and Core keeps only a calendar day
+ * (`CaseXmlParser::updateCase`, `DateUtils.parseDate`), which the case store
+ * applies to each answer (`case-store/postgres/caseOpenedDate.ts`).
  */
 
 import {
@@ -125,6 +136,13 @@ export function fieldKindMatchesPropertyType(
 				if (field === undefined) continue;
 				for (const view of views) {
 					if (view.slot === "owner" || view.fromLinkedRecord) continue;
+					if (
+						view.property === CASE_OPENED_DAY_PROPERTY &&
+						form.caseOperations?.find(
+							(operation) => operation.uuid === view.operationUuid,
+						)?.placement?.kind === "save-to-case"
+					)
+						continue;
 					const key = encodeTupleKey(view.caseType, view.property);
 					const bucket = writersByTuple.get(key) ?? [];
 					bucket.push({

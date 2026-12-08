@@ -403,6 +403,14 @@ The canonicalizers are TOTAL, and that is the reason a shape check is a separate
 
 Standard metadata has ONE Nova authoring name. `case_name`, `external_id`, and `date_opened` are the only accepted spellings; CCHQ's alternate detail names are rejected at every live schema and writer boundary, and only the frozen one-off migration recognizes historical bytes. `status` is the built-in open/closed case lifecycle value; the record expression checker rejects any direct literal comparison or membership value outside `open` / `closed`, while app-specific lifecycle words belong in a separate property. `current_status` is not its alias — CommCare Core treats that as an old fallback for the separate `state` data property, so Nova only shows it when an app explicitly declares it.
 
+A case change's write of `date_opened` gives a day: its value slot is a date
+assignment, and a question saved there must be one whose kind gives a date
+(`fieldKindMatchesPropertyType`). A Save to Case block from HQ's form designer
+holds its `date_opened` write as written, whatever the question's kind or the
+value's type, because HQ keeps such a form: HQ's server refuses a submission
+whose value it can't parse as a date, Core keeps only a calendar day, and the
+case store applies both (`case-store/postgres/caseOpenedDate.ts`).
+
 `date_opened` and `last_modified` retain datetime storage and server-search
 semantics. Native casedb exposes them as calendar-only DateData, so form and
 Results/Details reads use the worker's calendar date. So in a slot a device

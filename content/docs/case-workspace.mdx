@@ -1681,11 +1681,17 @@ from these built-in
 column values. An event whose time of day workers need to see can use its own
 saved datetime property.
 
-Use **Date opened** in a case change to correct the opening day. An app brought
-in from HQ can already save a timestamp in this field. HQ keeps the full timestamp
-when it can parse it. If a worker opens the updated case or a list that shows it
-before syncing, CommCare can stop on that screen. Preview shows the same stop
-and the next sync uses the date received by the server.
+Use **Date opened** in a case change to correct the opening day. A question you
+save there in Nova asks for a date, so a text question can't save there. An app brought in from HQ can already save a timestamp in this field. HQ keeps
+the full timestamp when it can parse it. If a worker opens the updated case or a
+list that shows it before syncing, CommCare can stop on that screen. Preview
+shows the same stop and the next sync uses the date received by the server.
+
+A form built in HQ's form designer can save a question of any kind, such as
+text or a number, to **Date opened**. Nova keeps that write as the form has it.
+When a worker's answer isn't a date, HQ refuses the form when it's submitted, and
+Preview refuses it the same way. A phone finishes the form only when the answer
+is a calendar day, such as 2024-02-29.
 
 Some HQ forms save two values for a case’s name. A case change can set the
 display name that the device sees and separately save a `name` value. HQ uses
