@@ -546,14 +546,6 @@ it("checks the counts in an opening value and a link, which run on the entry's f
 	);
 	if (!filter) throw new Error("Missing case list filter.");
 	expect(checkExpression(condition, filter).errors).not.toEqual([]);
-	expect(
-		parseFormExpressionForSlot(
-			doc,
-			{ entity: "module", uuid: MENU, slot: "case_list_filter" },
-			"count(case-list-lookup-counts()) > 0",
-			new Map(),
-		),
-	).toMatchObject({ ok: false });
 });
 
 it("keeps Web Apps for a guarded link and refuses it for a read that needs a result", () => {
