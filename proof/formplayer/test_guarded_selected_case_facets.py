@@ -192,6 +192,7 @@ def test_hq_editor_and_formplayer_keep_guarded_selected_case_effects(
     "per-case-calculation-keyed-by-an-answer", "unlinked-note-named-by-trimmed-answer",
     "selection-inside-a-question-group", "custom-calculated-key-with-length-check",
     "different-type-per-selected-case", "different-type-reopens-a-selected-case",
+    "fresh-hidden-case-ids", "fresh-hidden-case-ids-in-group",
 ])
 def test_hq_preserves_calculated_case_ids_when_several_cases_are_selected(
     hq, editor_driver, formplayer_runner, formplayer_documents, evidence, mode,
@@ -204,14 +205,15 @@ def test_hq_preserves_calculated_case_ids_when_several_cases_are_selected(
     summary_last = mode == "summary-after-the-selection"
     per_selected = mode not in {"one-summary", "summary-after-the-selection"}
     note_first = mode == "one-note-before-each-shared-update"
-    link_case = mode in {"one-note-per-selected-case", "one-note-before-each-shared-update"}
+    fresh = mode.startswith("fresh-hidden-case-ids")
+    link_case = fresh or mode in {"one-note-per-selected-case", "one-note-before-each-shared-update"}
     changes_type = mode in {"different-type-per-selected-case", "different-type-reopens-a-selected-case"}
     shares_id = mode == "different-type-reopens-a-selected-case"
     create_type = "sample_note" if changes_type else "sample"
     keyed = mode == "per-case-calculation-keyed-by-an-answer" or changes_type
     calculates_key = keyed or mode == "custom-calculated-key-with-length-check"
     named_by_answer = mode == "unlinked-note-named-by-trimmed-answer"
-    inside_group = mode == "selection-inside-a-question-group"
+    inside_group = mode in {"selection-inside-a-question-group", "fresh-hidden-case-ids-in-group"}
     key_prefix = (
         "nova-case-v1:5f94d90d-9e8c-55b5-888e-8370cbbec356:"
         if keyed else "nova-case-v1:5f94d90d-9e8c-45b5-888e-8370cbbec356:"
@@ -246,7 +248,7 @@ def test_hq_preserves_calculated_case_ids_when_several_cases_are_selected(
     if per_selected:
         [group] = data.xpath("./*[local-name()='nova_selected_cases']/*[local-name()='item']/*[local-name()='nova_operations']")
         scope = "/data/nova_selected_cases/item/nova_operations"
-        case_id = "concat('sample-note-', current()/../../../../@id)"
+        case_id = "uuid()" if fresh else "concat('sample-note-', current()/../../../../@id)"
         if calculates_key:
             length = f"string-length({VALUE})"
             case_id = f"if({length} > 0 and {length} &lt;= 205, concat('{key_prefix}', {VALUE}), '')"
@@ -291,6 +293,20 @@ def test_hq_preserves_calculated_case_ids_when_several_cases_are_selected(
         else:
             body.insert(0, control)
     model.extend(added)
+    if fresh:
+        selection_ids = f"{scope}/record_batch/case/@case_id"
+        for name in ("opening_ids", "calculated_ids"):
+            etree.SubElement(data, f"{{{space}}}{name}")
+        first = model.xpath("./*[local-name()='setvalue']")[0]
+        first.addprevious(etree.Element(f"{{{MODEL}}}setvalue", {
+            "ref": "/data/opening_ids",
+            "event": "xforms-ready",
+            "value": f"join(' ', {selection_ids})",
+        }))
+        model.append(etree.Element(f"{{{MODEL}}}bind", {
+            "nodeset": "/data/calculated_ids",
+            "calculate": f"join(' ', {selection_ids})",
+        }))
     if inside_group:
         [selection] = data.xpath("./*[local-name()='nova_selected_cases']")
         section = etree.Element(f"{{{space}}}household_visit")
@@ -334,6 +350,18 @@ def test_hq_preserves_calculated_case_ids_when_several_cases_are_selected(
                     expected_ids = [f"sample-note-{case_id}" for case_id in selected] if per_selected else ["batch-summary"]
                     if calculates_key:
                         expected_ids = [f"{key_prefix}Recalled"] * len(selected)
+                    if fresh:
+                        expected_ids = [block.get("case_id") for block in creates]
+                        assert len(expected_ids) == len(set(expected_ids)) == len(selected)
+                        assert all(case_id and len(case_id) == 36 for case_id in expected_ids)
+                        initial_ids = submitted.findtext("{*}opening_ids")
+                        calculated_ids = submitted.findtext("{*}calculated_ids")
+                        evidence(f"fresh-case-ids-{stage}", {
+                            "selected": selected, "generated": expected_ids,
+                            "opening": initial_ids, "calculated": calculated_ids,
+                        })
+                        assert initial_ids == ""
+                        assert calculated_ids.split() == expected_ids
                     assert [block.get("case_id") for block in creates] == expected_ids, submission.instance
                     submitted_ids = [block.get("case_id") for block in submitted.iter(CASE)]
                     if per_selected:
@@ -342,14 +370,15 @@ def test_hq_preserves_calculated_case_ids_when_several_cases_are_selected(
                     else:
                         expected_order = selected + expected_ids if summary_last else expected_ids + selected
                     assert submitted_ids == expected_order, submission.instance
-                    for case_id in expected_ids:
+                    for index, case_id in enumerate(expected_ids):
                         stored = CommCareCase.objects.get_case(case_id, served.domain)
                         assert (stored.type, stored.name) == (
                             create_type, "Recalled" if named_by_answer else "Batch witness",
                         )
                         if link_case:
                             [connection] = stored.indices
-                            assert connection.referenced_id == case_id.removeprefix("sample-note-")
+                            expected_target = selected[index] if fresh else case_id.removeprefix("sample-note-")
+                            assert connection.referenced_id == expected_target
                         else:
                             assert not stored.indices
                     for case_id in offered:
@@ -363,7 +392,7 @@ def test_hq_preserves_calculated_case_ids_when_several_cases_are_selected(
         run_worker("hq-source")
         later_review = republish_linked_form(
             author, replace(case_lists.BASE, configuration=config), app_id, 0, 0, VALUE,
-            "batch-calculated-id",
+            f"batch-{mode}" if fresh else "batch-calculated-id",
             capture_source=lambda held: evidence("reader-source", {"input": held}),
         )
         ops.builder_save(author, app_id, 0, 0)
