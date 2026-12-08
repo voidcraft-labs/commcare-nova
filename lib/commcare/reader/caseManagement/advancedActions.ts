@@ -40,7 +40,9 @@ import {
 import {
 	advancedChainIndex,
 	advancedKindBlockers,
+	advancedMenuChainIndex,
 } from "@/lib/domain/advancedModule";
+import { caseTypesWithRelations } from "@/lib/domain/appCaseRelations";
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
 import { advancedCasePropertyNeedsAndroid } from "@/lib/domain/casePropertyName";
 import {
@@ -61,7 +63,7 @@ import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
 import { submittedElementNameNeedsAndroid } from "@/lib/domain/submittedAnswerName";
 import type { Finding, HqPlace } from "@/lib/publish/hqFindings";
 import { advancedActionsWithEntry } from "../../advancedEntryValues";
-import type { PlannedLoad } from "../../advancedSelections";
+import { advancedFormLoads, type PlannedLoad } from "../../advancedSelections";
 import { HQ_CASE_TAG_PATTERN } from "../../advancedTags";
 import { planFormCaseWire } from "../../casePlacementPlan";
 import {
@@ -75,6 +77,7 @@ import {
 	hqEntryFacts,
 	loadIdsFromFacts,
 } from "../../hq/entryFacts";
+import { emittedModuleKind } from "../../moduleKind";
 import { planPlacements } from "../../placement";
 import { sharedFormDependencies } from "../../validator/rules/sharedForm";
 import { rethrowWorkStop } from "../../workMeter";
@@ -84,6 +87,7 @@ import {
 	planGeneratedNodes,
 } from "../../xform/generatedNodes";
 import type { Admitted } from "../accounting";
+import { withCandidate } from "../candidate";
 import { type Claim, defineClaims, drop, refuse, take } from "../claims";
 import type { DraftForm, DraftModule, ReadContext } from "../context";
 import { readerDefect } from "../defects";
@@ -3872,6 +3876,87 @@ export function writeAdvancedChains(ctx: ReadContext): void {
 		for (const form of module.forms)
 			if (outsideTheChain.has(form))
 				dropUnselectedCaseOperations(ctx, module, form);
+}
+
+/**
+ * An advanced menu choosing its case under a parent menu's, holding no link, and the same menu
+ * holding the link its forms' loads name where that is the one index the app's writers give the
+ * pair (`advancedChainIndex`): one export, since the selection follows the held link
+ * (`advancedMenuChainIndex`) and the link is the index it derives. The reader keeps the link
+ * every form of an advanced menu names (`writeAdvancedChains`), so an edit to the app's writers
+ * cannot change the selector of an app made in CommCare HQ, and it returns the menu holding it.
+ *
+ * The link is read off the print of the menu's forms (`advancedFormLoads`: each form's own load
+ * and the index it follows from the load before it), as the reader reads it. The row takes a
+ * menu only where holding the link leaves the case relations the app's catalog gives each type
+ * (`caseTypesWithRelations`) as they were, so the checker reads both members alike.
+ */
+export function advancedParentLinksAsRead(doc: BlueprintDoc): BlueprintDoc {
+	let next = doc;
+	for (const moduleUuid of doc.moduleOrder) {
+		const module = next.modules[moduleUuid];
+		const parentUuid = module?.parentCaseModuleUuid;
+		if (
+			module === undefined ||
+			parentUuid === undefined ||
+			module.parentCaseLink !== undefined ||
+			module.caseType === undefined
+		)
+			continue;
+		const parentType = next.modules[parentUuid]?.caseType;
+		if (parentType === undefined) continue;
+		let identifier: string | undefined;
+		let agree = true;
+		try {
+			if (
+				module.heldKind !== "advanced" &&
+				emittedModuleKind(next, moduleUuid) !== "advanced"
+			)
+				continue;
+			for (const formUuid of next.formOrder[moduleUuid] ?? []) {
+				const chain = advancedFormLoads(next, formUuid).filter(
+					(load) => !load.worker,
+				);
+				const own = chain.at(-1);
+				if (own === undefined || chain.length < 2) continue;
+				const named = own.index?.identifier;
+				if (named === undefined || own.index?.tag !== chain.at(-2)?.tag) {
+					agree = false;
+					break;
+				}
+				if (identifier === undefined) identifier = named;
+				else if (identifier !== named) agree = false;
+			}
+		} catch (error) {
+			rethrowWorkStop(error);
+			continue;
+		}
+		if (
+			!agree ||
+			identifier === undefined ||
+			!isAdvancedCaseIndexIdentifier(identifier)
+		)
+			continue;
+		const derived = advancedMenuChainIndex(
+			next,
+			moduleUuid,
+			module.caseType,
+			parentType,
+		);
+		if (derived.kind !== "one" || derived.identifier !== identifier) continue;
+		const link = { parentUuid, identifier };
+		const candidate = withCandidate(next, (draft) => {
+			const menu = draft.modules[moduleUuid];
+			if (menu !== undefined) menu.parentCaseLink = link;
+		});
+		if (
+			JSON.stringify(caseTypesWithRelations(candidate)) !==
+			JSON.stringify(caseTypesWithRelations(next))
+		)
+			continue;
+		next = candidate;
+	}
+	return next;
 }
 
 /**

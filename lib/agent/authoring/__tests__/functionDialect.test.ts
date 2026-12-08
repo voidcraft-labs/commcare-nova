@@ -10,6 +10,10 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+	csqlFunctionFixture,
+	functionLookupContext,
+} from "@/lib/commcare/__tests__/csqlFunctionFixture";
+import {
 	admitsCallAt,
 	CALL_ROWS,
 	checkExpression,
@@ -22,6 +26,7 @@ import {
 	slotContext,
 	term,
 } from "@/lib/domain/expression";
+import { double, prop } from "@/lib/domain/expression/builders";
 import { functionAvailabilitySentence } from "@/lib/domain/expression/functionAvailability";
 import {
 	admissionSites,
@@ -146,6 +151,48 @@ describe("the record dialect's functions", () => {
 			}
 		}
 		expect(failures).toEqual([]);
+	});
+});
+
+describe("a case list filter's numbers", () => {
+	it("keeps the typed number apart from the native number call it prints beside", () => {
+		// A filter whose clauses compare a case property with the typed number
+		// of a table's value (`double`, written `number(...)` on the wire) and
+		// with CommCare's own `number()` of a value (written `numeric(...)` in
+		// the dialect): each prints and reads back to itself.
+		const doc = csqlFunctionFixture();
+		const ref = {
+			entity: "module",
+			uuid: doc.moduleOrder[0],
+			slot: "case_list_filter",
+		} as const;
+		const lookup = new Map(
+			functionLookupContext.kind === "available"
+				? functionLookupContext.definitions.map((table) => [table.id, table])
+				: [],
+		) as never;
+		const stored = doc.modules[ref.uuid]?.caseListConfig?.filter;
+		if (stored === undefined) throw new Error("The fixture holds a filter.");
+		expect(recordDialectRoundTrip(doc, ref, stored, lookup)).toBeUndefined();
+		const typed = eq(prop("patient", "score"), double(term(literal("2"))));
+		const native: Expression = eq(prop("patient", "score"), {
+			kind: "call",
+			fn: "number",
+			args: [term(literal("2"))],
+		});
+		const scope = recordSlotScope(doc, ref, lookup);
+		if (scope === undefined) throw new Error("The filter has a scope.");
+		const printed = [typed, native].map((tree) =>
+			queryPrinter(scope).nodeTest(tree),
+		);
+		expect(new Set(printed).size).toBe(2);
+		for (const [tree, text] of [
+			[typed, printed[0]],
+			[native, printed[1]],
+		] as const) {
+			expect(parseQueryCaseNodeTest(text ?? "", scope), text).toEqual(tree);
+			expect(recordDialectRoundTrip(doc, ref, tree, lookup)).toBeUndefined();
+		}
 	});
 });
 

@@ -132,10 +132,12 @@ import {
 } from "./caseList/order";
 import { withReadTexts } from "./caseList/readTexts";
 import { tileColumnsShownNowhereAsRead } from "./caseList/tile";
+import { advancedParentLinksAsRead } from "./caseManagement/advancedActions";
 import { catalogAsRead } from "./caseManagement/catalog";
 import { caseManagementOperationsAsRead } from "./caseManagement/operationOrder";
 import {
 	keyedCreatesRead,
+	selectedCaseRowLayoutsAsRead,
 	updateBesideBareOwnAsOwnArm,
 } from "./caseManagement/saveToCase";
 import { account, defineClaims, derived, refuse, take } from "./claims";
@@ -1469,6 +1471,24 @@ export const READER_CANONICAL_CHOICES: readonly ReaderCanonicalChoice[] = [
 						delete field.rowTiming;
 			});
 		},
+	},
+	{
+		/** A several-case form whose selected-case row holds no layout, and the form holding the
+		 *  layout the emitter prints for it: one export, and the reader keeps the layout of every
+		 *  row it reads, so it returns the form holding it
+		 *  (`caseManagement/saveToCase.ts::selectedCaseRowLayoutsAsRead`). */
+		id: "selected-case-row-layouts-are-held",
+		kind: "one-wire",
+		apply: selectedCaseRowLayoutsAsRead,
+	},
+	{
+		/** An advanced menu choosing its case under a parent menu's, holding no link, and the menu
+		 *  holding the link its forms' loads name, the one index the app's writers give the pair:
+		 *  one export, and the reader keeps the link an advanced menu's forms name, so it returns
+		 *  the menu holding it (`caseManagement/advancedActions.ts::advancedParentLinksAsRead`). */
+		id: "advanced-parent-links-are-held",
+		kind: "one-wire",
+		apply: advancedParentLinksAsRead,
 	},
 	{
 		/** A menu's or a form's purpose note, and none: purpose notes are outside the wire

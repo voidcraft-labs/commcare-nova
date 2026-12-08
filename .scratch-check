@@ -73,3 +73,5 @@ lib/domain/__tests__/casePropertyName.test.ts lib/commcare/validator/rules/__tes
 --project postgres lib/case-store/postgres/__tests__/opaqueCaseIds.postgres.test.ts lib/case-store/postgres/__tests__/conditionalWrite.postgres.test.ts lib/case-store/postgres/__tests__/restoreScope.postgres.test.ts lib/case-store/postgres/__tests__/submissionEnvelope.postgres.test.ts
 --project postgres lib/preview/engine/__tests__/caseDataBinding.postgres.test.ts lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts
 --project unit lib/case-store lib/domain/expression components/builder/shared/__tests__ lib/agent/authoring/__tests__ lib/preview/xpath lib/commcare/xpath lib/commcare/reader/expressions
+lib/commcare/reader/xform/__tests__/generated.test.ts lib/commcare/reader/__tests__/canon.test.ts lib/commcare/reader/__tests__/canonicalRowsKeepExport.test.ts lib/commcare/reader/__tests__/assemble.test.ts
+lib/deployment/hqChanges/__tests__/plan.test.ts lib/deployment/hqChanges/__tests__/plan.fuzz.test.ts lib/commcare/reader/caseManagement/__tests__/advancedActions.hqShapes.test.ts

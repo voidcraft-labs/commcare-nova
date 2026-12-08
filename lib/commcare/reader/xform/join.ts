@@ -271,8 +271,15 @@ function dataNodeKey(node: DataNode): string {
 }
 
 /** A generated-looking URL may itself be read as a Hidden Value. Keep
- * its original node when another expression can observe its name or row. */
-function modelExpressionStepNames(root: Element): ReadonlySet<string> {
+ * its original node when another expression can observe its name or row.
+ * The binds and setvalues of the case region are left out: the case
+ * management stage reads a Save to Case row that reads the link, and settles
+ * the link as generated only where the row is a capture write it recognizes
+ * (`caseManagement/saveToCase.ts::settleSibling`). */
+function modelExpressionStepNames(
+	root: Element,
+	caseRegion: ReadonlySet<Element>,
+): ReadonlySet<string> {
 	const reads = new Set<string>();
 	const attributes = new Set([
 		"calculate",
@@ -288,6 +295,7 @@ function modelExpressionStepNames(root: Element): ReadonlySet<string> {
 	const elements = [root];
 	for (let element = elements.pop(); element; element = elements.pop()) {
 		elements.push(...element.children.filter(isTag));
+		if (caseRegion.has(element)) continue;
 		const local = splitName(element.name).local;
 		for (const [key, text] of Object.entries(element.attribs)) {
 			const attribute = splitName(key).local;
@@ -1356,7 +1364,24 @@ export function joinForm(input: JoinInput): JoinedForm {
 			!node.name.startsWith("nova_")
 		)
 			readQuestion(node, undefined, dataParent(node));
-	const urlReferenceNames = () => modelExpressionStepNames(input.parsed.html);
+	const urlReferenceNames = () => {
+		const inCaseRegion = (node: DataNode | undefined) =>
+			node !== undefined && roles.get(node)?.kind === "case-region";
+		const caseRegion = new Set<Element>();
+		for (const [node, bind] of input.binds)
+			if (inCaseRegion(node)) caseRegion.add(bind.element);
+		for (const bind of input.attributeBinds)
+			if (inCaseRegion(bind.node)) caseRegion.add(bind.element);
+		for (const setvalue of input.setvalues) {
+			const target = setvalue.target?.filter((step) => !step.startsWith("@"));
+			if (
+				target !== undefined &&
+				inCaseRegion(tree.nodes.get(target.join("/")))
+			)
+				caseRegion.add(setvalue.element);
+		}
+		return modelExpressionStepNames(input.parsed.html, caseRegion);
+	};
 	let namedReads: ReadonlySet<string> | undefined;
 	for (const node of tree.order) {
 		if (!open(node) || node.children.length > 0) continue;
