@@ -1196,6 +1196,8 @@ function readProperties(
 				firstUserIndex &&
 				steps !== undefined &&
 				steps.types[0] === steps.types[1];
+			// A key read from an upload takes the attachment branch, the upload
+			// question's own row, whatever the path.
 			fromLinkedRecord =
 				(slashes.kind === "automatic" ||
 					sameTypeUserLink ||
@@ -1207,8 +1209,7 @@ function readProperties(
 							identifier !== "host" &&
 							identifier !== "user",
 					)) &&
-				!RESERVED_CASE_OPERATION_TYPES.has(slashes.caseType) &&
-				!namesAttachment(r.form, cursor.peek("question_path"));
+				!RESERVED_CASE_OPERATION_TYPES.has(slashes.caseType);
 			if (fromLinkedRecord) via = route;
 			else if (mixedUserRoute) {
 				refuseKey(ADVANCED_CLAIMS.loadViaElsewhere);

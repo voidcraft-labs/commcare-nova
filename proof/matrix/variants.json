@@ -22676,6 +22676,23 @@
 		}
 	},
 	{
+		"id": "hq-case-management/update-through-an-unfixed-host-from-a-photo",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/update-from-an-upload-question-attachment-mode",
+		"standing": "never",
+		"place": {
+			"kind": "form",
+			"menu": 1,
+			"form": 0,
+			"menuName": "Members",
+			"name": "Followup Form"
+		},
+		"change": {
+			"op": "named",
+			"name": "update_through_an_unfixed_host_from_a_photo"
+		}
+	},
+	{
 		"id": "hq-case-management/update-from-no-question",
 		"base": "hq-case-management",
 		"entry": "forms-and-case-writes/update-path-naming-no-question-in-the-form-in-an-active-action",

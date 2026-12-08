@@ -3908,7 +3908,7 @@
 		"id": "forms-and-case-writes/update-from-an-upload-question-attachment-mode",
 		"area": "forms-and-case-writes",
 		"section": "Basic form actions",
-		"item": "update from an `upload` question (attachment mode)",
+		"item": "update from an `upload` question (attachment mode), on the form's own case or through any index path",
 		"surfaceKeys": [
 			"schema:Form.actions",
 			"schema:FormActions.update_case",

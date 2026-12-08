@@ -1281,6 +1281,22 @@ describe("an advanced form's loads and open actions", () => {
 				}
 			});
 
+		// HQ's build writes the reached case's block with the same attachment
+		// test (`make_parent_case_block` → `add_case_updates`), so a key through
+		// a link from an upload is the upload question's write too.
+		it.each(["host/size", "user/parent/size"])(
+			"reads a load's `%s` from an upload question as the upload question's write",
+			async (key) => {
+				const reading = await fromPhoto(
+					withPhoto(memberFollowup()),
+					key,
+					lastLoad,
+				);
+				expect(reading.outcome.defects).toEqual([]);
+				expect(codesOf(reading)).toEqual([UPLOAD]);
+			},
+		);
+
 		it("reads the worker's load whose one write is from an upload question as that write's finding alone, never as a load writing nothing", async () => {
 			const { doc, formUuid } = memberFollowup([
 				{

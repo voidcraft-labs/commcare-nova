@@ -962,6 +962,34 @@ describe("CommCare HQ's spellings of a basic form's case actions", () => {
 			}
 		});
 
+		// HQ's build writes a key read from an `<upload>` into the reached case
+		// block's `<attachment>` (`XFormCaseBlock.add_case_updates` over
+		// `is_attachment`, which `make_parent_case_block` shares), so a key
+		// through any link is the upload question's row, as one on the case.
+		it.each(["host/photo", "parent/photo", "user/parent/photo"])(
+			"reads an upload saved through `%s` as the upload question's write",
+			async (key) => {
+				const doc = app([
+					{
+						...visit,
+						fields: [...visit.fields, f({ kind: "image", id: "photo" })],
+					},
+				]);
+				const reading = await readCases(doc, {
+					edit: (json) => {
+						const update = actionsOf(json).update_case.update as Record<
+							string,
+							unknown
+						>;
+						update[key] = { question_path: "/data/photo" };
+					},
+				});
+				expect(codes(reading)).toEqual([
+					`${F}/update-from-an-upload-question-attachment-mode`,
+				]);
+			},
+		);
+
 		it("follows a typed parent and user path beside a separate worker write", async () => {
 			const doc = produce(app([workerVisit], [household]), (draft) => {
 				draft.caseTypes ??= [];

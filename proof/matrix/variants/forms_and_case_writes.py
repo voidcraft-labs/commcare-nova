@@ -249,6 +249,20 @@ def write_through_typed_user_index(authoring, app_id):
     )
 
 
+def update_through_an_unfixed_host_from_a_photo(authoring, app_id):
+    """``hq-case-management``'s member follow-up form given an image question ``photo``, whose answer the form saves
+    through ``host``, a link no form of the app types, to ``host/photo``."""
+    _change(
+        authoring,
+        app_id,
+        "photo-through-host-question",
+        *_question("photo", "Photo", "upload", "binary", attributes=' mediatype="image/*"'),
+        menu=1,
+        form=0,
+    )
+    ops.set_json(authoring, app_id, "/modules/1/forms/0/actions/update_case/update/host~1photo", _update("/data/photo"))
+
+
 def write_through_typed_parent_user_index(authoring, app_id):
     """A member's declared household owns a user index to an ordinary district."""
     from proof.matrix.bases.hq_advanced import new_advanced_module

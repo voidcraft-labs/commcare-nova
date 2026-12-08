@@ -2290,13 +2290,14 @@ function readUpdateMap(
 				steps !== undefined &&
 				new Set(steps.types).size === steps.types.length &&
 				!steps.types.some((type) => RESERVED_CASE_OPERATION_TYPES.has(type));
+			// A key read from an upload takes the attachment branch, the upload
+			// question's own row, whatever the path.
 			fromLinkedRecord =
 				(steps === undefined ||
 					mixedUserRoute ||
 					(parentUserIndex && !typedParentUser)) &&
 				!RESERVED_CASE_OPERATION_TYPES.has(r.caseType) &&
-				(r.type === "followup" || r.type === "close") &&
-				!namesAttachment(r.form, cursor.peek("question_path"));
+				(r.type === "followup" || r.type === "close");
 			if (fromLinkedRecord) via = route;
 			else if (mixedUserRoute) {
 				refuseEntry(cursor, BASIC_CLAIMS.viaUser, key);
