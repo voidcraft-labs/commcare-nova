@@ -1136,8 +1136,9 @@ export async function createSmokeBuilders(
 				{ name: "Too many batch cases", maximum: 50, type: "member" },
 				{ name: "No batch cases", maximum: 50, type: "vacancy" },
 			];
-			const appId = await seedRuntimeApp(name, (appId) =>
-				buildDoc({
+			const built: { firstMenu?: BlueprintDoc["moduleOrder"][number] } = {};
+			const appId = await seedRuntimeApp(name, (appId) => {
+				const doc = buildDoc({
 					appId,
 					appName: name,
 					appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
@@ -1167,8 +1168,13 @@ export async function createSmokeBuilders(
 							},
 						],
 					})),
-				}),
-			);
+				});
+				built.firstMenu = doc.moduleOrder[0];
+				return doc;
+			});
+			const firstMenuUuid = built.firstMenu;
+			if (firstMenuUuid === undefined)
+				throw new Error("The batch case selection fixture has no menu.");
 			const caseIds: string[] = [];
 			for (let index = 0; index < 51; index++) {
 				const saved = await caseStore.insert({
@@ -1182,7 +1188,17 @@ export async function createSmokeBuilders(
 				});
 				caseIds.push(saved.caseId);
 			}
-			return { automaticCaseSelection: { appId, caseIds } };
+			return {
+				automaticCaseSelection: {
+					appId,
+					caseIds,
+					/** "All batch cases", the first menu's case list. */
+					firstMenuCaseList: buildUrl(`/build/${appId}`, {
+						kind: "cases",
+						moduleUuid: firstMenuUuid,
+					}),
+				},
+			};
 		},
 		"bounded-flat-close": async () => {
 			const apps = [];

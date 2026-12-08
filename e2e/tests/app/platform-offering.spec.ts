@@ -88,3 +88,32 @@ test("forms that read the search no longer strand a change to both platforms", {
 	await expect(page.locator("[data-platform-refusal]")).toHaveCount(0);
 	await expect(both).toBeChecked();
 });
+
+test("a change that strands what Android can't run lists it and opens its place", {
+	tag: "@seed:automatic-case-selection",
+}, async ({ scenario, page }) => {
+	const {
+		automaticCaseSelection: { appId, firstMenuCaseList },
+	} = seedFor(scenario, "automatic-case-selection");
+	await openBuilder(page, `/build/${appId}`);
+	await page.getByRole("button", { name: "App settings", exact: true }).click();
+	await expect(
+		page.getByRole("radio", { name: /^Web Apps only/ }),
+	).toBeChecked();
+	// Each menu lets workers choose several cases, which Android can't do.
+	await page.locator('[data-platform-choice="both"]').click();
+	const block = page.locator("[data-platform-refusal]");
+	await expect(block).toContainText(/Android can't run/);
+	const row = block
+		.locator("li")
+		.filter({ hasText: "All batch cases" })
+		.filter({ hasText: "lets workers choose several cases" });
+	await row.getByRole("button", { name: /^Open All batch cases/ }).click();
+	await expect(page).toHaveURL(
+		new URL(firstMenuCaseList, page.url()).toString(),
+	);
+	await expect(block).toBeVisible();
+	await expect(
+		page.getByRole("radio", { name: /^Web Apps only/ }),
+	).toBeChecked();
+});
