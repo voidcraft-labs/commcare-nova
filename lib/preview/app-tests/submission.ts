@@ -151,6 +151,7 @@ export async function submitAppTest(
 			role: scope.role,
 		},
 		testWorkerGroups: context.workerGroups,
+		serverEvaluatedAnswers: true,
 		...(retainsOpening && {
 			testOpening: {
 				startedAt: screen.entry.checkpoint.startedAt,

@@ -499,6 +499,7 @@ interface PhysicalInstance {
 	readonly sessionCaseId: string | undefined;
 	readonly formFields: ReadonlyMap<Uuid, FormFieldBindingValue>;
 	readonly untypedAnswerClasses?: OperationIterationBindings["untypedAnswerClasses"];
+	readonly calculatedClasses?: OperationIterationBindings["calculatedClasses"];
 	readonly repeatPositions?: ReadonlyMap<Uuid, number>;
 	readonly rowKey?: string;
 	readonly absentFields?: ReadonlySet<Uuid>;
@@ -645,6 +646,7 @@ function planPhysicalInstances(
 					iteration,
 					formFields: bindings.formFields,
 					untypedAnswerClasses: bindings.untypedAnswerClasses,
+					calculatedClasses: bindings.calculatedClasses,
 					repeatPositions: bindings.repeatPositions,
 					rowKey: bindings.rowKey,
 					absentFields: bindings.absentFields,
@@ -1191,6 +1193,12 @@ async function evaluateBatch(
 		const selections = subset.map((request, offset) => {
 			const alias = `e${offset}`;
 			const session = sessionFor(request.instance);
+			const bindings = bindingsFor(request.instance);
+			const runtimeClasses = bindings.calculatedFieldClasses;
+			const formFieldHeld =
+				runtimeClasses === undefined
+					? program.formFieldHeld
+					: new Map([...(program.formFieldHeld ?? []), ...runtimeClasses]);
 			const ctx: PredicateCompileContext = {
 				// An operation's values and conditions are the form's, which a
 				// device evaluates over its casedb.
@@ -1206,9 +1214,7 @@ async function evaluateBatch(
 				}),
 				formFieldTypes: program.formFieldTypes,
 				formFieldCalculations: program.formFieldCalculations,
-				...(program.formFieldHeld === undefined
-					? {}
-					: { formFieldHeld: program.formFieldHeld }),
+				...(formFieldHeld !== undefined && { formFieldHeld }),
 				...(program.organizationLevels === undefined
 					? {}
 					: { organizationLevels: program.organizationLevels }),
@@ -1223,7 +1229,7 @@ async function evaluateBatch(
 					: { lookupTableSchemas: program.lookupTableSchemas }),
 				...(lookup && { workerLookupRowsSource: lookup.source }),
 				bindings: {
-					...bindingsFor(request.instance),
+					...bindings,
 					...(request.bracket && {
 						formFields: request.bracket.candidate.fields,
 						formRepeatPositions: request.bracket.candidate.repeatPositions,
@@ -3516,7 +3522,8 @@ function generatedCaseLeafIsUnchanged(
 	const kind =
 		sourceAnswer === undefined
 			? undefined
-			: instance.untypedAnswerClasses?.get(sourceAnswer);
+			: (instance.untypedAnswerClasses?.get(sourceAnswer) ??
+				instance.calculatedClasses?.get(sourceAnswer));
 	const dataType =
 		sourceAnswer === undefined
 			? undefined
@@ -3525,7 +3532,8 @@ function generatedCaseLeafIsUnchanged(
 		kind === "boolean"
 			? value === "1"
 			: kind === "number" ||
-					(!isScalarColumnWrite(property) &&
+					(kind === undefined &&
+						!isScalarColumnWrite(property) &&
 						(dataType === "int" || dataType === "decimal"))
 				? Number(value)
 				: raw;
@@ -3661,6 +3669,7 @@ async function resolveOperationProgram(
 		}
 		return {
 			formFields: instance.formFields,
+			calculatedFieldClasses: instance.calculatedClasses,
 			formRepeatPositions: instance.repeatPositions,
 			...(program.formStartedAt !== undefined && {
 				formStartedAt: program.formStartedAt,

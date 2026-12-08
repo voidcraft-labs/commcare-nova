@@ -210,7 +210,7 @@ let evaluationZone: string | undefined;
 /** A server rendering a worker's expression uses the worker's calendar for
  * the whole synchronous XPath calculation, including today, date arithmetic
  * and formatting. The evaluation must finish within the synchronous scope. */
-export function evaluateInDeviceZone<T extends string | boolean>(
+export function evaluateInDeviceZone<T>(
 	zone: string | undefined,
 	evaluate: () => T,
 ): T {

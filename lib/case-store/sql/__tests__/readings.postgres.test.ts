@@ -1021,7 +1021,10 @@ test("calculated case columns keep Core numeric results in lists and Search Deta
 		sampleGenerator: new HeuristicCaseGenerator(),
 	});
 	const num = (value: number) => term(literal(value));
-	const call = (fn: string, ...args: Expression[]): Expression => ({
+	const call = (
+		fn: Extract<Expression, { kind: "call" }>["fn"],
+		...args: Expression[]
+	): Expression => ({
 		kind: "call",
 		fn,
 		args,

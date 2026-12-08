@@ -7,6 +7,7 @@ import {
 	datumOwnerPredicate,
 	joinDatumOwnerPredicate,
 } from "./completedSearchRequest";
+import { verifyCaseCalculationAnswers } from "./verifyCaseCalculationAnswers";
 import {
 	type PreviewLookupScope,
 	readPreviewLookup,
@@ -2527,15 +2528,24 @@ function caseOperationAnswerScopes(
 	ownConditions: readonly Expression[],
 	appendedRoot?: readonly Uuid[],
 	placements?: ReadonlyMap<Uuid, CasePlacement>,
+	verifiedClasses?: ReadonlySet<SubmissionAnswerEntry>,
+	serverEvaluatedAnswers = false,
 ): Pick<CaseOperationProgram, "scopes" | "scopeOrder" | "effectOrder"> {
+	const fields = formExpressionFacts(doc, formUuid)?.fields;
 	const bindings = (entries: readonly SubmissionAnswerEntry[]) => {
 		const formFields = new Map<Uuid, SubmissionAnswerEntry["value"]>();
 		const absentFields = new Set<Uuid>();
+		const calculatedClasses = new Map<
+			Uuid,
+			NonNullable<SubmissionAnswerEntry["calculatedClass"]>
+		>();
 		const untypedAnswerClasses = new Map<
 			Uuid,
 			NonNullable<SubmissionAnswerEntry["untypedAnswerClass"]>
 		>();
-		for (const { fieldUuid, value, absent, untypedAnswerClass } of entries) {
+		for (const entry of entries) {
+			const { fieldUuid, value, absent, calculatedClass, untypedAnswerClass } =
+				entry;
 			const field = asUuid(fieldUuid);
 			formFields.set(field, value);
 			if (absent) absentFields.add(field);
@@ -2546,11 +2556,32 @@ function caseOperationAnswerScopes(
 				untypedAnswerClass === "string"
 			)
 				untypedAnswerClasses.set(field, untypedAnswerClass);
+			if (
+				absent ||
+				typeof value !== "string" ||
+				value === "" ||
+				!calculatedClass
+			)
+				continue;
+			const authored = fields?.get(field);
+			if (authored?.hiddenValueSource !== "calculate") continue;
+			if (authored.type !== "decimal" && authored.type !== "int") continue;
+			if (
+				calculatedClass === "string" &&
+				!serverEvaluatedAnswers &&
+				!verifiedClasses?.has(entry)
+			)
+				throw new CaptureSubmissionRejectedError(
+					"A Hidden Value no longer matches the calculation for this form. You can open the form again to load its current values.",
+				);
+			if (calculatedClass === "string" || Number.isFinite(Number(value)))
+				calculatedClasses.set(field, calculatedClass);
 		}
 		return {
 			formFields,
 			...(absentFields.size > 0 && { absentFields }),
 			...(untypedAnswerClasses.size > 0 && { untypedAnswerClasses }),
+			...(calculatedClasses.size > 0 && { calculatedClasses }),
 		};
 	};
 	const repeats = caseOperationRepeatScopes(doc, formUuid);
@@ -2922,6 +2953,8 @@ export async function buildSubmissionOperationProgram(args: {
 	readonly blueprintDigest: string;
 	readonly opening?: FormOpeningProjection;
 	readonly testOpening?: AppTestCaseOpening;
+	/** Set only by the App Test server, which evaluates the form itself. */
+	readonly serverEvaluatedAnswers?: true;
 	readonly identity: ResolvedPreviewIdentity;
 	/** The device the form ran on, whose session context values a case
 	 *  operation writing one writes. */
@@ -2985,6 +3018,7 @@ export async function buildSubmissionOperationProgram(args: {
 		device: args.device,
 		opening: args.opening,
 		testOpening: args.testOpening,
+		serverEvaluatedAnswers: args.serverEvaluatedAnswers,
 		...(args.opening && { currentOwnerIds: workerScope?.ownerIds }),
 		...(movesOwnerToPlace && {
 			workerPlaceIds:
@@ -3291,6 +3325,8 @@ export function buildCaseOperationProgramFromDoc(args: {
 	readonly blueprint: PersistableDoc;
 	readonly opening?: FormOpeningProjection;
 	readonly testOpening?: AppTestCaseOpening;
+	/** Set only by the App Test server, which evaluates the form itself. */
+	readonly serverEvaluatedAnswers?: true;
 	readonly mutation: SubmissionMutation;
 	readonly projection: CaptureSubmissionProjection;
 	readonly identity: ResolvedPreviewIdentity;
@@ -3890,6 +3926,17 @@ export function buildCaseOperationProgramFromDoc(args: {
 					: [[operation.uuid, physicalPlacement] as const],
 			),
 		),
+		args.opening &&
+			verifyCaseCalculationAnswers({
+				doc,
+				formUuid,
+				answers,
+				opening: args.opening,
+				device: args.device,
+				identity: args.identity,
+				viewerTimeZone: args.viewerTimeZone,
+			}),
+		args.serverEvaluatedAnswers,
 	);
 
 	/* The same staleness one level finer. A peer can add a FIELD an operation

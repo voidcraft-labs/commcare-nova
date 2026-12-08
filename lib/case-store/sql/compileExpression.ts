@@ -86,6 +86,7 @@ import {
 	heldTypeOf,
 	scalarDataType,
 	typeOf,
+	visitAssignmentOutputs,
 } from "@/lib/domain/expression/typeChecker";
 import type {
 	ArithOp,
@@ -1212,6 +1213,11 @@ function compileCaseCopyWrite(
 	) {
 		const id = expr.term.uuid;
 		const supplied = ctx.bindings.formFields?.get(id);
+		const actual = ctx.bindings.calculatedFieldClasses?.get(id);
+		if (actual === "string" && typeof supplied === "string")
+			return sql`jsonb_build_object('caseLeaf', ${supplied}::text)`;
+		if (actual === "number" && typeof supplied === "string")
+			return sql`to_jsonb(${supplied}::float8)`;
 		const definitions = ctx.formFieldCalculations;
 		const calculation = definitions?.get(id);
 		if (
@@ -1275,11 +1281,24 @@ export function compileSubmissionValue(
 	savedAsText: boolean,
 	keepsCaseLeaf = false,
 ): AliasableExpression<unknown> {
-	if (
-		keepsCaseLeaf &&
-		hasCaseCopyOutput(expr, (uuid) => ctx.formFieldCalculations?.get(uuid))
-	)
-		return compileCaseCopyWrite(expr, ctx);
+	if (keepsCaseLeaf) {
+		let mayCopyVerifiedAnswer = false;
+		if (ctx.bindings.calculatedFieldClasses !== undefined)
+			visitAssignmentOutputs(expr, [], (output) => {
+				if (
+					output.kind === "term" &&
+					output.term.kind === "field" &&
+					ctx.bindings.calculatedFieldClasses?.get(output.term.uuid) ===
+						"string"
+				)
+					mayCopyVerifiedAnswer = true;
+			});
+		if (
+			mayCopyVerifiedAnswer ||
+			hasCaseCopyOutput(expr, (uuid) => ctx.formFieldCalculations?.get(uuid))
+		)
+			return compileCaseCopyWrite(expr, ctx);
+	}
 	// A calculated answer already carries the lexical form written by Core's
 	// Recalculate.wrapData for its actual branch, including dates and strings
 	// on nodes whose other branch produces a number.

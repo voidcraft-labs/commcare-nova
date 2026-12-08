@@ -152,6 +152,7 @@ type RuntimeBindingValue = TermBindingValue | FormFieldBindingValue;
  * must thread runtime values before calling the term compiler.
  */
 export interface TermBindings {
+	calculatedFieldClasses?: ReadonlyMap<Uuid, "string" | "number">;
 	/** The worker’s calculated column locale value supplied by the app. */
 	detailLanguage?: string;
 	/** Values actually reached on the server-verified form entry. */
