@@ -35,7 +35,10 @@ import {
 } from "@/lib/domain";
 import type { Term } from "@/lib/domain/expression/types";
 import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
-import { isStandardCaseListProperty } from "@/lib/domain/standardCaseProperties";
+import {
+	isSavedCasePropertySharingMetadata,
+	isStandardCaseListProperty,
+} from "@/lib/domain/standardCaseProperties";
 import {
 	USERCASE_BUILT_IN_KEYS,
 	workerRecordWriteNameAllowed,
@@ -196,6 +199,36 @@ export function holdsWorkerProperty(slug: string): boolean {
 /** A worker case can hold custom case updates independently of profile data. */
 export function holdsWorkerRecordWrite(key: string): boolean {
 	return workerRecordWriteNameAllowed(key);
+}
+
+/** The keys of a Case Management action's map that save its case's name and
+ *  owner: HQ's build writes `name` as the block's `case_name` and `owner_id`
+ *  as written (`xform.py::XFormCaseBlock.add_case_updates`), and Core
+ *  (`CaseXmlParser.updateCase`) and HQ's server
+ *  (`update_strategy.py::SqlCaseUpdateStrategy._apply_update_action`) set the
+ *  case's name and owner from them. */
+export const ACTION_FACET_KEYS: ReadonlySet<string> = new Set([
+	"name",
+	"owner_id",
+]);
+
+/** Whether a reading holds a key of an action's map on the worker's case
+ *  that HQ's build writes: its name or owner, or a custom property. */
+export function holdsWorkerActionKey(key: string): boolean {
+	return ACTION_FACET_KEYS.has(key) || holdsWorkerRecordWrite(key);
+}
+
+/** Whether a reading holds a row of a Save to Case block's `update` on the
+ *  worker's own record: its name and owner (`case_name`, `owner_id`), the
+ *  status and modification leaves HQ's server and Core keep as values of the
+ *  case (`isSavedCasePropertySharingMetadata`), or a custom property. */
+export function holdsWorkerBlockRow(property: string): boolean {
+	return (
+		property === "case_name" ||
+		property === "owner_id" ||
+		isSavedCasePropertySharingMetadata(property) ||
+		holdsWorkerRecordWrite(property)
+	);
 }
 
 /** Each distinct name of `names`, in code-unit order. */
