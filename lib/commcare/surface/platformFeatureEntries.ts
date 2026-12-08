@@ -385,6 +385,7 @@ export const PLATFORM_FEATURE_ENTRIES = {
 		"case-search/required-condition-counts-restored-cases",
 		"case-search/validations-0-test-text",
 		"case-search/a-required-or-validation-test-with-no-message-in-any-language",
+		"case-search/name-check-allows-both-quote-delimiters",
 	],
 	"search-starting-dates": ["case-search/default-value-on-a-date-range-input"],
 	"barcode-search-field": ["case-search/appearance-barcode-scan"],
