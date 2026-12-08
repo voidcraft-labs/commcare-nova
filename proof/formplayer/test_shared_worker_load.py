@@ -2,8 +2,9 @@
 
 hq-advanced's "Member visits" form with ``save_to_case_worker_rows_beside_a_shared_entry_s_worker_load``: a Save to
 Case update of the worker's record writes ``notes`` (``row-<position>``) in each row of a counted repeat, and a
-second entry of the form ("Visit as the worker") loads the signed-in worker's own record under the member's tag, so
-the form's Advanced Case Management write of ``notes`` (``/data/notes``) reaches the worker's record too. On
+second entry of the form ("Visit as the worker", alone in its own menu) loads the signed-in worker's own record under
+the member's tag, so the form's Advanced Case Management write of ``notes`` (``/data/notes``) reaches the worker's
+record too. On
 Formplayer's own application, served by HQ's views, the worker opens that entry, chooses the household, answers the
 row count and the note and submits: the instance holds one block of the worker's own record per row, in row order,
 then Case Management's block of the same record, and HQ's case processing keeps the last value sent
@@ -46,7 +47,7 @@ def _database():
 
 
 def _open_entry(web):
-    remaining = ["Member visits", ENTRY]
+    remaining = ["Worker visits", ENTRY]
     screen = web.navigate()
     for _ in range(6):
         kind = screen_kind(screen)

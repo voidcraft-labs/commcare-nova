@@ -3796,8 +3796,9 @@ def save_to_case_update_after_a_keyed_create_of_another_type(authoring, app_id):
 def save_to_case_worker_rows_beside_a_shared_entry_s_worker_load(authoring, app_id):
     """In hq-advanced's "Member visits" form, a Save to Case update of the worker's record (``commcare-user``) in
     each row of a counted repeat ``rows``, writing ``notes`` (``row-<position>``); then a second entry of that form
-    in the same menu, added as the add-form button posts a shared form (``views/forms.py::new_form``, ``form_type``
-    ``shadow``) and saved on its settings and Advanced Case Management pages, which chooses the household and loads
+    in a new advanced menu "Worker visits" (its own form deleted), added as the add-form button posts a shared form
+    (``views/forms.py::new_form``, ``form_type`` ``shadow``) and saved on its settings and Advanced Case Management
+    pages, which chooses the household and loads
     the signed-in worker's own record (``auto_select`` ``usercase``) under the member's tag. The form's own write
     of the member's ``notes`` (``load_member1``) is then, in that entry, a write of the worker's record after the
     rows' updates of it (``models/forms.py::ShadowForm._merge_actions`` keeps the parent's ``case_properties``)."""
@@ -3806,6 +3807,7 @@ def save_to_case_worker_rows_beside_a_shared_entry_s_worker_load(authoring, app_
     from corehq.apps.app_manager.models import AdvancedFormActions, AutoSelectCase, LoadUpdateAction
     from proof.hq import operations
     from proof.matrix.bases import _pages
+    from proof.matrix.bases.hq_advanced import new_advanced_module
 
     rows = "/data/rows"
     data, binds = _block(
@@ -3827,9 +3829,19 @@ def save_to_case_worker_rows_beside_a_shared_entry_s_worker_load(authoring, app_
                           f"{SESSION_INSTANCE}\n", 1),
         menu=1,
     )
+    # The entry stands alone in a menu of its own: Core asks a menu's entries for the first datum they all miss
+    # by its id (``CommCareSession.getDataNeededByAllEntries``), and the parent's choice of the member and the
+    # entry's load of the worker share ``case_id_load_member1``.
+    new_advanced_module(authoring, app_id, "Worker visits")
+
+    def member_type(app):
+        app.get_module(3).case_type = "member"
+
+    _pages.change_app_model(authoring, app_id, "worker-visits-type", member_type)
     parent = operations.held_app(authoring.state, app_id).get_module(1).get_form(0)
-    _pages.new_form(authoring, app_id, 1, form_type="shadow")
-    _pages.save_form_attributes(authoring, app_id, 1, 1, [
+    _pages.new_form(authoring, app_id, 3, form_type="shadow")
+    _pages.delete_form(authoring, app_id, 3, 0)
+    _pages.save_form_attributes(authoring, app_id, 3, 0, [
         ("name", "Visit as the worker"), ("shadow_parent", parent.unique_id),
     ], "shared entry loading the worker")
     household = LoadUpdateAction.wrap(parent.actions.load_update_cases[0].to_json())
@@ -3842,7 +3854,7 @@ def save_to_case_worker_rows_beside_a_shared_entry_s_worker_load(authoring, app_
         ("arbitrary_datums", "[]"),
     ]
     with authoring.step("build:shared-entry-worker-load", json.dumps(pairs).encode()):
-        entry = operations.held_app(authoring.state, app_id).get_module(1).get_form(1)
+        entry = operations.held_app(authoring.state, app_id).get_module(3).get_form(0)
         body, content_type = ops.form_body(pairs)
         ops.post(authoring, "edit_advanced_form_actions", [app_id, entry.unique_id], body, content_type,
                  "Visit as the worker")
