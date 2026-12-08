@@ -310,19 +310,17 @@ function withoutProjectionSelf(
 	node: FormSyntax,
 	atRoot = true,
 ): FormSyntax | undefined {
-	// A group inside the path is an initial expression in Core, where an
-	// itemset projection requires a location path. Only the whole ref may
-	// have surrounding parentheses.
-	if (node.kind === "group") return undefined;
-	// Core sets the itemset's row as current when it evaluates each ref.
-	// current() is a path initializer, never a child step.
+	// Core treats current() as a path initializer even when the function
+	// is parenthesized. A grouped location path can't initialize a ref.
+	const root = atRoot ? ungroupSyntax(node) : node;
 	if (
+		root.kind === "call" &&
 		atRoot &&
-		node.kind === "call" &&
-		node.name === "current" &&
-		node.args.length === 0
+		root.name === "current" &&
+		root.args.length === 0
 	)
 		return { kind: "self", from: node.from, to: node.to };
+	if (node.kind === "group") return undefined;
 	if (
 		node.kind === "axis" &&
 		node.axis === "self" &&

@@ -438,6 +438,9 @@ def test_only_case_choice_projections_share_self_steps_and_external_id_spelling(
     assert _parts(form("current()/@case_id", carrier="value"), form("@case_id", carrier="value")) == [
         ("changed", pattern + "/:respelled", address + "/:respelled"),
     ]
+    assert _parts(form("(current())/@case_id", carrier="value"), form("@case_id", carrier="value")) == [
+        ("changed", pattern + "/:respelled", address + "/:respelled"),
+    ]
     assert _parts(form("./case-id", carrier="value"), form("@case_id", carrier="value")) == [
         ("changed", pattern, address),
     ]
