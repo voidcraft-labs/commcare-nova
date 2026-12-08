@@ -1128,6 +1128,16 @@ export function checkExpression(
 						(deviceProjection && consumed.has(JSON.stringify(path))))
 				)
 					projections.add(JSON.stringify([...path, "project", "of"]));
+				// A projection already refused is the one finding for it: the
+				// rows it reads are no second refusal.
+				const refusedProjection =
+					path.at(-2) === "project" &&
+					path.at(-1) === "of" &&
+					errors.some(
+						(error) =>
+							error.code === "arm-unavailable" &&
+							JSON.stringify(error.path) === JSON.stringify(path.slice(0, -2)),
+					);
 				if (
 					((node.kind === "cases" &&
 						node.source === "search-results" &&
@@ -1135,7 +1145,8 @@ export function checkExpression(
 						slot.member.branch === "search-result") ||
 						isRestoredCaseCountSource(node)) &&
 					!(path.at(-2) === "count" && path.at(-1) === "via") &&
-					!projections.has(JSON.stringify(path))
+					!projections.has(JSON.stringify(path)) &&
+					!refusedProjection
 				)
 					errors.push({
 						...refusal(
@@ -1592,9 +1603,13 @@ function admission(
 		if (refused !== undefined) return refused;
 	}
 	// The form grammar has no spelling for record-only constructs.
-	// Shared storage does not widen either authoring grammar.
+	// Shared storage does not widen either authoring grammar. A record
+	// slot's rows the device reads for a server Search take the device's
+	// scope and stay record expressions, which the device's own rules judge
+	// (`csqlFindings`).
 	if (
 		ctx.ruleSet === "form" &&
+		!(ctx.runsOnDevice === true && profile.ruleSet === "record") &&
 		([
 			"date-add",
 			"datetime-coerce",
