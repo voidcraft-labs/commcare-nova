@@ -333,6 +333,7 @@
 		"hq-case-management/save-to-case-positioned-beside-own",
 		"hq-case-management/save-to-case-positioned-computed-write-beside-own",
 		"hq-case-management/save-to-case-positioned-fixed-write-beside-own",
+		"hq-case-management/save-to-case-update-after-a-keyed-create-of-another-type",
 		"hq-case-management/save-to-case-worker-overlapping",
 		"hq-case-management/save-to-case-worker-overlapping-computed-text",
 		"hq-case-management/save-to-case-worker-twice",

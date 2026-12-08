@@ -22476,6 +22476,27 @@
 		]
 	},
 	{
+		"id": "hq-case-management/save-to-case-update-after-a-keyed-create-of-another-type",
+		"base": "hq-case-management",
+		"entry": "questions/a-savetocase-change-of-a-case-an-earlier-change-of-the-form-may-give-another-type",
+		"change": {
+			"op": "named",
+			"name": "save_to_case_update_after_a_keyed_create_of_another_type"
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [1, 0] }],
+				"pointer": "/caseOperations/1/caseType",
+				"value": "visit"
+			},
+			{
+				"key": ["form", { "$xmlns": [1, 0] }],
+				"pointer": "/caseOperations/2/target/kind",
+				"value": "session"
+			}
+		]
+	},
+	{
 		"id": "hq-case-management/save-to-case-close-worker-record",
 		"base": "hq-case-management",
 		"entry": "questions/close-the-worker-record-in-save-to-case",

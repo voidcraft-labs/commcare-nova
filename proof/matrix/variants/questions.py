@@ -3771,6 +3771,28 @@ def save_to_case_close_and_update_before_advanced_load(authoring, app_id):
     )
 
 
+def save_to_case_update_after_a_keyed_create_of_another_type(authoring, app_id):
+    """In hq-case-management's "Members" follow-up form, a Save to Case create of a ``visit`` keyed by the
+    ``status_note`` answer, then a Save to Case update of the member the menu chose writing ``outcome``: the key can
+    name the chosen member, which the create then gives the type ``visit`` before the update writes it."""
+    data = TYPE_CHANGE_DATA[: TYPE_CHANGE_DATA.index("<again ")]
+    model = TYPE_CHANGE_MODEL[: TYPE_CHANGE_MODEL.index('<bind nodeset="/data/nova_operations/again/')]
+    later_data, later_binds = _block(
+        "later", "member", "<update><outcome/></update>", MENU_CASE,
+        [("update/outcome", 'calculate="/data/status_note"')],
+    )
+    data = (data + later_data + "</nova_operations>").replace("/data/full_name", "/data/status_note")
+    model = (model + later_binds).replace("/data/full_name", "/data/status_note")
+    _change(
+        authoring, app_id, "save-to-case-update-after-a-keyed-create-of-another-type",
+        ("<status_note />", data + "\n<status_note />", 1),
+        ("<itext>", model + "\n<itext>", 1),
+        ("<h:body>", "<h:body>\n" + TYPE_CHANGE_BODY, 1),
+        ("</instance>\n", f"</instance>\n{SESSION_INSTANCE}\n", 1),
+        menu=1,
+    )
+
+
 # More questions ------------------------------------------------------------------------------------------------------
 
 
