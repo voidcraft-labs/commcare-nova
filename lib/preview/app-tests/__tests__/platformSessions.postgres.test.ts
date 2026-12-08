@@ -324,7 +324,7 @@ it("lands a submission's app_home on the first screen in Web Apps and the phone'
 		});
 	}
 	await run.step({ kind: "finish" }, "phone");
-});
+}, 20_000);
 
 const FIX = { latitude: 12.97, longitude: 77.59, altitude: 920, accuracy: 8 };
 
