@@ -720,3 +720,114 @@ def test_a_list_button_updates_the_selected_household_and_a_second_button_create
                         assert types["household"] in result["nextScreen"]["selections"], result
                         assert "household-2" not in result["nextScreen"]["selections"], result
             evidence("list-action-records", records)
+
+
+def _could_not_select(screen, case_id):
+    message = (screen.get("notification") or {}).get("message") or screen.get("exception") or ""
+    return screen_kind(screen) != "form" and f"Could not select case {case_id}" in message
+
+
+def _search_exchanges(served):
+    return [query.url_name for query in served.hq.exchanges if query.url_name in (*SEARCH_VIEWS, "case_fixture")]
+
+
+def test_the_visit_after_registration_reads_the_starting_search_formplayer_kept(
+    hq, formplayer_runner, editor_driver, formplayer_documents, evidence,
+):
+    """Formplayer keeps each search's results for the worker by its request (``CaseSearchHelper.getCacheKey``:
+    the user, the URL and every parameter) and a replay reads them without asking HQ (``autoAdvanceSession``:
+    ``skipCache`` is false where the address goes on past the query; ``getExternalRoot`` posts only on a miss).
+    The only results a form's end lets go are those of the query steps its own frame held
+    (``MenuSessionRunnerService.clearVolatiles``). Contract: where the worker ran the Search screen as it starts
+    before searching again and registering, Visit's replay of the starting search reads the results that first
+    run kept, which lack the new patient, so Formplayer asks HQ no third search, opens no form and answers
+    "Could not select case". Plausible failure: a replay that searches again, which would make Preview's fresh
+    run the native one."""
+    from proof.webapps import hq as webapps_hq
+
+    document = formplayer_documents["hq-empty-search"]
+    with webapps_hq.authored_project(document, "A") as project:
+        _author_visit_after_registration(project, editor_driver, document, "records")
+        with project.released(formplayer_runner) as served, served.run("start-then-register"):
+            web = apps.web(formplayer_runner, served)
+            question = web.navigate(SEARCH)
+            assert screen_kind(question) == "query", question
+            everyone = web.navigate(SEARCH, query_data=_query_data(question["queryKey"], {}))
+            assert screen_kind(everyone) == "entities" and len(everyone["entities"]) == 3, everyone
+            case_id, returned = _register_from_an_empty_search(web, served, prefilled=False)
+            assert screen_kind(returned) == "commands" and case_id in returned["selections"], returned
+            visit = web.navigate([*returned["selections"], "0"])
+            evidence("kept-starting-search", {"caseId": case_id, "screen": visit, "asked": _asked(served)})
+            assert _search_exchanges(served) == [
+                "app_aware_remote_search", "app_aware_remote_search", "case_fixture",
+            ], _asked(served)
+            assert _could_not_select(visit, case_id), visit
+
+
+def test_the_visit_after_registration_on_a_skip_to_results_menu_reads_its_kept_default_search(
+    hq, formplayer_runner, editor_driver, formplayer_documents, evidence,
+):
+    """The same menu skipping to the results of its default search (``auto_launch``, ``default_search``). Opening
+    the menu runs the default search, which sends no prompt's answer (``doQuery`` with ``isDefaultSearch``,
+    ``RemoteQuerySessionManager.getRawQueryParams(true)``), and Formplayer keeps its results. The worker searches
+    again by name (the client's Search beside the list, ``force_manual_search``), finds nothing and registers.
+    Contract: Visit's replay is the default search again, with the same request, so it reads the results the menu
+    opened on, which lack the new patient: no third search, no form, "Could not select case". Plausible failure:
+    a replay that runs the default search afresh and opens Visit on the new patient."""
+    from proof.matrix import registry
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases.empty_search import NAME_ROW
+    from proof.matrix.bases.search import field, save_search
+    from proof.webapps import hq as webapps_hq
+
+    document = formplayer_documents["hq-empty-search"]
+    with webapps_hq.authored_project(document, "A") as project:
+        _author_visit_after_registration(project, editor_driver, document, "records")
+        unit = project.unit
+        author = Authoring(unit, {}, registry.base(document.id).id, driver=editor_driver, operation=unit.operation)
+        save_search(
+            author,
+            project.app_id,
+            0,
+            fields=[field("patient_name", "Patient name", exclude=True)],
+            rows=[NAME_ROW],
+            auto_launch=True,
+            default_search=True,
+            inline_search=True,
+            step="search-skips-to-results",
+        )
+        with project.released(formplayer_runner) as served, served.run("default-then-register"):
+            web = apps.web(formplayer_runner, served)
+            opened = web.navigate(SEARCH)
+            assert screen_kind(opened) == "entities" and len(opened["entities"]) == 3, opened
+            searched = {
+                opened["queryKey"]: {
+                    "inputs": {"patient_name": "Empty search patient"},
+                    "execute": True,
+                    "force_manual_search": True,
+                    "selections": SEARCH,
+                }
+            }
+            results = web.navigate(SEARCH, query_data=searched)
+            assert screen_kind(results) == "entities" and results["entities"] == [], results
+            form = web.navigate([*results["selections"], "action 0"], query_data=searched)
+            assert screen_kind(form) == "form" and form["title"] == "Register patient", form
+            (name,) = [node for node in form["tree"] if node.get("caption") == "Name"]
+            submitted = web.submit(form["session_id"], {name["ix"]: "Name on the case"})
+            assert submitted["status"] == "success", submitted
+            (receipt,) = served.hq.submissions
+            case_ns = "{http://commcarehq.org/case/transaction/v2}"
+            (created,) = etree.fromstring(receipt.instance).findall(f"{case_ns}case")
+            case_id, returned = created.attrib["case_id"], submitted["nextScreen"]
+            assert screen_kind(returned) == "commands" and case_id in returned["selections"], returned
+            visit = web.navigate([*returned["selections"], "0"])
+            evidence("kept-default-search", {
+                "caseId": case_id,
+                "screen": visit,
+                "asked": _asked(served),
+                "sentHq": [list(search.params) for search in served.hq.searches],
+            })
+            assert _search_exchanges(served) == [
+                "app_aware_remote_search", "app_aware_remote_search", "case_fixture",
+            ], _asked(served)
+            assert _could_not_select(visit, case_id), visit
