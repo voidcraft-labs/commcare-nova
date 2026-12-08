@@ -9,6 +9,7 @@ import { printFormExpression } from "@/lib/domain/expression/print";
 import { type ExpressionSpans, spanKey } from "@/lib/domain/expression/spans";
 import { xpathLiteralParts } from "@/lib/domain/expression/stringLiteral";
 import {
+	authorsDeviceNumericOrdering,
 	heldOf,
 	scalarDataType,
 	typeOf,
@@ -881,10 +882,9 @@ export function bindFormSyntax(
 						{ kind, left, right },
 						leftType,
 						rightType,
-						held,
 					) &&
 					(scope.reading !== undefined ||
-						usesDeviceNumericOrdering(
+						authorsDeviceNumericOrdering(
 							{ kind, left, right },
 							literal(left) ? undefined : leftType,
 							literal(right) ? undefined : rightType,

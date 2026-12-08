@@ -6537,16 +6537,17 @@ export function heldOf(
  *
  * - a text-like value (text, a choice) against anything but a clock or a
  *   date and time, which Core reads as a number;
- * - a date and time Core holds as a Date (`heldAsDate`) against a value of
- *   another known kind but a clock (a date, a number, text, a choice, a yes
- *   or no), which Core orders by the date and time's day. Two dates and
- *   times keep Nova's comparison of moments
- *   (`instantOperand.ts::comparisonPlan`), a value of unknown kind keeps
- *   the comparison its held value takes there, and a date and time held as
- *   text, which Core orders as NaN, keeps Nova's typed refusal.
+ * - a date and time against a value of another known kind but a clock (a
+ *   date, a number, text, a choice, a yes or no), which Core orders by the
+ *   date and time's day where it holds a Date, and as NaN where it holds
+ *   the date and time's text (a literal, a case property, a table column).
+ *   Two dates and times keep Nova's comparison of moments
+ *   (`instantOperand.ts::comparisonPlan`), and a value of unknown kind
+ *   keeps the comparison its held value takes there.
  *
  * A clock on either side is refused apart: Core reads its text, which holds
- * `:`, as NaN (`time-ordering`).
+ * `:`, as NaN (`time-ordering`). Which of these an author's text binds as
+ * Core's ordering is `authorsDeviceNumericOrdering`'s.
  */
 export function usesDeviceNumericOrdering(
 	expression: {
@@ -6556,7 +6557,6 @@ export function usesDeviceNumericOrdering(
 	},
 	leftType: ScalarType | undefined,
 	rightType: ScalarType | undefined,
-	held: ComparisonHeld = {},
 ): boolean {
 	const { left, right } = formComparisonOperandTypes(
 		expression,
@@ -6565,16 +6565,41 @@ export function usesDeviceNumericOrdering(
 	);
 	if (left === "time" || right === "time") return false;
 	if (left === "datetime" || right === "datetime")
-		return (
-			left !== right &&
-			isKnown(left) &&
-			isKnown(right) &&
-			(left !== "datetime" || heldDate(expression.left, held.left)) &&
-			(right !== "datetime" || heldDate(expression.right, held.right))
-		);
+		return left !== right && isKnown(left) && isKnown(right);
 	return [left, right].some(
 		(type) =>
 			type === "text" || type === "single_select" || type === "multi_select",
+	);
+}
+
+/**
+ * Whether an author's ordering binds as Core's own numeric ordering: one
+ * `usesDeviceNumericOrdering` holds whose every date and time Core holds as
+ * a Date (`heldDate`), which Core orders by its day. A date and time held as
+ * text orders as NaN, never true, so an author's ordering of one keeps
+ * Nova's typed comparison and its refusal, which suggests `date()`; a
+ * reading of CommCare HQ's source binds Core's ordering wherever
+ * `usesDeviceNumericOrdering` holds, so the worker's answer is kept.
+ */
+export function authorsDeviceNumericOrdering(
+	expression: {
+		readonly kind: "gt" | "gte" | "lt" | "lte";
+		readonly left: Expression;
+		readonly right: Expression;
+	},
+	leftType: ScalarType | undefined,
+	rightType: ScalarType | undefined,
+	held: ComparisonHeld,
+): boolean {
+	if (!usesDeviceNumericOrdering(expression, leftType, rightType)) return false;
+	const { left, right } = formComparisonOperandTypes(
+		expression,
+		leftType,
+		rightType,
+	);
+	return (
+		(left !== "datetime" || heldDate(expression.left, held.left)) &&
+		(right !== "datetime" || heldDate(expression.right, held.right))
 	);
 }
 
@@ -6622,7 +6647,6 @@ function checkFormComparison(
 				{ ...expression, kind: expression.kind },
 				leftType,
 				rightType,
-				{ left: heldOf(leftNode), right: heldOf(rightNode) },
 			))
 	) {
 		errors.push(
