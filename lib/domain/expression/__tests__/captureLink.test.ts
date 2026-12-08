@@ -147,17 +147,18 @@ describe("capture-link in the checker", () => {
 		);
 		expect(reasons(outcome)).toEqual(["arm-unavailable:capture-link-slot"]);
 		expect(outcome.errors[0]?.message).toBe(
-			"capture-link works only as the whole value a case change saves.",
+			"capture-link works as a Hidden Value calculation or as the whole value a case change saves.",
 		);
 	});
 
-	it("is refused as a Hidden Value's calculation", () => {
+	it("can carry a captured file link in a Hidden Value", () => {
 		const outcome = check(
 			docWith(link(ids.photo)),
 			hiddenCalculate,
 			link(ids.photo),
 		);
-		expect(reasons(outcome)).toEqual(["arm-unavailable:capture-link-slot"]);
+		expect(outcome.errors).toEqual([]);
+		expect(scalarDataType(outcome.type?.data)).toBe("text");
 	});
 
 	it("is refused inside a calculation the case change saves", () => {
