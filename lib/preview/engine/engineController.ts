@@ -3915,6 +3915,10 @@ export class EngineController {
 					signal,
 					true,
 				);
+				/* A click queued behind a revision that removed its row reaches
+				 * no repeat: nothing happens, and nothing is recorded, since the
+				 * replay holds every recorded click to a row that exists. */
+				if (!engine.materializePaths(path).includes(path)) return 0;
 				engine.recordWorkerAction({ kind: "repeat-added", path });
 				if (
 					!(await engine.workerCanEditRepeatAsync(path, uuid, "add", evaluate))
@@ -4013,6 +4017,7 @@ export class EngineController {
 					signal,
 					true,
 				);
+				if (!engine.materializePaths(path).includes(path)) return false;
 				engine.recordWorkerAction({ kind: "repeat-removed", path, index });
 				if (
 					!(await engine.workerCanEditRepeatAsync(

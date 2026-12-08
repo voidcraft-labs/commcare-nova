@@ -3882,6 +3882,13 @@ export class FormEngine {
 		return this.createEvalContext(path, state);
 	}
 
+	/** During a replay, the questions shown since the previous answers action
+	 * began (`replayWorkerAction`). */
+	private replayShownSinceAnswers = {
+		worker: new Set<string>(),
+		visible: new Set<string>(),
+	};
+
 	async replayWorkerAction(
 		action: FormWorkerAction,
 		evaluate: FormEngineAsyncEvaluator,
@@ -3890,11 +3897,39 @@ export class FormEngine {
 			new CaptureSubmissionRejectedError(
 				"This form’s earlier answers or repeat rows no longer match. You can reopen the form and try again.",
 			);
+		/* A worker answers what the form shows them. Their answer is applied
+		 * by the request after the one in flight when they gave it, so a
+		 * question that request hid still takes it: Web Apps queues answers
+		 * behind the request in flight (`web_form_session.js::serverRequest`
+		 * blocks only Submit) and Formplayer writes one to a question that is
+		 * no longer relevant (`FormEntryController::answerQuestion` checks no
+		 * relevance). What the worker could see is every state from the start
+		 * of the previous answers action through the start of this one. */
+		const shownNow = {
+			worker: this.workerRelevantPaths(),
+			visible: this.effectivelyVisiblePaths(),
+		};
+		const shownBefore = this.replayShownSinceAnswers;
+		if (action.kind === "answers")
+			this.replayShownSinceAnswers = {
+				worker: new Set(shownNow.worker),
+				visible: new Set(shownNow.visible),
+			};
+		else {
+			for (const path of shownNow.worker) shownBefore.worker.add(path);
+			for (const path of shownNow.visible) shownBefore.visible.add(path);
+		}
 		switch (action.kind) {
 			case "answers": {
 				const changed: string[] = [];
-				const workerPaths = this.workerRelevantPaths();
-				const visiblePaths = this.effectivelyVisiblePaths();
+				const workerPaths = new Set([
+					...shownBefore.worker,
+					...shownNow.worker,
+				]);
+				const visiblePaths = new Set([
+					...shownBefore.visible,
+					...shownNow.visible,
+				]);
 				for (const encoded of action.answers) {
 					const decoded = decodeWorkerAnswer(
 						this.workerHistoryInputs.get(encoded.path),
