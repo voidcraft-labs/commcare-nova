@@ -2192,7 +2192,8 @@ def test_case_views_evaluate_numeric_functions_on_the_restored_case_value(
 
         exercise("hq-authored-numeric-columns", "Households")
         renamed = "Household numeric values"
-        _republish_search(project.unit, editor_driver, project.app_id, menu, 0, renamed, evidence=evidence)
+        _republish_search(project.unit, editor_driver, project.app_id, menu, 0, renamed, evidence=evidence,
+                          review_case_column="Details")
         exercise("nova-published-numeric-columns", renamed)
 
 

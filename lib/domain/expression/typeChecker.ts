@@ -1604,7 +1604,8 @@ function admission(
 		if (
 			ctx.slot.slot === "case_list_column_expression" &&
 			expression.kind === "call" &&
-			expression.fn === "string"
+			(expression.fn === "string" ||
+				CASE_DATUM_NUMERIC_CALLS.has(expression.fn))
 		)
 			return undefined;
 		if (
