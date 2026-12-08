@@ -2281,7 +2281,10 @@ only a digest to the session. Form entry reads that receipt while rechecking
 the app, Project, worker, browser session, Search attempt, device, current
 Search settings and the document the Search ran on
 (`searchResultReceipt.ts::searchDocumentDigest`, the digest a signed opening
-holds). Preview runs a Search on the app as the builder has it, saved or not;
+holds). A search runs on that document's own settings for its menu: a read
+that leaves out the menu's list settings or its owner exclusion is refused,
+not read as having none (`caseDataBinding.ts::candidateSearchEnvironment`).
+Preview runs a Search on the app as the builder has it, saved or not;
 a form opens on that response, and a submission reads it, only where the
 saved app is that document, so a Search run before an edit is run again
 before a form opens on it. Case edits and live claim authorization do not rewrite it.

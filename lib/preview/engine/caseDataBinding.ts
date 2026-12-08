@@ -291,13 +291,17 @@ function candidateDocument(blueprint: unknown): BlueprintDoc | undefined {
 
 /** A live list is evaluated against its exact candidate document. Membership and
  * worker identity are independently resolved from the saved app before this
- * read-only candidate reaches any expression or data query. */
+ * read-only candidate reaches any expression or data query. A search's
+ * response may be kept under that document's digest, as what its settings
+ * find, so for a search (`exact`) each setting the read runs on is that
+ * module's own, and one left out stands only for one the module lacks. */
 function candidateSearchEnvironment(args: {
 	blueprint?: BlueprintDoc;
 	moduleUuid?: string;
 	caseType: string;
 	caseListConfig?: CaseListConfig;
 	excludedOwnerIdsExpression?: Expression;
+	exact: boolean;
 }):
 	| { ok: true; environment: PreviewSearchEnvironment }
 	| { ok: false; message: string } {
@@ -309,17 +313,20 @@ function candidateSearchEnvironment(args: {
 				"We couldn't match these settings to the current app. Reload the app and try again.",
 		};
 	const module = doc.modules[args.moduleUuid];
+	/* Outside a search, a setting left out is one the read does not apply. */
+	const differs = (supplied: unknown, own: unknown) =>
+		supplied === undefined
+			? args.exact && own !== undefined
+			: own === undefined ||
+				canonicalJsonDigest(supplied) !== canonicalJsonDigest(own);
 	if (
 		module === undefined ||
 		module.caseType !== args.caseType ||
-		(args.caseListConfig !== undefined &&
-			(module.caseListConfig === undefined ||
-				canonicalJsonDigest(args.caseListConfig) !==
-					canonicalJsonDigest(module.caseListConfig))) ||
-		(args.excludedOwnerIdsExpression !== undefined &&
-			(module.caseSearchConfig?.excludedOwnerIds === undefined ||
-				canonicalJsonDigest(args.excludedOwnerIdsExpression) !==
-					canonicalJsonDigest(module.caseSearchConfig.excludedOwnerIds)))
+		differs(args.caseListConfig, module.caseListConfig) ||
+		differs(
+			args.excludedOwnerIdsExpression,
+			module.caseSearchConfig?.excludedOwnerIds,
+		)
 	)
 		return {
 			ok: false,
@@ -603,7 +610,13 @@ async function prepareRunningCaseRead(
 		args.caseListConfig !== undefined ||
 		args.excludedOwnerIdsExpression !== undefined
 	) {
-		const candidate = candidateSearchEnvironment(args);
+		const candidate = candidateSearchEnvironment({
+			...args,
+			exact:
+				args.search === true ||
+				inputValues !== undefined ||
+				args.searchSubmission !== undefined,
+		});
 		if (!candidate.ok)
 			return {
 				kind: "invalid-search",
@@ -1887,6 +1900,7 @@ export async function loadCaseDataAction(
 				moduleUuid,
 				caseType,
 				caseListConfig,
+				exact: false,
 			});
 			if (!candidate.ok) return { kind: "error", message: candidate.message };
 			environment = candidate.environment;
