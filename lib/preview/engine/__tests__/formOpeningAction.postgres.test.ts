@@ -149,6 +149,18 @@ it.each([
 		fixture: "generated-repeat-count-source.json",
 		label: "Patient name for the visit",
 	},
+	{
+		name: "case ID",
+		slug: "case-id",
+		fixture: "generated-case-id-reader-source.json",
+		label: "Patient name for the case review",
+	},
+	{
+		name: "case name",
+		slug: "case-name",
+		fixture: "generated-case-name-reader-source.json",
+		label: "Patient name for the case review",
+	},
 ] as const)(
 	"submits the retained HQ registration with $name through signed Preview",
 	async ({ name, slug, fixture, label }) => {
@@ -284,7 +296,7 @@ it.each([
 					root_with_position: "2",
 					root_with_zero_position: "2",
 				});
-			} else {
+			} else if (name === "repeat count") {
 				const repeat = roots.get("visit_rows");
 				if (repeat === undefined)
 					throw new Error("Missing the adopted visit rows.");
@@ -307,6 +319,9 @@ it.each([
 					controller.store.getState()["/data/visit_rows[1]/note"]?.value,
 				).toBe("Second visit");
 			}
+			const readsCase = name === "case ID" || name === "case name";
+			if (readsCase) expect(value("opening_observed")).toBe("");
+			if (name === "case name") expect(value("observed")).toBe(patientName);
 			const ready = await controller.computeSubmissionMutationAsync(
 				{ caseIds: [] },
 				entry,
@@ -328,9 +343,10 @@ it.each([
 			);
 			if (result.kind !== "registration")
 				throw new Error(JSON.stringify(result));
+			if (name === "case ID") expect(value("observed")).toBe(result.caseId);
 			const { rows } = await pool.query(
 				`SELECT case_id, case_name, properties->>'requested_visits' AS requested,
-			        properties->>'unrelated' AS unrelated
+			        properties->>'unrelated' AS unrelated, properties->>'observed_value' AS observed
 			   FROM cases WHERE app_id=$1 AND project_id=$2 AND case_type='patient'`,
 				[app, project],
 			);
@@ -341,12 +357,18 @@ it.each([
 						case_name: "Previously registered",
 						requested: null,
 						unrelated: "retained",
+						observed: null,
 					},
 					{
 						case_id: result.caseId,
 						case_name: patientName,
 						requested: name === "repeat count" ? "-2" : null,
 						unrelated: null,
+						observed: readsCase
+							? name === "case ID"
+								? result.caseId
+								: patientName
+							: null,
 					},
 				]),
 			);
