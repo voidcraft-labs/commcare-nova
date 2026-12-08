@@ -969,7 +969,14 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 				args: [(caseNodeTest ? nodeTest : value)(args[0])],
 			};
 		}
-		if (caseNodeTest && CASE_DATUM_NUMERIC_CALLS.has(name)) {
+		// `number(...)` is the typed number a value holds (`double`), which the
+		// printer spells so in every position; the held native call is
+		// `numeric(...)` above.
+		if (
+			caseNodeTest &&
+			name !== "number" &&
+			CASE_DATUM_NUMERIC_CALLS.has(name)
+		) {
 			arity(name, args);
 			return { kind: "call", fn: name, args: args.map(nodeTest) };
 		}
