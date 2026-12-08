@@ -9,7 +9,10 @@ import {
 	CASE_SELECTION_MAXIMUM,
 } from "@/lib/domain/caseSelectionLimits";
 import { submittedActivityFacts } from "@/lib/domain/connectSubmissionFacts";
-import { numericAnswerText } from "@/lib/domain/expression/numberLiteral";
+import {
+	exactWholeDecimal,
+	numericAnswerText,
+} from "@/lib/domain/expression/numberLiteral";
 import { CaptureSubmissionRejectedError } from "../errors";
 import {
 	FLAT_CLOSE_CASE_BYTES,
@@ -333,6 +336,20 @@ interface ValidatorCacheEntry {
 	/** Property keys the schema declares — the merged-update strip's allowlist. */
 	declared: ReadonlySet<string>;
 	lexicallyRetainedProperties: ReadonlySet<string>;
+}
+
+/** An archived leaf can return unchanged to the type that already held it. */
+function isParkedRetainedCaseText(
+	value: unknown,
+	fromType: string,
+	toType: CasePropertyDataType | undefined,
+): boolean {
+	return (
+		typeof value === "string" &&
+		toType !== undefined &&
+		fromType === toType &&
+		acceptsRetainedCaseText(toType)
+	);
 }
 
 /** AJV checks the numeric value of a known submitted decimal. Keep the
@@ -7121,30 +7138,33 @@ export class PostgresCaseStore implements CaseStore {
 
 		const ajv = createCasePropertyValidator();
 		const validators = new Map<string, ValidateFunction<unknown> | null>();
-		const decimalSchema = schemaForDataType("decimal");
-		const decimalProperties = new Set(
-			Object.entries(args.schema.properties)
-				.filter(([, schema]) => isDeepStrictEqual(schema, decimalSchema))
-				.map(([name]) => name),
-		);
-		const conforms = (property: string, value: unknown): boolean => {
+		const types = decodeStoredCaseSchema(
+			args.appId,
+			args.caseType,
+			args.schema,
+		).dataTypes;
+		const conforms = (
+			property: string,
+			value: unknown,
+			fromType: string,
+		): boolean => {
 			let validate = validators.get(property);
 			if (validate === undefined) {
 				const propSchema = args.schema.properties[property];
 				validate = propSchema !== undefined ? ajv.compile(propSchema) : null;
 				validators.set(property, validate);
 			}
+			if (validate === null) return false;
+			const toType = types.get(property);
 			return (
-				validate !== null &&
+				isParkedRetainedCaseText(value, fromType, toType) ||
 				validate(
-					decimalProperties.has(property)
-						? submittedDecimalValidationValue(value)
-						: value,
+					toType === "decimal" ? submittedDecimalValidationValue(value) : value,
 				) === true
 			);
 		};
 		const candidates = entries.filter((entry) =>
-			conforms(entry.property, entry.original_value),
+			conforms(entry.property, entry.original_value, entry.from_type),
 		);
 		if (candidates.length === 0) return 0;
 
@@ -7330,8 +7350,12 @@ export class PostgresCaseStore implements CaseStore {
 				continue;
 			}
 			if (
-				classify(entry.case_type, entry.property, entry.original_value) !==
-				"fits"
+				classify(
+					entry.case_type,
+					entry.property,
+					entry.original_value,
+					entry.from_type,
+				) !== "fits"
 			) {
 				kept++;
 				continue;
@@ -7448,7 +7472,12 @@ export class PostgresCaseStore implements CaseStore {
 					toType: row.to_type as CasePropertyDataType,
 					createdAt: row.created_at,
 					dismissedAt: row.dismissed_at,
-					standing: classify(row.case_type, row.property, row.original_value),
+					standing: classify(
+						row.case_type,
+						row.property,
+						row.original_value,
+						row.from_type,
+					),
 				}));
 			});
 	}
@@ -7607,6 +7636,7 @@ export class PostgresCaseStore implements CaseStore {
 			caseType: string,
 			property: string,
 			value: unknown,
+			fromType: string,
 		) => "fits" | "blocked" | "undeclared";
 		/** The CURRENT declared type token for a property, from the same
 		 *  stored schema the classifier validates against — `undefined`
@@ -7635,7 +7665,7 @@ export class PostgresCaseStore implements CaseStore {
 		const ajv = createCasePropertyValidator();
 		const cache = new Map<string, ValidateFunction<unknown> | null>();
 		return {
-			classify: (caseType, property, value) => {
+			classify: (caseType, property, value, fromType) => {
 				const key = `${caseType}\u0000${property}`;
 				let validate = cache.get(key);
 				if (validate === undefined) {
@@ -7646,6 +7676,7 @@ export class PostgresCaseStore implements CaseStore {
 				}
 				if (validate === null) return "undeclared";
 				const dataType = schemasByType.get(caseType)?.dataTypes.get(property);
+				if (isParkedRetainedCaseText(value, fromType, dataType)) return "fits";
 				const candidate =
 					dataType === "decimal"
 						? submittedDecimalValidationValue(value)
@@ -8762,7 +8793,7 @@ function tryCastValue(
 	const candidate =
 		fromType === "int" && toType === "decimal" && typeof value === "number"
 			? { ok: true as const, value: String(value) }
-			: normalizeValueForType(value, toType);
+			: normalizeValueForType(value, toType, fromType);
 	if (!candidate.ok) return candidate;
 	if (!castConformance(toType)(candidate.value)) {
 		return {
@@ -8784,6 +8815,7 @@ function tryCastValue(
 function normalizeValueForType(
 	value: unknown,
 	toType: CasePropertyDataType,
+	fromType?: CasePropertyDataType,
 ): CastResult {
 	if (value === "" || (Array.isArray(value) && value.length === 0)) {
 		return { ok: true, value: toType === "multi_select" ? [] : "" };
@@ -8808,7 +8840,13 @@ function normalizeValueForType(
 			return { ok: true, value: stringValue.trim() };
 		case "int": {
 			const trimmed = stringValue.trim();
-			if (!/^-?\d+$/.test(trimmed)) {
+			const whole =
+				fromType === "decimal"
+					? exactWholeDecimal(trimmed)
+					: /^-?\d+$/.test(trimmed)
+						? Number.parseInt(trimmed, 10)
+						: undefined;
+			if (whole === undefined) {
 				return {
 					ok: false,
 					reason: `value ${JSON.stringify(stringValue)} is not a whole number`,
@@ -8816,7 +8854,7 @@ function normalizeValueForType(
 			}
 			// int4 range enforcement is the conformance check's job —
 			// `schemaForDataType` bounds the integer schema to int4.
-			return { ok: true, value: Number.parseInt(trimmed, 10) };
+			return { ok: true, value: whole };
 		}
 		case "decimal": {
 			const trimmed = stringValue.trim();
