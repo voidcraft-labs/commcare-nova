@@ -118,18 +118,12 @@ export interface CaseStoreFixtures {
  * fires. Without it a failing test would leak writes into the
  * next test's view.
  */
-export const test = baseTest.extend<CaseStoreFixtures>({
+export const test = baseTest.extend<
+	CaseStoreFixtures & { caseStoreTransaction: CaseStoreFixtures }
+>({
 	// biome-ignore lint/correctness/noEmptyPattern: Vitest requires a destructuring pattern for fixtures.
-	pgClient: async ({}, use) => {
-		const client = await pool.connect();
-		try {
-			await use(client);
-		} finally {
-			client.release();
-		}
-	},
-
-	db: async ({ pgClient }, use) => {
+	caseStoreTransaction: async ({}, use) => {
+		const pgClient = await pool.connect();
 		const driver = new Kysely<Database>({
 			dialect: new PostgresDialect({
 				pool: singleConnectionPool(pgClient),
@@ -150,14 +144,24 @@ export const test = baseTest.extend<CaseStoreFixtures>({
 						HARNESS_APP_PROJECTS.map(([, projectId]) => projectId),
 					],
 				);
-				await use(trx);
+				await use({ db: trx, pgClient });
 			} finally {
 				await trx.rollback().execute();
 			}
 		} finally {
-			// pgClient owns connection release.
-			await driver.destroy();
+			try {
+				await driver.destroy();
+			} finally {
+				pgClient.release();
+			}
 		}
+	},
+
+	db: async ({ caseStoreTransaction }, use) => {
+		await use(caseStoreTransaction.db);
+	},
+	pgClient: async ({ caseStoreTransaction }, use) => {
+		await use(caseStoreTransaction.pgClient);
 	},
 });
 
