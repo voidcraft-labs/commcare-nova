@@ -65,3 +65,5 @@ lib/commcare/reader/caseManagement/__tests__/workerRecordKeys.test.ts
 lib/deployment/__tests__/sharedLookupJourney.postgres.test.ts
 lib/commcare/__tests__/derivedOnce.property.test.ts lib/domain/__tests__/structuralLookups.property.test.ts lib/commcare/reader/__tests__/readerWork.test.ts
 lib/domain/__tests__/casePropertyName.test.ts lib/commcare/validator/rules/__tests__/caseOwnOperation.test.ts lib/commcare/validator/__tests__/lookupOptionsSource.test.ts
+lib/commcare/reader/xform/__tests__/generated.test.ts lib/commcare/reader/__tests__/canon.test.ts lib/commcare/reader/__tests__/canonicalRowsKeepExport.test.ts lib/commcare/reader/__tests__/assemble.test.ts
+lib/deployment/hqChanges/__tests__/plan.test.ts lib/deployment/hqChanges/__tests__/plan.fuzz.test.ts lib/commcare/reader/caseManagement/__tests__/advancedActions.hqShapes.test.ts
