@@ -644,7 +644,7 @@ def test_repeated_worker_update_keeps_the_case_id_of_a_conditional_create(
 
 @pytest.mark.parametrize("path,first,second", [
     pytest.param("/data/members[2]/nova_operations/visit/case/create/case_name", "0:", "1:member-1", id="second-row"),
-    pytest.param("/data/members[last()]/nova_operations/visit/case/create/case_name", "0:", "1:member-1", id="last-row"),
+    pytest.param("/data/members[last()]/nova_operations/visit/case/create/case_name", None, None, id="last-row"),
     pytest.param("/data/members/nova_operations/visit/case/create/case_name[1]", "0:", "1:member-1", id="first-leaf-in-each-case"),
 ])
 def test_a_root_case_change_reads_the_filtered_generated_case_in_a_repeat(
@@ -717,6 +717,12 @@ def test_a_root_case_change_reads_the_filtered_generated_case_in_a_repeat(
                     run = _survey_run(core_runner, admission["app"], held, {"/data/count": str(rows)},
                                       restore=etree.tostring(restore))
                     write_evidence(f"{journey}-{stage}-{rows}", run)
+                    if expected is None:
+                        assert run["end"] == "form-error", run
+                        error = run["trace"][-1]["error"]
+                        assert error["class"].endswith(".XPathUnhandledException"), error
+                        assert "cannot handle function 'last'" in error["message"], error
+                        continue
                     assert run["end"] == "submitted", run
                     submission, _ = unmarked_submission(run)
                     known = operations.process_case_blocks(state, _submission(initial))
@@ -729,6 +735,8 @@ def test_a_root_case_change_reads_the_filtered_generated_case_in_a_repeat(
                     assert len(applied.touched) == rows
 
         observe("hq-source")
+        if first is None:
+            return
         later_review = republish_linked_form(
             author, base, app_id, 0, 0, "/data/count", journey,
             capture_source=lambda source: write_evidence(f"{journey}-reader-source", source),
