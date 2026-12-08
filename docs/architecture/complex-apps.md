@@ -4845,6 +4845,32 @@ schema adds an optional field property, so documents saved before support keep
 their representation and can use the capability on their next edit.
 
 
+### Calculations that read generated case transactions
+
+The form's primary instance contains the case transactions that the device
+will submit. A calculation can read a generated case ID, case name or
+property from that instance. The expression identifies the case change by
+UUID and names the part it reads. The compiler locates it in the emitted
+instance, including related-case chains and separate close blocks. Renaming
+a property rewrites its write and its references together. Wildcard reads
+use the ordering, attributes and relevance of the emitted instance.
+
+Load-time reads honor the order of the form's starting values and generated
+actions. Preparing a selected-case repeat sets its IDs and count during
+initialization. Core creates its case transactions when it walks the repeat.
+A starting value can therefore see the count while a read of the generated
+case IDs still returns an empty value. A calculation updates after the
+transactions appear. In an authored repeat, insert actions run before the
+new row's dependencies and its own calculations are initialized.
+
+For a fresh case inside a repeat, Preview and the signed submission use the
+same derived ID. They share the form entry and case operation identities,
+the authored row token when there is one, and the selected case ID when the
+operation runs per selected case. This keeps references stable through row
+reindexing and a submission retry. Postgres derives these IDs from the
+signed opening and the submitted row structure before applying any case
+changes.
+
 ### Answer writes through an undeclared case link
 
 A Basic follow-up or the first manually selected Advanced load can retain a direct

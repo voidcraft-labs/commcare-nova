@@ -109,6 +109,12 @@ questions in a group. Nova keeps those calculations and the order they read.
 If a worker enters a smaller repeat count after opening rows, Preview and
 CommCare keep the rows and answers the worker already entered.
 
+A form calculation can also read an ID or name from a case the form creates.
+For example, a follow-up can create one visit for each selected case and
+record the new visit IDs in a hidden value. A starting value may still be
+blank while those visits are being prepared. Preview follows the form's
+saved order, and the calculated IDs match the cases it submits.
+
 Nothing is created until you choose **Bring it in**.
 
 ## When Nova can't bring it in yet
