@@ -22,7 +22,10 @@
  */
 
 import type { HqApplication } from "@/lib/commcare";
-import { hasEffectiveSearch } from "@/lib/commcare/derivedProfile";
+import {
+	hasEffectiveSearch,
+	profileRequestsSearchIndexing,
+} from "@/lib/commcare/derivedProfile";
 import {
 	expandAppShell,
 	expandDocSteps,
@@ -110,10 +113,9 @@ function derivedProfileTargetState(
 	if (!hasEffectiveSearch(doc)) return "not-needed";
 	const mode = doc.appSettings.searchResultMode;
 	const adopted = input.seeds === "target";
-	const targetRequestsIndexing =
-		input.update?.source.profile.custom_properties?.[
-			"cc-index-case-search-results"
-		] === "yes";
+	const targetRequestsIndexing = profileRequestsSearchIndexing(
+		input.update?.source,
+	);
 	if (mode === "unindexed")
 		return adopted && !targetRequestsIndexing ? "unverified" : "not-needed";
 	// The original app keeps a request its project currently suppresses.
