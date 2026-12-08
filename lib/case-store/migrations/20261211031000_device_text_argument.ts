@@ -4,7 +4,7 @@ import { type Kysely, sql } from "kysely";
  * `nova_device_text_argument` is a value Core reads as text and nothing else
  * (`count-selected`, `is-selected`, `selected-at`, `index-of`,
  * `distinct-values`): its text, or Core's failure where the value is a
- * number or a yes or no, as `XPathCountSelectedFunc.java::evalBody`,
+ * number, a yes or no or a date, as `XPathCountSelectedFunc.java::evalBody`,
  * `XPathSelectedFunc.java::multiSelected` and
  * `FunctionUtils.java::getSequence` fail.
  */

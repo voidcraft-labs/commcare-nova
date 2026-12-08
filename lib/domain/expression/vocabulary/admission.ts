@@ -90,14 +90,9 @@ export function cellLabel(cell: Cell): string {
 	if (cell.verdict === "held")
 		return cell.within === undefined ? "held" : `held within ${cell.within}`;
 	if (cell.owner === "nova") return `refused by Nova: ${cell.rule}`;
-	switch (cell.evidence.kind) {
-		case "handler-not-installed":
-			return `refused by CommCare: ${cell.evidence.key} is not installed`;
-		case "not-registered":
-			return `refused by CommCare: ${cell.evidence.registry}:${cell.evidence.name} is not registered`;
-		case "argument-not-text":
-			return `refused by CommCare: ${cell.evidence.key} fails on argument ${cell.evidence.position + 1} that is not text`;
-	}
+	return cell.evidence.kind === "handler-not-installed"
+		? `refused by CommCare: ${cell.evidence.key} is not installed`
+		: `refused by CommCare: ${cell.evidence.registry}:${cell.evidence.name} is not registered`;
 }
 
 /** Every cell of the table: a site, a subject, the place it stands, and its

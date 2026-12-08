@@ -46,15 +46,6 @@ export type CellEvidence =
 			readonly kind: "not-registered";
 			readonly registry: "csql-fn";
 			readonly name: string;
-	  }
-	/** Core reads the argument at `position` as text and fails on any other
-	 *  class (`functions.ts`, `textArguments`); the function's vectors
-	 *  substitute a number there and Core's golden answer is an error
-	 *  (`vectors.ts`, `proof/native/core/FunctionVectorRuntimeTest.java`). */
-	| {
-			readonly kind: "argument-not-text";
-			readonly key: `jr-fn:${string}`;
-			readonly position: number;
 	  };
 
 export type Cell =
@@ -235,50 +226,6 @@ export function conditionalConditionCell(
 	serverSearch: boolean,
 ): Cell {
 	return siteConditionalConditionCell(slotSite(slot), serverSearch);
-}
-
-/** What an argument holds once Core unpacks it, as far as the place it
- *  stands decides: text, a number, a yes or no, a date, a node-set (whose
- *  one node unpacks to its text), a sequence, or a class only the data
- *  decides. */
-export type ArgumentClass =
-	| "text"
-	| "number"
-	| "boolean"
-	| "date"
-	| "nodes"
-	| "sequence"
-	| "unknown";
-
-/** Whether `fn` takes an argument of `argumentClass` at `position`. Core
- *  fails for every input where a position it reads as text holds a number,
- *  a yes or no or a date; a sequence passes only where Core reads the
- *  argument through `getSequence`. A class only the data decides is held,
- *  and the evaluators fail the row Core fails. */
-export function argumentCell(
-	fn: string,
-	position: number,
-	argumentClass: ArgumentClass,
-): Cell {
-	const row = functionRow(fn);
-	if (row?.textArguments?.includes(position) !== true) return HELD;
-	const sequenceRead = row.manyArguments?.(position + 1).has(position) === true;
-	const fails =
-		argumentClass === "number" ||
-		argumentClass === "boolean" ||
-		argumentClass === "date" ||
-		(argumentClass === "sequence" && !sequenceRead);
-	return fails
-		? {
-				verdict: "refused",
-				owner: "commcare",
-				evidence: {
-					kind: "argument-not-text",
-					key: `jr-fn:${fn}`,
-					position,
-				},
-			}
-		: HELD;
 }
 
 export const held = (cell: Cell): boolean => cell.verdict === "held";

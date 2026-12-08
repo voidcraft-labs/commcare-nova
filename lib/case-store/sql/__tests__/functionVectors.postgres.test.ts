@@ -15,9 +15,9 @@
 // a function stored as a value arm this file builds from a vector's
 // arguments. Every other function is named, with the table's reason, in
 // `NOT_COMPILED`, and that list is held to the table, so a function that
-// gains a case-store arm joins the comparison. A vector whose argument the
-// table refuses (`cells.ts::argumentCell`: a number where Core reads text)
-// never reaches a case list, and is not compared.
+// gains a case-store arm joins the comparison. A number, a yes or no or a
+// date where Core reads text (`functions.ts`, `textArguments`) stands in a
+// case list as it does in CommCare, and fails there as Core fails it.
 //
 // A column shows Core's `string()` of the value (`Text.java::ensureCacheIsParsed`),
 // so a sequence Core answers is Core's failure there. Core can answer half a
@@ -59,10 +59,6 @@ import {
 	type CallFunction,
 	type Expression,
 } from "@/lib/domain/expression/types";
-import {
-	type ArgumentClass,
-	argumentCell,
-} from "@/lib/domain/expression/vocabulary/cells";
 import {
 	FUNCTION_ROWS,
 	type FunctionRow,
@@ -241,54 +237,10 @@ function builtValue(
 	}
 }
 
-/** What an argument holds once Core unpacks it, as the table reads it. */
-function argumentClass(value: VectorValue): ArgumentClass {
-	switch (value.kind) {
-		case "text":
-			return "text";
-		case "number":
-		case "nan":
-			return "number";
-		case "boolean":
-			return "boolean";
-		case "nodes":
-			return "nodes";
-		case "call": {
-			const returns = (FUNCTION_ROWS[value.function] as FunctionRow).returnType;
-			return returns === "string"
-				? "text"
-				: returns === "nodeset"
-					? "nodes"
-					: returns === "any"
-						? "unknown"
-						: returns;
-		}
-	}
-}
-
-/** The first argument of a call in `vector` the table refuses, if any. */
-function refusedArgument(
-	fn: CoreFunctionName,
-	args: readonly VectorValue[],
-): string | undefined {
-	for (const [position, arg] of args.entries()) {
-		if (argumentCell(fn, position, argumentClass(arg)).verdict === "refused")
-			return `${fn} argument ${position + 1}`;
-		if (arg.kind === "call") {
-			const nested = refusedArgument(arg.function, arg.args);
-			if (nested !== undefined) return nested;
-		}
-	}
-	return undefined;
-}
-
 /** A vector's call; each argument's node-set reads the repeat named for its
  *  position (`vectorRepeat`), a nested call's that of the argument it
  *  stands in. */
 function vectorExpression(vector: FunctionVector): Built {
-	const refused = refusedArgument(vector.function, vector.args);
-	if (refused !== undefined)
-		return unbuilt(`the table refuses ${refused}: CommCare fails on it`);
 	const args: Expression[] = [];
 	for (const [position, arg] of vector.args.entries()) {
 		const built = builtValue(arg, position, VECTOR_TYPE);

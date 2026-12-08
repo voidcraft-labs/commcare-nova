@@ -357,11 +357,11 @@ settles:
   'b')` is `b` and `coalesce(-0.5, 'b')` is `-0.5`, never a cast of `b`.
 - An argument Core reads as text and nothing else (`functions.ts`,
   `textArguments`: `count-selected`, `is-selected`, `selected-at`,
-  `index-of`, `distinct-values`, the geo functions) is refused by the
-  checker where it is never text (`cells.ts::argumentCell`, with Core's
-  failure in the golden); where only the row decides (`index-of` finds a
-  number or gives `''`), `nova_device_text_argument` fails that row as
-  Core fails it.
+  `index-of`, `distinct-values`, the geo functions) fails the row through
+  `nova_device_text_argument` where it holds a number, a yes or no or a
+  date, as Core fails it: whether the class is known before the row
+  (`count-selected(5)`, which the checker holds as CommCare does) or only
+  the row decides it (`index-of` finds a number or gives `''`).
 - `div`, `mod` and `quotient` by zero answer as Core's binary64 division
   does in every reading (`compileExpression.ts::compileArith`): an
   infinity for a nonzero dividend, NaN (null in SQL) otherwise, never

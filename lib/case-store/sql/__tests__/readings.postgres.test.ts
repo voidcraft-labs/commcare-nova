@@ -1317,6 +1317,24 @@ test("rewrites complete and intermediate UTF-16 strings in calculated case colum
 		call("checksum", text("verhoeff"), num(66671496237)),
 		// index-of finds a number here, which Core's count-selected fails on.
 		call("count-selected", call("index-of", text("b a"), text("a"))),
+		// A number, a yes or no or a date where Core reads text fails every
+		// row, as Core fails it (`XPathCountSelectedFunc.java::evalBody`,
+		// `XPathSelectedFunc.java::multiSelected`,
+		// `FunctionUtils.java::getSequence`).
+		call("count-selected", num(5)),
+		call("count-selected", {
+			kind: "arith",
+			op: "div",
+			left: num(0),
+			right: num(0),
+		}),
+		call("count-selected", call("boolean", text("a"))),
+		call("count-selected", { kind: "today" }),
+		call("is-selected", text("1 2"), num(1)),
+		call("is-selected", num(12), text("12")),
+		call("selected-at", num(5), num(0)),
+		call("index-of", num(5), text("5")),
+		call("join", text(" "), call("distinct-values", num(5))),
 	]) {
 		await expectCaseCalculationFailure(invalid, ctx, "22023");
 	}

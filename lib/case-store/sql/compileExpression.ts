@@ -1455,13 +1455,14 @@ function compileCaseUtf16Value(
 
 /**
  * An argument Core reads as text and nothing else (`functions.ts`,
- * `textArguments`). A node holds text, and text is itself; a value whose
- * class only the row decides (`index-of`, which finds a number or gives
- * `''`) reads through its held class, and fails the row where it is a
- * number or a yes or no, as Core fails it
+ * `textArguments`). A node holds text, and text is itself; any other value
+ * reads through its held class, and fails the row where it is a number, a
+ * yes or no or a date, as Core fails it
  * (`XPathCountSelectedFunc.java::evalBody`,
  * `XPathSelectedFunc.java::multiSelected`, `FunctionUtils.java::getSequence`).
- * The checker refuses a value that is never text (`cells.ts::argumentCell`).
+ * That holds whether the class is known before the row (`count-selected(5)`)
+ * or only the row decides it (`index-of`, which finds a number or gives
+ * `''`): the checker admits both, as CommCare does.
  */
 function compileCaseTextArgument(
 	fn: string,
@@ -1471,7 +1472,8 @@ function compileCaseTextArgument(
 	const held = heldTypeOf(expr, recordQueryContextFor(ctx));
 	if (held === "string" || typeof held === "object")
 		return compileCaseUtf16Value(expr, ctx);
-	const text = sql`public.nova_device_text_argument(${compileCaseNodeTestValue(expr, ctx)}, ${fn}::text)`;
+	// A date carries as a number here, so it fails as Core's `Date` does.
+	const text = sql`public.nova_device_text_argument(${compileCaseNodeTestValue(expr, ctx, "whole")}, ${fn}::text)`;
 	return sql`coalesce(public.nova_device_utf16(${text}), ''::bytea)`;
 }
 

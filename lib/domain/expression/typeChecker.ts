@@ -164,8 +164,6 @@ import {
 	type TermOfKind,
 } from "./types";
 import {
-	type ArgumentClass,
-	argumentCell,
 	type CallFacts,
 	callCell,
 	conditionalConditionCell,
@@ -1394,37 +1392,6 @@ export function inferRecordQuery(
 	return infer(expression, ctx, position, false, copiedInto);
 }
 
-/** What an argument holds once Core unpacks it, as its held class says. A
- *  node's text decides it at run time, so a node-set is its own class. */
-function argumentClassOf(held: Held | undefined): ArgumentClass {
-	if (held === undefined) return "unknown";
-	if (typeof held === "object") return "nodes";
-	switch (held) {
-		case "string":
-			return "text";
-		case "number":
-		case "boolean":
-		case "date":
-		case "sequence":
-			return held;
-	}
-}
-const ARGUMENT_ORDINALS = ["first", "second", "third", "fourth", "fifth"];
-/** A held class in the words a refusal reads it in. */
-function heldWords(held: Held | undefined): string {
-	switch (held) {
-		case "number":
-			return "a number";
-		case "boolean":
-			return "a yes or no";
-		case "date":
-			return "a date";
-		case "sequence":
-			return "a list of values";
-		default:
-			return "not text";
-	}
-}
 function refusal(
 	code: CheckErrorCode,
 	message: string,
@@ -4133,22 +4100,6 @@ function inferNode(
 					});
 				return type;
 			});
-			for (const [index, type] of argumentNodes.entries()) {
-				const cell = argumentCell(
-					expression.fn,
-					index,
-					argumentClassOf(type?.held),
-				);
-				if (cell.verdict === "refused")
-					errors.push({
-						...refusal(
-							"arm-unavailable",
-							`CommCare stops with an error here: ${expression.fn} reads its ${ARGUMENT_ORDINALS[index] ?? `${index + 1}th`} value as text, and this one is ${heldWords(type?.held)}. You can wrap the value in string(), or read the text of an answer or a case property.`,
-							"argument-not-text",
-						),
-						path: ["call", "args", index],
-					});
-			}
 			if (branches) {
 				return branchResult(
 					argumentNodes.filter((_, index) => branches.has(index)),
