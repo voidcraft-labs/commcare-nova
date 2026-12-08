@@ -142,3 +142,41 @@ def test_web_apps_opens_no_visit_where_the_starting_search_lacks_the_new_patient
     assert queries == ["app_aware_remote_search", "case_fixture", "app_aware_remote_search"], queries
     assert opened.get("form") is None, opened
     assert any(f"Could not select case {case_id}" in alert for alert in opened["alerts"]), opened
+
+
+def test_web_apps_opens_the_registration_reading_the_search_only_from_the_empty_search(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    """The Web Apps client over ``proof/formplayer/test_search.py::
+    test_a_registration_reading_the_search_opens_only_from_the_empty_search``: Register patient starts its Name from
+    Patients' Search answer and is listed on its own menu too. Contract: offered from the empty results, the form
+    opens with Name holding the answer; chosen from its own menu, it opens no form and the worker sees Formplayer's
+    refusal of the read."""
+    from proof.formplayer.test_search import _author_registration_reading_the_search
+
+    document = webapps_documents["hq-empty-search"]
+    with webapps_hq.authored_project(document, "A") as project:
+        _author_registration_reading_the_search(project, editor_driver, document)
+        with project.released(formplayer_runner) as release:
+            offered_run = Session(release, editor_driver).run([
+                *steps.open_app(release.doc["name"]),
+                *steps.choose("Patients"),
+                *steps.type_prompt(0, SEARCHED),
+                *steps.run_search(),
+                *steps.list_action("Register patient"),
+                steps.SCREEN,
+            ])
+            direct_run = Session(release, editor_driver).run([
+                *steps.open_app(release.doc["name"]),
+                *steps.choose("Register patient"),
+                *steps.choose("Register patient"),
+                steps.SCREEN,
+            ])
+    (offered,) = offered_run.screens
+    (direct,) = direct_run.screens
+    evidence("registration-reading-search", {"offered": offered, "direct": direct})
+    assert not offered_run.page_errors and not direct_run.page_errors
+    (name,) = [question for question in offered["form"]["questions"] if question["label"] == "Name"]
+    assert name["answer"] == SEARCHED, offered
+    assert direct.get("form") is None, direct
+    assert any("patient_name" in alert and "not a valid question or value" in alert for alert in direct["alerts"]), direct

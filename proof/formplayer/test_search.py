@@ -478,6 +478,68 @@ def test_the_visit_after_empty_search_registration_reads_the_return_query(
             ]
 
 
+def _author_registration_reading_the_search(project, editor_driver, document):
+    """Register patient shown on the home screen as well, and its Name starting from the answer the worker gave
+    Patients' Search (``search-input:results:inline``), which HQ's form editor keeps."""
+    from proof.editors import vellum
+    from proof.hq import operations
+    from proof.matrix import ops, registry
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+    from proof.matrix.bases.empty_search import FIELD
+
+    unit, app_id = project.unit, project.app_id
+    author = Authoring(unit, {}, registry.base(document.id).id, driver=editor_driver, operation=unit.operation)
+    registration = operations.held_app(unit, app_id).get_module(1).get_form(0).unique_id
+    _pages.save_module_attributes(author, app_id, 1, [("module_filter", "")], "show Register patient on its own")
+
+    def start_with_search_answer(root, _form):
+        model = root.find(".//{*}model")
+        namespace = etree.QName(model).namespace
+        model.insert(1, etree.Element(f"{{{namespace}}}instance", id="search-input:results:inline",
+                                      src="jr://instance/search-input/results:inline"))
+        model.append(etree.Element(f"{{{namespace}}}setvalue", ref="/data/case_name", event="xforms-ready",
+                                   value=f"string({FIELD})"))
+
+    ops.set_form_source(author, app_id, 1, 0, start_with_search_answer,
+                        what="start the registration's name from the Search answer")
+    opened = vellum.fresh_open_and_save(editor_driver, unit, app_id, registration)
+    assert opened.loaded and opened.saved, (opened.load_error, opened.save_refusal, opened.form_errors)
+
+
+def test_a_registration_reading_the_search_opens_only_from_the_empty_search(
+    hq, formplayer_runner, editor_driver, formplayer_documents, evidence,
+):
+    """A registration Patients offers after an empty Search, whose Name starts from that Search's answer, also
+    listed on its own menu. Contract: offered from the empty results, Formplayer opens it with the Search's query
+    in its frame (``CommCareInstanceInitializer.setupExternalDataInstance``) and Name holds the answer; opened from
+    its own menu, no query step supplies the instance, the read finds no node and Core refuses it
+    (``XPathNodeset.getInvalidNodesetException``), so Formplayer opens no form and answers with the error. Plausible
+    failures: a direct opening that starts Name blank (the read answered as an empty node), or one that reads the
+    Search answer of an earlier visit to Patients."""
+    from proof.webapps import hq as webapps_hq
+
+    document = formplayer_documents["hq-empty-search"]
+    with webapps_hq.authored_project(document, "A") as project:
+        _author_registration_reading_the_search(project, editor_driver, document)
+        with project.released(formplayer_runner) as served, served.run("registration-reads-search"):
+            web = apps.web(formplayer_runner, served)
+            offered, name = _open_registration_from_an_empty_search(web, prefilled=True)
+            home = web.navigate([])
+            menus = [command["displayText"] for command in home.get("commands") or []]
+            evidence("registration-reading-search-home", {"home": home})
+            assert menus == ["Patients", "Register patient"], home
+            own_menu = web.navigate(["1"])
+            assert screen_kind(own_menu) == "commands", own_menu
+            assert [command["displayText"] for command in own_menu["commands"]] == ["Register patient"], own_menu
+            direct = web.navigate(["1", "0"])
+            evidence("registration-reading-search", {"offered": offered, "direct": direct, "asked": _asked(served)})
+            assert name.get("answer") == "Empty search patient", name
+            assert screen_kind(direct) != "form", direct
+            message = (direct.get("notification") or {}).get("message") or direct.get("exception") or ""
+            assert "patient_name" in message and "not a valid question or value" in message, direct
+
+
 STARTING_NAME = "Nobody registered"
 
 
