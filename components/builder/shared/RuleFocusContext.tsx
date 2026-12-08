@@ -210,6 +210,7 @@ export function expressionFocusDescription(value: Expression): string {
 		case "case-text":
 			return "Uses the field’s wording in the worker’s language";
 		case "case-list-lookup-count":
+			return "How many distinct results the companion app returned";
 		case "case-list-search-text":
 			return "What the worker typed into the case list's search box";
 		case "value-list":
