@@ -2666,8 +2666,10 @@ export async function submitFormAction(
 			throw new CaptureSubmissionRejectedError(
 				"Reopen this form to choose the records again.",
 			);
+		const searchReferences =
+			opening?.calculationSearches ?? normalizedMutation.calculationSearches;
 		const searchFrames =
-			opening && normalizedMutation.calculationSearches?.length
+			opening && searchReferences?.length
 				? await readSubmissionSearchFrames({
 						doc: committed,
 						appId,
@@ -2675,7 +2677,7 @@ export async function submitFormAction(
 						moduleUuid: module,
 						device: admitted.device,
 						personaUuid,
-						references: normalizedMutation.calculationSearches,
+						references: searchReferences,
 					})
 				: undefined;
 		const built = await buildSubmissionOperationProgram({

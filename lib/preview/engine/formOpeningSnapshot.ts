@@ -28,6 +28,19 @@ import {
 import type { PreviewDevice } from "./previewDevice";
 import type { CaseDatabaseSnapshot } from "./xpathInstances";
 
+export const formSearchFrameReferencesSchema = z
+	.array(
+		z.strictObject({
+			menu: uuidSchema,
+			submission: z.uuid(),
+			resultReceipt: z.string().regex(/^[a-f0-9]{64}$/),
+		}),
+	)
+	.max(64);
+export type FormSearchFrameReference = z.infer<
+	typeof formSearchFrameReferencesSchema
+>[number];
+
 type TimestampKey = "opened_on" | "modified_on" | "closed_on";
 type StoredOpeningRow = Omit<CaseRow, TimestampKey> &
 	Record<TimestampKey, string | null>;
@@ -137,6 +150,9 @@ export interface FormOpeningProjection {
 	readonly resolvedEntries: Readonly<Record<string, string>>;
 	readonly sessionData: Readonly<Record<string, string>>;
 	readonly selectedCases?: EntrySessionData["selectedCases"];
+	/** The completed searches that supplied this opening. An empty list signs
+	 * a route which opened with the Search screen's starting answers. */
+	readonly calculationSearches?: readonly FormSearchFrameReference[];
 	/** Case IDs set by the form's root ready actions at its first opening. */
 	readonly caseCreateIds?: Readonly<Record<string, string>>;
 	readonly complete: boolean;

@@ -15,11 +15,14 @@ import { entryWalksChoices } from "@/lib/preview/engine/entrySessionData";
 import { readFormOpeningAction } from "@/lib/preview/engine/formOpeningAction";
 import {
 	type FormOpeningState,
+	type FormSearchFrameReference,
 	formNeedsOpeningEvidence,
 } from "@/lib/preview/engine/formOpeningSnapshot";
 import type { PreviewScreen } from "@/lib/preview/engine/types";
+import { formSearchReads } from "@/lib/preview/engine/xpathInstances";
 import { useCases } from "@/lib/preview/hooks/useCaseDataBinding";
 import { usePreviewMenuSource } from "@/lib/preview/hooks/usePreviewMenuSource";
+import { usePreviewStandingSearchesForEntry } from "@/lib/preview/hooks/usePreviewStandingSearch";
 import { useReloadableResource } from "@/lib/preview/hooks/useReloadableResource";
 import { useRestoreScopeKey } from "@/lib/preview/hooks/useRestoreScopeKey";
 import {
@@ -37,6 +40,7 @@ import {
 	useEditMode,
 	usePreviewCaseTarget,
 	usePreviewDevice,
+	usePreviewEntryPointLaunch,
 	usePreviewMenuCaseSelections,
 	usePreviewPersonaUuid,
 	usePreviewResumedDraft,
@@ -172,6 +176,28 @@ function ConfiguredFormEntry({
 	const navigate = useNavigate();
 	const session = useBuilderSessionApi();
 	const target = current?.formUuid === screen.formUuid ? current : undefined;
+	const entryPoint = usePreviewEntryPointLaunch();
+	const standingSearches = usePreviewStandingSearchesForEntry();
+	const direct =
+		target?.openedByLink ||
+		entryPoint?.formTarget?.formUuid === screen.formUuid;
+	const searchFrames = useMemo(() => {
+		const needed = formSearchReads(doc, screen.formUuid, screen.moduleUuid);
+		if (needed.size === 0) return undefined;
+		const references: FormSearchFrameReference[] = [];
+		if (!direct)
+			for (const menu of needed.keys()) {
+				const search = standingSearches[menu];
+				if (search?.kind === "running") return null;
+				if (search?.kind === "completed" && search.resultReceipt !== undefined)
+					references.push({
+						menu,
+						submission: search.submission,
+						resultReceipt: search.resultReceipt,
+					});
+			}
+		return references;
+	}, [doc, direct, screen.formUuid, screen.moduleUuid, standingSearches]);
 	const stored =
 		target?.opening?.binding.run === run &&
 		target.opening.binding.module === screen.moduleUuid
@@ -273,6 +299,7 @@ function ConfiguredFormEntry({
 			autoSettled,
 			parentChoices,
 			linkedChoices,
+			searchFrames,
 		}),
 		[
 			app,
@@ -285,6 +312,7 @@ function ConfiguredFormEntry({
 			autoSettled,
 			parentChoices,
 			linkedChoices,
+			searchFrames,
 		],
 	);
 	const initial = useReloadableResource<RequestResult>({
@@ -298,7 +326,7 @@ function ConfiguredFormEntry({
 		prepare: () => {
 			if (stored && issuedHere.current === stored.binding.evidence.signature)
 				return { notReady: { kind: "ready", opening: stored } };
-			if (!app || (!stored && !autoSettled))
+			if (!app || (!stored && (!autoSettled || searchFrames === null)))
 				return { notReady: { kind: "loading" } };
 			return {
 				fetch: async () => {
@@ -327,6 +355,7 @@ function ConfiguredFormEntry({
 								: {
 										bound: bound?.map((choice) => choice.caseId),
 										parentChoices,
+										calculationSearches: searchFrames ?? undefined,
 										carried: linkedChoices?.map((row) => ({
 											selection: row.selectionUuid,
 											caseId: row.caseId,

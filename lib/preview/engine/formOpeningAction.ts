@@ -47,6 +47,7 @@ import { FormEvaluationInputError } from "./formEvaluationTypes";
 import {
 	type FormOpeningAudience,
 	type FormOpeningProjection,
+	formSearchFrameReferencesSchema,
 	openingCaseData,
 	restoreOpeningCases,
 	restoreOpeningLookup,
@@ -68,6 +69,7 @@ import {
 	signReceiptRunTransition,
 	verifyFormOpening,
 } from "./signedFormOpening";
+import { readSubmissionSearchFrames } from "./submissionSearchFrames";
 import {
 	evaluateFormOpeningActions,
 	InvalidWebActivityWindowError,
@@ -92,6 +94,7 @@ const requestSchema = z.strictObject({
 	bound: z.array(z.string().min(1)).optional(),
 	boundedFlatClose: z.literal(true).optional(),
 	parentChoices: z.record(uuidSchema, z.array(z.string().min(1))).optional(),
+	calculationSearches: formSearchFrameReferencesSchema.optional(),
 	previous: signedOpeningSchema.optional(),
 	restore: z.literal(true).optional(),
 	resumeInto: z.uuid().optional(),
@@ -221,6 +224,7 @@ async function readOpening(
 		const previous =
 			args.previous &&
 			(await verifyFormOpening(secret, audience, args.previous));
+		if (previous && args.calculationSearches !== undefined) return reopen;
 		const profile = authoredBoundedFlatSelection(doc, args.module, args.form);
 		if (profile || args.boundedFlatClose || previous?.boundedFlatClose) {
 			if (
@@ -645,6 +649,19 @@ async function readOpening(
 		)
 			return reopen;
 		const primaryCaseIds = ownCaseId ? [ownCaseId] : bound;
+		const calculationSearches =
+			previous?.calculationSearches ?? args.calculationSearches;
+		if (calculationSearches?.length && !args.restore)
+			await readSubmissionSearchFrames({
+				doc,
+				appId: args.app,
+				formUuid: args.form,
+				moduleUuid: args.module,
+				device,
+				personaUuid: args.persona,
+				references: calculationSearches,
+				openedCases: { ...parentChoices, [args.module]: primaryCaseIds },
+			});
 		const actions =
 			!reached.nextSelection && !args.restore
 				? await evaluateFormOpeningActions({
@@ -665,6 +682,7 @@ async function readOpening(
 			carried: [...carried.values()],
 			...(Object.keys(parentChoices).length && { parentChoices }),
 			primaryCaseIds,
+			calculationSearches,
 			...(activity && { webActivity: activity }),
 			...(actions?.caseCreateIds && { caseCreateIds: actions.caseCreateIds }),
 			...(submittedCaseIds.size > 0 && {
