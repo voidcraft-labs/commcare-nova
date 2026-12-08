@@ -612,10 +612,13 @@ def compare(before: str | None, after: str | None, languages=None):
             yield ("changed", at, path, a[at][1], b[at][1])
 
 
+ITEMSET_ROW_REFS = (
+    "/:control/itemset/label/@ref", "/:control/itemset/sort/@ref", "/:control/itemset/value/@ref",
+)
+
+
 def _case_choice_projection_spelling(path, at, a, b, instances):
-    if not path.endswith((
-        "/:control/itemset/label/@ref", "/:control/itemset/sort/@ref", "/:control/itemset/value/@ref",
-    )):
+    if not path.endswith(ITEMSET_ROW_REFS):
         return False
     source = at.rsplit("/", 2)[0] + "/@nodeset"
     if source not in a or source not in b:
@@ -682,6 +685,10 @@ def _expression(path: str) -> bool:
 def _context(at: str, root_name=DATA):
     """The steps of the node a part at ``at`` is about (``/data/a/:bind/@calculate`` gives ``("data", "a")``), or
     None for a part that names no node."""
+    # Itemset projections execute in the candidate row, which can be in a
+    # different instance from the question that owns the itemset.
+    if at.endswith(ITEMSET_ROW_REFS):
+        return None
     steps = []
     for token in at.split("/")[1:]:
         if token.startswith(":"):
