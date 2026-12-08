@@ -3,3 +3,5 @@
 --project unit lib/commcare/reader/expressions lib/commcare/xpath lib/commcare/csql
 --project unit lib/agent/authoring lib/case-store/sql
 --project unit components/builder/shared components/builder/case-operations lib/mcp/__tests__/servedSchemas.test.ts lib/preview/xpath
+--project unit lib/domain/__tests__/fieldDisplay.test.ts lib/commcare/__tests__/caseWriteBoundary.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.keys.test.ts lib/doc/__tests__/scalarWriterCatalog.test.ts lib/commcare/validator/__tests__/caseOperations.test.ts components/builder/case-operations/__tests__/caseOperationValidByConstruction.test.ts
+--project postgres lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts
