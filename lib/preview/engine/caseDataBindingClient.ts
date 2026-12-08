@@ -42,7 +42,10 @@ import {
 // Leaf module for the same client-bundle reason as `errors` above: the
 // canonical scalar-name map is pure data, while the case-store barrel would
 // pull connection code into this client boundary.
-import { restoredCaseValue } from "@/lib/case-store/restoredCaseValue";
+import {
+	restoredCasePropertyText,
+	restoredCaseValue,
+} from "@/lib/case-store/restoredCaseValue";
 import { RESERVED_SCALAR_COLUMN_BY_PROPERTY } from "@/lib/case-store/sql/dataTypeTokens";
 import type { BlueprintDoc } from "@/lib/domain";
 import { pickByKeys } from "@/lib/domain";
@@ -306,8 +309,11 @@ export function caseRowDisplaySourceValue(
 			);
 		return restoredCaseValue(row, field, raw);
 	}
-	if (reading === "results" && field === "owner_id")
-		return row.owner_id || row.modified_by || "";
+	if (reading === "results") {
+		if (field === "owner_id") return row.owner_id || row.modified_by || "";
+		if (typeof raw === "number" && row.decimalProperties?.includes(field))
+			return restoredCasePropertyText(raw, "decimal");
+	}
 	return raw;
 }
 

@@ -4178,11 +4178,11 @@ async function resolveOperationProgram(
 							? write.value
 							: submittedCaptureLink(args, instance, captureLink),
 					keepsCaseLeaf:
-						!write.fromLinkedRecord &&
 						!isScalarColumnWrite(write.property) &&
-						acceptsRetainedCaseText(
-							writeDataType(program, instance.envelope, writeIndex),
-						),
+						(write.fromLinkedRecord ||
+							acceptsRetainedCaseText(
+								writeDataType(program, instance.envelope, writeIndex),
+							)),
 					...((write.untypedAnswer ||
 						(!write.fromLinkedRecord &&
 							!isScalarColumnWrite(write.property) &&

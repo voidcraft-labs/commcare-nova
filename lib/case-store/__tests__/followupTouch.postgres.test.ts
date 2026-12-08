@@ -14,7 +14,9 @@ import { type CaseType, calculatedColumn } from "@/lib/domain";
 import {
 	coalesce,
 	concat,
+	dateCoerce,
 	eq,
+	formField,
 	gt,
 	ifExpr,
 	isBlank,
@@ -61,6 +63,17 @@ const PATIENT: CaseType = {
 		{ name: "notes", label: proseText("Notes"), data_type: "text" },
 		{ name: "userid", label: proseText("User"), data_type: "decimal" },
 		{ name: "weight", label: proseText("Weight"), data_type: "decimal" },
+		{ name: "numeric_cast", label: proseText("Cast"), data_type: "decimal" },
+		{
+			name: "numeric_remainder",
+			label: proseText("Remainder"),
+			data_type: "decimal",
+		},
+		{
+			name: "missing_weight",
+			label: proseText("Unused weight"),
+			data_type: "decimal",
+		},
 		{ name: "case-id", label: proseText("Saved ID"), data_type: "text" },
 	],
 };
@@ -151,6 +164,16 @@ function ownCaseProgram(
 	};
 }
 
+function submissionReceipt(entry: number) {
+	return {
+		entryKey: `followup-touch-${entry}`,
+		formUuid: FORM_UUID,
+		expectedAppMutationSeq: 0,
+		blueprintDigest: "0".repeat(64),
+		requestDigest: `followup-touch-request-${entry}`,
+	};
+}
+
 function submit(
 	store: PostgresCaseStore,
 	ordinary: Extract<
@@ -164,13 +187,7 @@ function submit(
 		appId: APP_ID,
 		ordinary,
 		operations: ownCaseProgram(ordinary.kind, ordinary.caseIds, rest),
-		submissionReceipt: {
-			entryKey: `followup-touch-${entry}`,
-			formUuid: FORM_UUID,
-			expectedAppMutationSeq: 0,
-			blueprintDigest: "0".repeat(64),
-			requestDigest: `followup-touch-request-${entry}`,
-		},
+		submissionReceipt: submissionReceipt(entry),
 	});
 }
 
@@ -198,7 +215,7 @@ describe("a follow-up that writes nothing", () => {
 				"Alice",
 			);
 			if (openedBy)
-				await dbHandle.db
+				await (dbHandle.db as Kysely<Database>)
 					.updateTable("cases")
 					.set({ opened_by: openedBy })
 					.where("app_id", "=", APP_ID)
@@ -506,6 +523,146 @@ describe("a follow-up that writes nothing", () => {
 	);
 
 	it.each([
+		["string", "007", "7", "007"],
+		["string", "blue", "7", "blue"],
+		["string", "1.0E7", "7", "1.0E7"],
+		["string", "1234567890123457", "7", "1234567890123457"],
+		["number", "7", "007", "007"],
+		["number", "9", "007", "9"],
+	] as const)(
+		"saves a bound %s answer %j over retained %j through the change guard",
+		async (held, answer, original, expected) => {
+			const store = makeStore();
+			await seedPatient(store, ALICE, "Alice");
+			await sql`update cases set properties = properties || ${JSON.stringify({ userid: original, weight: answer })}::jsonb where app_id = ${APP_ID} and case_id = ${ALICE}`.execute(
+				dbHandle.db,
+			);
+			const question = testUuid("held-numeric-answer");
+			const answerValue = term(formField(question));
+			await store.applySubmission({
+				appId: APP_ID,
+				submissionReceipt: submissionReceipt(++receipt),
+				ordinary: {
+					kind: "followup",
+					caseType: "patient",
+					caseIds: [ALICE],
+					selection: { kind: "single", maximum: 1 },
+				},
+				operations: {
+					...ownCaseProgram(
+						"followup",
+						[ALICE],
+						[
+							envOp({
+								uuid: testUuid("save-held-copy"),
+								id: "save_held_copy",
+								action: "update",
+								caseType: "patient",
+								target: { kind: "session" },
+								writes: [
+									{
+										property: "userid",
+										value: answerValue,
+										onlyIfChanged: true,
+									},
+									{
+										property: "notes",
+										condition: eq(answerValue, term(prop("patient", "userid"))),
+										value: term(literal("Same answer")),
+									},
+									{
+										property: "numeric_cast",
+										value: coalesce(
+											{ kind: "double", value: answerValue },
+											term(literal(-1)),
+										),
+									},
+									{
+										property: "numeric_remainder",
+										value: coalesce(
+											{
+												kind: "arith",
+												op: "mod",
+												left: answerValue,
+												right: term(literal(2)),
+											},
+											term(literal(-1)),
+										),
+									},
+								],
+							}),
+						],
+					),
+					formFieldTypes: new Map([[question, "decimal"]]),
+					formFieldHeld: new Map([[question, held]]),
+					scopes: [
+						{ iterations: [{ formFields: new Map([[question, answer]]) }] },
+					],
+				},
+			});
+			const restored = await store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+			expect(restored.rows[0]?.properties).toEqual({
+				notes: held === "number" && answer === "7" ? "Same answer" : "original",
+				weight: answer,
+				userid: expected,
+				numeric_cast: /^\d+$/.test(answer) ? String(Number(answer)) : "-1",
+				numeric_remainder: /^\d+$/.test(answer)
+					? String(Number(answer) % 2)
+					: "-1",
+			});
+		},
+	);
+
+	it.each([
+		["string", "2024-02-29", "2024-02-29"],
+		["number", "4", "1970-01-05"],
+	] as const)(
+		"converts a calculated %s by its actual value class",
+		async (held, answer, day) => {
+			const store = makeStore();
+			await seedPatient(store, ALICE, "Alice");
+			const question = testUuid("bound-date-calculation");
+			const operation = envOp({
+				uuid: testUuid("write-bound-day"),
+				id: "write_day",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				writes: [
+					{ property: "notes", value: dateCoerce(term(formField(question))) },
+				],
+			});
+			await store.applySubmission({
+				appId: APP_ID,
+				submissionReceipt: submissionReceipt(++receipt),
+				ordinary: {
+					kind: "followup",
+					caseType: "patient",
+					caseIds: [ALICE],
+					selection: { kind: "single", maximum: 1 },
+				},
+				operations: {
+					...ownCaseProgram("followup", [ALICE], [operation]),
+					formFieldTypes: new Map([[question, "decimal"]]),
+					formFieldHeld: new Map([[question, held]]),
+					scopes: [
+						{ iterations: [{ formFields: new Map([[question, answer]]) }] },
+					],
+				},
+			});
+			const [row] = await store.query({
+				appId: APP_ID,
+				caseType: "patient",
+				reading: SEARCH_READING,
+			});
+			expect(row.properties.notes).toBe(day);
+		},
+	);
+
+	it.each([
 		[7, true, "7.0"],
 		[10_000_000, true, "1.0E7"],
 		["007", true, "007"],
@@ -559,6 +716,10 @@ describe("a follow-up that writes nothing", () => {
 				term(literal("ID ")),
 				coalesce(term(prop("patient", "userid")), term(literal("unknown"))),
 			);
+			const recoveredValue = coalesce(
+				{ kind: "double", value: term(prop("patient", "missing_weight")) },
+				term(prop("patient", "userid")),
+			);
 			const dose = concat(
 				term(literal("Dose ")),
 				coalesce(term(prop("patient", "weight")), term(literal(0.0001))),
@@ -576,11 +737,17 @@ describe("a follow-up that writes nothing", () => {
 					),
 					calculatedColumn(testUuid("calculated-case-label"), "Label", label),
 					calculatedColumn(testUuid("calculated-dose"), "Dose", dose),
+					calculatedColumn(
+						testUuid("case-nan-fallback"),
+						"Recovered value",
+						recoveredValue,
+					),
 				],
 			});
 			expect(displayed[0]?.calculated).toEqual({
 				[testUuid("copied-case-value")]: expected,
 				[testUuid("calculated-case-label")]: `ID ${expected}`,
+				[testUuid("case-nan-fallback")]: expected,
 				[testUuid("calculated-dose")]:
 					`Dose ${stored === "" ? "1.0E-4" : stored === 7 ? "7.0" : stored === 10_000_000 ? "1.0E7" : stored}`,
 			});
@@ -657,10 +824,11 @@ describe("a follow-up that writes nothing", () => {
 				caseTypeSchemas: SCHEMAS,
 				calculated: [resultComparison],
 			});
+			expect(caseRowDisplayValue(results[0], "weight", "results")).toBe(
+				stored === 7 ? "7.0" : stored === 10_000_000 ? "1.0E7" : stored,
+			);
 			expect(results[0]?.calculated?.[resultComparison.uuid]).toBe(
-				copy && stored !== "" && typeof stored === "string"
-					? "Same"
-					: "Different",
+				copy && stored !== "" ? "Same" : "Different",
 			);
 			for (const [other, matches] of [
 				[term(prop("patient", "userid")), copy && stored !== ""],

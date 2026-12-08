@@ -76,6 +76,7 @@ export function searchResultsSnapshotFromInstance(
 		rows,
 		indices,
 		primaryIds,
+		propertyTypes,
 		selectableIds,
 		indexedSupportingIds = [],
 	}: SearchResultInstance,
@@ -122,6 +123,7 @@ export function searchResultsSnapshotFromInstance(
 			indices: indicesByCase.get(row.case_id) ?? [],
 		})),
 		totalMatches: primaryIds.length,
+		...(propertyTypes !== undefined && { propertyTypes }),
 		...(selectableIds && { selectableIds }),
 		...(indexed && { indexed }),
 	};

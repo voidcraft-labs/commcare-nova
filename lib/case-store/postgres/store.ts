@@ -2116,7 +2116,6 @@ export class PostgresCaseStore implements CaseStore {
 							selected.caseTypeSchemas,
 						),
 					),
-					rowContext.reading === "results" ? "results" : "casedb",
 				);
 			},
 		);
@@ -2507,12 +2506,7 @@ export class PostgresCaseStore implements CaseStore {
 				args.caseTypeSchemas,
 			),
 		);
-		return this.restoreDecimalMetadata(
-			exprCtx.db,
-			args.appId,
-			shaped,
-			args.reading.columns,
-		);
+		return this.restoreDecimalMetadata(exprCtx.db, args.appId, shaped);
 	}
 
 	async holdsDeviceCases(args: {
@@ -3132,9 +3126,7 @@ export class PostgresCaseStore implements CaseStore {
 		db: Kysely<Database>,
 		appId: string,
 		rows: T[],
-		reading: QueryArgs["reading"]["columns"],
 	): Promise<T[]> {
-		if (reading !== "casedb") return rows;
 		const types = rows.flatMap((row) =>
 			Object.values(row.properties).some((value) => typeof value === "number")
 				? [row.case_type]
@@ -3413,7 +3405,6 @@ export class PostgresCaseStore implements CaseStore {
 					args.caseTypeSchemas,
 				),
 			),
-			args.reading.columns,
 		);
 		const groups: { key: string; rows: CaseRowWithCalculated[] }[] = [];
 		for (const [index, row] of rows.entries()) {
@@ -5628,7 +5619,6 @@ export class PostgresCaseStore implements CaseStore {
 				db,
 				args.appId,
 				rows.map(publicCaseRow),
-				"casedb",
 			);
 		}
 
@@ -5691,7 +5681,6 @@ export class PostgresCaseStore implements CaseStore {
 			db,
 			args.appId,
 			(rows as unknown as CaseRow[]).map(publicCaseRow),
-			"casedb",
 		);
 	}
 

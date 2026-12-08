@@ -267,6 +267,8 @@ export function compileExpression(
 		}
 		case "date-coerce": {
 			const value = decodedSearchOperand(expr.value, ctx, "date");
+			if (canReturnNumericCaseText(value, ctx))
+				return compileCaseCopyDate(value, ctx);
 			if (isNumericOperand(value, ctx)) {
 				checkSearchEpochDays(value, "date", ctx);
 				return compileCoreDayNumber(
@@ -679,6 +681,12 @@ export function compileCaseScalar(
 		ctx.formFieldHeld?.get(expr.term.uuid) === "string"
 	)
 		return sql`to_jsonb((${compileTerm(expr.term, ctx)})::text)`;
+	if (
+		expr.kind === "term" &&
+		expr.term.kind === "field" &&
+		ctx.formFieldHeld?.get(expr.term.uuid) === "string"
+	)
+		return sql`to_jsonb((${compileTerm(expr.term, ctx)})::text)`;
 	if (isNumericOperand(expr, ctx)) {
 		if (
 			expr.kind === "term" &&
@@ -870,6 +878,21 @@ function caseScalarNumber(
 		then coalesce((${value}->>0)::float8, 'NaN'::float8) else ${parsed} end)`;
 }
 
+function compileCaseCopyDate(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> {
+	const value = sql.ref("case_date.value");
+	const text = sql`(${value} #>> '{}')`;
+	const numeric = sql`nullif((${value}->>0)::float8, 'NaN'::float8)`;
+	const zone = resolveViewerTimeZone(ctx.bindings.viewerTimeZone);
+	const day = compileCoreDayNumber(numeric, ctx.reading, zone);
+	const parsed = javaLocalTimestamp(zone, compilePinnedInstant(text, zone));
+	return sql`(select case when jsonb_typeof(${value}) = 'array' then ${day}
+		else (${parsed})::date end
+		from (select ${compileCaseScalar(expr, ctx)} as value offset 0) as case_date)`;
+}
+
 export function caseScalarEquality(
 	left: AliasableExpression<unknown>,
 	right: AliasableExpression<unknown>,
@@ -899,7 +922,7 @@ export function numericCaseValue(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ) {
-	return sql<number>`(${orderedCaseNumber(expr, ctx)})::numeric`;
+	return sql<number>`(${orderedCaseNumber(expr, ctx)})::text::numeric`;
 }
 
 function javaIntOperand(expr: DomainExpression, ctx: ExpressionCompileContext) {
@@ -2017,7 +2040,12 @@ function compileTemporalBranch(
 	ctx: ExpressionCompileContext,
 	promoteDate: boolean,
 ): AliasableExpression<unknown> {
-	const compiled = compileExpression(value, ctx);
+	const compiled =
+		value.kind === "term" &&
+		value.term.kind === "field" &&
+		canReturnNumericCaseText(value, ctx)
+			? compileCast(value, "numeric", ctx)
+			: compileExpression(value, ctx);
 	return promoteDate
 		? compilePinnedInstant(
 				compiled,

@@ -118,6 +118,10 @@ export interface SearchResultsSnapshot {
 	readonly selectableIds?: readonly string[];
 	/** Formplayer loaded the XML into case storage; older receipts hold the raw XML shape. */
 	readonly indexed?: true;
+	/** The case declarations that supplied this response. Older receipts may not have them. */
+	readonly propertyTypes?: Readonly<
+		Record<string, Readonly<Record<string, CasePropertyDataType>>>
+	>;
 }
 
 export type LoadSearchResultsSnapshotResult =
@@ -1081,6 +1085,7 @@ export function searchResultsXPathInstance(
 	catalog: readonly CaseType[],
 	instanceId: string = INLINE_SEARCH_RESULTS_INSTANCE,
 	indexed?: true,
+	snapshotTypes?: SearchResultsSnapshot["propertyTypes"],
 ): XPathInstance {
 	const propertyTypes = new Map(
 		catalog.map((caseType) => [
@@ -1180,7 +1185,12 @@ export function searchResultsXPathInstance(
 							value:
 								indexed && name === "case-id"
 									? row.case_id
-									: searchResultPropertyText(value, types?.get(name)),
+									: searchResultPropertyText(
+											value,
+											snapshotTypes === undefined
+												? types?.get(name)
+												: snapshotTypes[row.case_type]?.[name],
+										),
 						}),
 					),
 					...(indices.length === 0 && !indexed
@@ -1387,6 +1397,7 @@ export function secondaryXPathInstances(args: {
 							args.caseTypes ?? [],
 							ownResults,
 							args.searchResults.indexed,
+							args.searchResults.propertyTypes,
 						),
 					] as const,
 				]),
@@ -1411,6 +1422,7 @@ export function secondaryXPathInstances(args: {
 						args.caseTypes ?? [],
 						result,
 						search.results.indexed,
+						search.results.propertyTypes,
 					),
 				]);
 			return instances;
