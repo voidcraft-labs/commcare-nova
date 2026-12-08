@@ -5769,11 +5769,13 @@ async function resolveOperationProgram(
 							? dayText(evaluated, program.viewerTimeZone ?? "UTC")
 							: evaluated;
 				} else {
-					// A bound answer the form holds as text submits its text into
-					// the untyped update leaf, a number property's included:
-					// only an answer the form holds as a number is converted.
+					// A question's answer the form holds as text submits its text
+					// into the untyped update leaf, a number property's included:
+					// only an answer the form holds as a number, or a calculation's,
+					// is converted.
 					const keepsHeldText =
 						answerField?.link === false &&
+						!calculatedAnswer &&
 						program.formFieldHeld?.get(answerField.field) === "string" &&
 						(submittedType === "int" || submittedType === "decimal") &&
 						typeof evaluated === "string" &&
