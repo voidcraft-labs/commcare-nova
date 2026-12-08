@@ -51377,6 +51377,61 @@
 		]
 	},
 	{
+		"id": "hq-search/standalone-search-result-calculation-search-only",
+		"base": "hq-search",
+		"entry": "expressions-and-data/scoped-search-input-results-read",
+		"declaration": {
+			"runsOnlyOn": "web-apps",
+			"splitDatetime": false
+		},
+		"change": {
+			"op": "named",
+			"name": "standalone_search_result_calculation_search_only"
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/columns/1/searchResultCalculation/expression/kind",
+				"value": "concat"
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/columns/2/header",
+				"value": "Search inputs"
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/columns/2/searchResultCalculation/searchOnly",
+				"value": true
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/columns/2/searchResultCalculation/expression/kind",
+				"value": "concat"
+			}
+		]
+	},
+	{
 		"id": "hq-search/search-input-in-the-results-detail",
 		"base": "hq-search",
 		"entry": "menus-and-case-lists/standalone-search-result-list-answer-without-web-apps",

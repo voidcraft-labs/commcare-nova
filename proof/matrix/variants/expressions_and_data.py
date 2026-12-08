@@ -588,6 +588,24 @@ def standalone_search_result_calculation_of_two_answers(authoring, app_id):
     )
 
 
+def standalone_search_result_calculation_search_only(authoring, app_id):
+    """The same combination of a Search result's name with two submitted answers, the district's absence included,
+    as an unguarded long-only field and as the list's calculated column, so each shows only on Search results, as
+    ``proof/webapps/test_search.py::test_search_result_calculation_combines_the_row_with_two_submitted_fields``
+    (``search-only-detail``) saves it in HQ's Case List page and runs it in Web Apps."""
+    village = "instance('search-input:results')/input/field[@name = 'village']"
+    district = "instance('search-input:results')/input/field[@name = 'district']"
+    result = (
+        f"concat(./case_name, ': ', string({village}), ': ', "
+        f"if(count({district}) > 0, string({district}), 'any district'))"
+    )
+    ops.set_json(authoring, app_id, "/cloudcare_enabled", True)
+    ops.set_json(authoring, app_id, "/modules/0/search_config/properties/5/input_", "select")
+    ops.set_json(
+        authoring, app_id, "/modules/0/case_details/long/columns/-", _calculated_column("Search inputs", result),
+    )
+    ops.set_json(authoring, app_id, "/modules/0/case_details/short/columns/1/field", result)
+
 
 # Expressions --------------------------------------------------------------------------------------------------------
 
