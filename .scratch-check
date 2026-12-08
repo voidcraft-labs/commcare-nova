@@ -49,3 +49,4 @@ scripts/infra/__tests__/containerArtifacts.test.ts lib/db/__tests__/runHolderWri
 lib/commcare/reader/search/__tests__
 lib/commcare/reader/caseList/__tests__
 lib/commcare/reader/__tests__/targetedReadBack.test.ts proof/corpus/__tests__/hqAuthored.test.ts
+--project unit lib/codemirror lib/agent/tools lib/docs

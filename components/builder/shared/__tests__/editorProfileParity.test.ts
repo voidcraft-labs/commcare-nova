@@ -41,15 +41,19 @@ import {
 import {
 	actingUser,
 	activeRowScope,
+	admitsCallAt,
+	CALL_ROWS,
 	type Expression,
 	type ExpressionContext,
 	type ExpressionSlotRef,
 	eq,
 	expressionContextAtPath,
+	functionCallSeed,
 	type LookupTypeIndex,
 	literal,
 	matchAll,
 	matchesPattern,
+	offeredCalls,
 	prop,
 	sessionContext,
 	slotContext,
@@ -67,6 +71,7 @@ import {
 } from "@/lib/domain/referenceSlots";
 import { editorAxesForSlot, editorAxesOf } from "../editorAxes";
 import { caseDataInScope } from "../editorSchemas";
+import { isAuthorableExpressionKind } from "../expressionEditorSchemas";
 import type { EditorLookupTableDecl } from "../lookupTablePresentation";
 
 const TABLE: LookupTableId = lookupTableIdSchema.parse(
@@ -753,6 +758,29 @@ describe("the editor's axes are the slot's profile", () => {
 					"a pattern match",
 				).toBe(axes.patternMatching === true);
 			}
+		},
+	);
+
+	// A function: the card's menu offers a stored call exactly where the
+	// gate admits its seed, and the kind menu offers the function card
+	// exactly where it offers one.
+	it.each(SLOTS.map((ref) => [label(ref), ref] as const))(
+		"offers each function of %s exactly where the gate admits it",
+		(_name, ref) => {
+			const built = editorAxesForSlot(doc, ref, LOOKUP_TYPES, TABLES);
+			if (built === undefined) throw new Error("the fixture owns this slot");
+			const { context } = built;
+			const admits = admitsCallAt(context);
+			const offered = new Set(
+				offeredCalls(context, admits).map((offer) => offer.name),
+			);
+			for (const [name] of CALL_ROWS)
+				expect(offered.has(name), `${name}`).toBe(
+					admits(functionCallSeed(name)),
+				);
+			expect(
+				isAuthorableExpressionKind("call", { expressionContext: context }),
+			).toBe(offered.size > 0);
 		},
 	);
 
