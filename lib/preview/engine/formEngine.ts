@@ -6359,13 +6359,19 @@ export class FormEngine {
 		action: AuthoredReadyAction,
 		calculated: Set<string>,
 	): Generator<InitializationRead, void, InitializationValue> {
-		if ("selection" in action)
-			yield* this.initializeSelectedCaseRows(
-				action.selection,
-				this.rootPath,
+		if ("selection" in action) {
+			const { selection, assign } = action;
+			const selected = this.selectedCases[selection.instance] ?? [];
+			const path = selection[assign];
+			this.instance.set(
+				path,
+				assign === "ids" ? selected.join(" ") : String(selected.length),
+			);
+			yield* this.initializeExpressions(
+				this.dag.getAffectedInitialization([path], this.repeatCounts),
 				calculated,
 			);
-		else yield* this.initializePhysicalCaseValue(action, calculated);
+		} else yield* this.initializePhysicalCaseValue(action, calculated);
 	}
 
 	private *initializeSelectedCaseRows(
@@ -6377,29 +6383,31 @@ export class FormEngine {
 		const selected = this.selectedCases[scope.instance] ?? [];
 		const ids = rebaseOntoContext(scope.ids, parent);
 		const count = rebaseOntoContext(scope.count, parent);
-		this.instance.set(ids, selected.join(" "));
-		this.instance.set(count, String(selected.length));
-		if (scope.currentIndex !== undefined)
-			this.instance.set(
-				rebaseOntoContext(scope.currentIndex, parent),
-				String(selected.length),
-			);
-		this.instance.setRepeatCount(row, selected.length);
+		if (scope.currentIndex === undefined) {
+			this.instance.set(ids, selected.join(" "));
+			this.instance.set(count, String(selected.length));
+		}
+		this.instance.setRepeatCount(row, 0);
 		for (const [index, choice] of selected.entries()) {
-			const context = `${row}[${index}]`;
+			const position = this.instance.addRepeatInstance(row);
+			const context = `${row}[${position}]`;
 			const id = rebaseOntoContext(scope.id, context);
 			const ordinal = rebaseOntoContext(scope.index, context);
 			this.instance.set(id, choice);
 			this.instance.set(ordinal, String(index));
-		}
-		for (const [index] of selected.entries()) {
 			yield* this.initializeExpressions(
-				this.dag.getRootedInitialization(`${row}[${index}]`, this.repeatCounts),
+				this.dag.getRootedInitialization(context, this.repeatCounts),
 				calculated,
 			);
 		}
+		const changed = [ids, count];
+		if (scope.currentIndex !== undefined) {
+			const index = rebaseOntoContext(scope.currentIndex, parent);
+			this.instance.set(index, String(selected.length));
+			changed.push(index);
+		}
 		yield* this.initializeExpressions(
-			this.dag.getAffectedInitialization([ids, count], this.repeatCounts),
+			this.dag.getAffectedInitialization(changed, this.repeatCounts),
 			calculated,
 		);
 	}
@@ -6620,6 +6628,15 @@ export class FormEngine {
 					.flatMap((path) => this.dag.initializationExpressions(path)),
 				calculated,
 			);
+		// Core initializes the form before walking its controls. A selected
+		// repeat's ready actions set its count, but FormEntryModel creates
+		// each row only when it walks the repeat. A starting value can see
+		// the count and still read no generated case transactions.
+		if (freshRoot) {
+			for (const scope of program?.selectedScopes ?? [])
+				if (scope.currentIndex !== undefined)
+					yield* this.initializeSelectedCaseRows(scope, prefix, calculated);
+		}
 		for (const { node, path } of fields) {
 			if (node.field.kind !== "repeat") continue;
 			if (healing && !this.pendingSectionRepeats.has(path)) {

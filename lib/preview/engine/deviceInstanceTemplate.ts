@@ -123,9 +123,12 @@ export interface DeviceSelectedCaseScope {
 	readonly instance: string;
 }
 
-export type AuthoredReadyAction =
-	| CaseReadyAction
-	| { readonly selection: DeviceSelectedCaseScope };
+interface SelectedCaseReadyAction {
+	readonly selection: DeviceSelectedCaseScope;
+	readonly assign: "ids" | "count";
+}
+
+export type AuthoredReadyAction = CaseReadyAction | SelectedCaseReadyAction;
 
 interface ManagedCaseReady extends CaseReadyAction {
 	/** How many HQ case preloads precede this action in the model. */
@@ -383,7 +386,7 @@ export function deviceFormProgram(
 		}
 	}
 	const selectedScopes: DeviceSelectedCaseScope[] = [];
-	const selectedReadyPaths = new Map<string, DeviceSelectedCaseScope>();
+	const selectedReadyPaths = new Map<string, SelectedCaseReadyAction>();
 	const selectedPaths = new Set<string>();
 	for (const plan of selectedCaseScopes) {
 		const row = storagePaths.get(plan.row.toXPath())?.[0];
@@ -430,8 +433,16 @@ export function deviceFormProgram(
 			instance: plan.instance,
 		};
 		selectedScopes.push(scope);
-		if (plan.currentIndex !== undefined)
-			selectedReadyPaths.set(plan.count.toXPath(), scope);
+		if (plan.currentIndex !== undefined) {
+			selectedReadyPaths.set(plan.ids.toXPath(), {
+				selection: scope,
+				assign: "ids",
+			});
+			selectedReadyPaths.set(plan.count.toXPath(), {
+				selection: scope,
+				assign: "count",
+			});
+		}
 		for (const path of [
 			plan.row,
 			plan.ids,
@@ -620,7 +631,7 @@ export function deviceFormProgram(
 		}
 		const selection = selectedReadyPaths.get(action.ref);
 		if (selection !== undefined) {
-			pending.push({ selection });
+			pending.push(selection);
 			continue;
 		}
 		if (!rootCasePaths.has(action.ref)) continue;
