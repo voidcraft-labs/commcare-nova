@@ -11150,6 +11150,15 @@ it.each([
 	},
 );
 
+const filteredRepeatCaseFixtures = new Map([
+	["second-repeat-row", "root-worker-reads-case_name-members-2"],
+	["first-case-name-at-each-row", "root-worker-reads-case_name-1-members"],
+	["fractional-position", "root-worker-reads-fractional-position"],
+	["filter-then-rank", "root-worker-reads-filter-then-rank"],
+	["rerank-single-row", "root-worker-reads-rerank-single-row"],
+	["filter-leaf-value", "root-worker-reads-filter-leaf-value"],
+]);
+
 it.each(
 	[0, 2]
 		.flatMap((repeatRows) =>
@@ -11169,7 +11178,7 @@ it.each(
 		)
 		.concat(
 			[1, 2].flatMap((repeatRows) =>
-				["second-repeat-row", "first-case-name-at-each-row"].map((facet) => ({
+				[...filteredRepeatCaseFixtures.keys()].map((facet) => ({
 					repeatRows,
 					facet,
 				})),
@@ -11181,12 +11190,7 @@ it.each(
 	async ({ repeatRows, facet }) => {
 		const showId = facet === "visible-in-data";
 		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic repeat visit identity proof");
-		const filteredFixture =
-			facet === "second-repeat-row"
-				? "root-worker-reads-case_name-members-2"
-				: facet === "first-case-name-at-each-row"
-					? "root-worker-reads-case_name-1-members"
-					: undefined;
+		const filteredFixture = filteredRepeatCaseFixtures.get(facet ?? "");
 		const file =
 			filteredFixture ??
 			`worker-write-from-conditional-repeat-create${facet === undefined ? "" : `-${facet}`}`;
@@ -11363,7 +11367,7 @@ it.each(
 					viewerTimeZone,
 				).slice(0, 10);
 			const workerValue = filteredFixture
-				? visitId === undefined
+				? visitId === undefined || facet === "rerank-single-row"
 					? "0:"
 					: "1:member-1"
 				: visitId === undefined

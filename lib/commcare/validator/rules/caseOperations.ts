@@ -130,6 +130,7 @@ import {
 	formExpressionFacts,
 	slotContext,
 } from "@/lib/domain/expression/context";
+import { formNodeGraph } from "@/lib/domain/expression/formNodes";
 import { scalarRepeatPathFrom } from "@/lib/domain/expression/openingRepeat";
 import { resolveRelationDestination } from "@/lib/domain/expression/relationDestination";
 import {
@@ -3208,8 +3209,7 @@ function validateExpressionSlot(
 				ctx,
 				operation,
 				term,
-				activeRowScope(expressionContextAtPath(expression, typeContext, path))
-					?.kind === "table",
+				expressionContextAtPath(expression, typeContext, path),
 				errors,
 			);
 		},
@@ -3418,7 +3418,7 @@ function validateOperationTerm(
 	ctx: OperationRuleContext,
 	operation: CaseOperation,
 	term: Term,
-	insideLookup: boolean,
+	typeContext: ExpressionContext,
 	errors: ValidationError[],
 ): void {
 	if (term.kind !== "field") return;
@@ -3426,21 +3426,44 @@ function validateOperationTerm(
 	if (field === undefined) return;
 	const fieldRepeat = field.repeat;
 	const operationRepeat = operation.forEach?.repeat;
-	const operationPath =
-		operationRepeat === undefined
+	const form = typeContext.form;
+	const candidate = typeContext.contextNode;
+	// A bracket evaluates against the candidate's enclosing rows. current()
+	// still reads from the original case operation's form node.
+	const candidatePath =
+		typeContext.inFormStepTest &&
+		term.spelling !== "current" &&
+		candidate !== undefined &&
+		form !== undefined
+			? (typeContext.formNodeGraph ?? formNodeGraph(form)).path(candidate)
+			: undefined;
+	const operationPath = candidatePath
+		? candidatePath.flatMap((node) =>
+				node.kind === "field" &&
+				node.role === undefined &&
+				ctx.fields.get(node.uuid)?.kind === "repeat"
+					? [node.uuid]
+					: [],
+			)
+		: operationRepeat === undefined
 			? []
 			: (ctx.fields.get(operationRepeat)?.repeatPath ?? []);
 	if (fieldRepeat !== undefined && !operationPath.includes(fieldRepeat)) {
-		const form = formExpressionFacts(ctx.doc, ctx.formUuid);
 		if (form && scalarRepeatPathFrom(form, field.repeatPath, operationPath))
 			return;
 	}
-	if (insideLookup) {
+	if (activeRowScope(typeContext)?.kind === "table" && !candidatePath) {
 		validateLookupFilterFieldCorrelation(ctx, operation, field, errors);
 		return;
 	}
 
-	if (operationCanReadFormField(fieldRepeat, operationRepeat, operationPath))
+	if (
+		operationCanReadFormField(
+			fieldRepeat,
+			candidatePath ? undefined : operationRepeat,
+			operationPath,
+		)
+	)
 		return;
 	if (operationRepeat === undefined) {
 		errors.push(
