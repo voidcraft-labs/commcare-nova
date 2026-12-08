@@ -821,6 +821,56 @@ describe("an advanced form's loads and open actions", () => {
 		},
 	);
 
+	it.each([
+		["აprobe", true],
+		["Ωprobe", false],
+	] as const)(
+		"refuses the never-run open's connection %s only where no worker reads it",
+		async (identifier, refused) => {
+			// HQ's build writes the index element and its bind whatever the open
+			// condition (`xform.py::XFormCaseBlock.add_index_ref`): Web Apps saves the
+			// instance as ASCII and Android API 23 cannot lex a Georgian letter.
+			const { doc } = memberFollowup();
+			const reading = await readCases(doc, {
+				edit: (app) => {
+					const actions = actionsOf(app);
+					const parent = actions.load_update_cases[0] as { case_tag: string };
+					actions.open_cases = [
+						{
+							doc_type: "AdvancedOpenCaseAction",
+							case_tag: "open_new_member",
+							case_type: "member",
+							name_update: { question_path: "/data/age" },
+							repeat_context: "",
+							open_condition: { type: "never" },
+							close_condition: { type: "never" },
+							case_indices: [
+								{
+									doc_type: "CaseIndex",
+									tag: parent.case_tag,
+									reference_id: identifier,
+									relationship: "child",
+								},
+							],
+						},
+					];
+				},
+			});
+			const entry = `${F}/index-identifier-outside-an-xml-element-name`;
+			if (!refused) {
+				expect(findingCodes(reading)).not.toContain(entry);
+				return;
+			}
+			expect(reading.findings).toContainEqual(
+				expect.objectContaining({
+					code: entry,
+					standing: "fix-in-hq",
+					detail: { name: identifier },
+				}),
+			);
+		},
+	);
+
 	it.each([undefined, "web-apps", "android"] as const)(
 		"refuses writing the Web-lexical Georgian connection with platform %s",
 		async (runsOnlyOn) => {

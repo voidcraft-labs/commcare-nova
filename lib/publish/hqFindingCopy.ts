@@ -598,6 +598,8 @@ export const FIX_IN_HQ_ENTRY_SENTENCES: Readonly<Record<string, string>> = {
 		"Web Apps cannot open this form because of the case link's name. Older supported Android versions cannot read the link. In CommCare HQ, you can choose a name that starts with an ASCII letter or underscore and uses only those characters and digits.",
 	"forms-and-case-writes/repeat-open-index-unavailable-on-either-worker":
 		"This repeat creates a case link with a name Web Apps cannot save and Android cannot read. In CommCare HQ, you can use ordinary letters, digits or underscores for the link name.",
+	"forms-and-case-writes/index-identifier-outside-an-xml-element-name":
+		"Web Apps can't open this form because of the case link's name, and older supported Android versions can't read the link. This happens even when the case is never opened, because CommCare HQ adds the link to the form either way. In CommCare HQ, you can choose a link name that starts with an ASCII letter or underscore and uses only those characters and digits.",
 	"forms-and-case-writes/update-key-holding-a-non-ascii-core-name-character":
 		"Neither Web Apps nor older supported Android versions can use this case property name here. Web Apps can't save a form that writes a property name with letters outside ASCII. CommCare can't read some of this name's letters on Android, or on any platform when the form only loads the property. In CommCare HQ, you can choose a name made of unaccented letters, digits, underscores or hyphens. If existing cases use this property, you can move their values before switching the form to the new name.",
 	"forms-and-case-writes/basic-update-key-with-a-roman-numeral":

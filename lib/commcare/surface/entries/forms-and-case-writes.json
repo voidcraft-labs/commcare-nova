@@ -7560,7 +7560,7 @@
 		"id": "forms-and-case-writes/index-identifier-outside-an-xml-element-name",
 		"area": "forms-and-case-writes",
 		"section": "Advanced form actions",
-		"item": "an `AdvancedOpenCaseAction.case_indices[].reference_id` addressable on only one pinned worker outside the root and repeat child connection writers",
+		"item": "an `AdvancedOpenCaseAction.case_indices[].reference_id` only the Web Apps lexer reads (the Android API 23 name table is a subset of Formplayer's), on any open action HQ builds outside the root and repeat writer rows, such as one that never runs, one whose relationship no authored question decides, or one linked to a target other than a load or an earlier open action in scope",
 		"surfaceKeys": [
 			"schema:AdvancedOpenCaseAction.case_indices",
 			"schema:CaseIndex.tag",
@@ -7568,17 +7568,22 @@
 			"schema:CaseIndex.relationship"
 		],
 		"valueClass": "open-action-index-name-outside-xml-name",
-		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: a valid XML local name that has no shared worker spelling, whose connection may be introduced later by a repeat or another open action outside the verified writer shape.",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: broken at runtime. HQ's build writes every open action's index as an element of the form's instance and a bind naming it, whatever the open condition, relationship or target (`xform.py::XFormCaseBlock.add_index_ref`). Web Apps cannot open the form, or add the repeat row, because Formplayer saves the instance as ASCII. Android at the supported floor cannot parse the bind.",
 		"subject": "advanced-forms",
-		"owner": "forms-and-case-management",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "Pinned Formplayer stops the form with SAXParseException even when the open condition is never (`proof/formplayer/test_advanced_index_unicode.py::test_formplayer_refuses_conditional_georgian_index_before_the_answer`), and the pinned Core lexer on Android API 23 rejects the generated index bind (`proof/android/BasicCaseIndexDeviceTest.java`)."
+			}
+		],
 		"platforms": {
-			"kind": "not-applicable",
-			"cell": "n/a"
+			"kind": "none",
+			"cell": "—"
 		},
 		"emission": {
-			"cell": "omit",
-			"markers": ["omit"]
+			"cell": "—",
+			"markers": []
 		},
 		"gates": []
 	},

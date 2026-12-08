@@ -908,6 +908,13 @@ def conditional_open_with_web_only_index(authoring, app_id):
     )
 
 
+def never_open_with_web_only_index(authoring, app_id):
+    """An open that never runs still puts its one-worker index in the instance and a bind on it
+    (``xform.py::XFormCaseBlock.add_index_ref``), outside the active writer rows."""
+    open_visitor_with_web_only_index(authoring, app_id)
+    ops.set_json(authoring, app_id, f"{_VISIT_OPENS}/0/open_condition", _condition("never"))
+
+
 def open_in_repeat_with_web_only_index(authoring, app_id):
     """Put the one-worker index inside the authored Visits repeat, outside the initial instance writer proof."""
     open_in_a_repeat(authoring, app_id)

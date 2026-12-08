@@ -2820,6 +2820,20 @@
 		"change": { "op": "named", "name": "open_visitor_with_web_only_index" }
 	},
 	{
+		"id": "hq-advanced/never-open-index-named-with-a-web-only-letter",
+		"base": "hq-advanced",
+		"entry": "forms-and-case-writes/index-identifier-outside-an-xml-element-name",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "form",
+			"menu": 1,
+			"form": 0,
+			"menuName": "Member visits",
+			"name": "Untitled Form"
+		},
+		"change": { "op": "named", "name": "never_open_with_web_only_index" }
+	},
+	{
 		"id": "hq-advanced/open-repeat-index-named-with-a-web-only-letter",
 		"base": "hq-advanced",
 		"entry": "forms-and-case-writes/repeat-open-index-unavailable-on-either-worker",
