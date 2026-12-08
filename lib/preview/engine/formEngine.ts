@@ -6539,15 +6539,6 @@ export class FormEngine {
 				snapshots.set(path, snapshot);
 			}
 		}
-		if (!freshRoot && !healing) {
-			for (const scope of this.expressions.deviceProgram()?.selectedScopes ??
-				[])
-				if (
-					scope.context === stripIndices(prefix) &&
-					scope.currentIndex === undefined
-				)
-					yield* this.initializeSelectedCaseRows(scope, prefix, calculated);
-		}
 		if (freshRoot) {
 			for (const action of program?.trailingCaseReady ?? [])
 				yield* this.initializeAuthoredCaseReady(action, calculated);
@@ -6628,16 +6619,40 @@ export class FormEngine {
 					.flatMap((path) => this.dag.initializationExpressions(path)),
 				calculated,
 			);
-		// Core initializes the form before walking its controls. A selected
-		// repeat's ready actions set its count, but FormEntryModel creates
-		// each row only when it walks the repeat. A starting value can see
-		// the count and still read no generated case transactions.
-		if (freshRoot) {
-			for (const scope of program?.selectedScopes ?? [])
-				if (scope.currentIndex !== undefined)
-					yield* this.initializeSelectedCaseRows(scope, prefix, calculated);
+		// A ready action sets a model repeat's count. Core then creates
+		// its rows when navigation reaches that control, alongside every
+		// live authored repeat in the same physical control order.
+		const deviceProgram = this.expressions.deviceProgram();
+		const repeats: (
+			| { node: FieldTreeNode; path: string }
+			| { selection: DeviceSelectedCaseScope; path: string }
+		)[] = fields.filter(({ node }) => node.field.kind === "repeat");
+		if (!healing) {
+			for (const selection of deviceProgram?.selectedScopes ?? []) {
+				if (selection.context !== stripIndices(prefix)) continue;
+				repeats.push({
+					selection,
+					path: rebaseOntoContext(selection.row, prefix),
+				});
+			}
 		}
-		for (const { node, path } of fields) {
+		const controlOrder = deviceProgram?.repeatControlOrder;
+		if (controlOrder !== undefined)
+			repeats.sort(
+				(a, b) =>
+					(controlOrder.get(stripIndices(a.path)) ?? Number.MAX_SAFE_INTEGER) -
+					(controlOrder.get(stripIndices(b.path)) ?? Number.MAX_SAFE_INTEGER),
+			);
+		for (const repeat of repeats) {
+			if ("selection" in repeat) {
+				yield* this.initializeSelectedCaseRows(
+					repeat.selection,
+					prefix,
+					calculated,
+				);
+				continue;
+			}
+			const { node, path } = repeat;
 			if (node.field.kind !== "repeat") continue;
 			if (healing && !this.pendingSectionRepeats.has(path)) {
 				for (

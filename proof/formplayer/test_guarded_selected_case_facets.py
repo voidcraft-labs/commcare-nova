@@ -193,6 +193,7 @@ def test_hq_editor_and_formplayer_keep_guarded_selected_case_effects(
     "selection-inside-a-question-group", "custom-calculated-key-with-length-check",
     "different-type-per-selected-case", "different-type-reopens-a-selected-case",
     "fresh-hidden-case-ids", "fresh-hidden-case-ids-in-group",
+    "fresh-hidden-case-ids-before-authored-repeat", "fresh-hidden-case-ids-after-authored-repeat",
 ])
 def test_hq_preserves_calculated_case_ids_when_several_cases_are_selected(
     hq, editor_driver, formplayer_runner, formplayer_documents, evidence, mode,
@@ -206,6 +207,8 @@ def test_hq_preserves_calculated_case_ids_when_several_cases_are_selected(
     per_selected = mode not in {"one-summary", "summary-after-the-selection"}
     note_first = mode == "one-note-before-each-shared-update"
     fresh = mode.startswith("fresh-hidden-case-ids")
+    repeat_observer = mode.endswith("-authored-repeat")
+    selected_first = mode == "fresh-hidden-case-ids-before-authored-repeat"
     link_case = fresh or mode in {"one-note-per-selected-case", "one-note-before-each-shared-update"}
     changes_type = mode in {"different-type-per-selected-case", "different-type-reopens-a-selected-case"}
     shares_id = mode == "different-type-reopens-a-selected-case"
@@ -307,6 +310,42 @@ def test_hq_preserves_calculated_case_ids_when_several_cases_are_selected(
             "nodeset": "/data/calculated_ids",
             "calculate": f"join(' ', {selection_ids})",
         }))
+    if repeat_observer:
+        [wrapper] = data.xpath("./*[local-name()='nova_selected_cases']")
+        count = etree.Element(f"{{{space}}}observe_count")
+        observer = etree.Element(f"{{{space}}}observer", {
+            "{http://openrosa.org/javarosa}template": "",
+        })
+        etree.SubElement(observer, f"{{{space}}}open_records")
+        etree.SubElement(observer, f"{{{space}}}note")
+        wrapper.addprevious(count)
+        # The authored data position stays the same in both insertions.
+        # The control position alone determines which repeat builds first.
+        wrapper.addprevious(observer)
+        etree.SubElement(model, f"{{{MODEL}}}bind", {
+            "nodeset": "/data/observe_count", "type": "xsd:int", "calculate": "1",
+        })
+        etree.SubElement(model, f"{{{MODEL}}}setvalue", {
+            "ref": "/data/observer/open_records", "event": "jr-insert",
+            "value": f"count({scope}/record_batch/case/@case_id)",
+        })
+        [body] = root.xpath("//*[local-name()='body']")
+        [selection_control] = body.xpath(
+            "./*[local-name()='group' and ./*[local-name()='repeat' and @nodeset='/data/nova_selected_cases/item']]",
+        )
+        observer_control = etree.Element(f"{{{MODEL}}}group")
+        etree.SubElement(observer_control, f"{{{MODEL}}}label").text = "Observe the form"
+        repeat_control = etree.SubElement(observer_control, f"{{{MODEL}}}repeat", {
+            "nodeset": "/data/observer",
+            "{http://openrosa.org/javarosa}count": "/data/observe_count",
+            "{http://openrosa.org/javarosa}noAddRemove": "true()",
+        })
+        note = etree.SubElement(repeat_control, f"{{{MODEL}}}input", {"ref": "/data/observer/note"})
+        etree.SubElement(note, f"{{{MODEL}}}label").text = "Optional note"
+        if selected_first:
+            selection_control.addnext(observer_control)
+        else:
+            selection_control.addprevious(observer_control)
     if inside_group:
         [selection] = data.xpath("./*[local-name()='nova_selected_cases']")
         section = etree.Element(f"{{{space}}}household_visit")
@@ -362,6 +401,12 @@ def test_hq_preserves_calculated_case_ids_when_several_cases_are_selected(
                         })
                         assert initial_ids == ""
                         assert calculated_ids.split() == expected_ids
+                    if repeat_observer:
+                        at_insert = submitted.findtext("{*}observer/{*}open_records")
+                        evidence(f"case-count-in-jr-insert-{stage}", {
+                            "selected_first": selected_first, "count": at_insert,
+                        })
+                        assert at_insert == (str(len(selected)) if selected_first else "0")
                     assert [block.get("case_id") for block in creates] == expected_ids, submission.instance
                     submitted_ids = [block.get("case_id") for block in submitted.iter(CASE)]
                     if per_selected:

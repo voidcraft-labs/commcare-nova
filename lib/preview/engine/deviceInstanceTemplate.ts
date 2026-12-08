@@ -152,6 +152,7 @@ export interface DeviceFormProgram {
 	readonly repeatCaseIds: ReadonlyMap<string, Uuid>;
 	readonly repeatsWithCaseIds: ReadonlySet<Uuid>;
 	readonly selectedScopes: readonly DeviceSelectedCaseScope[];
+	readonly repeatControlOrder: ReadonlyMap<string, number>;
 	readonly selectedCaseIds: ReadonlyMap<
 		string,
 		{ readonly operation: Uuid; readonly scope: DeviceSelectedCaseScope }
@@ -222,6 +223,7 @@ export function deviceFormProgram(
 		authoredCaseOperations,
 		managedCaseOperations,
 		selectedCaseScopes,
+		repeatControls,
 	} = devicePrimaryInstance(doc, form.formUuid, lookupNaming, attachmentTarget);
 	const generated = generatedNodePaths(doc, form.formUuid, attachmentTarget);
 	const fields = new Map<string, FieldKind>();
@@ -655,6 +657,11 @@ export function deviceFormProgram(
 		nativeDependencies,
 		repeatCaseIds,
 		selectedScopes,
+		repeatControlOrder: new Map(
+			repeatControls.flatMap((control, index) =>
+				(storagePaths.get(control) ?? []).map((path) => [path, index] as const),
+			),
+		),
 		selectedCaseIds,
 		repeatsWithCaseIds,
 		managedCaseReady,

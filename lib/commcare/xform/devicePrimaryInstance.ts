@@ -1,5 +1,6 @@
 import type { Element } from "domhandler";
 import { Document, isTag, isText } from "domhandler";
+import { findOne } from "domutils";
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { capturesDeviceLocation } from "@/lib/domain/locationCapture";
 import { afterEmptySearchRegistrationFormOf } from "@/lib/domain/menuForms";
@@ -48,6 +49,8 @@ export interface DevicePrimaryInstance {
 	readonly authoredCaseOperations: readonly CaseOperationSite[];
 	readonly managedCaseOperations: readonly CaseOperationSite[];
 	readonly selectedCaseScopes: readonly SelectedCaseOperationScope[];
+	/** Physical repeat controls in worker traversal order. */
+	readonly repeatControls: readonly string[];
 	readonly binds: ReadonlyMap<string, Readonly<Record<string, string>>>;
 	readonly setvalues: readonly Readonly<Record<string, string>>[];
 	readonly sourceSetvalueCount: number;
@@ -182,10 +185,23 @@ export function devicePrimaryInstance(
 			setvalueWires.push(wires.get(node) ?? {});
 		}
 	}
+	const repeatControls: string[] = [];
+	const body = findOne(
+		(node) => splitName(node.name).local === "body",
+		parsed.children,
+	);
+	function collectRepeats(element: Element) {
+		if (splitName(element.name).local === "repeat" && element.attribs.nodeset)
+			repeatControls.push(element.attribs.nodeset);
+		for (const child of element.children)
+			if (isTag(child)) collectRepeats(child);
+	}
+	if (body !== null) collectRepeats(body);
 	return {
 		root: primaryNode(data),
 		authoredCaseOperations,
 		selectedCaseScopes,
+		repeatControls,
 		managedCaseOperations: managedCaseOperationSites(doc, formUuid, plan),
 		binds,
 		setvalues,

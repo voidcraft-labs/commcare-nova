@@ -773,92 +773,133 @@ describe("FormEngine", () => {
 		expect(engine.getState("/data/case_clock").value).toBe("00:00");
 	});
 
-	it("keeps one generated case ID for each of the selected cases", async () => {
-		const operation = testUuid("open-for-each-selected");
-		const entryKey = testUuid("selected-case-entry");
-		const ids =
-			"/data/nova_selected_cases/item/nova_operations/visit/case/@case_id";
-		const joined = `join(' ', ${ids})`;
-		const input = dTree(
-			[
-				{ id: "opening", kind: "hidden", default_value: joined },
-				{ id: "seen", kind: "hidden", calculate: joined },
-			],
-			"followup",
-			[
-				{ name: "patient", properties: [] },
-				{ name: "visit", parent_type: "patient", properties: [] },
-			],
-			"patient",
-			{
-				module: {
-					caseListConfig: {
-						...caseListConfig([]),
-						selection: { kind: "multiple", maximum: 3 },
+	it.each([false, true])(
+		"creates selected-case rows in control order (selected first: %s)",
+		async (selectedFirst) => {
+			const observer = testUuid("selected-case-count-observer");
+			const operation = testUuid("open-for-each-selected");
+			const entryKey = testUuid("selected-case-entry");
+			const caseIds = term({
+				kind: "form-node",
+				node: {
+					kind: "form-case-effect",
+					operation,
+					facet: { role: "case-id" },
+				},
+				spelling: "absolute",
+			});
+			const joined = {
+				kind: "call",
+				fn: "join",
+				args: [term({ kind: "literal", value: " " }), caseIds],
+			};
+
+			const input = dTree(
+				[
+					{ id: "opening", kind: "hidden", default_value: joined },
+					{ id: "seen", kind: "hidden", calculate: joined },
+					{
+						id: "observer",
+						uuid: observer,
+						kind: "repeat",
+						repeat_mode: "count_bound",
+						repeat_count: "1",
+						children: [
+							{
+								id: "open_records",
+								kind: "hidden",
+								default_value: { kind: "count", via: caseIds },
+							},
+							{ id: "note", kind: "text" },
+						],
+					},
+				],
+				"followup",
+				[
+					{ name: "patient", properties: [] },
+					{ name: "visit", parent_type: "patient", properties: [] },
+				],
+				"patient",
+				{
+					module: {
+						caseListConfig: {
+							...caseListConfig([]),
+							selection: { kind: "multiple", maximum: 3 },
+						},
+					},
+					form: {
+						caseChangeGroups: [
+							{
+								group: "nova_selected_cases",
+								defaultPosition: "first",
+								beforeControlField: selectedFirst ? observer : "end",
+							},
+						],
+						caseOperations: [
+							{
+								uuid: operation,
+								id: "visit",
+								action: "create",
+								caseType: "visit",
+								target: { kind: "new" },
+								name: term({ kind: "literal", value: "Visit" }),
+								links: [
+									{
+										identifier: "parent",
+										target: { kind: "session" },
+										targetType: "patient",
+										relationship: "child",
+									},
+								],
+								placement: {
+									kind: "save-to-case",
+									path: ["nova_selected_cases", "nova_operations", "visit"],
+									runsPerSelectedCase: true,
+								},
+							},
+						],
 					},
 				},
-				form: {
-					caseOperations: [
-						{
-							uuid: operation,
-							id: "visit",
-							action: "create",
-							caseType: "visit",
-							target: { kind: "new" },
-							name: term({ kind: "literal", value: "Visit" }),
-							links: [
-								{
-									identifier: "parent",
-									target: { kind: "session" },
-									targetType: "patient",
-									relationship: "child",
-								},
-							],
-							placement: {
-								kind: "save-to-case",
-								path: ["nova_selected_cases", "nova_operations", "visit"],
-								runsPerSelectedCase: true,
-							},
-						},
-					],
-				},
-			},
-		);
-		const [scope] =
-			formExpressionRuntime(
-				input.doc,
-				input.formUuid,
+			);
+			const [scope] =
+				formExpressionRuntime(
+					input.doc,
+					input.formUuid,
+					undefined,
+					{},
+				).deviceProgram()?.selectedScopes ?? [];
+			if (scope === undefined)
+				throw new Error("The form should have selected-case rows");
+			const cases = ["patient-2", "patient-1"];
+			const engine = new FormEngine(
+				input,
+				"patient",
 				undefined,
-				{},
-			).deviceProgram()?.selectedScopes ?? [];
-		if (scope === undefined)
-			throw new Error("The form should have selected-case rows");
-		const cases = ["patient-2", "patient-1"];
-		const engine = new FormEngine(
-			input,
-			"patient",
-			undefined,
-			undefined,
-			null,
-			undefined,
-			{
-				stagedAsync: true,
-				entryKey,
-				selectedCases: { [scope.instance]: cases },
-			},
-		);
-		const { evaluateAsync } = fixedWorldEvaluator(
-			engine,
-			"selected-case-entry",
-		);
-		await engine.initializeAsync(evaluateAsync);
-		expect(engine.getState("/data/opening").value).toBe("");
-		expect(engine.getState("/data/seen").value.split(" ")).toEqual(
-			cases.map((id) =>
-				selectedCaseEffectId(input.doc.appId, entryKey, operation, id),
-			),
-		);
-	});
+				undefined,
+				null,
+				undefined,
+				{
+					stagedAsync: true,
+					entryKey,
+					selectedCases: { [scope.instance]: cases },
+				},
+			);
+			const { evaluateAsync } = fixedWorldEvaluator(
+				engine,
+				"selected-case-entry",
+			);
+			await engine.initializeAsync(evaluateAsync);
+			expect(engine.getState("/data/opening").value).toBe("");
+			expect(engine.getState("/data/observer[0]/open_records").value).toBe(
+				selectedFirst ? "2" : "0",
+			);
+			expect(engine.getState("/data/seen").value.split(" ")).toEqual(
+				cases.map((id) =>
+					selectedCaseEffectId(input.doc.appId, entryKey, operation, id),
+				),
+			);
+		},
+	);
 
 	it("keeps each repeat's generated case ID through removing an earlier row", async () => {
 		const operation = testUuid("open-each-member");
