@@ -613,12 +613,14 @@ def compare(before: str | None, after: str | None, languages=None):
 
 
 def _case_choice_projection_spelling(path, at, a, b, instances):
-    if not path.endswith(("/:control/itemset/label/@ref", "/:control/itemset/sort/@ref")):
+    if not path.endswith((
+        "/:control/itemset/label/@ref", "/:control/itemset/sort/@ref", "/:control/itemset/value/@ref",
+    )):
         return False
     source = at.rsplit("/", 2)[0] + "/@nodeset"
     if source not in a or source not in b:
         return False
-    return xpath_tree.case_itemset_external_id_spelling(
+    return xpath_tree.case_itemset_projection_spelling(
         a[at][1], b[at][1], (a[source][1], b[source][1]), instances,
     )
 

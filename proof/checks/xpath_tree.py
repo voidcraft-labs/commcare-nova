@@ -309,9 +309,19 @@ def fixture_itemset_ordinal_spelling(before, after, instances):
     )
 
 
-def case_itemset_external_id_spelling(before, after, nodesets, instances):
-    """A case choice reads one Core Case external ID through either node."""
-    if not ({tree(before), tree(after)} == {tree("external_id"), tree("@external_id")}):
+def case_itemset_projection_spelling(before, after, nodesets, instances):
+    """Core skips self steps and builds both external ID nodes from the case's value."""
+    def leaf(text):
+        match tree(text):
+            case ("path", None, None, steps):
+                steps = tuple(step for step in steps if step != ("step", "self", "node()", ()))
+                match steps:
+                    case (("step", ("child" | "attribute") as axis, name, ()),) if "*" not in name and not name.endswith("()"):
+                        return ("case-external-id", name) if name == "external_id" else (axis, name)
+        return None
+
+    first, second = leaf(before), leaf(after)
+    if first is None or first != second:
         return False
     for nodeset, declared in zip(nodesets, instances, strict=True):
         match tree(nodeset):
