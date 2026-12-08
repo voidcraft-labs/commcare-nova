@@ -280,6 +280,10 @@ def test_android_sends_the_total_each_repeat_row_saw_when_created(hq, editor_dri
         with state.committing():
             app = operations.held_app(state, app_id)
             app.build_spec.version = "2.57.0"
+            # The legacy HQ fixture references an image in another app's form.
+            # This synthetic release exercises only the authored repeat form.
+            app.get_module(0).forms = app.get_module(0).forms[:1]
+            app.multimedia_map = {}
             app.save()
         form = operations.held_app(state, app_id).modules[0].forms[0]
         source = _repeated_worker_form_source(form.xmlns, counted, "created-total", False)
