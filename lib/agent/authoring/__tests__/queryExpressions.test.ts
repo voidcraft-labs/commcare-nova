@@ -511,10 +511,21 @@ it("round-trips the current selected case ID and native row-presence guards", ()
 	}
 });
 
+it.each([
+	"contains(substring-before('North-Clinic', '-'), 'or')",
+	"text-starts-with(lower-case('NORTH'), 'no')",
+	"boolean(string-length('North'))",
+])("round-trips the worker's Search condition %s", (source) => {
+	const condition = parseQueryPredicate(source, scope);
+	expect(parseQueryPredicate(printer.predicate(condition), scope)).toEqual(
+		condition,
+	);
+});
+
 it("identifies unsupported record functions without mistaking their arguments for literals", () => {
 	for (const [source, name, parse] of [
-		["concat(upper-case('hi'), ' Ada')", "upper-case", parseQueryValue],
-		["contains('Ada', 'A')", "contains", parseQueryPredicate],
+		["concat(sin(1), ' Ada')", "sin", parseQueryValue],
+		["regex('Ada', 'A')", "regex", parseQueryPredicate],
 	] as const) {
 		try {
 			parse(source, scope);

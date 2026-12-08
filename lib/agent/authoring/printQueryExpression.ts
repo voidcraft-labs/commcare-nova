@@ -16,7 +16,11 @@ import {
 	restoredCasePosition,
 	type Term,
 } from "@/lib/domain/expression/types";
-import { CASE_DATUM_NUMERIC_CALLS } from "@/lib/domain/expressionFunctions";
+import {
+	CASE_DATUM_NUMERIC_CALLS,
+	FUNCTION_REGISTRY,
+	WORKER_SEARCH_SCALAR_CALLS,
+} from "@/lib/domain/expressionFunctions";
 import { caseReferenceText } from "@/lib/domain/hashtagSegments";
 import type { LookupRead } from "@/lib/domain/lookupRead";
 import type { Uuid } from "@/lib/domain/uuid";
@@ -448,6 +452,12 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 	}
 	function expression(value: Expression): string {
 		if (
+			value.kind === "match" &&
+			value.mode === "starts-with" &&
+			isExpression(value.property)
+		)
+			return predicate(value);
+		if (
 			caseNodeTest &&
 			(isConditionArm(value) ||
 				(value.kind === "call" && value.fn === "boolean"))
@@ -497,6 +507,8 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 					return call(value.fn, ...value.args.map(expression));
 				if (value.fn === "number")
 					return call("numeric", ...value.args.map(expression));
+				if (WORKER_SEARCH_SCALAR_CALLS.has(value.fn))
+					return call(value.fn, ...value.args.map(expression));
 				throw new Error(
 					`The saved ${value.fn}() call has no record value spelling.`,
 				);
@@ -739,6 +751,11 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 					value.args[0]?.kind === "term"
 				)
 					return call("boolean", term(value.args[0].term));
+				if (
+					WORKER_SEARCH_SCALAR_CALLS.has(value.fn) &&
+					FUNCTION_REGISTRY.get(value.fn)?.returnType === "boolean"
+				)
+					return call(value.fn, ...value.args.map(expression));
 				throw new Error(
 					`The saved ${value.fn}() call has no record condition spelling.`,
 				);
@@ -820,7 +837,9 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 				);
 			case "match":
 				return call(
-					value.mode,
+					value.mode === "starts-with" && isExpression(value.property)
+						? "text-starts-with"
+						: value.mode,
 					isExpression(value.property)
 						? expression(value.property)
 						: term(value.property),

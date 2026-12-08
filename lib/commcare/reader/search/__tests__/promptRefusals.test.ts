@@ -15,6 +15,7 @@ import { DOMParser } from "@xmldom/xmldom";
 import AdmZip from "adm-zip";
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
+import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import { localizationWireFixture } from "@/lib/commcare/__tests__/localizationWireFixture";
 import { compileCcz } from "@/lib/commcare/compiler";
 import { expandDoc } from "@/lib/commcare/expander";
@@ -175,6 +176,7 @@ it("retains pure nested text calls in saved Search defaults and prompt checks", 
 					return modules;
 				},
 			}),
+			{ recordDialect: recordDialectRoundTrip },
 		),
 	);
 	expect(outcome.defects).toEqual([]);

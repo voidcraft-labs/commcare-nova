@@ -46,6 +46,7 @@ import {
 	FUNCTION_REGISTRY,
 	functionArityIssue,
 	QUERY_FUNCTIONS,
+	WORKER_SEARCH_SCALAR_CALLS,
 } from "@/lib/domain/expressionFunctions";
 import {
 	type LookupMemberId,
@@ -370,6 +371,18 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 	}
 	const branch = caseNodeTest ? nodeTest : value;
 	const testOperand = caseNodeTest ? nodeTest : predicate;
+	function searchScalarCall(
+		name: string,
+		args: readonly Node[],
+		condition = false,
+	) {
+		if (!WORKER_SEARCH_SCALAR_CALLS.has(name)) return undefined;
+		const spec = FUNCTION_REGISTRY.get(name);
+		if (!spec || (condition && spec.returnType !== "boolean")) return undefined;
+		const issue = functionArityIssue(name, args.length, spec);
+		if (issue) throw new AuthoringInputError(issue);
+		return { kind: "call", fn: name, args: args.map(branch) };
+	}
 	function caseBrackets(nodes: readonly Node[], scoped: QueryBindings) {
 		const rows = compiler(scoped, caseNodeTest);
 		return nodes.map(caseNodeTest ? rows.nodeTest : rows.predicate);
@@ -739,6 +752,7 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 		const { name, args } = node;
 		if (caseNodeTest && name === "position" && args.length === 0)
 			return { kind: "call", fn: "position", args: [] };
+		if (name === "text-starts-with") return predicate(node);
 		if (name === "quotient") {
 			arity(name, args);
 			const left = valueSchema.parse(value(args[0]));
@@ -877,6 +891,8 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 				value: value(args[0]),
 			};
 		}
+		const scalar = searchScalarCall(name, args);
+		if (scalar !== undefined) return scalar;
 		if (name === "concat" || name === "coalesce") {
 			arity(name, args);
 			if (args.length === 0)
@@ -1346,6 +1362,15 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 				upperInclusive: args[4] ? boolean(args[4]) : true,
 			};
 		}
+		if (name === "text-starts-with") {
+			arity("starts-with", args);
+			return {
+				kind: "match",
+				mode: "starts-with",
+				property: value(args[0]),
+				value: value(args[1]),
+			};
+		}
 		if (["fuzzy", "phonetic", "fuzzy-date", "starts-with"].includes(name)) {
 			arity(name, args);
 			return {
@@ -1428,21 +1453,8 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 				throw new AuthoringInputError("when-provided() needs a Search answer.");
 			return { kind: "when-input-present", input, clause: predicate(args[1]) };
 		}
-		// A case change's condition on one form answer read as CommCare reads
-		// an answer alone: true wherever it is not blank, apart from a number
-		// answered 0. The checker admits it as a case change's condition alone
-		// (`typeChecker.ts::effectiveBooleanOfAnswer`), so it is no record
-		// function anywhere else.
-		if (name === "boolean") {
-			if (caseNodeTest && args.length === 1)
-				return { kind: "call", fn: name, args: [nodeTest(args[0])] };
-			const read = args.length === 1 ? term(args[0]) : undefined;
-			if (read?.kind !== "field")
-				throw new AuthoringInputError(
-					"boolean() reads one form answer as a case change's condition, such as boolean(#form/member_left).",
-				);
-			return { kind: "call", fn: name, args: [{ kind: "term", term: read }] };
-		}
+		const scalar = searchScalarCall(name, args, true);
+		if (scalar !== undefined) return scalar;
 		if (name === "ancestor-id") {
 			arity(name, args);
 			const via = relation(args[0]);

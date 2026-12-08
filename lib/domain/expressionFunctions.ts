@@ -377,7 +377,6 @@ export const WORKER_SEARCH_SCALAR_CALLS: ReadonlySet<string> = new Set([
 	"upper-case",
 	"lower-case",
 	"contains",
-	"starts-with",
 	"ends-with",
 	"substring-before",
 	"substring-after",
