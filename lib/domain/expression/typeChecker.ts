@@ -57,6 +57,7 @@ import {
 	restoredPropertyById,
 } from "./chosenCase";
 import {
+	companionCountBounds,
 	companionResultSequenceInScope,
 	orderedCompanionResultUse,
 } from "./companionResult";
@@ -2992,6 +2993,23 @@ export function expressionContextAtPath(
 	return visit(root, ctx, []);
 }
 
+function companionBranch<C extends TypingContext>(
+	ctx: C,
+	condition: Expression,
+	holds: boolean,
+): C {
+	if (!("profile" in ctx) || !companionResultSequenceInScope(ctx)) return ctx;
+	const [minimum, maximum] = companionCountBounds(condition, holds);
+	const lower = Math.max(minimum, ctx.companionCountBounds?.[0] ?? 0);
+	const upper = Math.min(maximum, ctx.companionCountBounds?.[1] ?? Infinity);
+	if (
+		lower === (ctx.companionCountBounds?.[0] ?? 0) &&
+		upper === (ctx.companionCountBounds?.[1] ?? Infinity)
+	)
+		return ctx;
+	return { ...ctx, companionCountBounds: [lower, upper] };
+}
+
 function inferNode(
 	expression: Expression,
 	ctx: TypingContext,
@@ -3005,12 +3023,19 @@ function inferNode(
 	if (isConditionArm(expression)) {
 		if (ctx.ruleSet === "form") {
 			const before = errors.length;
+			let flow = ctx;
 			for (const child of expressionChildren(expression)) {
 				if (child.kind === "relation") continue;
-				const next = expressionChildContext(expression, child, ctx);
-				if (child.kind === "expression")
+				const next = expressionChildContext(expression, child, flow);
+				if (child.kind === "expression") {
 					inferAt(child.value, next, errors, child.path);
-				else inferTerm(child.value, next, errors, child.path);
+					if (expression.kind === "and" || expression.kind === "or")
+						flow = companionBranch(
+							flow,
+							child.value,
+							expression.kind === "and",
+						);
+				} else inferTerm(child.value, next, errors, child.path);
 			}
 			if (
 				expression.kind === "eq" ||
@@ -3424,8 +3449,22 @@ function inferNode(
 				["if", "cond"],
 				position === "case-node-test" ? position : "condition",
 			);
-			const then = readBranch(expression.then, ["if", "then"], position);
-			const otherwise = readBranch(expression.else, ["if", "else"], position);
+			const then = inferAt(
+				expression.then,
+				companionBranch(ctx, expression.cond, true),
+				errors,
+				["if", "then"],
+				position ?? "value",
+				copiedInto,
+			);
+			const otherwise = inferAt(
+				expression.else,
+				companionBranch(ctx, expression.cond, false),
+				errors,
+				["if", "else"],
+				position ?? "value",
+				copiedInto,
+			);
 			checkCoercedDayBranches([expression.then, expression.else], ctx, errors, [
 				"if",
 			]);
@@ -3995,7 +4034,9 @@ function inferNode(
 			return scalar("int");
 		case "case-list-lookup-counts": {
 			const data = expression.includesOpeningValue ? "text" : "int";
-			return expression.position === undefined
+			const bounds = "profile" in ctx ? ctx.companionCountBounds : undefined;
+			const single = bounds !== undefined && bounds[0] >= 1 && bounds[1] <= 1;
+			return expression.position === undefined && !single
 				? severalNodes(nodes(data, "string", "many"), {
 						reason: "lookup-counts",
 					})

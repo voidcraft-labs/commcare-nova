@@ -247,6 +247,26 @@ it("attributes the same lookup to a parent shared across direct and mirror route
 	expect(
 		readExpression(doc, registration(doc, slot, guard), readEnv()),
 	).toMatchObject({ kind: "bound", candidate: { kind: "if" }, equal: true });
+	for (const source of [
+		`if(count(${node}) = 1, string(${node}), 'none')`,
+		`if(1 != count(${node}), 'none', string(${node}))`,
+		`if(count(${node}) > 0 and count(${node}) < 2, string(${node}), 'none')`,
+	]) {
+		expect(
+			readExpression(doc, registration(doc, slot, source), readEnv()),
+		).toMatchObject({ kind: "bound", candidate: { kind: "if" }, equal: true });
+		const authored = parseFormExpressionForSlot(
+			doc,
+			slot,
+			source.replaceAll(node, "case-list-lookup-counts()"),
+			new Map(),
+		);
+		if (!authored.ok || !authored.expression)
+			throw new Error(JSON.stringify(authored));
+		const context = slotContext(doc, slot, new Map());
+		if (!context) throw new Error("The count calculation is missing.");
+		expect(checkExpression(authored.expression, context).errors).toEqual([]);
+	}
 });
 
 it.each([

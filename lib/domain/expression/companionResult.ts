@@ -32,6 +32,90 @@ export function companionResultSequenceInScope({
 	);
 }
 
+type CountBounds = readonly [minimum: number, maximum: number];
+const anyCount: CountBounds = [0, Number.POSITIVE_INFINITY];
+
+/** Companion nodes stay fixed while a formula runs. Bounds can narrow a
+ * scalar read on the branch where the native sequence has exactly one node. */
+export function companionCountBounds(
+	node: Expression,
+	holds: boolean,
+): CountBounds {
+	if (node.kind === "not") return companionCountBounds(node.clause, !holds);
+	if (node.kind === "and" || node.kind === "or") {
+		const intersection = (node.kind === "and") === holds;
+		const bounds = node.clauses.map((clause) =>
+			companionCountBounds(clause, holds),
+		);
+		if (intersection)
+			return bounds.reduce<CountBounds>(
+				([lo, hi], [min, max]) => [Math.max(lo, min), Math.min(hi, max)],
+				anyCount,
+			);
+		return bounds.reduce<CountBounds>(
+			([lo, hi], [min, max]) => [Math.min(lo, min), Math.max(hi, max)],
+			[Number.POSITIVE_INFINITY, -1],
+		);
+	}
+	if (node.kind === "match-all" || node.kind === "match-none")
+		return (node.kind === "match-all") === holds ? anyCount : [0, -1];
+	if (
+		node.kind !== "eq" &&
+		node.kind !== "neq" &&
+		node.kind !== "lt" &&
+		node.kind !== "lte" &&
+		node.kind !== "gt" &&
+		node.kind !== "gte"
+	)
+		return anyCount;
+	const { left, right, kind } = node;
+	const count = left.kind === "count" ? left : right;
+	const literal = left.kind === "count" ? right : left;
+	if (
+		count.kind !== "count" ||
+		isRelationPath(count.via) ||
+		count.via.kind !== "case-list-lookup-counts" ||
+		count.via.position !== undefined ||
+		literal.kind !== "term" ||
+		literal.term.kind !== "literal" ||
+		typeof literal.term.value !== "number" ||
+		!Number.isSafeInteger(literal.term.value)
+	)
+		return anyCount;
+	const limit = literal.term.value;
+	const reversed = {
+		eq: "eq",
+		neq: "neq",
+		lt: "gt",
+		lte: "gte",
+		gt: "lt",
+		gte: "lte",
+	} as const;
+	const complement = {
+		eq: "neq",
+		neq: "eq",
+		lt: "gte",
+		lte: "gt",
+		gt: "lte",
+		gte: "lt",
+	} as const;
+	const operator = count === left ? kind : reversed[kind];
+	switch (holds ? operator : complement[operator]) {
+		case "eq":
+			return [Math.max(0, limit), limit];
+		case "neq":
+			return limit === 0 ? [1, anyCount[1]] : anyCount;
+		case "lt":
+			return [0, limit - 1];
+		case "lte":
+			return [0, limit];
+		case "gt":
+			return [Math.max(0, limit + 1), anyCount[1]];
+		case "gte":
+			return [Math.max(0, limit), anyCount[1]];
+	}
+}
+
 function missing(value: Observed) {
 	return value === missingValue || value === possiblyMissing;
 }

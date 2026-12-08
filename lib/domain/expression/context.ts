@@ -420,6 +420,8 @@ export interface ExpressionContext {
 	readonly supplies: EntryDatumSupplies;
 	readonly targetSupplies?: EntryDatumSupplies;
 	readonly caseListLookupCountSource?: Uuid;
+	/** A guard established these bounds on the unfiltered companion sequence. */
+	readonly companionCountBounds?: readonly [minimum: number, maximum: number];
 	readonly detailConditionFixtures?: ReadonlySet<LookupTableId | "places">;
 	/** A value of a server search condition that a device works out before
 	 * the search runs (`searchRuntimeValues.ts`): the slot names no device

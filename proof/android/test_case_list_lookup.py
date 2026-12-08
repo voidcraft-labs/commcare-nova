@@ -1674,6 +1674,9 @@ def test_parent_and_child_companions_supply_an_ordered_sequence_of_counts(hq, ed
             f"if(count({path}) > 0, string({path}[2]), '-')"
         ))
         form.new_question("matching_results", None, None, calculate=f"count({path}[number(.) >= 2])")
+        form.new_question("one_result", None, None, calculate=(
+            f"if(count({path}) > 0 and count({path}) < 2, string({path}), '-')"
+        ))
         lookups.declare_instance(form, "commcaresession", "jr://instance/session")
         return form.tostring(xml_declaration=True).decode()
 
@@ -1707,10 +1710,14 @@ def test_parent_and_child_companions_supply_an_ordered_sequence_of_counts(hq, ed
                 report = _child(document, "report").text
                 optional = _child(document, "unmatched_position").text
                 matching = _child(document, "matching_results").text
+                single = _child(document, "one_result").text
                 assert report == prefix + expected, installed["walks"]
                 assert optional == {"neither": "-", "parent": None, "child": None, "both": "1"}[label]
                 assert matching == ("1" if use_parent else "0"), matching
-                results[label] = {"report": report, "unmatchedPosition": optional, "matching": matching}
+                assert single == {"neither": "-", "parent": "2", "child": "1", "both": "-"}[label], single
+                results[label] = {
+                    "report": report, "unmatchedPosition": optional, "matching": matching, "single": single,
+                }
                 if use_child and lookup_reads_prior:
                     (reply,) = [
                         item for step in installed["walks"]["m1-f0"].get("steps", [])
