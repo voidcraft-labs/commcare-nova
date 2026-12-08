@@ -51,6 +51,9 @@ import {
 import { checkErrorDetails, semanticCheckErrors } from "./lookupTypeContext";
 import { locationsReadNeedsOrganization } from "./rules/locationsRead";
 
+export const OPENING_VALUE_SHARES_COMPANION_SLOT_MESSAGE =
+	"This form keeps an opening value named fingerprintquery, so another opening value can't tell which companion results the session holds yet. You can read the companion lookup counts in a question or a link instead.";
+
 export const SESSION_FORM_READ_MESSAGE =
 	"This runs after the form has closed, so it can't read the form's answers. Save the answer to a case property and read that instead.";
 
@@ -773,22 +776,34 @@ export function formLogicFindings(
 		doc?.forms[form.formUuid]?.computedDatums?.find(
 			(datum) => datum.key === CASE_LIST_LOOKUP_COUNT_DATA_NAME,
 		);
-	if (
-		doc &&
-		form &&
-		opening &&
-		companionOpeningCanHaveResults(doc, form.moduleUuid, form.formUuid)
-	) {
+	// The opening value that shares the companion slot joins the session only
+	// once Core computes it, so another opening value's view of that slot
+	// depends on their order.
+	const openingValueSlot = ctx.slot.slot === "form_entry_value";
+	const sharesWithResults =
+		doc !== undefined &&
+		form !== undefined &&
+		opening !== undefined &&
+		companionOpeningCanHaveResults(doc, form.moduleUuid, form.formUuid);
+	if (opening && (openingValueSlot || sharesWithResults)) {
 		walkExpression(expression, {
 			visitExpression: (node, path) => {
-				if (
-					node.kind === "case-list-lookup-count" ||
-					(node.kind === "case-list-lookup-counts" &&
-						!node.includesOpeningValue) ||
-					(node.kind === "term" &&
-						node.term.kind === "session-datum" &&
-						node.term.datum.kind === "entry-value" &&
-						node.term.datum.datum === opening.uuid)
+				if (openingValueSlot && node.kind === "case-list-lookup-counts")
+					sharedLookup.push({
+						code: "SESSION_DATUM_NOT_SUPPLIED",
+						message: OPENING_VALUE_SHARES_COMPANION_SLOT_MESSAGE,
+						slot: ctx.slot,
+						path,
+					});
+				else if (
+					sharesWithResults &&
+					(node.kind === "case-list-lookup-count" ||
+						(node.kind === "case-list-lookup-counts" &&
+							!node.includesOpeningValue) ||
+						(node.kind === "term" &&
+							node.term.kind === "session-datum" &&
+							node.term.datum.kind === "entry-value" &&
+							node.term.datum.datum === opening.uuid))
 				)
 					sharedLookup.push({
 						code: "SESSION_DATUM_NOT_SUPPLIED",

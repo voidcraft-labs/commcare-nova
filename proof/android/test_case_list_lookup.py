@@ -170,6 +170,155 @@ def test_computed_datum_precedes_companion_count_of_the_same_name(hq, editor_dri
             write_evidence(f"computed-datum-and-companion-count-{route}", observed)
 
 
+def test_opening_value_and_link_read_the_counts_on_the_entry_frame(hq, editor_driver):
+    """An opening value and a form link read the companion counts their entry's frame holds, as the form's own
+    questions do: Core computes the opening value on that frame (``CommCareSession.setComputedDatum``) and runs the
+    link's stack operation on it after the form (``CommCareSession.finishExecuteAndPop``). The frame the link creates
+    holds no companion result, so the same link is not taken from the form it opens. Held through HQ's saved
+    source, Nova's first reading, a Nova edit and publish, and HQ's editors saving the app again."""
+    import json
+
+    from proof.android.test_form_reads import _app, _child, _forms
+    from proof.editors import pages
+    from proof.editors.test_advanced_label_write import _label_app_reader
+    from proof.editors.test_case_list_lookup_page import LOOKUP
+    from proof.editors.test_hq_own_registration_alert import _hq
+    from proof.hq import operations
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.matrix import ops, registry
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import lookups
+
+    base = registry.base("hq-advanced")
+    household = replace(_case("frame-household", "Cedar"), case_type="household")
+    member = replace(_case("frame-member", "Juniper"), case_type="member",
+                     indices=(("parent", "household", household.case_id, "child"),))
+    database = casedata.CaseDatabase(casedata.USER_ID, casedata.USERNAME, (), (household, member))
+    configuration = replace(
+        base.configuration, flags=base.configuration.flags | CONFIGURATION.flags,
+        privileges=base.configuration.privileges | CONFIGURATION.privileges,
+    )
+    path = "instance('commcaresession')/session/data/fingerprintquery"
+    present = f"count({path}) > 0"
+
+    def source(name):
+        from corehq.apps.app_manager.xform_builder import XFormBuilder
+
+        form = XFormBuilder(name)
+        form.new_question("notes", "Visit notes", "string")
+        form.new_question("seen", None, None, calculate="instance('commcaresession')/session/data/lookup_results")
+        form.new_question("counted", None, None, calculate=f"count({path})")
+        lookups.declare_instance(form, "commcaresession", "jr://instance/session")
+        return form.tostring(xml_declaration=True).decode()
+
+    def held_reads(doc):
+        [form] = [form for form in doc["forms"].values() if form.get("computedDatums")]
+        [opening] = form["computedDatums"]
+        assert opening["key"] == "lookup_results", opening
+        assert opening["value"] == {"kind": "count", "via": {"kind": "case-list-lookup-counts"}}, opening
+        [link] = form["formLinks"]
+        assert link["condition"]["left"] == {"kind": "count", "via": {"kind": "case-list-lookup-counts"}}, link
+        return form
+
+    with hq_check(configuration) as (state, _):
+        author = Authoring(state, {}, base.id, operation=state.operation, driver=editor_driver)
+        app_id = base.build(author)
+        menu = operations.held_app(state, app_id).get_module(0)
+        _hq(state, "edit_module_detail_screens", app_id, menu.unique_id, data=[
+            ("type", json.dumps("case")),
+            ("multi_select", json.dumps(False)),
+            ("auto_select", json.dumps(False)),
+            ("short", json.dumps([{
+                "header": {"en": "Name"}, "model": "case", "field": "name", "format": "plain",
+            }])),
+            ("case_list_lookup", json.dumps(LOOKUP)),
+        ])
+        ops.upload_form_source(author, app_id, 1, 0, source, "companion-counts-on-the-entry-frame")
+        ops.set_json(author, app_id, "/modules/1/forms/0/arbitrary_datums", [{
+            "doc_type": "ArbitraryDatum", "datum_id": "lookup_results", "datum_function": f"count({path})",
+        }])
+        ops.set_json(author, app_id, "/modules/1/forms/0/post_form_workflow", "form")
+        ops.set_json(author, app_id, "/modules/1/forms/0/form_links", [{
+            "doc_type": "FormLink", "xpath": present, "form_id": {"$form": [1, 0]},
+            "form_module_id": {"$menu": 1}, "module_unique_id": None, "datums": [],
+        }])
+        saved = pages.fresh_section_save(editor_driver, state, pages.CASE_LIST, app_id, menu.unique_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused
+        reopened = ops.builder_save(author, app_id, 1, 0)
+        assert not reopened.question_errors(), reopened.question_errors()
+
+        def identities():
+            return [(each.unique_id, [(form.unique_id, form.xmlns) for form in each.forms])
+                    for each in operations.held_app(state, app_id).modules]
+
+        def stored():
+            form = operations.held_app(state, app_id).get_module(1).get_form(0)
+            return ([dict(datum) for datum in form.arbitrary_datums], [link.xpath for link in form.form_links])
+
+        original_ids = identities()
+        authored = stored()
+        assert authored == ([{"doc_type": "ArbitraryDatum", "datum_id": "lookup_results",
+                              "datum_function": f"count({path})"}], [present]), authored
+        read_app = _label_app_reader(state, author, app_id, "companion-counts-on-the-entry-frame")
+        doc, _ = read_app("source")
+        form = held_reads(doc)
+        [question] = [field for field in doc["fields"].values() if field["id"] == "notes"]
+        edited_doc, edited = read_app("nova-edit", emitApplication={
+            "appId": app_id, "domain": state.domain,
+            "mutations": [{
+                "kind": "updateField", "uuid": question["uuid"], "targetKind": "text",
+                "patch": {"label": {"parts": [{"kind": "text", "text": "Visit notes reviewed in Nova"}]}},
+            }],
+        })
+        application = edited["application"]
+        with author.step("nova-edits-companion-counts-on-the-entry-frame"):
+            result = operations.apply_upload(state, nova_shaped_upload(application, application["name"], app_id=app_id))
+        assert result.status == 200 and result.response["success"], result
+        saved = pages.fresh_section_save(editor_driver, state, pages.CASE_LIST, app_id, menu.unique_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused
+        reopened = ops.builder_save(author, app_id, 1, 0)
+        assert "Visit notes reviewed in Nova" in reopened.stored_source
+        assert not reopened.question_errors(), reopened.question_errors()
+        assert identities() == original_ids
+        assert stored() == authored
+        held_reads(read_app("after-hq-saves")[0])
+
+        observed = {}
+        with formplayer.serve(state, None, app_id, database=database, label="counts-on-the-entry-frame") as served:
+            archive = observe.release_archive(served)
+            with ZipFile(BytesIO(archive)) as files:
+                suite = etree.fromstring(files.read("suite.xml"))
+            [detail] = suite.xpath(".//detail[lookup]/@id")
+            assert suite.xpath(".//datum[@id='lookup_results']/@function") == [f"count({path})"]
+            assert suite.xpath(".//stack/create/@if") == [present]
+            for label, instructions, expected, forms in (
+                ("no-result", {}, "0", 1),
+                ("companion", {detail: [{"identifyKeys": [household.case_id, "other"]}]}, "1", 2),
+            ):
+                installed, sent = _app(
+                    served, archive, f"counts-on-the-entry-frame-{label}", commands=["m1-f0"],
+                    case_lookup_returns_by_detail=instructions, questions={"/data/notes": "Checked"},
+                )
+                assert installed["install"] == "Installed", installed
+                walk = installed["walks"]["m1-f0"]
+                assert "raised" not in walk, json.dumps(walk.get("raised"), ensure_ascii=False)
+                entered = _forms(walk)
+                assert len(entered) == forms and len(sent) == forms, json.dumps(walk, ensure_ascii=False)
+                submitted = [etree.fromstring(each) for each in sent]
+                first = submitted[0]
+                assert _child(first, "seen").text == expected, installed["walks"]
+                assert _child(first, "counted").text == expected, installed["walks"]
+                # The frame the link creates names the loads and no companion result: the form it opens counts
+                # none, so its own link is not taken and the walk ends there.
+                assert [_child(each, "counted").text for each in submitted[1:]] == ["0"] * (forms - 1)
+                observed[label] = {
+                    "forms": len(entered),
+                    "seen": [_child(each, "seen").text for each in submitted],
+                    "counted": [_child(each, "counted").text for each in submitted],
+                }
+        write_evidence("companion-counts-on-the-entry-frame", {"observed": observed, "held": form})
+
+
 def test_case_list_lookup_reads_the_companions_native_result(hq, editor_driver):
     """HQ's Case List save sets up the action; only Android's own result branches may filter the list."""
     database = casedata.CaseDatabase(

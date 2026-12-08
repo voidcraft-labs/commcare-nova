@@ -77,6 +77,7 @@
 		"hq-advanced/open-repeat-context-without-repeat",
 		"hq-advanced/open-repeat-index-named-with-a-web-only-letter",
 		"hq-advanced/open-writes-through-parent",
+		"hq-advanced/opening-value-reads-the-companion-lookup-counts",
 		"hq-advanced/product-details",
 		"hq-advanced/product-stock",
 		"hq-advanced/relationship-question-in-a-repeat",

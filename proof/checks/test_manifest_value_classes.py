@@ -10117,6 +10117,39 @@ def _lookup_count_shapes():
         f'<bind nodeset="/data/count" calculate="count({path}[number(.) &gt;= 2])"/>'
     ))
     site = "bind[1]/@calculate"
+    # A link and an opening value read the counts on the entry's frame, as a form's own logic does.
+    present = f"count({path}) &gt; 0"
+    first = f"if(count({path}) &gt; 0, {path}[1], &apos;none&apos;)"
+
+    def frame_suite(*selections, link=present, value=first):
+        return (
+            f'<suite version="1">{lookup}<entry><form>http://example.org/t</form>'
+            f'<session>{"".join(selections)}<datum id="seen" function="{value}"/></session>'
+            f'<stack><create if="{link}"><command value="&apos;m0&apos;"/><datum id="case_id" value="{value}"/>'
+            '</create></stack></entry></suite>'
+        ).encode()
+
+    def linked(*, opening=False, xpath=f"count({path}) > 0"):
+        form = {
+            **_form_json(),
+            "post_form_workflow": "form",
+            "form_links": [{
+                "doc_type": "FormLink", "xpath": xpath, "form_id": "f",
+                "datums": [{"doc_type": "FormDatum", "name": "case_id",
+                            "xpath": f"if(count({path}) > 0, {path}[1], 'none')"}],
+            }],
+            **({
+                "doc_type": "AdvancedForm",
+                "arbitrary_datums": [{"datum_id": "fingerprintquery", "datum_function": "'Declared result'",
+                                      "doc_type": "ArbitraryDatum"}],
+            } if opening else {}),
+        }
+        return _app([_module([form], **({"doc_type": "AdvancedModule", "module_type": "advanced"}
+                                        if opening else {}))])
+
+    named_slot = '<datum id="fingerprintquery" function="&apos;Opening result&apos;"/>'
+    link_site = "/modules/0/forms/0/form_links/0/xpath"
+    link_datum_site = "/modules/0/forms/0/form_links/0/datums/0/xpath"
     return {
         "expressions-and-data/fingerprintquery-as-an-opening-value": (
             refused("form", raw, key, site, readings=True,
@@ -10152,6 +10185,19 @@ def _lookup_count_shapes():
             accepted("form", unguarded_second, key, site, readings=True, uses=3,
                      standing=manifest_usage.UNDECIDED),
             accepted("form", raw, key, site, readings=True, standing=manifest_usage.UNDECIDED),
+            refused("app", linked(), key, link_site, readings=True),
+            refused("app", linked(), key, link_datum_site, readings=True, uses=2),
+            refused("suite", frame_suite(select), key, "stack[1]/create[1]/@if", readings=True),
+            refused("suite", frame_suite(select), key, "create[1]/datum[1]/@value", readings=True, uses=2),
+            refused("suite", frame_suite(select), key, "session[1]/datum[2]/@function", readings=True, uses=2),
+            # A position no guard proves present, as in a form's own logic.
+            accepted("app", linked(xpath=f"{path}[1] > 0"), key, link_site, readings=True,
+                     standing=manifest_usage.UNDECIDED),
+            # The opening value named for the companion slot joins it only once Core computes it.
+            accepted("app", linked(opening=True), key, link_site, readings=True,
+                     standing=manifest_usage.UNDECIDED),
+            accepted("suite", frame_suite(named_slot, select), key, "stack[1]/create[1]/@if", readings=True,
+                     standing=manifest_usage.UNDECIDED),
         ),
         "expressions-and-data/companion-lookup-count": (
             accepted("form", raw, key, site, readings=True, standing=manifest_usage.UNDECIDED),

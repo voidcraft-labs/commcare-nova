@@ -358,7 +358,15 @@ never stored raw-XPath validation codes. There is no printed-source checker.
   identification contributes nothing. Core gives the nodes one shared name,
   `fingerprintquery`, and supplies no selection identity. A 1-based position
   addresses that result sequence. A filter over the sequence reads its
-  current result as a numeric node.
+  current result as a numeric node. A slot admits the sequence where
+  `SlotProfile.caseListLookupCounts` holds: every expression Core evaluates
+  on the entry's frame, so a form's own logic, its opening values
+  (`form_entry_value`) and its links (`form_link_condition`,
+  `form_link_datum_xpath`); elsewhere it is `arm-unavailable` reason
+  `case-list-lookup-count-slot`. A case list, a later selection's source and a
+  display condition stay outside, and so does an opening value in a form that
+  keeps one named `fingerprintquery` (`SESSION_DATUM_NOT_SUPPLIED`), which joins
+  the shared slot only once Core computes it.
   The Android lookup's arguments and returned-key calculation can read the
   same sequence before its own case selection is made. Both calculations
   see earlier steps only. HQ appends an Advanced form's computed opening

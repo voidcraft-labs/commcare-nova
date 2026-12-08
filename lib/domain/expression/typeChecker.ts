@@ -1029,7 +1029,7 @@ export function checkExpression(
 			lexicalOutputs.push(path),
 		);
 	const needsCompanion =
-		ctx.profile.caseListSearchText &&
+		ctx.profile.caseListLookupCounts &&
 		ctx.platforms.includes("web-apps") &&
 		orderedCompanionResultUse(expression) === "requires-result";
 	const companionRefusal = needsCompanion
@@ -1524,7 +1524,7 @@ function admission(
 	)
 		return refusal(
 			"arm-unavailable",
-			"You can read the companion lookup counts in a form or a case list lookup.",
+			"You can read the companion lookup counts in a form, its opening values and links, or a case list lookup.",
 			"case-list-lookup-count-slot",
 		);
 	if (expression.kind === "case-list-search-text") {

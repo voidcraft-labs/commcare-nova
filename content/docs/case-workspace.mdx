@@ -131,6 +131,12 @@ selection order. Check how many results exist before using
 result's place among the results received. A guarded calculation can use its
 fallback when there is no result, including when Web Apps opens the form.
 
+A form's opening values and the conditions and values of its links read the
+same counts as its questions. For example, a link can open another form only
+when `count(case-list-lookup-counts()) > 0`. A case list, a display condition
+and an opening value in a form that keeps one named `fingerprintquery` can't
+read the counts yet.
+
 Values sent to a lookup can include fixed text, worker details and calculations.
 Android sends calculated results as text. Devices using the legacy reporting-domain
 setting send the calculation as written, such as `1 + 2`. Choose **Evaluate the

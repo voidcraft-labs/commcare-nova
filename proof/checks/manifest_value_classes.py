@@ -12264,8 +12264,48 @@ def fingerprintquery_as_opening_value(use, manifest):
     )
 
 
+def _entry_frame_session_read(use):
+    """Whether a use sits in a session expression Core evaluates on a form entry's frame, beside the form's own
+    logic: an opening value (an advanced form's ``arbitrary_datums`` function, a suite entry's computed
+    ``<datum function>``, ``CommCareSession.setComputedDatum``) or a form link (its ``xpath`` and its datums'
+    ``xpath``, a suite stack operation's ``if`` and its ``<datum value>``, ``CommCareSession.finishExecuteAndPop``).
+    Core builds the session instance of each from that frame (``SessionInstanceBuilder.addUserQueryData``). A form
+    whose entry also computes an opening value named ``fingerprintquery`` is outside: that value joins the companion
+    slot only once Core computes it."""
+    at = use.at
+    if isinstance(at, JsonAt):
+        form = at.nearest(*FORMS)
+        if form is None or any(
+            isinstance(datum, dict) and datum.get("datum_id") == "fingerprintquery"
+            for datum in form.get("arbitrary_datums") or ()
+        ):
+            return False
+        if at.key == "datum_function":
+            return at.nearest("ArbitraryDatum") is not None
+        return at.key == "xpath" and at.nearest("FormLink") is not None
+    if not isinstance(at, XmlAt) or at.attribute is None or isinstance(at.document, Form):
+        return False
+    element = at.element
+    entry = next((each for each in element.iterancestors() if _local(each) == "entry"), None)
+    if entry is None or any(
+        key == "fingerprintquery" and datum.get("function") is not None for key, datum in _session_ids(entry)
+    ):
+        return False
+    parent = element.getparent()
+    if _local(element) == "datum" and at.attribute == "function":
+        return parent is not None and _local(parent) == "session"
+    operation = element if _local(element) in ("create", "push") else parent
+    if operation is None or _local(operation) not in ("create", "push"):
+        return False
+    stack = operation.getparent()
+    return (stack is not None and _local(stack) == "stack" and stack.getparent() is entry
+            and ((element is operation and at.attribute == "if")
+                 or (_local(element) == "datum" and at.attribute == "value")))
+
+
 def ordered_lookup_counts(use, manifest):
-    """Count the returned nodes or read a position under a proven count guard."""
+    """Count the returned nodes or read a position under a proven count guard, in a form or in a session expression
+    its entry evaluates on the same frame (``_entry_frame_session_read``)."""
     document, text = _expression_at(use)
     if text is None:
         return None
@@ -12273,11 +12313,17 @@ def ordered_lookup_counts(use, manifest):
     if tree is None:
         return None
     if not isinstance(document, Form):
-        return False
+        return _entry_frame_session_read(use) and _guarded_lookup_reads(tree)
     if (_opens_with_value_and_companion(document) is True
             or fingerprintquery_as_opening_value(use, manifest) is True
             or guarded_lookup_count_in_one_frame(use, manifest) is True):
         return False
+    return _guarded_lookup_reads(tree)
+
+
+def _guarded_lookup_reads(tree):
+    """Whether every read of the companion counts in ``tree`` counts them, or reads a position under a count guard
+    that proves it present, and ``tree`` reads them at all."""
     path = expression_tree("instance('commcaresession')/session/data/fingerprintquery")
     cardinality = ["call", "count", [path]]
 

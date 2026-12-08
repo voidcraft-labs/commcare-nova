@@ -418,8 +418,9 @@ function slotReads(
 					},
 				]
 			: []),
-		...(context.profile.caseListSearchText &&
-		(!hasOpeningValue || sharesLookupSlot)
+		...(context.profile.caseListLookupCounts &&
+		(!hasOpeningValue ||
+			(sharesLookupSlot && context.slot.slot !== "form_entry_value"))
 			? [
 					sharesLookupSlot
 						? {

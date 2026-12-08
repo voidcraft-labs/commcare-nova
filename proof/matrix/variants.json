@@ -4119,6 +4119,36 @@
 		}
 	},
 	{
+		"id": "hq-advanced/opening-value-reads-the-companion-lookup-counts",
+		"base": "hq-advanced",
+		"entry": "expressions-and-data/companion-lookup-counts",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/1/forms/0/arbitrary_datums",
+			"value": [
+				{
+					"doc_type": "ArbitraryDatum",
+					"datum_id": "lookup_results",
+					"datum_function": "count(instance('commcaresession')/session/data/fingerprintquery)"
+				}
+			]
+		},
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [1, 0]
+					}
+				],
+				"pointer": "/computedDatums/0/value/via",
+				"value": {
+					"kind": "case-list-lookup-counts"
+				}
+			}
+		]
+	},
+	{
 		"id": "hq-advanced/product-details",
 		"base": "hq-advanced",
 		"entry": "menus-and-case-lists/advancedmodule-product-details-differing-from-the-default",
@@ -7869,6 +7899,22 @@
 					"useXpathExpression": false
 				}
 			]
+		}
+	},
+	{
+		"id": "hq-case-lists/case-list-filter-reads-the-companion-lookup-counts",
+		"base": "hq-case-lists",
+		"entry": "expressions-and-data/session-data-fingerprintquery",
+		"standing": "not-yet",
+		"place": {
+			"kind": "case-list",
+			"menu": 0,
+			"name": "Patients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/case_details/short/filter",
+			"value": "count(instance('commcaresession')/session/data/fingerprintquery) >= 0"
 		}
 	},
 	{
@@ -32031,6 +32077,30 @@
 			"pointer": "/modules/2/lazy_load_case_list_fields",
 			"value": true
 		}
+	},
+	{
+		"id": "hq-menus/link-reads-the-companion-lookup-counts",
+		"base": "hq-menus",
+		"entry": "expressions-and-data/companion-lookup-counts",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/1/forms/0/form_links/0/xpath",
+			"value": "count(instance('commcaresession')/session/data/fingerprintquery) > 0"
+		},
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [1, 0]
+					}
+				],
+				"pointer": "/formLinks/0/condition/left/via",
+				"value": {
+					"kind": "case-list-lookup-counts"
+				}
+			}
+		]
 	},
 	{
 		"id": "hq-menus/link-datum-named-otherwise",
