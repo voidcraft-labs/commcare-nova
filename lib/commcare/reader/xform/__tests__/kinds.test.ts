@@ -1331,30 +1331,41 @@ describe("a select whose choices are the worker's cases, read whole", () => {
 		]);
 	});
 
-	it("reads explicit child and attribute axes on case choices", async () => {
-		const { outcome } = await questionFindings("region = 'north'", {
-			labelProperty: "region",
-			sortProperty: "region",
-			xml: (xml) =>
-				xml
-					.replace('<label ref="region"/>', '<label ref="child::region"/>')
-					.replace('<sort ref="region"/>', '<sort ref="child::region"/>')
-					.replace(
-						'<value ref="@case_id"/>',
-						'<value ref="attribute::case_id"/>',
-					),
-		});
-		if (outcome.kind !== "read") throw new Error(JSON.stringify(outcome));
-		expect(
-			Object.values(outcome.draft.doc.fields).find(({ id }) => id === "clinic"),
-		).toMatchObject({
-			optionsSource: {
-				kind: "cases",
+	it.each(["", "./", "././"])(
+		"reads explicit child and attribute axes on case choices with prefix %s",
+		async (prefix) => {
+			const { outcome } = await questionFindings("region = 'north'", {
 				labelProperty: "region",
 				sortProperty: "region",
-			},
-		});
-	});
+				xml: (xml) =>
+					xml
+						.replace(
+							'<label ref="region"/>',
+							`<label ref="${prefix}child::region"/>`,
+						)
+						.replace(
+							'<sort ref="region"/>',
+							`<sort ref="${prefix}child::region"/>`,
+						)
+						.replace(
+							'<value ref="@case_id"/>',
+							`<value ref="${prefix}attribute::case_id"/>`,
+						),
+			});
+			if (outcome.kind !== "read") throw new Error(JSON.stringify(outcome));
+			expect(
+				Object.values(outcome.draft.doc.fields).find(
+					({ id }) => id === "clinic",
+				),
+			).toMatchObject({
+				optionsSource: {
+					kind: "cases",
+					labelProperty: "region",
+					sortProperty: "region",
+				},
+			});
+		},
+	);
 
 	it.each([false, true])(
 		"reads external ID attributes on case choices with an all-type source: %s",
