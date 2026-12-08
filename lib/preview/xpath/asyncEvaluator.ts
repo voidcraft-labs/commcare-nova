@@ -353,7 +353,13 @@ async function evaluateAsyncInvoke(
 			}
 			return first.multiplicity;
 		}
-		return context.position ?? context.contextNode?.multiplicity ?? 0;
+		if (context.position !== undefined) return context.position;
+		// Core reads the context reference's last step
+		// (`XPathPositionFunc.java::position`); a context with no node has
+		// none, and Core fails there.
+		if (context.contextNode === undefined)
+			throw new Error("position() has no row or node to count here.");
+		return context.contextNode.multiplicity;
 	}
 
 	const formTextInvocation = invokeFormTextFunction(
