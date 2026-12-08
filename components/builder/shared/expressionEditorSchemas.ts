@@ -514,9 +514,15 @@ export function isAuthorableExpressionKind(
 		editorAxesOf(ctx.expressionContext).caseDataScope === "global"
 	)
 		return false;
-	if (kind === "acting-user" || kind === "unowned") {
-		return ctx?.ownerValues === true;
-	}
+	// The submitting worker is a case change's owner or the worker it
+	// records (`profiles.ts::SlotProfile.actingUser`); "No owner" is an owner
+	// alone.
+	if (kind === "acting-user")
+		return (
+			ctx?.ownerValues === true ||
+			ctx?.expressionContext?.profile.actingUser === true
+		);
+	if (kind === "unowned") return ctx?.ownerValues === true;
 	if (kind === "table-lookup") {
 		return (
 			ctx?.tableScope === undefined &&

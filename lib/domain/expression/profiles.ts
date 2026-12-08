@@ -44,7 +44,12 @@ export interface SlotProfile {
 	readonly operationIds: ReadonlySet<Uuid>;
 	/** The type of the case selected for this iteration of a several-case change. */
 	readonly selectedCaseRowType?: string;
+	/** The owner values (`acting-user`, `unowned`, a fixed place, an owner's
+	 * place at a level): a case change's owner. */
 	readonly ownerValues: boolean;
+	/** The submitting worker (`acting-user`) as a value: a case change's
+	 * owner, and the worker it records. */
+	readonly actingUser: boolean;
 	/** The `case-list-search-text` arm: a form's questions and Connect
 	 * settings, which Core evaluates with the entry's session data. */
 	readonly caseListSearchText: boolean;
@@ -75,6 +80,7 @@ export function slotProfile(
 			| "operationIds"
 			| "selectedCaseRowType"
 			| "ownerValues"
+			| "actingUser"
 			| "caseListSearchText"
 			| "detailLanguage"
 			| "windowWidth"
@@ -92,6 +98,7 @@ export function slotProfile(
 		searchInputs: [],
 		operationIds: new Set(),
 		ownerValues: false,
+		actingUser: false,
 		caseListSearchText: false,
 		detailLanguage: false,
 		windowWidth: false,

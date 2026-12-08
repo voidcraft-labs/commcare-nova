@@ -176,6 +176,7 @@ const CATALOG_ONLY_AXES: EditorAxes = {
 	caseDataScope: "per-case",
 	evaluationTarget: "on-device",
 	ownerValues: false,
+	actingUser: false,
 };
 
 interface EditorVocabularyProviderProps {

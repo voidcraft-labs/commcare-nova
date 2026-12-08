@@ -38,6 +38,9 @@ export interface EditorAxes {
 	/** The two owner values ("Person using the app", "No owner"): only a case
 	 * change's owner. */
 	readonly ownerValues: boolean;
+	/** "Person using the app" alone: a case change's owner and the worker it
+	 * records. */
+	readonly actingUser: boolean;
 	readonly patternMatching?: true;
 	/** The data-table row a lookup rule runs against, with its columns from the
 	 * Project's catalog. Absent while the catalog has not loaded the table. */
@@ -113,6 +116,7 @@ export function editorAxesOf(
 		caseDataScope: caseDataScopeOf(context),
 		evaluationTarget: evaluationTargetOf(context),
 		ownerValues: context.profile.ownerValues,
+		actingUser: context.profile.actingUser,
 		...(held(patternCell(context.slot.slot, "record")) && {
 			patternMatching: true,
 		}),

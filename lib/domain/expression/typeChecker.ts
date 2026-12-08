@@ -3226,11 +3226,9 @@ function inferNode(
 		case "unowned":
 			if (
 				!("profile" in ctx) ||
-				!(
-					ctx.profile.ownerValues ||
-					(expression.kind === "acting-user" &&
-						ctx.slot.slot === "case_operation_modified_by")
-				)
+				!(expression.kind === "acting-user"
+					? ctx.profile.actingUser
+					: ctx.profile.ownerValues)
 			) {
 				errors.push(
 					refusal(

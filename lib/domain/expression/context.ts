@@ -1458,6 +1458,10 @@ export function slotContext(
 					ownerValues:
 						slot.slot === "case_operation_owner" ||
 						slot.slot === "case_operation_later_owner",
+					actingUser:
+						slot.slot === "case_operation_owner" ||
+						slot.slot === "case_operation_later_owner" ||
+						slot.slot === "case_operation_modified_by",
 					captureLinkWholeValue: slot.slot === "case_operation_write_value",
 				},
 			);
