@@ -50996,6 +50996,86 @@
 		]
 	},
 	{
+		"id": "hq-search/standalone-search-detail-with-fixed-text",
+		"base": "hq-search",
+		"entry": "menus-and-case-lists/standalone-search-result-detail-fixed-text",
+		"declaration": {
+			"runsOnlyOn": "web-apps",
+			"splitDatetime": false
+		},
+		"change": {
+			"op": "named",
+			"name": "standalone_search_detail_with_fixed_text"
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/columns/2/searchResultDetail/text",
+				"value": "Search result"
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/columns/2/expression/term/value",
+				"value": "Unsearched case"
+			}
+		]
+	},
+	{
+		"id": "hq-search/standalone-search-result-calculation-of-two-answers",
+		"base": "hq-search",
+		"entry": "menus-and-case-lists/standalone-search-result-calculation",
+		"declaration": {
+			"runsOnlyOn": "web-apps",
+			"splitDatetime": false
+		},
+		"change": {
+			"op": "named",
+			"name": "standalone_search_result_calculation_of_two_answers"
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/columns/2/header",
+				"value": "Search inputs"
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/columns/2/expression/kind",
+				"value": "concat"
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/columns/2/searchResultCalculation/expression/kind",
+				"value": "concat"
+			}
+		]
+	},
+	{
 		"id": "hq-search/search-input-in-the-results-detail",
 		"base": "hq-search",
 		"entry": "menus-and-case-lists/standalone-search-result-list-answer-without-web-apps",

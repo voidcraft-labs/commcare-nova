@@ -469,6 +469,43 @@ def standalone_search_detail_with_multiple_choices(authoring, app_id):
     ops.set_json(authoring, app_id, "/modules/0/search_config/properties/5/input_", "select")
 
 
+def standalone_search_detail_with_fixed_text(authoring, app_id):
+    """A long-only field guarding the roster, with fixed text for a Search result and for an ordinary case."""
+    ops.set_json(authoring, app_id, "/cloudcare_enabled", True)
+    ops.set_json(
+        authoring,
+        app_id,
+        "/modules/0/case_details/long/columns/-",
+        _calculated_column(
+            "Found by",
+            "if(count(current()/../../results) > 0, 'Search result', 'Unsearched case')",
+        ),
+    )
+
+
+def standalone_search_result_calculation_of_two_answers(authoring, app_id):
+    """A long-only field combining a Search result's name with two submitted answers, and the name alone for an
+    ordinary case, as ``proof/webapps/test_search.py`` saves it in HQ's Case List page and runs it in Web Apps
+    (``test_search_result_calculation_combines_the_row_with_two_submitted_fields``)."""
+    village = "instance('search-input:results')/input/field[@name = 'village']"
+    district = "instance('search-input:results')/input/field[@name = 'district']"
+    result = (
+        f"concat(./case_name, ': ', string({village}), ': ', "
+        f"if(count({district}) > 0, string({district}), 'any district'))"
+    )
+    ops.set_json(authoring, app_id, "/cloudcare_enabled", True)
+    ops.set_json(authoring, app_id, "/modules/0/search_config/properties/5/input_", "select")
+    ops.set_json(
+        authoring,
+        app_id,
+        "/modules/0/case_details/long/columns/-",
+        _calculated_column(
+            "Search inputs",
+            f"if(count(current()/../../results) > 0, {result}, concat('Local: ', ./case_name))",
+        ),
+    )
+
+
 # Expressions --------------------------------------------------------------------------------------------------------
 
 
