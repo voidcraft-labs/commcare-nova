@@ -161,9 +161,10 @@ def test_unqualified_ancestor_search_reads_any_case_type_and_written_ids(hq):
         assert found("not(ancestor-exists(parent, (@case_id = 'absent-parent')))") == {"listed-child", "other-child"}
 
 
-def test_subcase_count_coerces_bounds_and_preserves_the_zero_bucket(hq):
+def test_subcase_count_coerces_bounds_and_preserves_the_zero_bucket(hq, monkeypatch):
     from casexml.apps.case.mock import CaseBlock
-    from corehq.apps.case_search.exceptions import CaseFilterError
+    from corehq.apps.case_search.exceptions import CaseFilterError, TooManyRelatedCasesError
+    from corehq.apps.case_search.xpath_functions import subcase_functions
     from corehq.apps.es.case_search import case_search_adapter
     from corehq.apps.hqcase.utils import submit_case_blocks
     from corehq.form_processor.models import CommCareCase
@@ -208,6 +209,20 @@ def test_subcase_count_coerces_bounds_and_preserves_the_zero_bucket(hq):
         assert found("= '+1'") == {one}
         with pytest.raises(CaseFilterError):
             found("= +1")
+
+        # Exercise HQ's exact cap against the served index with a small
+        # window. Two children share one parent in this population.
+        monkeypatch.setattr(subcase_functions, "MAX_RELATED_CASES", 2)
+        assert found("> 0") == {one, two}
+        monkeypatch.setattr(subcase_functions, "MAX_RELATED_CASES", 1)
+        for expression in (
+            "subcase-count('parent') > 99",
+            "subcase-exists('parent') and @case_id = 'count-one'",
+        ):
+            with pytest.raises(TooManyRelatedCasesError):
+                _built_search(state, (("_xpath_query", expression),))
+        filtered = "subcase-exists('parent', @case_id = 'child-2' or @case_id = 'child-3')"
+        assert {hit["_id"] for hit in _built_search(state, (("_xpath_query", filtered),)).run().raw_hits} == {two}
 
 
 @pytest.mark.parametrize("prop", ["date_opened", "closed_on", "last_modified"])

@@ -218,6 +218,7 @@ import { caseSchemaIndexLockScope } from "./indexIdentity";
 import {
 	checkSearchAncestorWindows,
 	checkSearchCalendarOperands,
+	checkSearchSubcaseWindow,
 } from "./nativeSearchMatching";
 import { retireCaseTypeSchemasInTransaction } from "./schemaRetirement";
 import {
@@ -1630,6 +1631,7 @@ export class PostgresCaseStore implements CaseStore {
 		// Builder filter samples still carry the full device expression.
 		await checkSearchCalendarOperands(args.predicate, server.ctx);
 		await checkSearchAncestorWindows(args.predicate, server.ctx);
+		await checkSearchSubcaseWindow(args.predicate, server.ctx);
 		const candidates = server.qb.clearSelect().selectAll("c");
 		return searchPopulationIds(tx, candidates, server.ctx, {
 			...request,

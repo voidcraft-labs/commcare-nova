@@ -447,6 +447,57 @@ function nativeAncestorPromptTruth(
 			and terminal.project_id = ${ctx.projectId}) as outcomes)`;
 }
 
+/** A child lookup counts its matching parent IDs before applying any
+ * count threshold or other filters on the primary Search results. */
+export async function checkSearchSubcaseWindow(
+	expression: DomainExpression | undefined,
+	ctx: PredicateCompileContext,
+	maximum = 500_000,
+): Promise<void> {
+	if (expression === undefined) return;
+	const candidates: Extract<
+		DomainExpression,
+		{ kind: "exists" | "missing" | "count" }
+	>[] = [];
+	walkExpressionNodes(expression, (node) => {
+		if (
+			(node.kind === "exists" ||
+				node.kind === "missing" ||
+				node.kind === "count") &&
+			node.via.kind === "subcase"
+		)
+			candidates.push(node);
+	});
+	for (const node of candidates) {
+		if (node.via.kind !== "subcase") continue;
+		const { identifier, ofCaseType } = node.via;
+		const filter =
+			node.where === undefined
+				? sql`true`
+				: compilePredicate(node.where, {
+						...ctx,
+						anchorAlias: "subcase",
+						currentCaseType: ofCaseType,
+						searchBound: "possible",
+					});
+		const check = sql<{ exceeded: boolean }>`select exists (
+			select distinct edge.ancestor_id from case_indices as edge
+			join cases as subcase on subcase.case_id = edge.case_id
+			where subcase.app_id = ${ctx.appId} and subcase.project_id = ${ctx.projectId}
+			and edge.depth = 1 and edge.identifier = ${identifier}
+			and edge.ancestor_id <> ''
+			and ${ofCaseType === undefined ? sql`true` : sql`subcase.case_type = ${ofCaseType}`}
+			and ${filter}
+			offset ${maximum} limit 1
+		) as exceeded`;
+		if ((await check.execute(ctx.db)).rows[0]?.exceeded)
+			throw new CaseSearchUnavailableError({
+				kind: "parent-lookup-limit",
+				field: "Search condition",
+			});
+	}
+}
+
 /** Search resolves each ancestor predicate before the main query. HQ caps
  * terminal case matches, then takes only the index's first million matches
  * at each intermediate reverse hop. Preview has no copy of that hit order. */

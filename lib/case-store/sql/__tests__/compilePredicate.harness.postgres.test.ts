@@ -2,7 +2,10 @@
 
 import { describe } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { checkSearchAncestorWindows } from "@/lib/case-store/postgres/nativeSearchMatching";
+import {
+	checkSearchAncestorWindows,
+	checkSearchSubcaseWindow,
+} from "@/lib/case-store/postgres/nativeSearchMatching";
 import { emitCsqlTree } from "@/lib/commcare/csql/emitter";
 import { csqlRuntimeRow, foldCsqlRuntime } from "@/lib/commcare/csql/fold";
 import {
@@ -1830,6 +1833,34 @@ test("HQ Search counts related cases with native integer coercion and zero bucke
 		);
 		expect(actual, query).toEqual(ids);
 	}
+	for (const [query, allowedAtOne] of [
+		["subcase-exists('parent') and @case_id = 'count-one'", false],
+		["subcase-count('parent') > 99", false],
+		["subcase-count('parent', @case_id = 'child-2') > 99", true],
+		["subcase-exists('unrelated')", true],
+	] as const) {
+		const read = readSearchFilterRow(csqlRow(query), filter, env);
+		if (!read.ok) throw new Error(JSON.stringify({ query, read }));
+		const folded = foldCsqlRuntime(
+			read.predicate,
+			{ segments: {}, choices: {} },
+			{ types: filter },
+		);
+		if (allowedAtOne)
+			await expect(
+				checkSearchSubcaseWindow(folded, makeCtx(db), 1),
+			).resolves.toBeUndefined();
+		else
+			await expect(
+				checkSearchSubcaseWindow(folded, makeCtx(db), 1),
+			).rejects.toMatchObject({
+				reason: { kind: "parent-lookup-limit" },
+			});
+		await expect(
+			checkSearchSubcaseWindow(folded, makeCtx(db), 2),
+		).resolves.toBeUndefined();
+	}
+
 	const condition = rowContext(doc, "search_input_predicate");
 	const config = doc.modules[condition.slot.uuid]?.caseSearchConfig;
 	if (!config) throw new Error("The Search fixture needs a menu.");
