@@ -208,6 +208,7 @@ export async function readBackInput(
 		),
 		knownCaseTypes: knownCaseTypesOf(doc),
 		knownLanguageCodes: knownLanguageCodesOf(doc),
+		knownRunsOnlyOn: doc.appSettings.runsOnlyOn,
 		// A publish of a document that saves an answer only where the worker
 		// changed it reaches a project space that applies "save only if
 		// changed", which a bring-in's probe of that project space reads.
