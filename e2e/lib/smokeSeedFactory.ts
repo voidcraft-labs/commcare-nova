@@ -140,9 +140,9 @@ import {
 	FORMS_READ_SEARCH_SEED,
 	formsReadSearchRoutes,
 } from "./formsReadSearchSeed";
+import { KEPT_BASELINE_SEED } from "./keptBaselineFixture";
 import {
 	buildKeptBaselineBlueprint,
-	KEPT_BASELINE_SEED,
 	keptBaselineRoutes,
 	keptBaselineWrite,
 } from "./keptBaselineSeed";
