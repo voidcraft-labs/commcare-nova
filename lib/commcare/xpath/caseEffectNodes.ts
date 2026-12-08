@@ -140,7 +140,11 @@ export function caseEffectNodes(
 			const segments = casePath.segments();
 			if (segments.length < 2 || segments[0].name !== device.root.name)
 				continue;
-			const identity = { kind: "form-case-effect", operation, via } as const;
+			const identity = {
+				kind: "form-case-effect",
+				operation,
+				...(via === undefined ? {} : { via }),
+			} as const;
 			const suffix = segments.slice(1);
 			let transactions: readonly DevicePrimaryNode[] = [device.root];
 			for (const { name } of suffix) {
