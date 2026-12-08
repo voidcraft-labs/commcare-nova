@@ -164,6 +164,44 @@ def test_expressions_read_the_sessions_and_the_restores_data(core_runner, basic_
     assert session.findtext("data/case_id") == case.get("case_id")
 
 
+def test_date_reads_case_text_with_cores_calendar_and_lexical_rules(core_runner, basic_app):
+    restore = etree.fromstring(BASIC_RESTORE.read_bytes())
+    case = next(
+        block
+        for block in restore.iter(f"{{{CASE_XMLNS}}}case")
+        if block.find(f"{{{CASE_XMLNS}}}create/{{{CASE_XMLNS}}}case_type").text == "coverage_basic"
+    )
+    values = (
+        ("2024-01-02T01:00:00Z", "2024-01-02"),
+        ("2024-01-02T23:45:00-11:00", "2024-01-02"),
+        ("٢٠٢٤-٠٢-٢٩T7:8:9.25suffix", "2024-02-29"),
+        ("1582-10-08", "1582-10-18"),
+        ("", ""),
+        ("tomorrow", None),
+        ("2023-02-29", None),
+        ("2024-01-02T", None),
+        ("2024-01-02T25:00Z", None),
+        ("2024-01-02T01:00:١", None),
+    )
+    update = etree.SubElement(case, f"{{{CASE_XMLNS}}}update")
+    for index, (value, _) in enumerate(values):
+        etree.SubElement(update, f"{{{CASE_XMLNS}}}recorded_{index}").text = value
+    form = read_archive_entry(BASIC_APP, "modules-2/forms-1.xml")
+    leaf = "instance('casedb')/casedb/case[@case_id = instance('commcaresession')/session/data/case_id]"
+    result = core_runner.evaluate(
+        app=basic_app,
+        xmlns=form_xmlns(form),
+        restoreBase64=restore64(etree.tostring(restore)),
+        session={"command": "m2-f1", "data": {"case_id": case.get("case_id")}},
+        expressions=[f"string(date({leaf}/recorded_{i}))" for i in range(len(values))],
+    )
+    for (authored, expected), observed in zip(values, result["values"], strict=True):
+        if expected is None:
+            assert "error" in observed, (authored, observed)
+        else:
+            assert observed["value"] == expected, (authored, observed)
+
+
 def test_values_are_cores_comparisons(core_runner, basic_app):
     """Core compares by number, so two times as text are not ordered (defect 6's Core symptom), while 2 < 10."""
     form = read_archive_entry(BASIC_APP, CONSTRAINTS_FORM)
