@@ -60,6 +60,7 @@ import {
 	restoreOpeningLookup,
 } from "@/lib/preview/engine/formOpeningSnapshot";
 import { previewAsMe, previewAsPersona } from "@/lib/preview/engine/identity";
+import { packSubmissionWorkerHistory } from "@/lib/preview/engine/workerHistoryTransport";
 import { previewPlatformRules } from "@/lib/preview/platform";
 import { previewCaseChoiceOf } from "@/lib/preview/searchClaims";
 import { platformOutBlock } from "@/lib/publish/bringInCopy";
@@ -2091,14 +2092,21 @@ it.each(["copy-restored-case", "copy-restored-case-hidden"])(
 				expect(await controller.setValueAtAsync("/data/age", String(age))).toBe(
 					true,
 				);
+				// Submit as Preview's form screen does: validate the form, send
+				// the verdict with the answers, and carry the recorded history
+				// as its archive (`FormScreen.tsx`).
+				const checked = await controller.validateAllAsync();
+				expect(checked.kind).toBe("valid");
 				const ready = await controller.computeSubmissionMutationAsync(
 					{},
 					entry,
+					checked,
 				);
 				if (!ready) throw new Error("The case copy produced no submission.");
+				const packed = await packSubmissionWorkerHistory(ready.mutation);
 				const saved = await submitFormAction(
 					{
-						...ready.mutation,
+						...packed.mutation,
 						workerHistoryProtocol: true,
 						formOpening: { run, module, evidence: opened.evidence },
 					},
@@ -2108,6 +2116,11 @@ it.each(["copy-restored-case", "copy-restored-case-hidden"])(
 					undefined,
 					undefined,
 					device,
+					undefined,
+					undefined,
+					undefined,
+					undefined,
+					packed.historyData,
 				);
 				expect(saved.kind, JSON.stringify(saved)).toBe(ready.mutation.kind);
 			} finally {
