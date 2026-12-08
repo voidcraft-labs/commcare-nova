@@ -197,11 +197,17 @@ def fingerprint_query_two_result_guard(authoring, app_id):
 
 def _companion_lookup(authoring, app_id, menu, name):
     """The case list of the menu at ``menu`` given an Android companion lookup, as HQ's Case List page saves one:
-    switched on, with its action and its name."""
+    switched on, with its action, its name, and the arguments and response names of
+    ``proof/editors/test_case_list_lookup_page.py::LOOKUP``."""
     for pointer, value in (
         (f"/modules/{menu}/case_details/short/lookup_enabled", True),
         (f"/modules/{menu}/case_details/short/lookup_action", "org.example.SCAN"),
         (f"/modules/{menu}/case_details/short/lookup_name", name),
+        (f"/modules/{menu}/case_details/short/lookup_extras", [
+            {"key": "visit_mode", "value": "'followup'"},
+            {"key": "visit_limit", "value": "1 + 2"},
+        ]),
+        (f"/modules/{menu}/case_details/short/lookup_responses", [{"key": "first"}, {"key": "second"}]),
     ):
         ops.set_json(authoring, app_id, pointer, value)
 
