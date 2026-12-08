@@ -202,9 +202,11 @@ it("runs a skip-to-results menu's search from its start as its default search", 
 			searchSubmission: crypto.randomUUID(),
 			page: { offset: 0, limit: 10 },
 		});
-	const opened = await list(true);
-	if (opened.kind !== "rows") throw new Error(JSON.stringify(opened));
-	expect(opened.rows).toEqual([]);
+	// It runs past the empty village and finds no one by the starting name.
+	expect(await list(true)).toMatchObject({
+		kind: "empty",
+		searchMatchCount: 0,
+	});
 	expect(await list(false)).toMatchObject({
 		kind: "invalid-search",
 		repair: "inputs",
