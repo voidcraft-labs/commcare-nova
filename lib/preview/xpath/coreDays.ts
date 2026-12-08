@@ -224,6 +224,21 @@ export function evaluateInDeviceZone<T>(
 	}
 }
 
+/** The single request in a dedicated worker owns its realm until it settles.
+ * Model updates and lazy node reads after await still use the device clock. */
+export async function evaluateInIsolatedDeviceZone<T>(
+	zone: string,
+	evaluate: () => Promise<T>,
+): Promise<T> {
+	const previous = evaluationZone;
+	evaluationZone = zone;
+	try {
+		return await evaluate();
+	} finally {
+		evaluationZone = previous;
+	}
+}
+
 /**
  * The realm zone's IANA offset at an instant in milliseconds, seconds
  * included (a local mean time such as Kolkata's +5:21:10 keeps them). An

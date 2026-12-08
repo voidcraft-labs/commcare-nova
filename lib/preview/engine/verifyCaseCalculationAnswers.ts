@@ -233,6 +233,8 @@ function buildCaseCalculationEngine(
 					supplied,
 				)
 			: supplied;
+	} else if (opening.startingSearchAnswers) {
+		searchAnswers = new Map(opening.startingSearchAnswers);
 	} else if (module) {
 		searchAnswers = openingSearchAnswers({
 			doc,
@@ -400,13 +402,11 @@ async function replaySubmission(
 	let nextReading = 0;
 	let nextWidget = 0;
 	let step = 0;
-	const engine = evaluateInDeviceZone(zone, () =>
-		buildCaseCalculationEngine(args, () => {
-			const reading = widgetClocks[nextWidget++];
-			if (reading?.step !== step) throw invalid();
-			return reading.value;
-		}),
-	);
+	const engine = buildCaseCalculationEngine(args, () => {
+		const reading = widgetClocks[nextWidget++];
+		if (reading?.step !== step) throw invalid();
+		return reading.value;
+	});
 	if (!engine) throw invalid();
 	const signal = AbortSignal.timeout(30_000);
 	const evaluate = (async (source, path, mode = "scalar", state) => {
@@ -440,12 +440,10 @@ async function replaySubmission(
 			result,
 		);
 	}) as FormEngineAsyncEvaluator;
-	await evaluateInDeviceZone(zone, () => engine.initializeAsync(evaluate));
+	await engine.initializeAsync(evaluate);
 	for (const action of actions) {
 		step++;
-		const valid = await evaluateInDeviceZone(zone, () =>
-			engine.replayWorkerAction(action, evaluate),
-		);
+		const valid = await engine.replayWorkerAction(action, evaluate);
 		if (step === actions.length && valid !== true) throw invalid();
 	}
 	if (nextReading !== reads.length || nextWidget !== widgetClocks.length)

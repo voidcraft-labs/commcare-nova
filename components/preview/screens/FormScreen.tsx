@@ -171,6 +171,7 @@ import {
 	useDeviceCaseDatabaseLoad,
 	useNavigationDeviceCases,
 } from "@/lib/preview/engine/useNavigationDeviceCases";
+import { packSubmissionWorkerHistory } from "@/lib/preview/engine/workerHistoryTransport";
 import {
 	type CaseDatabaseSnapshot,
 	type CompletedFormSearch,
@@ -1007,6 +1008,11 @@ function ReadyFormScreen({
 			return undefined;
 		if (endpointSearch)
 			return { kind: "read", value: new Map(endpointSearch.answers) } as const;
+		if (opening?.projection.startingSearchAnswers)
+			return {
+				kind: "read" as const,
+				value: new Map(opening.projection.startingSearchAnswers),
+			};
 		return readFormSearchAnswers({
 			searchInputs: hostSearchInputs ?? [],
 			admission: noMatchesAdmission,
@@ -1033,6 +1039,7 @@ function ReadyFormScreen({
 		mode,
 		platformRules.keepsSearchAnswersAfterQuery,
 		endpointSearch,
+		opening?.projection.startingSearchAnswers,
 		noMatchesAdmission,
 		hostSearchInputs,
 		formsReadSearch,
@@ -3406,9 +3413,12 @@ function ReadyFormScreen({
 						submission: searchState.submission,
 						resultReceipt: searchState.resultReceipt,
 					});
+				const packed = await packSubmissionWorkerHistory(submittedMutation);
+				if (!isCurrent() || !controller.isValidationCurrent(validation))
+					return "stale";
 				return await submitFormAction(
 					{
-						...submittedMutation,
+						...packed.mutation,
 						...(opening?.projection.calculationSearches === undefined &&
 							calculationSearches.length > 0 && { calculationSearches }),
 						...(entrySupplies && { entrySupplies }),
@@ -3429,6 +3439,7 @@ function ReadyFormScreen({
 					submitted.run,
 					receiptTransition,
 					submitted.journalGeneration,
+					packed.historyData,
 				);
 			};
 			const result = await runFormAttachmentBarrier(

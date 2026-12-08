@@ -7167,6 +7167,7 @@ it.each([
 		const meter = testUuid("repeat-history-android-app");
 		const reading = testUuid("repeat-history-android-app-reading");
 		const clock = testUuid("repeat-history-widget-clock");
+		const observedDay = testUuid("repeat-history-observed-day");
 		const repeatSchedule =
 			repeatKind === "user-controlled" || resumed
 				? { repeat_mode: "user_controlled" as const }
@@ -7226,6 +7227,12 @@ it.each([
 									...(resumed
 										? [
 												f({ kind: "datetime", uuid: clock, id: "observed" }),
+												f({
+													kind: "hidden",
+													uuid: observedDay,
+													id: "observed_day",
+													calculate: term(formField(clock)),
+												}),
 												f({
 													kind: "text",
 													uuid: meter,
@@ -7336,7 +7343,7 @@ it.each([
 		const originalZone = process.env.TZ;
 		if (resumed) process.env.TZ = "America/Los_Angeles";
 		const deviceClock = resumed
-			? vi.spyOn(Date, "now").mockReturnValue(Date.UTC(2046, 5, 1, 10, 30))
+			? vi.spyOn(Date, "now").mockReturnValue(Date.UTC(2046, 5, 2, 6, 30))
 			: undefined;
 		try {
 			controller.setDocStore(docStore);
@@ -7384,7 +7391,7 @@ it.each([
 			if (resumed) {
 				const save = await controller.snapshotAndroidSave(entry, "incomplete");
 				if (!save) throw new Error("The Android entry was not saved.");
-				deviceClock?.mockReturnValue(Date.UTC(2046, 5, 1, 10, 35));
+				deviceClock?.mockReturnValue(Date.UTC(2046, 5, 2, 6, 35));
 				controller.deactivate();
 				expect(
 					await controller.activateFormAsync(
@@ -7427,7 +7434,12 @@ it.each([
 					submitted.operationAnswers.root.find(
 						(answer) => answer.fieldUuid === clock,
 					)?.value,
-				).toBe("2046-06-01T03:30:00.000-07:00");
+				).toBe("2046-06-01T23:30:00.000-07:00");
+				expect(
+					submitted.operationAnswers.root.find(
+						(answer) => answer.fieldUuid === observedDay,
+					)?.value,
+				).toBe("2046-06-01");
 				expect(
 					submitted.operationAnswers.root.find(
 						(answer) => answer.fieldUuid === meter,

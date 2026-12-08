@@ -9,6 +9,7 @@ import {
 	readSealedPreviewSelection,
 } from "@/lib/case-store/postgres/previewCaseSelections";
 import { restoreRetainedCaseClocks } from "@/lib/case-store/restoredCaseValue";
+import { resolveViewerTimeZone } from "@/lib/case-store/sql/viewerTimeZone";
 import { firstMenuSuppliesForm } from "@/lib/commcare/formLinkProjection";
 import { readAndroidPreviewCallout } from "@/lib/db/androidPreviewCallouts";
 import { AppAccessError } from "@/lib/db/appAccess";
@@ -79,6 +80,7 @@ import {
 	entrySessionData,
 	entryWalksChoices,
 } from "./entrySessionData";
+import { evaluateOpeningSearchAnswers } from "./evaluateForm";
 import { appReadsPlaces, appReadsWorkerGroups } from "./expressionCaseReads";
 import { FormEvaluationInputError } from "./formEvaluationTypes";
 import {
@@ -101,6 +103,7 @@ import {
 	caseOperationProgramLookupTableIds,
 	collectConfigLookupTableIds,
 } from "./lookupTableReferences";
+import { formNeedsStartingSearchAnswers } from "./openingSearchAnswers";
 import { resolveAuthorizedPreviewContext } from "./previewAuthorization";
 import type { PreviewDevice } from "./previewDevice";
 import {
@@ -143,6 +146,7 @@ const requestSchema = z.strictObject({
 	entry: z.uuid(),
 	blueprintDigest: z.string().regex(/^[0-9a-f]{64}$/),
 	persona: uuidSchema.optional(),
+	viewerTimeZone: z.string().max(128).optional(),
 	bound: z.array(z.string().min(1)).optional(),
 	recordSelection: sealedPreviewSelectionSchema.optional(),
 	firstMenuSupplier: uuidSchema.optional(),
@@ -1322,6 +1326,28 @@ async function readOpening(
 						openedCases: { ...parentChoices, [args.module]: primaryCaseIds },
 					})
 				: undefined;
+		const newStartingSearchAnswers =
+			!prior.complete &&
+			!reached.nextSelection &&
+			!calculationSearches?.length &&
+			!prior.endpointSearches?.some((frame) => frame.menu === args.module) &&
+			formNeedsStartingSearchAnswers(doc, args.form, args.module)
+				? await evaluateOpeningSearchAnswers({
+						doc,
+						form: args.form,
+						module: args.module,
+						device,
+						viewerTimeZone: resolveViewerTimeZone(args.viewerTimeZone),
+						identity: context.identity,
+						lookup: lookupData,
+						cases: snapshot,
+						parentChoices,
+					})
+				: undefined;
+		const startingSearchAnswers =
+			newStartingSearchAnswers === undefined
+				? prior.startingSearchAnswers
+				: [...newStartingSearchAnswers];
 		const actions =
 			!reached.nextSelection && !args.restore
 				? await evaluateFormOpeningActions({
@@ -1333,7 +1359,19 @@ async function readOpening(
 						caseIds: primaryCaseIds,
 						cases: snapshot,
 						lookup: lookupData,
-						searches: openingSearches,
+						searches: prior.endpointSearches?.length
+							? [
+									...prior.endpointSearches,
+									...(openingSearches ?? []).filter(
+										(candidate) =>
+											!prior.endpointSearches?.some(
+												({ menu }) => menu === candidate.menu,
+											),
+									),
+								]
+							: openingSearches,
+						startingSearchAnswers,
+						viewerTimeZone: resolveViewerTimeZone(args.viewerTimeZone),
 						parentChoices,
 					})
 				: undefined;
@@ -1353,6 +1391,7 @@ async function readOpening(
 			...(Object.keys(parentChoices).length && { parentChoices }),
 			primaryCaseIds,
 			calculationSearches,
+			startingSearchAnswers,
 			caseListSearchText,
 			entrySupplies,
 			...(activity && { webActivity: activity }),

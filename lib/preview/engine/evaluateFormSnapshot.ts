@@ -160,6 +160,8 @@ export interface AuthorizedOpening {
 	readonly routeModuleUuid?: Uuid;
 	readonly session: import("./entrySessionData").EntrySessionData;
 	readonly parentChoices?: Readonly<Record<string, readonly string[]>>;
+	readonly startingSearchAnswers?: readonly (readonly [string, string])[];
+	readonly viewerTimeZone?: string;
 }
 
 type ActivityText = {
@@ -368,8 +370,9 @@ async function runFormSnapshot(
 	let engine: FormEngine;
 	try {
 		const providedSearchAnswers = context.searchAnswers ?? input.searchAnswers;
-		const searchAnswers =
-			providedSearchAnswers === undefined && authorized
+		const searchAnswers = authorized?.startingSearchAnswers
+			? new Map(authorized.startingSearchAnswers)
+			: providedSearchAnswers === undefined && authorized
 				? openingSearchAnswers({
 						doc,
 						form: input.formUuid,
@@ -404,6 +407,7 @@ async function runFormSnapshot(
 			{
 				stagedAsync: true,
 				entryKey,
+				viewerTimeZone: authorized?.viewerTimeZone,
 				captureOpeningCaseIds: authorized !== undefined || context.captureEntry,
 				device: context.device,
 				locationFix: context.locationFix,

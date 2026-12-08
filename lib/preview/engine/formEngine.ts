@@ -4243,6 +4243,8 @@ export class FormEngine {
 		switch (action.kind) {
 			case "answers": {
 				const changed: string[] = [];
+				const workerPaths = this.workerRelevantPaths();
+				const visiblePaths = this.effectivelyVisiblePaths();
 				for (const encoded of action.answers) {
 					const decoded = decodeWorkerAnswer(
 						this.workerHistoryInputs.get(encoded.path),
@@ -4253,13 +4255,14 @@ export class FormEngine {
 					this.workerHistoryInputs.set(path, value);
 					const field = this.findField(path);
 					const launch =
-						androidApp === undefined
+						androidApp === undefined || !visiblePaths.has(androidApp)
 							? undefined
 							: this.androidAppDefinitionAt(androidApp);
 					if (
 						!field ||
 						(launch === undefined
 							? androidApp !== undefined ||
+								!workerPaths.has(path) ||
 								!fieldHasWorkerControl(field.kind) ||
 								isContainer(field)
 							: path !== androidApp &&

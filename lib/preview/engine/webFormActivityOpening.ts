@@ -42,6 +42,8 @@ export async function evaluateFormOpeningActions(input: {
 	readonly cases: CaseDatabaseSnapshot;
 	readonly lookup: PreviewLookupData;
 	readonly searches?: readonly CompletedFormSearch[];
+	readonly startingSearchAnswers?: readonly (readonly [string, string])[];
+	readonly viewerTimeZone?: string;
 	readonly parentChoices?: Readonly<Record<string, readonly string[]>>;
 }): Promise<
 	| {
@@ -98,6 +100,8 @@ export async function evaluateFormOpeningActions(input: {
 			entryKey: audience.entry,
 			routeModuleUuid: audience.module,
 			parentChoices: input.parentChoices,
+			startingSearchAnswers: input.startingSearchAnswers,
+			viewerTimeZone: input.viewerTimeZone,
 			session: {
 				...reached,
 				searches: input.searches ?? reached.searches,

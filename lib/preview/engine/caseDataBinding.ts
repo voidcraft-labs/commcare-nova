@@ -302,6 +302,7 @@ import {
 import { readSubmissionSearchFrames } from "./submissionSearchFrames";
 import { submittedDeviceCaseRead } from "./submittedDeviceCaseRead";
 import type { ViewerLocation } from "./viewerLocation";
+import { unpackSubmissionWorkerHistory } from "./workerHistoryArchive";
 import { workerLocationFixture } from "./workerLocationFixture";
 import { readPreviewLookup } from "./workerLookupScope";
 import type {
@@ -3549,6 +3550,7 @@ export async function submitFormAction(
 	previewRun?: string,
 	receiptRunTransition?: unknown,
 	journalGeneration?: string,
+	workerHistoryArchive?: FormData,
 ): Promise<SubmissionResult> {
 	try {
 		const entryPlaceIds = submittedPlaceIds(workerPlaceIds);
@@ -3558,7 +3560,12 @@ export async function submitFormAction(
 		 * is required: Server Action payloads are untrusted JSON. Consume the
 		 * normalized projection below so missing/stale clients cannot bypass
 		 * receipt, capture-intent, or committed-operation derivation. */
-		const wireMutation = mutation as unknown as SubmissionWireMutation;
+		const session = await getPreviewSession(appId);
+		if (!session) return { kind: "unauthenticated" };
+		const wireMutation = await unpackSubmissionWorkerHistory(
+			mutation as unknown as SubmissionWireMutation,
+			workerHistoryArchive,
+		);
 		const projection = validateCaptureSubmissionProjection(wireMutation);
 		let normalizedMutation = normalizeSubmissionWireMutation(wireMutation);
 		if (!/^[a-f0-9]{64}$/.test(expectedBlueprintDigest)) {
@@ -3568,8 +3575,6 @@ export async function submitFormAction(
 					"This app changed before the form could submit. Wait for it to finish saving, then try again.",
 			};
 		}
-		const session = await getPreviewSession(appId);
-		if (!session) return { kind: "unauthenticated" };
 		const generation = z.uuid().optional().parse(journalGeneration);
 		const journalRun = requestedReceiptRun(receiptRunTransition, previewRun);
 		const journalScope = (

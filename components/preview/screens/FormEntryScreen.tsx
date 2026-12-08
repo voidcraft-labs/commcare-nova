@@ -14,7 +14,10 @@ import {
 	parentCaseConstraint,
 	previewCaseSelectionPath,
 } from "@/lib/preview/caseSelectionNavigation";
-import { blueprintRevisionDigest } from "@/lib/preview/engine/caseDataBindingClient";
+import {
+	blueprintRevisionDigest,
+	viewerTimeZone,
+} from "@/lib/preview/engine/caseDataBindingClient";
 import { entryWalksChoices } from "@/lib/preview/engine/entrySessionData";
 import { readFormOpeningAction } from "@/lib/preview/engine/formOpeningAction";
 import {
@@ -418,6 +421,7 @@ function ConfiguredFormEntry({
 							entry: stored?.entry ?? entry,
 							blueprintDigest,
 							persona,
+							viewerTimeZone: viewerTimeZone(),
 							...(stored
 								? { previous: stored.binding.evidence, restore: true as const }
 								: {
