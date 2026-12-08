@@ -52,6 +52,7 @@ import {
 	ordinaryNavigationIconAddress,
 	storedNavigationFile,
 } from "@/lib/domain/navigationMedia";
+import { isDeeplySettled } from "@/lib/domain/settled";
 import {
 	calculatedSortBaseWording,
 	calculatedSortLabelTexts,
@@ -189,7 +190,33 @@ export interface CommCareLocalization {
  * (`lib/domain/translationFill.ts::filledProse`), so a save changes no value
  * Nova wrote; every method reads one unit the same way.
  */
+/** Each settled document's facade, by build profile. The facade only reads
+ * the document, and an emitter builds one per form, so a document settled
+ * all the way down (`isDeeplySettled`) keeps the one it was given; a document
+ * with any part still open to a write gets a fresh one. */
+const settledLocalizations = new WeakMap<
+	BlueprintDoc,
+	Map<Uuid | undefined, CommCareLocalization>
+>();
+
 export function commCareLocalization(
+	doc: BlueprintDoc,
+	profileUuid?: Uuid,
+): CommCareLocalization {
+	if (!isDeeplySettled(doc)) return localizationOf(doc, profileUuid);
+	let byProfile = settledLocalizations.get(doc);
+	if (byProfile === undefined) {
+		byProfile = new Map();
+		settledLocalizations.set(doc, byProfile);
+	}
+	const known = byProfile.get(profileUuid);
+	if (known !== undefined) return known;
+	const localization = localizationOf(doc, profileUuid);
+	byProfile.set(profileUuid, localization);
+	return localization;
+}
+
+function localizationOf(
 	doc: BlueprintDoc,
 	profileUuid?: Uuid,
 ): CommCareLocalization {

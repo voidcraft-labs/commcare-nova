@@ -51,23 +51,36 @@ function soleLookupSelection(
 	if (form === undefined) return undefined;
 	const content = form.shadowOf?.form ?? formUuid;
 	let supplier: Uuid | undefined;
-	for (const candidate of Object.values(doc.forms)) {
-		if ((candidate.shadowOf?.form ?? candidate.uuid) !== content) continue;
-		const owner = moduleUuidOfForm(doc, candidate.uuid);
-		if (owner === undefined) return undefined;
-		for (const route of formRouteUuids(doc, owner, candidate.uuid)) {
+	/** Whether every entry `candidate` serves offers the one supplier so far. */
+	const agrees = (candidate: Uuid): boolean => {
+		const owner = moduleUuidOfForm(doc, candidate);
+		if (owner === undefined) return false;
+		for (const route of formRouteUuids(doc, owner, candidate)) {
 			const found = companionLookupSelections(doc, {
 				kind: "form",
 				module: route,
-				form: candidate.uuid,
+				form: candidate,
 			});
 			if (
 				found.length !== 1 ||
 				(supplier !== undefined && supplier !== found[0])
 			)
-				return undefined;
+				return false;
 			supplier = found[0];
 		}
+		return true;
+	};
+	// Every serving entry must agree, so the order they are asked in decides
+	// nothing. The content form is asked first: in a form whose own entries
+	// offer no single supplier, no other form is visited.
+	const own = doc.forms[content];
+	const ownServes =
+		own !== undefined && (own.shadowOf?.form ?? own.uuid) === content;
+	if (ownServes && !agrees(own.uuid)) return undefined;
+	for (const candidate of Object.values(doc.forms)) {
+		if (ownServes && candidate === own) continue;
+		if ((candidate.shadowOf?.form ?? candidate.uuid) !== content) continue;
+		if (!agrees(candidate.uuid)) return undefined;
 	}
 	return supplier;
 }

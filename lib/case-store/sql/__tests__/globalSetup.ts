@@ -77,6 +77,20 @@ const DATABASE_NAME = "case_store_test";
 const REQUIRED_EXTENSIONS = ["pg_trgm", "fuzzystrmatch", "postgis"] as const;
 
 /**
+ * The server settings the test container runs with: no durability. A test
+ * database lives as long as one run and is never recovered after a crash, so
+ * flushing each commit and each cloned template to disk only waits on the
+ * runner's disk. Visibility, locking and isolation are unchanged: a commit is
+ * seen by every other session the moment it returns, as before. Production
+ * keeps Cloud SQL's durable defaults; no test reads these settings.
+ */
+const NON_DURABLE_SETTINGS = [
+	"fsync=off",
+	"synchronous_commit=off",
+	"full_page_writes=off",
+] as const;
+
+/**
  * Module-scope handoff between Vitest's `setup` / `teardown`
  * named exports.
  */
@@ -108,6 +122,10 @@ async function startContainer(): Promise<StartedPostgreSqlContainer> {
 		try {
 			return await new PostgreSqlContainer(IMAGE_TAG)
 				.withDatabase(DATABASE_NAME)
+				.withCommand([
+					"postgres",
+					...NON_DURABLE_SETTINGS.flatMap((setting) => ["-c", setting]),
+				])
 				.start();
 		} catch (error) {
 			lastError = error;

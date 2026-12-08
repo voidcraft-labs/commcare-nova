@@ -32,7 +32,11 @@
  *   shared frozen by every reader of it;
  * - an emission a reading compares with, held for the request's other
  *   readings (`reader/heldExpansions.ts`), answered only for the same settled
- *   document under the same facts.
+ *   document under the same facts;
+ * - the localization facade an emitter builds per form
+ *   (`localization.ts::commCareLocalization`) and a form's node projection
+ *   (`xpath/formNodeProjection.ts::formNodeProjection`), remembered only for
+ *   a document settled all the way down.
  *
  * A settled copy is a deep-frozen `structuredClone` of the draw and an open
  * copy another, so freezing is the one difference between them; a draft
@@ -56,10 +60,12 @@ import {
 } from "@/lib/commcare/heldByText";
 import { publishedCaseBlocks } from "@/lib/commcare/hq/publishedCaseBlocks";
 import { sourceIdentity } from "@/lib/commcare/hq/sourceIdentity";
+import { commCareLocalization } from "@/lib/commcare/localization";
 import { cloned } from "@/lib/commcare/reader/expressions";
 import { HeldExpansions } from "@/lib/commcare/reader/heldExpansions";
 import { readFormSyntax } from "@/lib/commcare/reader/syntaxRead";
 import { heldXmlParse, parseXml } from "@/lib/commcare/xmlParse";
+import { formNodeProjection } from "@/lib/commcare/xpath/formNodeProjection";
 import { readFormSyntax as plainFormSyntax } from "@/lib/commcare/xpath/formSyntax";
 import {
 	exportReadinessFindings,
@@ -81,6 +87,7 @@ import { emptyBlueprintDoc } from "@/lib/doc/scaffolds";
 import { scan } from "@/lib/domain/__tests__/structuralScans";
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
 import { modulesSelectingThrough } from "@/lib/domain/entryDatumSupplies";
+import { formStructure } from "@/lib/domain/expression/formStructure";
 import { SlugsTaken, uniqueSlug } from "@/lib/domain/idSlug";
 import {
 	moduleSiblingGroups,
@@ -298,6 +305,56 @@ describe("an answer derived once per settled part", () => {
 							),
 						),
 					).toEqual(plainOccurrences(rewired));
+				}),
+				{ numRuns, seed: 20261116 },
+			);
+		},
+		60_000,
+	);
+
+	it.each(corpora)(
+		"emits a settled %s document as an open one, and remembers only a document settled all the way down",
+		async (_name, arbitrary, numRuns) => {
+			await fc.assert(
+				fc.property(arbitrary, (draw) => {
+					rebuildFieldParent(draw);
+					const open = structuredClone(draw);
+					const settled = freeze(structuredClone(draw), true);
+					/* A reader's candidate of an open document: its root frozen
+					 * around parts a write can still reach. */
+					const rootOnly = Object.freeze(structuredClone(draw));
+					const assets = manifestFor(draw);
+					const emitted = outcome(() => expandDoc(open, { assets }));
+					expect(outcome(() => expandDoc(settled, { assets }))).toEqual(
+						emitted,
+					);
+					expect(outcome(() => expandDoc(settled, { assets }))).toEqual(
+						emitted,
+					);
+
+					expect(commCareLocalization(settled)).toBe(
+						commCareLocalization(settled),
+					);
+					expect(commCareLocalization(rootOnly)).not.toBe(
+						commCareLocalization(rootOnly),
+					);
+					for (const formUuid of Object.keys(draw.forms) as Uuid[]) {
+						const settledForm = formStructure(settled, formUuid);
+						const openForm = formStructure(rootOnly, formUuid);
+						if (settledForm === undefined || openForm === undefined) continue;
+						const asked = outcome(() =>
+							formNodeProjection(settled, settledForm, { surface: "wire" }),
+						);
+						if (!("value" in asked)) continue;
+						expect(
+							formNodeProjection(settled, settledForm, { surface: "wire" }),
+						).toBe(asked.value);
+						expect(
+							formNodeProjection(rootOnly, openForm, { surface: "wire" }),
+						).not.toBe(
+							formNodeProjection(rootOnly, openForm, { surface: "wire" }),
+						);
+					}
 				}),
 				{ numRuns, seed: 20261116 },
 			);

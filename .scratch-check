@@ -62,3 +62,6 @@ lib/case-store/__tests__/followupTouch.postgres.test.ts lib/case-store/migration
 lib/commcare/reader/expressions/__tests__/resultsInListColumn.test.ts lib/commcare/reader/caseList/__tests__/resultDetailText.test.ts lib/commcare/reader/search/__tests__/settings.test.ts
 lib/commcare/suite/case-list/__tests__ lib/preview/engine/__tests__/useCaseDatabaseSnapshot.test.ts
 lib/commcare/reader/caseManagement/__tests__/workerRecordKeys.test.ts
+lib/deployment/__tests__/sharedLookupJourney.postgres.test.ts
+lib/commcare/__tests__/derivedOnce.property.test.ts lib/domain/__tests__/structuralLookups.property.test.ts lib/commcare/reader/__tests__/readerWork.test.ts
+lib/domain/__tests__/casePropertyName.test.ts lib/commcare/validator/rules/__tests__/caseOwnOperation.test.ts lib/commcare/validator/__tests__/lookupOptionsSource.test.ts

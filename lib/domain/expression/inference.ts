@@ -66,9 +66,9 @@ import {
 import { formOfField } from "../fieldForm";
 import type { Field, HiddenField } from "../fields";
 import { fieldValueType, keepsHiddenClock } from "../fieldValueType";
+import { firstModulesListingForms } from "../formMembership";
 import { openingAssignmentPropertyType } from "../formOpeningAssignments";
 import { orderedCaseOperations, RESERVED_CASE_OPERATION_TYPES } from "../forms";
-import { moduleUuidOfForm } from "../postSubmit";
 import { proseText } from "../prose";
 import {
 	CASE_LOCATION_PROPERTY,
@@ -776,6 +776,7 @@ class Inference {
 		// Process ordinary content first so a replacement writer cannot change the
 		// question's bind on the one XForm all of its entries share.
 		const forms = Object.values(doc.forms);
+		const owningModule = firstModulesListingForms(doc.formOrder);
 		for (const entry of [
 			...forms.filter((form) => !form.shadowOf),
 			...forms.filter((form) => form.shadowOf),
@@ -783,7 +784,7 @@ class Inference {
 			const form = entry.shadowOf ? doc.forms[entry.shadowOf.form] : entry;
 			if (!form || form.shadowOf) continue;
 			const formUuid = form.uuid;
-			const moduleUuid = moduleUuidOfForm(doc, formUuid as Uuid);
+			const moduleUuid = owningModule(formUuid) as Uuid | undefined;
 			const currentCaseType =
 				moduleUuid === undefined
 					? undefined
