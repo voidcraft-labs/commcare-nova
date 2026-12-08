@@ -1,7 +1,7 @@
 {
 	"reads": true,
 	"declaration": {
-		"runsOnlyOn": "web-apps",
+		"runsOnlyOn": null,
 		"splitDatetime": false
 	},
 	"claimed": [
