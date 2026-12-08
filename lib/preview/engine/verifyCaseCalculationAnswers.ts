@@ -399,23 +399,23 @@ async function replaySubmission(
 		);
 	};
 	const parsed = formWorkerHistorySchema.safeParse(args.answers.workerHistory);
-	if (!parsed.success) throw invalid("site1", parsed.error.issues.slice(0, 5));
+	if (!parsed.success) throw invalid();
 	const { actions, reads, widgetClocks = [] } = parsed.data;
 	if (
 		actions.at(-3)?.kind !== "screen-answers-saved" ||
 		actions.at(-2)?.kind !== "submit-prepared" ||
 		actions.at(-1)?.kind !== "form-validated"
 	)
-		throw invalid("site2", actions.slice(-4));
+		throw invalid();
 	let nextReading = 0;
 	let nextWidget = 0;
 	let step = 0;
 	const engine = buildCaseCalculationEngine(args, () => {
 		const reading = widgetClocks[nextWidget++];
-		if (reading?.step !== step) throw invalid("site3");
+		if (reading?.step !== step) throw invalid();
 		return reading.value;
 	});
-	if (!engine) throw invalid("site4");
+	if (!engine) throw invalid();
 	const signal = AbortSignal.timeout(30_000);
 	const evaluate = (async (source, path, mode = "scalar", state) => {
 		const context = engine.workerReplayContext(path, state);
@@ -431,7 +431,7 @@ async function replaySubmission(
 		context.observeVolatile = (name, operands) => {
 			const observed = reading?.values[used++];
 			if (!matchesVolatileObservation(observed, name, operands, epoch))
-				throw invalid("site5");
+				throw invalid();
 			return observed.value;
 		};
 		const result = await evaluateRuntimeAsync(source, context, {
@@ -440,7 +440,7 @@ async function replaySubmission(
 			delay: () => Promise.resolve(),
 		});
 		if (reading !== undefined && used > 0) {
-			if (used !== reading.values.length) throw invalid("site6");
+			if (used !== reading.values.length) throw invalid();
 			nextReading++;
 		}
 		return calculationResult(
@@ -457,7 +457,7 @@ async function replaySubmission(
 	if (nextReading !== reads.length || nextWidget !== widgetClocks.length)
 		throw invalid(nextReading, reads, nextWidget, widgetClocks.length);
 	const actual = engine.computeOperationAnswers();
-	if (!actual) throw invalid("site7");
+	if (!actual) throw invalid();
 	const held = new Map<SubmissionAnswerEntry, "number" | "string">();
 	const roots = new Set(caseCalculationRoots(args));
 	const compare = (
@@ -485,8 +485,7 @@ async function replaySubmission(
 		}
 	};
 	compare(args.answers.root, actual.root);
-	if (args.answers.repeats.length !== actual.repeats.length)
-		throw invalid("site8");
+	if (args.answers.repeats.length !== actual.repeats.length) throw invalid();
 	for (const report of args.answers.repeats) {
 		const replayed = actual.repeats.find(
 			({ repeat }) => repeat === report.repeat,
@@ -499,7 +498,7 @@ async function replaySubmission(
 			JSON.stringify(replayed.instancePositions) !==
 				JSON.stringify(report.instancePositions)
 		)
-			throw invalid("site9");
+			throw invalid();
 		for (const [index, reportRow] of report.iterations.entries())
 			compare(reportRow, replayed.iterations[index]);
 	}
