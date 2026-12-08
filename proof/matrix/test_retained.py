@@ -341,6 +341,7 @@ def decided_rows_message(base_id, checked, committed):
 def test_each_variant_reads_as_its_row_says(authored_base):
     base, made = authored_base
     wrong = [message for outcome in made.variants if (message := _hold_variant(outcome)) is not None]
+    assert not wrong, "\n".join(wrong)
 
     from proof.checks import parity
 
@@ -350,8 +351,6 @@ def test_each_variant_reads_as_its_row_says(authored_base):
     shown = {"checked": len(checked), "checkedByPython": checked, "uncheckedByPython": unchecked}
     (out / "unchecked-by-python.json").write_text(json.dumps(shown, indent="\t") + "\n", encoding="utf-8")
     print(f"{base.id}: the lane's manifest check judged {len(checked)} variants; it decides nothing of {unchecked}")
-    print("PROBE-DECIDED", base.id, json.dumps(checked))
-    assert not wrong, "\n".join(wrong)
     assert not differences, "\n".join(
         parity.disagreement(difference.document, difference) for difference in differences
     )
