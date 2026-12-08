@@ -1043,7 +1043,9 @@ export function questionValue(
 		readonly categoryOrState?: boolean;
 		readonly externalId?: boolean;
 		readonly name?: boolean;
-		readonly advancedOpenName?: boolean;
+		/** The name of a case the form creates: a registration's own case, a
+		 *  child case, or an advanced open action's case. */
+		readonly createdName?: boolean;
 		readonly owner?: boolean;
 	} = {},
 ): QuestionValue {
@@ -1099,9 +1101,9 @@ export function questionValue(
 	// question's is a write of its day to a `date` property, which Nova saves
 	// straight too (`ruleSets.ts::isAnswerWriteAssignable`). An explicit
 	// hidden clock keeps its moment on the source node when a Basic follow-up
-	// or worker-record update takes its day.
+	// or worker-record update takes its day, or a created case's name does.
 	if (boundDateTime(form, field)) {
-		const name = days.advancedOpenName && property === "name";
+		const name = days.createdName && property === "name";
 		if (
 			!name &&
 			(!days.hiddenClock ||
@@ -1142,7 +1144,7 @@ export function questionValue(
 			(days.externalId &&
 				property === "external_id" &&
 				repeatOfField(field) === undefined) ||
-			((days.name || days.advancedOpenName) && property === "name")
+			((days.name || days.createdName) && property === "name")
 		)
 			return {
 				kind: "value",
@@ -1838,6 +1840,22 @@ function pathClaimOf(
 			? "join"
 			: BASIC_CLAIMS.datetimeSibling;
 	return keyClaim ?? pathClaim;
+}
+
+/**
+ * The name of a case the form creates read as a date and time's calendar
+ * day: HQ's build copies the question into the create block's untyped
+ * `case_name` (`xform.py::XFormCaseBlock.add_create_block`), where Core keeps
+ * the day alone (`Recalculate.wrapData`). The action's name is held whole
+ * under its own row; this records the day beside it.
+ */
+function claimCreatedNameDay(action: JsonCursor, value: ProposedValue): void {
+	if (value.dayAsName)
+		action.takePart(
+			"name_update",
+			"calendar-day",
+			BASIC_CLAIMS.nameCalendarDay,
+		);
 }
 
 /** One `ConditionalCaseUpdate` of a write: its question path and its mode.
@@ -2751,7 +2769,9 @@ export function readBasicActions(
 				);
 			const path = nameUpdate.question_path;
 			if (typeof path === "string" && path !== "") {
-				const read = questionValue(ctx, form, path, "name");
+				const read = questionValue(ctx, form, path, "name", {
+					createdName: true,
+				});
 				const at = `${O.pointer}/name_update/question_path`;
 				if (read.kind === "finding")
 					finding(ctx, read.claim, form.place, at, { name: "name" });
@@ -2762,6 +2782,7 @@ export function readBasicActions(
 				else {
 					ownName = read.value;
 					r.createNames.push(read.value.field);
+					claimCreatedNameDay(O, read.value);
 				}
 			}
 		}
@@ -3265,7 +3286,9 @@ function readSubcases(
 				);
 			const path = nameUpdate.question_path;
 			if (typeof path === "string" && path !== "") {
-				const read = questionValue(ctx, form, path, "name");
+				const read = questionValue(ctx, form, path, "name", {
+					createdName: true,
+				});
 				if (read.kind === "finding") {
 					finding(
 						ctx,
@@ -3275,7 +3298,10 @@ function readSubcases(
 						{ name: "name" },
 					);
 					ok = false;
-				} else name = read.value;
+				} else {
+					name = read.value;
+					claimCreatedNameDay(S, read.value);
+				}
 			}
 		}
 		if (name === undefined) {

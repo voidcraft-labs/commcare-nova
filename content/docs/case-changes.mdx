@@ -97,6 +97,13 @@ external ID as it was. With **Save only if changed**, the form compares the day
 with the external ID from when the form opened. To ask the date and time
 separately, you can first remove the save to the external ID.
 
+An app brought in from CommCare HQ can also name a case from the calendar day
+of a date and time question. This works for the case a registration opens, a
+child case a form creates, including one per repeat entry, and a case an
+advanced form opens. The case name keeps the date in the device's time zone,
+while the question still asks for a date and a time. Workers need to answer
+that question, because CommCare uses it to name the new case.
+
 A hidden value set to the current date and time can save the local date to a
 Date property on the case a basic follow-up opens. The form keeps the date
 and time in the hidden value for its other calculations.

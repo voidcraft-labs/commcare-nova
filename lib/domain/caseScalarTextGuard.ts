@@ -222,6 +222,18 @@ function deriveFormCaseScalarText(
 			)
 			.map((operation) => operation.uuid),
 	);
+	// The creates a held basic or advanced action names its case in: HQ's
+	// build marks the name's question required there, a calendar day's too
+	// (`xform.py::XFormCaseBlock.add_create_block`).
+	const actionCreates = new Set(
+		(form.caseOperations ?? []).flatMap((operation) =>
+			creates.has(operation.uuid) &&
+			(operation.placement?.kind === "basic" ||
+				operation.placement?.kind === "advanced")
+				? [operation.uuid]
+				: [],
+		),
+	);
 	const retainedNameSiblings = new Set(
 		(form.caseOperations ?? []).flatMap((operation) =>
 			operation.action === "create" &&
@@ -264,7 +276,20 @@ function deriveFormCaseScalarText(
 			)
 				siblings.add(fieldUuid);
 			if (placed !== undefined && !placed.has(view.operationUuid)) continue;
-			if (view.link || view.calendarDay) continue;
+			if (view.link) continue;
+			// A calendar day is read from the question itself, which takes no
+			// trimmed sibling and no text check; a held action still requires
+			// the question that names the case it creates.
+			if (view.calendarDay) {
+				const field = doc.fields[fieldUuid];
+				if (
+					view.property === "case_name" &&
+					actionCreates.has(view.operationUuid) &&
+					(field === undefined || !caseNameUsesSavedRequired(field))
+				)
+					createNames.add(fieldUuid);
+				continue;
+			}
 			if (!isCaseScalarTextProperty(view.property)) continue;
 			if (readingSibling?.has(view.operationUuid) ?? true)
 				siblings.add(fieldUuid);

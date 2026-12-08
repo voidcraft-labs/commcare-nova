@@ -3,6 +3,8 @@ import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, type FormSpec, f } from "@/lib/__tests__/docHelpers";
+import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
+import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
 	type BlueprintDoc,
 	type CaseOperation,
@@ -10,6 +12,7 @@ import {
 	NEW_APP_SETTINGS,
 	plainColumn,
 } from "@/lib/domain";
+import { caseCreateNameFields } from "@/lib/domain/caseScalarTextGuard";
 import { formField, term } from "@/lib/domain/expression";
 import {
 	clockKeepingJoin,
@@ -1490,6 +1493,97 @@ describe("each use of a basic action claimed under its own row", () => {
 			`${F}/a-datetime-question-s-day-as-the-case-name`,
 		);
 	});
+
+	it.each([
+		["the registration's own case", "head_name"],
+		["the registration's child case", "first_member"],
+	] as const)(
+		"holds the calendar day of a date and time naming %s",
+		async (_named, question) => {
+			const retained = JSON.parse(
+				readFileSync(
+					"proof/hq-apps/hq-case-management/app-source.json",
+					"utf8",
+				),
+			) as { body: AppJson | string };
+			const raw =
+				typeof retained.body === "string"
+					? (JSON.parse(retained.body) as AppJson)
+					: retained.body;
+			const registration = raw.modules[0].forms[0] as { unique_id: string };
+			const attachments = raw._attachments as Record<string, string>;
+			const source = `${registration.unique_id}.xml`;
+			const typed = `nodeset="/data/${question}" type="xsd:string"`;
+			expect(attachments[source]).toContain(typed);
+			attachments[source] = attachments[source].replace(
+				typed,
+				`nodeset="/data/${question}" type="xsd:dateTime"`,
+			);
+			const reading = await readCasesOfBody(raw);
+			if (reading.whole?.kind !== "read")
+				throw new Error(JSON.stringify(reading.whole));
+			holdWhole(reading);
+			expect(entries(reading)).toContain(
+				`${F}/a-datetime-question-s-day-as-the-case-name`,
+			);
+			const doc = reading.whole.draft.doc;
+			const formUuid = doc.formOrder[doc.moduleOrder[0]][0];
+			expect(planPlacements(doc, formUuid).inexpressible).toEqual([]);
+			const fieldUuid = Object.values(doc.fields).find(
+				(field) =>
+					field.id === question && doc.fieldParent[field.uuid] === formUuid,
+			)?.uuid;
+			if (fieldUuid === undefined) throw new Error(`No ${question} question`);
+			expect(doc.fields[fieldUuid]?.kind).toBe("datetime");
+			const created = doc.forms[formUuid].caseOperations?.find((one) =>
+				question === "head_name"
+					? one.action === "own"
+					: one.action === "create",
+			);
+			expect(created).toMatchObject({
+				placement: { kind: "basic" },
+				name: {
+					kind: "format-date",
+					pattern: "%Y-%m-%d",
+					date: {
+						kind: "date-coerce",
+						value: { kind: "term", term: { kind: "field", uuid: fieldUuid } },
+					},
+				},
+			});
+			// The action names the question itself, whose untyped leaf keeps
+			// its day, and HQ's build requires it, as Nova does.
+			const plan = planFormCaseWire(doc, formUuid);
+			if (plan.kind !== "basic") throw new Error("Expected a basic form");
+			const actions = plan.actions;
+			expect(
+				question === "head_name"
+					? actions.open_case.name_update.question_path
+					: actions.subcases[0]?.name_update.question_path,
+			).toBe(`/data/${question}`);
+			expect(caseCreateNameFields(doc, formUuid).has(fieldUuid)).toBe(true);
+			// Splitting the question for Web Apps names the case from the joined
+			// value at the same path.
+			const declaration = reading.whole.draft.declaration;
+			if (declaration.kind !== "choices")
+				throw new Error("Expected platform choices");
+			const split = declaration.choices.find((choice) => choice.split);
+			if (!split) throw new Error("Expected the date and time split");
+			const verdict = mutationCommitVerdict(
+				doc,
+				split.mutations,
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+			const splitPlan = planFormCaseWire(verdict.nextDoc, formUuid);
+			if (splitPlan.kind !== "basic") throw new Error("Expected a basic form");
+			expect(
+				question === "head_name"
+					? splitPlan.actions.open_case.name_update.question_path
+					: splitPlan.actions.subcases[0]?.name_update.question_path,
+			).toBe(`/data/${question}`);
+		},
+	);
 
 	it.each([false, true])(
 		"holds a capture link saved to either record, linked = %s",

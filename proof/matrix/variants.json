@@ -20099,6 +20099,89 @@
 		]
 	},
 	{
+		"id": "hq-case-management/registration-named-by-a-date-and-time",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/a-datetime-question-s-day-as-the-case-name",
+		"change": {
+			"op": "named",
+			"name": "registration_named_by_a_date_and_time"
+		},
+		"holds": [
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["head_name"]],
+				"pointer": "/kind",
+				"value": "datetime"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/placement/slot",
+				"value": "own"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/name/kind",
+				"value": "format-date"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/name/pattern",
+				"value": "%Y-%m-%d"
+			}
+		]
+	},
+	{
+		"id": "hq-case-management/registration-child-named-by-a-date-and-time",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/a-datetime-question-s-day-as-the-case-name",
+		"change": {
+			"op": "named",
+			"name": "registration_child_named_by_a_date_and_time"
+		},
+		"holds": [
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["first_member"]],
+				"pointer": "/kind",
+				"value": "datetime"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/1/placement/slot",
+				"value": "subcase"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/1/name/kind",
+				"value": "format-date"
+			}
+		]
+	},
+	{
+		"id": "hq-case-management/visit-members-named-by-their-dates",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/a-datetime-question-s-day-as-the-case-name",
+		"change": {
+			"op": "named",
+			"name": "visit_members_named_by_their_dates"
+		},
+		"holds": [
+			{
+				"key": ["field", { "$xmlns": [0, 2] }, ["visits", "seen_at"]],
+				"pointer": "/kind",
+				"value": "datetime"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 2] }],
+				"pointer": "/caseOperations/2/placement/slot",
+				"value": "subcase-row"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 2] }],
+				"pointer": "/caseOperations/2/name/kind",
+				"value": "format-date"
+			}
+		]
+	},
+	{
 		"id": "hq-case-management/datetime-saved-straight-as-the-case-owner",
 		"base": "hq-case-management",
 		"entry": "forms-and-case-writes/basic-case-owner-written-from-a-datetime-answer",

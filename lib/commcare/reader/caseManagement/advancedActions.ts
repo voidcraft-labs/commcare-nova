@@ -2685,7 +2685,7 @@ function readOrdinaryAdvancedActions(
 						datetimeSibling: false,
 					}
 				: questionValue(ctx, form, namePath, "name", {
-						advancedOpenName: true,
+						createdName: true,
 					});
 			if (read.kind === "finding") {
 				ctx.accounting.finding(advancedReadClaim(read.claim), form.place, {

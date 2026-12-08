@@ -79,14 +79,15 @@ def _question(question_id, label, control, data_type, items=(), attributes=""):
     )
 
 
-def _repeat(repeat_id, label, child, child_label):
-    """A repeat group at the form's root holding one text question, as the form builder writes one."""
+def _repeat(repeat_id, label, child, child_label, child_type="xsd:string"):
+    """A repeat group at the form's root holding one question, text unless ``child_type`` names another, as the form
+    builder writes one."""
     return _appended(
         node=f'\t\t\t\t\t<{repeat_id} jr:template="">\n\t\t\t\t\t\t<{child} />\n\t\t\t\t\t</{repeat_id}>\n',
         bind=(
             f'\t\t\t<bind vellum:nodeset="#form/{repeat_id}" nodeset="/data/{repeat_id}" />\n'
             f'\t\t\t<bind vellum:nodeset="#form/{repeat_id}/{child}" nodeset="/data/{repeat_id}/{child}"'
-            ' type="xsd:string" />\n'
+            f' type="{child_type}" />\n'
         ),
         text=_text(f"{repeat_id}-label", label) + _text(f"{repeat_id}/{child}-label", child_label),
         control=(
@@ -793,6 +794,50 @@ def datetime_answer_saved_through_parent_as_a_day(authoring, app_id):
         authoring, app_id, "/modules/1/forms/0/actions/update_case/update/parent~1visit_day",
         _update("/data/status_note"),
     )
+
+
+def registration_named_by_a_date_and_time(authoring, app_id):
+    """``hq-case-management``'s registration form asking its head of household as a date and time, so the household
+    it opens is named by that answer's calendar day: HQ's build copies the question into the create block's untyped
+    ``case_name`` (``xform.py::XFormCaseBlock.add_create_block``)."""
+    _change(
+        authoring, app_id, "registration-clock-name",
+        ('nodeset="/data/head_name" type="xsd:string"', 'nodeset="/data/head_name" type="xsd:dateTime"', 1),
+        menu=0, form=0,
+    )
+
+
+def registration_child_named_by_a_date_and_time(authoring, app_id):
+    """``hq-case-management``'s registration form asking its first member as a date and time, so the member it opens
+    under the household is named by that answer's calendar day."""
+    _change(
+        authoring, app_id, "registration-child-clock-name",
+        ('nodeset="/data/first_member" type="xsd:string"', 'nodeset="/data/first_member" type="xsd:dateTime"', 1),
+        menu=0, form=0,
+    )
+
+
+def visit_members_named_by_their_dates(authoring, app_id):
+    """``hq-case-management``'s household follow-up given a repeat ``visits`` asking ``seen_at`` as a date and time,
+    and a member opened under the household for each visit, named by its answer's calendar day."""
+    _change(
+        authoring, app_id, "visit-clock-repeat",
+        *_repeat("visits", "Visits", "seen_at", "When was the visit?", "xsd:dateTime"),
+        menu=0, form=2,
+    )
+    ops.set_json(authoring, app_id, "/modules/0/forms/2/actions/subcases", [
+        {
+            "case_type": "member", "name_update": _update("/data/new_member"), "reference_id": None,
+            "repeat_context": "", "relationship": "child", "condition": _condition("always"),
+            "close_condition": _condition("if", "/data/member_left", "yes"), "case_properties": {},
+            "doc_type": "OpenSubCaseAction",
+        },
+        {
+            "case_type": "member", "name_update": _update("/data/visits/seen_at"), "reference_id": None,
+            "repeat_context": "/data/visits", "relationship": "child", "condition": _condition("always"),
+            "close_condition": _condition("never"), "case_properties": {}, "doc_type": "OpenSubCaseAction",
+        },
+    ])
 
 
 def photo_link_saved_to_the_case(authoring, app_id):
