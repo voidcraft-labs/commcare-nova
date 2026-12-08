@@ -11157,6 +11157,11 @@ const filteredRepeatCaseFixtures = new Map([
 	["filter-then-rank", "root-worker-reads-filter-then-rank"],
 	["rerank-single-row", "root-worker-reads-rerank-single-row"],
 	["filter-leaf-value", "root-worker-reads-filter-leaf-value"],
+	["empty-first-parent", "root-worker-reads-first-parent-with-no-children"],
+	[
+		"second-after-empty-first",
+		"root-worker-reads-second-parent-after-empty-first",
+	],
 	["absolute-candidate-answer", "root-worker-reads-absolute-candidate-answer"],
 	[
 		"candidate-and-original-answer",
@@ -11372,7 +11377,9 @@ it.each(
 					viewerTimeZone,
 				).slice(0, 10);
 			const workerValue = filteredFixture
-				? visitId === undefined || facet === "rerank-single-row"
+				? visitId === undefined ||
+					facet === "rerank-single-row" ||
+					facet === "empty-first-parent"
 					? "0:"
 					: "1:member-1"
 				: visitId === undefined
