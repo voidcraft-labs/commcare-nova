@@ -401,6 +401,57 @@ def test_empty_search_registration_returns_to_its_results_or_selects_its_created
             evidence("registered-case", {"case": case_id, "landing": landing, "caseFixture": fixture_reads})
 
 
+@pytest.mark.parametrize("read", ["records", "answer"])
+def test_the_visit_after_empty_search_registration_reads_the_return_query(
+    hq, formplayer_runner, editor_driver, formplayer_documents, evidence, read,
+):
+    """The return chooses the new case and opens Visit against its query context."""
+    from proof.editors import vellum
+    from proof.hq import operations
+    from proof.matrix import ops, registry
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+    from proof.matrix.bases.empty_search import FIELD
+    from proof.webapps import hq as webapps_hq
+
+    document = formplayer_documents["hq-empty-search"]
+    with webapps_hq.authored_project(document, "A") as project:
+        unit, app_id = project.unit, project.app_id
+        author = Authoring(unit, {}, registry.base(document.id).id, driver=editor_driver, operation=unit.operation)
+        followup = operations.held_app(unit, app_id).get_module(0).get_form(0).unique_id
+        _pages.save_module_attributes(author, app_id, 0, [("case_list_post_form_workflow", "default")],
+                                      "select the patient registered from the empty Search")
+
+        def start_with_search_value(root, _form):
+            model = root.find(".//{*}model")
+            namespace = etree.QName(model).namespace
+            instance_id, source, value = (
+                ("results:inline", "jr://instance/remote/results:inline",
+                 "string(count(instance('results:inline')/results/case))")
+                if read == "records" else
+                ("search-input:results:inline", "jr://instance/search-input/results:inline", f"string({FIELD})")
+            )
+            model.insert(1, etree.Element(f"{{{namespace}}}instance", id=instance_id, src=source))
+            model.append(etree.Element(f"{{{namespace}}}setvalue", ref="/data/note", event="xforms-ready",
+                                       value=value))
+
+        ops.set_form_source(author, app_id, 0, 0, start_with_search_value, what="show the query that supplied Visit")
+        opened = vellum.fresh_open_and_save(editor_driver, unit, app_id, followup)
+        assert opened.loaded and opened.saved, (opened.load_error, opened.save_refusal, opened.form_errors)
+        with project.released(formplayer_runner) as served, served.run(f"register-then-read-{read}"):
+            web = apps.web(formplayer_runner, served)
+            case_id, returned = _register_from_an_empty_search(web, served, prefilled=False)
+            evidence("registration-return", {"caseId": case_id, "screen": returned, "asked": _asked(served)})
+            assert screen_kind(returned) == "commands", returned
+            commands = [command["displayText"] for command in returned["commands"]]
+            assert commands == ["Visit"] and case_id in returned["selections"], returned
+            visit = web.navigate([*returned["selections"], str(commands.index("Visit"))])
+            evidence("form-from-registered-case", {"screen": visit, "asked": _asked(served)})
+            assert screen_kind(visit) == "form", visit
+            (note,) = [node for node in visit["tree"] if node.get("caption") == "Note"]
+            assert note.get("answer") == ("1" if read == "records" else "Empty search patient"), note
+
+
 def _optional_creation(stored):
     """The supported HQ Case Management shape that makes the basic open conditional."""
     (registration,) = [
