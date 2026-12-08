@@ -37,3 +37,6 @@ lib/commcare/__tests__/mediaSlotEmission.test.ts lib/commcare/__tests__/validati
 lib/commcare/__tests__/appStrings.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.boundary.test.ts lib/commcare/__tests__/caseWriteBoundary.test.ts lib/commcare/reader/menus/__tests__/entryPoints.test.ts
 lib/commcare/__tests__/projectSpaceCompatibilityBoundary.test.ts lib/deployment/reading/__tests__/acceptance.purity.test.ts lib/commcare/xpath/__tests__/authoringPreviewParity.test.ts
 lib/commcare/reader/__tests__/bases.retained.test.ts
+lib/deployment/hqChanges/__tests__/deploymentFoldSchema.postgres.test.ts scripts/__tests__/searchResultsAdoption.postgres.test.ts scripts/__tests__/threadStorageCutover.postgres.test.ts
+lib/deployment/hqChanges/__tests__/reference.postgres.test.ts -t "keeps displayed and live renames"
+scripts/infra/__tests__/containerArtifacts.test.ts lib/db/__tests__/runHolderWriteGuard.test.ts scripts/__tests__/connectActivityConversion.test.ts
