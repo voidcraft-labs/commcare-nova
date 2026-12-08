@@ -2122,7 +2122,9 @@ it.each(["copy-restored-case", "copy-restored-case-hidden"])(
 					undefined,
 					packed.historyData,
 				);
-				expect(saved.kind, JSON.stringify(saved)).toBe(ready.mutation.kind);
+				expect(saved.kind, `${id} at ${age}: ${JSON.stringify(saved)}`).toBe(
+					ready.mutation.kind,
+				);
 			} finally {
 				controller.dispose();
 				await controller.awaitSettled();
