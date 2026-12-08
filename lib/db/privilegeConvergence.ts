@@ -725,10 +725,10 @@ const DEVICE_DECIMAL_TEXT = {
 	identityArguments: "value double precision",
 } as const;
 
-const DEVICE_DATE_TEXT = {
-	name: "nova_device_date_text",
-	identityArguments: "value text",
-} as const;
+const DEVICE_DATE_ROUTINES = [
+	{ name: "nova_device_date_parts", identityArguments: "value text" },
+	{ name: "nova_device_date_text", identityArguments: "value text" },
+] as const;
 
 const EXPECTED_PUBLIC_ROUTINES = [
 	{
@@ -744,7 +744,7 @@ const EXPECTED_PUBLIC_ROUTINES = [
 	{ name: "nova_rotate_api_key_grant", identityArguments: "" },
 	EXPIRED_FORM_OPENINGS,
 	DEVICE_DECIMAL_TEXT,
-	DEVICE_DATE_TEXT,
+	...DEVICE_DATE_ROUTINES,
 	{ name: "nova_immutable_thread_source", identityArguments: "" },
 	...APP_TEST_RUNTIME_ROUTINES,
 	{ name: "nova_dispose_deleted_app_test", identityArguments: "" },
@@ -799,7 +799,7 @@ const EXPECTED_PUBLIC_ROUTINES = [
 const RUNTIME_ROUTINES = [
 	EXPIRED_FORM_OPENINGS,
 	DEVICE_DECIMAL_TEXT,
-	DEVICE_DATE_TEXT,
+	...DEVICE_DATE_ROUTINES,
 	...APP_TEST_RUNTIME_ROUTINES,
 	{
 		name: "nova_insert_app_change_genesis_fold_baseline",

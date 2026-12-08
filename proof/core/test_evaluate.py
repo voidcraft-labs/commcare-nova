@@ -182,6 +182,7 @@ def test_date_reads_case_text_with_cores_calendar_and_lexical_rules(core_runner,
         ("2024-01-02T", None),
         ("2024-01-02T25:00Z", None),
         ("2024-01-02T01:00:١", None),
+        ("2024-01-02T01:00:59.999999999999999", None),
     )
     update = etree.SubElement(case, f"{{{CASE_XMLNS}}}update")
     for index, (value, _) in enumerate(values):
@@ -200,6 +201,29 @@ def test_date_reads_case_text_with_cores_calendar_and_lexical_rules(core_runner,
             assert "error" in observed, (authored, observed)
         else:
             assert observed["value"] == expected, (authored, observed)
+
+
+@pytest.mark.parametrize(("zone", "values"), [
+    ("America/Los_Angeles", (("2024-01-02T01:00:00Z", "2024-01-02 17:00"),)),
+    ("Pacific/Apia", (
+        ("2011-12-30", "2011-12-31 00:00"),
+        ("2011-12-30T12:00:00", "2011-12-31 12:00"),
+    )),
+])
+def test_date_formats_retained_clock_and_resolves_a_skipped_day(core_runner, monkeypatch, zone, values):
+    from proof.core import client
+
+    options = tuple(
+        option for option in client.JVM_OPTIONS if not option.startswith("-Duser.timezone=")
+    )
+    monkeypatch.setattr(client, "JVM_OPTIONS", (*options, f"-Duser.timezone={zone}"))
+    with client.CoreRunner(classes=core_runner.classes_dir) as zoned:
+        result = zoned.evaluate(
+            restoreBase64=restore64(),
+            formBase64=base64.b64encode(number_form("true()")).decode(),
+            expressions=[f"format-date(date('{value}'), '%Y-%m-%d %H:%M')" for value, _ in values],
+        )
+    assert [row["value"] for row in result["values"]] == [expected for _, expected in values]
 
 
 def test_values_are_cores_comparisons(core_runner, basic_app):
