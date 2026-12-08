@@ -538,7 +538,11 @@ export function compileExpression(
 			}
 			if (expr.kind === "call" && expr.fn === "substr")
 				return utf16Text(compileCaseSubstring(expr.args, ctx));
-			if (ctx.reading !== "search" && CASE_UTF16_REWRITE_CALLS.has(expr.fn))
+			if (
+				expr.kind === "call" &&
+				ctx.reading !== "search" &&
+				CASE_UTF16_REWRITE_CALLS.has(expr.fn)
+			)
 				return utf16Text(compileCaseUtf16Rewrite(expr.fn, expr.args, ctx));
 			if (expr.kind === "call" && expr.fn === "string-length") {
 				if (carriesCaseUtf16(expr.args[0]))
