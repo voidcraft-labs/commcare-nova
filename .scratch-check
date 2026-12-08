@@ -39,6 +39,6 @@ lib/commcare/__tests__/projectSpaceCompatibilityBoundary.test.ts lib/deployment/
 lib/commcare/reader/__tests__/bases.retained.test.ts
 lib/commcare/reader/caseList/__tests__/listsReadBack.test.ts lib/preview/engine/__tests__/formLinkEvaluation.test.ts
 lib/case-store/__tests__/followupTouch.postgres.test.ts lib/case-store/migrations/__tests__/submittedPropertyValues.postgres.test.ts
-lib/commcare/reader/expressions/__tests__/resultsInListColumn.test.ts lib/commcare/reader/caseList/__tests__/resultDetailText.test.ts lib/commcare/reader/search/__tests__/settings.test.ts lib/commcare/reader/__tests__/targetedReadBack.test.ts
+lib/commcare/reader/expressions/__tests__/resultsInListColumn.test.ts lib/commcare/reader/caseList/__tests__/resultDetailText.test.ts lib/commcare/reader/search/__tests__/settings.test.ts
 lib/commcare/suite/case-list/__tests__ lib/preview/engine/__tests__/useCaseDatabaseSnapshot.test.ts
 lib/commcare/reader/caseManagement/__tests__/workerRecordKeys.test.ts
