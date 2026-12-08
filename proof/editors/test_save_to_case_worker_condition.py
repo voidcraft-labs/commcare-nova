@@ -601,7 +601,7 @@ def test_repeated_worker_update_keeps_the_case_id_of_a_conditional_create(
                             "index/worker": WORKER_CASE,
                             "worker-index-attributes": "commcare-user:child",
                             "@user_id": created.get("user_id"),
-                            "@date_modified": created.get("date_modified"),
+                            "@date_modified": created.get("date_modified").split("T", 1)[0],
                         }[facet]
                         assert updated.findtext(f"{{{CASE}}}update/{{{CASE}}}visits") == expected
                         if expose_id:

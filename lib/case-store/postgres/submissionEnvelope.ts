@@ -3065,6 +3065,10 @@ function generatedCaseLeaf(
 						textValue(operation.caseType),
 						textValue(operation.typeChoice.otherwise),
 					));
+	} else if (facet.role === "worker-id") {
+		expression =
+			operation.modifiedBy ??
+			(placement?.blankModifier ? textValue("") : { kind: "acting-user" });
 	} else if (facet.role === "owner-id") {
 		const managedOwnerInUpdate =
 			physicalPlacement?.kind !== "save-to-case" &&

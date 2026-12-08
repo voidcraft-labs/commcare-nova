@@ -463,6 +463,7 @@ export const QUERY_FUNCTIONS: ReadonlyMap<string, FunctionArity> = new Map([
 		"case-change-name": [1, 2],
 		"case-change-type": [1, 2],
 		"case-change-owner": [1, 2],
+		"case-change-modifier": [1, 2],
 		"case-change-property": [2, -1],
 		"case-change-link": [2, 3],
 		"case-change-link-type": [2, 3],

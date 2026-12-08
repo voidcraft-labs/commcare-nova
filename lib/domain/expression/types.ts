@@ -532,6 +532,7 @@ export function isSubmissionCaseLeaf(term: Term): term is FormNodeTerm & {
 		(term.node.facet.role === "case-name" ||
 			term.node.facet.role === "case-type" ||
 			term.node.facet.role === "owner-id" ||
+			term.node.facet.role === "worker-id" ||
 			term.node.facet.role === "link" ||
 			term.node.facet.role === "link-type" ||
 			term.node.facet.role === "link-relationship" ||

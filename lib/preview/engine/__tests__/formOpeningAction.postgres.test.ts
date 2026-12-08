@@ -11161,6 +11161,7 @@ it.each(
 			"count-blank-property",
 			"worker",
 			"worker-index-attributes",
+			"@user_id",
 		].map((facet) => ({ repeatRows, facet })),
 	),
 )(
@@ -11300,6 +11301,7 @@ it.each(
 				"count-blank-property": "1:",
 				worker: "worker",
 				"worker-index-attributes": "commcare-user:child",
+				"@user_id": member.id,
 			};
 			const workerValue =
 				visitId === undefined
