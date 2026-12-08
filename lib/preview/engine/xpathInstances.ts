@@ -1,9 +1,5 @@
 import type { CaseIndexRow } from "@/lib/case-store";
 import {
-	restoredCasePropertyText,
-	restoredLegacyWallClock,
-} from "@/lib/case-store/restoredCaseValue";
-import {
 	coveringFixtureColumn,
 	fixtureUsesIdSpans,
 	orderedFixtureRows,
@@ -51,6 +47,10 @@ import {
 	walkPropertyRefs,
 } from "@/lib/domain/expression/walk";
 import { formContentUuid } from "@/lib/domain/formEntryCases";
+import {
+	restoredCasePropertyText,
+	restoredLegacyWallClock,
+} from "@/lib/domain/restoredCaseText";
 import type { LookupFixtureRow } from "@/lib/lookup/types";
 import type { LocationFixtureRow } from "@/lib/organization/footprint";
 import { locationFixtureCoordinateText } from "@/lib/organization/locationFixtureCoordinate";
