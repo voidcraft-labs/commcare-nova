@@ -62,6 +62,7 @@ import { buildCaseTypeMap } from "@/lib/case-store/store";
 import { decrypt } from "@/lib/commcare/encryption";
 import { wireBuildProfiles } from "@/lib/commcare/installationProfiles";
 import { locationOwnerFixture } from "@/lib/commcare/locations/__tests__/locationOwnerFixture";
+import { domainFeatureFlag } from "@/lib/commcare/surface/gates";
 import { derivedFormXmlns, derivedUniqueId } from "@/lib/commcare/wireIdentity";
 import { caseSaveReferencesOf } from "@/lib/commcare/xform/caseSaveReferences";
 import {
@@ -3414,9 +3415,9 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 
 	/** `doc`'s emission (as `served` where given) brought in through the
 	 * production read and create. `readsProjectFlag` is a source whose Search
-	 * depends on the project's additional Search choices setting: the read
-	 * asks for the key's project spaces and the list filtered by that flag,
-	 * which here names no project space, so the setting is off. */
+	 * asks CommCare HQ to index properties: the read asks for the key's project
+	 * spaces and the list filtered by the custom properties flag, which here,
+	 * in HQ's own answers, names no project space, so indexing is off. */
 	async function broughtIn(
 		doc: BlueprintDoc,
 		served = emission(doc, 2),
@@ -3429,27 +3430,21 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 		const key = fixtureKey(E2E_PROJECT);
 		return withHttpPeer(async (peer) => {
 			serveEmission(peer, served, 2);
-			if (readsProjectFlag)
-				peer
-					.get(FIXTURE_HOST)
-					.intercept({
-						path: (path) => path.startsWith(PROJECT_SPACES),
-						method: "GET",
-					})
-					.reply((request) => {
-						const objects =
-							request.path === PROJECT_SPACES
-								? [{ domain_name: FIXTURE_DOMAIN, project_name: "Clinic" }]
-								: [];
-						return {
-							statusCode: 200,
-							data: JSON.stringify({
-								meta: { next: null, total_count: objects.length },
-								objects,
-							}),
-						};
-					})
-					.times(2);
+			if (readsProjectFlag) {
+				serveAnswer(
+					peer,
+					PROJECT_SPACES,
+					changedAnswer(retainedReadingRead("project-spaces"), (body) => ({
+						...body,
+						objects: [{ domain_name: FIXTURE_DOMAIN, project_name: "Clinic" }],
+					})),
+				);
+				serveAnswer(
+					peer,
+					`${PROJECT_SPACES}&feature_flag=${domainFeatureFlag("CUSTOM_PROPERTIES").slug}`,
+					retainedReadingRead("project-spaces-flag-off"),
+				);
+			}
 			const read = reviewOf(
 				await readHqAppForReview(actor, key, { onEvent: () => {} }),
 			);
