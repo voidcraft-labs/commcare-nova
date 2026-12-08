@@ -25,4 +25,11 @@ export * from "./spans";
 export * from "./temporalType";
 export * from "./typeChecker";
 export * from "./types";
+export {
+	type Cell,
+	callCell,
+	held,
+	hereCell,
+	patternCell,
+} from "./vocabulary/cells";
 export * from "./walk";

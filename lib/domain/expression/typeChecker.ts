@@ -20,16 +20,9 @@ import { caseDataTypeForFieldKind } from "../caseTypes";
 import { reachedPropertyType } from "../columnRelation";
 import { COMMCARE_DATE_PATTERN_REGEX } from "../commCareDatePattern";
 import {
-	CASE_BOOLEAN_CALLS,
-	CASE_DATA_CALLS,
-	CASE_DATUM_NUMERIC_CALLS,
-	CASE_SELECTION_CALLS,
-	CASE_SEQUENCE_CALLS,
-	CASE_UTF16_REWRITE_CALLS,
 	FUNCTION_REGISTRY,
 	type FunctionSpec,
 	functionArityIssue,
-	WORKER_SEARCH_SCALAR_CALLS,
 } from "../expressionFunctions";
 import { isCaptureFieldKind } from "../fields";
 import type { TranslationUnitId } from "../localization";
@@ -170,6 +163,13 @@ import {
 	type Term,
 	type TermOfKind,
 } from "./types";
+import {
+	callCell,
+	conditionalConditionCell,
+	held,
+	hereCell,
+	patternCell,
+} from "./vocabulary/cells";
 import { walkExpression } from "./walk";
 
 export type ScalarType = CasePropertyDataType | "boolean" | "_any";
@@ -1496,7 +1496,7 @@ function admission(
 			return refusal("arm-unavailable", issue, "function-arity");
 	}
 
-	if (expression.kind === "here" && !profile.here)
+	if (expression.kind === "here" && !held(hereCell(ctx.slot.slot)))
 		return refusal(
 			"arm-unavailable",
 			profile.formAnswers
@@ -1642,15 +1642,7 @@ function admission(
 		if (
 			ctx.slot.slot === "case_list_column_expression" &&
 			expression.kind === "call" &&
-			(expression.fn === "string" ||
-				expression.fn === "join" ||
-				CASE_BOOLEAN_CALLS.has(expression.fn) ||
-				CASE_DATA_CALLS.has(expression.fn) ||
-				expression.fn === "substr" ||
-				CASE_SELECTION_CALLS.has(expression.fn) ||
-				CASE_SEQUENCE_CALLS.has(expression.fn) ||
-				CASE_DATUM_NUMERIC_CALLS.has(expression.fn) ||
-				CASE_UTF16_REWRITE_CALLS.has(expression.fn))
+			held(callCell("column", expression.fn))
 		)
 			return undefined;
 		if (
@@ -1669,12 +1661,9 @@ function admission(
 		if (
 			expression.kind === "call" &&
 			((ctx.slot.slot === "case_operation_write_value" &&
-				expression.fn === "cond") ||
+				held(callCell("write-value", expression.fn))) ||
 				(position === "case-node-test" &&
-					(expression.fn === "cond" ||
-						CASE_BOOLEAN_CALLS.has(expression.fn) ||
-						CASE_DATA_CALLS.has(expression.fn) ||
-						CASE_DATUM_NUMERIC_CALLS.has(expression.fn))))
+					held(callCell("node-test", expression.fn))))
 		)
 			return undefined;
 		if (
@@ -1904,9 +1893,7 @@ function admission(
 			return undefined;
 		const supportedSubmissionCall =
 			expression.kind === "call" &&
-			(expression.fn === "uuid" ||
-				expression.fn === "string-length" ||
-				expression.fn === "substr") &&
+			held(callCell("operation", expression.fn)) &&
 			ctx.slot.entity === "form" &&
 			"member" in ctx.slot &&
 			"operationUuid" in ctx.slot.member;
@@ -1916,13 +1903,7 @@ function admission(
 				!(
 					expression.kind === "call" &&
 					workerSearchValue(ctx.slot.slot) &&
-					WORKER_SEARCH_SCALAR_CALLS.has(expression.fn)
-				) &&
-				!(
-					expression.kind === "call" &&
-					expression.fn === "cond" &&
-					ctx.slot.slot === "case_operation_write_value" &&
-					position !== "condition"
+					held(callCell("worker-search", expression.fn))
 				) &&
 				!effectiveBooleanOfAnswer(expression, position)) ||
 			(!tabCollection &&
@@ -1939,8 +1920,7 @@ function admission(
 		if (
 			(expression.kind === "if" || expression.kind === "switch") &&
 			position === "condition" &&
-			!isSearchPromptDeviceExpression(ctx.slot.slot) &&
-			!profile.targets.has("CS")
+			!held(conditionalConditionCell(ctx.slot.slot, profile.targets.has("CS")))
 		)
 			return refusal(
 				"arm-unavailable",
@@ -7013,7 +6993,7 @@ function checkPatternMatch(
 ): void {
 	if (typeof p.pattern !== "string")
 		inferScalar(p.pattern, ctx, errors, [...path, "pattern"]);
-	if (("profile" in ctx && ctx.profile.patternMatching) !== true) {
+	if (!("profile" in ctx && held(patternCell(ctx.slot.slot)))) {
 		errors.push({
 			path,
 			code: "pattern-match-unavailable",

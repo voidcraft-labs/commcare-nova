@@ -1645,10 +1645,6 @@ export function slotContext(
 						: admitsInputs
 							? searchInputs
 							: [],
-				patternMatching:
-					slot.slot === "search_input_required_when" ||
-					slot.slot === "search_input_validation_rule",
-				here: orderValue || slot.slot === "device_lookup_result_key",
 			},
 		);
 		if (slot.slot === "excluded_owner_ids")

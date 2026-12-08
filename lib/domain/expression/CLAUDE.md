@@ -432,9 +432,10 @@ to widen.
 else: `Pattern.compile(re).matcher(str).find()`, so the pattern is Java
 `Pattern` syntax and unanchored. CSQL has no regex function and Postgres's
 regex dialect differs from Java's, so the leaf is admitted only where the
-device alone evaluates it: the slot profile's `patternMatching`, true for a
-Search prompt's `required.when` and `validation.rule` and false everywhere
-else. `lib/commcare/csql/representability.ts` refuses it with
+device alone evaluates it: the admission cell
+`vocabulary/cells.ts::patternCell`, held at a Search prompt's `required.when`
+and `validation.rule` (the `search-prompt-check` site of `vocabulary/sites.ts`)
+and refused everywhere else. `lib/commcare/csql/representability.ts` refuses it with
 `pattern-match-not-csql`, the checker with `pattern-match-unavailable`, and
 `walk.ts::expressionUsesPattern` is the reader Preview uses to route a
 pattern-bearing constraint to the XPath worker. It is deliberately not the

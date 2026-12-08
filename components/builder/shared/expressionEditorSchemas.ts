@@ -46,6 +46,8 @@ import {
 	type Expression,
 	type ExpressionContext,
 	type ExpressionOfKind,
+	held,
+	hereCell,
 	type SearchInputDecl,
 	type SlotConstraint,
 	serverOnlySearchSlot,
@@ -483,7 +485,11 @@ export function isAuthorableExpressionKind(
 	if (kind === "case-text")
 		return Boolean(ctx?.expressionContext?.caseTexts?.length);
 	// The worker's location has a handler only in a case list's calculated column.
-	if (kind === "here") return ctx?.expressionContext?.profile.here === true;
+	if (kind === "here")
+		return (
+			ctx?.expressionContext !== undefined &&
+			held(hereCell(ctx.expressionContext.slot.slot))
+		);
 	// A case list's search text reaches a form's questions and Connect
 	// settings after exactly one case list
 	// (`typeChecker.ts::caseListSearchTextReachable`). A declared platform

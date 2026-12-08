@@ -8,12 +8,13 @@
 // in that cycle (a production bundle throws "Cannot access before
 // initialization" for exactly that; development tooling hides it).
 
+import { held, patternCell } from "@/lib/domain/expression";
 import type { PredicateEditContext } from "./editorSchemas";
 
 /** Whether a pattern match can run in this slot: only where the device's
  *  Pattern engine evaluates the rule. */
 export function patternMatchingInScope(ctx: PredicateEditContext): boolean {
-	return ctx.expressionContext.profile.patternMatching;
+	return held(patternCell(ctx.expressionContext.slot.slot));
 }
 
 /** Why a pattern match is withheld everywhere else. Shared by the verb

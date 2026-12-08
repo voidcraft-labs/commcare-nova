@@ -20,7 +20,9 @@ import {
 	activeRowScope,
 	type ExpressionContext,
 	type ExpressionSlotRef,
+	held,
 	type LookupTypeIndex,
+	patternCell,
 	slotContext,
 } from "@/lib/domain/expression";
 import type { CaseDataScope, EvaluationTarget } from "./editorSchemas";
@@ -111,7 +113,7 @@ export function editorAxesOf(
 		caseDataScope: caseDataScopeOf(context),
 		evaluationTarget: evaluationTargetOf(context),
 		ownerValues: context.profile.ownerValues,
-		...(context.profile.patternMatching && { patternMatching: true }),
+		...(held(patternCell(context.slot.slot)) && { patternMatching: true }),
 		...(table !== undefined && {
 			tableScope: { tableId: table.id, columns: table.columns },
 		}),
