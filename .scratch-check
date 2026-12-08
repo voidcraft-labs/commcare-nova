@@ -1,1 +1,3 @@
 # One line of `vitest run` arguments per selection. Removed before the PR heads.
+lib/commcare/surface/__tests__/gates.test.ts
+lib/commcare/surface/__tests__/manifest.test.ts
