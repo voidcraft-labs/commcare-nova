@@ -29152,6 +29152,24 @@
 		"id": "hq-menus/child-menu-before-its-parent",
 		"base": "hq-menus",
 		"entry": "menus-and-case-lists/menu-order-that-separates-a-child-from-its-parent",
+		"holds": [
+			{
+				"key": "app",
+				"pointer": "/appSettings/retainedMenuOrder",
+				"value": [
+					"2ade6588-8c6c-5ffb-a4a6-5c8f0989dbdc",
+					"015ef73c-3767-57c1-b6cc-1b740c064efa",
+					"736ae201-6e19-58a2-9281-589e3764e73d",
+					"dd960abb-746c-5a88-86b1-9e16a361f14c",
+					"29eb10f5-ec7a-559f-bee6-9b95819e4de1"
+				]
+			},
+			{
+				"key": ["module", { "$menu": 4 }],
+				"pointer": "/parentModuleUuid",
+				"value": "29eb10f5-ec7a-559f-bee6-9b95819e4de1"
+			}
+		],
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules",
