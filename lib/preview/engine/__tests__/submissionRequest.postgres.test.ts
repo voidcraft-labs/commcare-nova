@@ -98,6 +98,7 @@ const form = testUuid("request-visit");
 const module = testUuid("request-visits");
 const score = testUuid("request-score");
 const code = testUuid("request-code");
+const phone = testUuid("request-phone");
 
 /** A visit whose case reads a random score, so a second pass over the entry
  * would draw a new one, and whose `flagged` check runs a pattern Java's
@@ -129,6 +130,13 @@ function visitDoc(app: string): BlueprintDoc {
 									calculate: { kind: "call", fn: "random", args: [] },
 								},
 								{ uuid: code, kind: "text", id: "code", label: "Code" },
+								{
+									uuid: phone,
+									kind: "text",
+									id: "phone",
+									label: "Phone",
+									keypad: "numbers",
+								},
 								{
 									kind: "hidden",
 									id: "flagged",
@@ -351,6 +359,29 @@ it.each([
 	},
 	30_000,
 );
+
+/* Web Apps keeps the earlier answer when its number keypad refuses a typed
+ * one, shows the keypad's message, and holds Submit disabled while any
+ * question shows an error once Submit was pressed (`entries.js::PhoneEntry`,
+ * `form_ui.js::enableSubmitButton`). The refusal is no worker action, so a
+ * Submit pressed again after it, with the earlier pass's response lost,
+ * runs a fresh pass that finds the refusal instead of reusing the pass that
+ * found the entry valid. */
+it("finds a refused keypad answer when Submit is pressed again in Web Apps", async () => {
+	const app = "refused-after-submit";
+	const device = webAppsDevice();
+	const visit = await openVisit(app, device);
+	await withEntry(visit, device, async (controller) => {
+		expect(await controller.setValueAtAsync("/data/phone", "1234")).toBe(true);
+		await pressSubmit(controller, visit);
+		await controller.setValueAtAsync("/data/phone", "12a4");
+		const checked = await controller.validateAllAsync();
+		expect(checked).toMatchObject({
+			kind: "invalid",
+			target: { fieldUuid: phone, instancePath: "/data/phone" },
+		});
+	});
+}, 30_000);
 
 /** A gzip archive that inflates past the server's limit from a few kilobytes,
  * as base64. */

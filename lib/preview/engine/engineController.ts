@@ -868,6 +868,7 @@ export class EngineController {
 	private finalizedSubmitPass?: {
 		readonly engine: FormEngine;
 		readonly workerActions: number;
+		readonly keypadRefusals: number;
 		readonly documentState: EngineValidationScope["documentState"];
 		readonly caseDatabaseState: EngineValidationScope["caseDatabaseState"];
 		readonly rebuildWork: EngineValidationScope["rebuildWork"];
@@ -3513,6 +3514,7 @@ export class EngineController {
 			finalized !== undefined &&
 			finalized.engine === engine &&
 			finalized.workerActions === engine.workerActionCount &&
+			finalized.keypadRefusals === engine.keypadRefusalCount &&
 			finalized.documentState === scope.documentState &&
 			finalized.caseDatabaseState === scope.caseDatabaseState &&
 			finalized.rebuildWork === scope.rebuildWork &&
@@ -3581,6 +3583,7 @@ export class EngineController {
 					this.finalizedSubmitPass = {
 						engine,
 						workerActions: engine.workerActionCount,
+						keypadRefusals: engine.keypadRefusalCount,
 						documentState: scope.documentState,
 						caseDatabaseState: scope.caseDatabaseState,
 						rebuildWork: scope.rebuildWork,

@@ -845,6 +845,7 @@ export class FormEngine {
 	private stagedWorkerAnswers = new Map<string, FormWorkerAnswer>();
 	private workerHistoryInputs = new Map<string, string>();
 	private workerActions = 0;
+	private keypadRefusals = 0;
 	private workerHistory?: {
 		actions: FormWorkerAction[];
 		reads: FormWorkerHistory["reads"][number][];
@@ -1237,11 +1238,21 @@ export class FormEngine {
 		return this.workerHistory !== undefined;
 	}
 
-	/** How many worker actions this entry has taken, history or not. Nothing
-	 * a worker does changes the entry without one, so an unchanged count means
-	 * the entry is exactly as an earlier pass over it left it. */
+	/** How many worker actions this entry has taken, history or not. Every
+	 * change a worker makes to what the form holds is one. A typed answer the
+	 * number keypad refuses is not, since the instance keeps its earlier
+	 * answer, but it still makes the entry invalid; `keypadRefusalCount`
+	 * counts those. An unchanged pair of counts means the entry is exactly as
+	 * an earlier pass over it left it. */
 	get workerActionCount(): number {
 		return this.workerActions;
+	}
+
+	/** How many typed answers the number keypad has refused in this entry.
+	 * Each shows the keypad's message and leaves the entry invalid without a
+	 * worker action. */
+	get keypadRefusalCount(): number {
+		return this.keypadRefusals;
 	}
 
 	recordWorkerAction(action: FormWorkerAction): void {
@@ -1725,6 +1736,7 @@ export class FormEngine {
 		 * the keypad's own message, which needs no evaluation, so it lands
 		 * here on the worker runtime too, where no request follows. */
 		const latestState = updates[path] ?? current;
+		if (!stores) this.keypadRefusals++;
 		if (latestState && !stores) {
 			const refusal = this.answerShapeError(path, latestState);
 			if (latestState.valid || latestState.errorMessage !== refusal)
