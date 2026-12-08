@@ -386,6 +386,73 @@ def test_global_lookup_inventory_changes_a_restore_can_and_cannot_report(hq):
         })
 
 
+def test_selected_workbook_names_match_hq_for_both_upload_paths(hq):
+    import json
+    import subprocess
+    from io import BytesIO
+    from pathlib import Path
+
+    import openpyxl
+    from couchexport.export import export_raw
+    from couchexport.models import Format
+    from corehq.apps.fixtures.download import _prepare_fixture
+    from corehq.apps.fixtures.models import (
+        Field, LookupTable, LookupTableRow, LookupTableRowOwner, OwnerType, TypeField,
+    )
+
+    from proof.editors.conftest import write_evidence
+    from proof.hq.test_lookup_upload import CONFIGURATION
+    from proof.native.families import NODE
+
+    root = Path(__file__).resolve().parents[2]
+    built = subprocess.run(("node", "scripts/build-office-parser.mjs"), cwd=root, capture_output=True, timeout=60)
+    assert built.returncode == 0, built.stderr.decode()
+    cases = {
+        "routes": "routes",
+        "Sheet": "Sheet",
+        "sheet": "sheet1",
+        "Types": "Types1",
+        "selected_lookup_export_over_31xx": "selected_looku...port_over_31xx",
+    }
+    for tag, title in cases.items():
+        with hq_check(CONFIGURATION) as (state, _):
+            table = LookupTable.objects.create(
+                domain=state.domain, tag=tag, is_global=False, fields=[TypeField(name="code")],
+            )
+            row = LookupTableRow.objects.create(
+                domain=state.domain, table_id=table.id, sort_key=1, fields={"code": [Field(value="007")]},
+            )
+            worker = operations.seed_mobile_worker(state, "first", f"selected-title-{tag}")
+            LookupTableRowOwner.objects.create(
+                domain=state.domain, owner_type=OwnerType.User, owner_id=worker["_id"], row=row,
+            )
+            _, sheets = _prepare_fixture([table.id.hex], state.domain)
+            selected = BytesIO()
+            export_raw(
+                ((key, sheets[key]["headers"]) for key in ("types", tag)),
+                ((key, sheets[key]["rows"]) for key in ("types", tag)),
+                selected, Format.XLS_2007,
+            )
+            book = openpyxl.load_workbook(BytesIO(selected.getvalue()), read_only=True)
+            try:
+                assert book.sheetnames == ["types", title]
+            finally:
+                book.close()
+            parsed = subprocess.run(
+                (*NODE, "proof/native/producers/read-selected-lookup-workbook.ts", tag),
+                cwd=root, input=selected.getvalue(), capture_output=True, timeout=30,
+            )
+            assert parsed.returncode == 0, parsed.stderr.decode()
+            results = json.loads(parsed.stdout)
+            assert results["uploaded"] == results["staged"], results
+            assert results["uploaded"]["definition"][1][1] == tag
+            assert results["uploaded"]["items"] == [
+                ["UID", "Delete(Y/N)", "field: code", "user 1"],
+                [row.id.hex, "N", "007", "first"],
+            ]
+            write_evidence(f"selected-workbook-title-{tag}", {"title": title, "reading": results})
+
+
 def test_large_selected_workbook_keeps_ordered_ids_and_exposes_hq_cell_spelling(hq):
     from io import BytesIO
     from random import Random
