@@ -204,8 +204,11 @@ def test_opening_value_and_link_read_the_counts_on_the_entry_frame(hq, editor_dr
     def source(name):
         from corehq.apps.app_manager.xform_builder import XFormBuilder
 
+        # The questions the base form's case actions name (its household update and member preload and update).
         form = XFormBuilder(name)
         form.new_question("notes", "Visit notes", "string")
+        form.new_question("visited_on", None, None, calculate="today()")
+        form.new_question("age_seen", None, None)
         form.new_question("seen", None, None, calculate="instance('commcaresession')/session/data/lookup_results")
         form.new_question("counted", None, None, calculate=f"count({path})")
         lookups.declare_instance(form, "commcaresession", "jr://instance/session")
