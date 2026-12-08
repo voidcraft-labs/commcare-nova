@@ -398,3 +398,46 @@ def test_hq_preserves_calculated_case_ids_when_several_cases_are_selected(
         ops.builder_save(author, app_id, 0, 0)
         run_worker("published")
         later_review()
+
+
+def test_hq_case_selection_preserves_punctuation_and_handles_delimited_case_keys(
+    hq, editor_driver, formplayer_runner, formplayer_documents, evidence,
+):
+    from corehq.form_processor.models import CommCareCase
+
+    document = formplayer_documents[DOCUMENT]
+    database = document_case_database(document)
+    original = [case.case_id for case in database.cases if case.case_type == "sample"][:4]
+    assert len(original) == 4
+    full_id = "proof left"
+    token_ids = ["proof", "left"]
+    adjacent = "proof–neighbor"
+    replacements = dict(zip(original, [full_id, *token_ids, adjacent], strict=True))
+    database = replace(database, cases=tuple(
+        replace(case, case_id=replacements[case.case_id])
+        if case.case_id in replacements else case for case in database.cases
+    ))
+    config = Configuration(flags={"CASE_SEARCH_ADVANCED"}, privileges={"CLOUDCARE", "VELLUM_SAVE_TO_CASE"})
+    source = _shared_update_source(full_id, "", (), False, "sample")
+
+    with hq_check(config) as (unit, _):
+        _, app_id, _ = _build_app(unit, editor_driver, source)
+        with worker_hq.serve(unit, document, app_id, runner=formplayer_runner, database=database, label="selected-case-space") as served:
+            with served.run("selected-case-space"):
+                web = apps.web(formplayer_runner, served)
+                form, selected, _ = _opened(web, "Batch update", choose=[adjacent, full_id])
+                assert selected == [adjacent, full_id]
+                [question] = [item for item in form["tree"] if item["type"] == "question"]
+                reply = web.submit(form["session_id"], {question["ix"]: "Test"})
+                evidence("selected-case-space-reply", reply)
+                assert reply.get("status") == "success", reply
+                [submission] = served.hq.submissions
+                submitted = etree.fromstring(submission.instance)
+                ids = [block.get("case_id") for block in submitted.iter(CASE)]
+                saved = {
+                    case_id: CommCareCase.objects.get_case(case_id, served.domain).case_json.get("village")
+                    for case_id in (adjacent, full_id, *token_ids)
+                }
+                evidence("selected-case-space-effects", {"selection": selected, "targets": ids, "stored": saved})
+                assert ids == [adjacent, *token_ids]
+                assert saved == {adjacent: adjacent, full_id: None, **{key: key for key in token_ids}}
