@@ -215,17 +215,19 @@ function buildCaseCalculationEngine(
 	const caseDatabase = restoreOpeningCases(opening.cases);
 	const searchAnswers = search
 		? new Map(search.answers)
-		: module &&
-			openingSearchAnswers({
-				doc,
-				form: entryUuid,
-				module,
-				device,
-				identity,
-				lookup,
-				cases: caseDatabase,
-				parentChoices: opening.parentChoices,
-			});
+		: opening.startingSearchAnswers
+			? new Map(opening.startingSearchAnswers)
+			: module &&
+				openingSearchAnswers({
+					doc,
+					form: entryUuid,
+					module,
+					device,
+					identity,
+					lookup,
+					cases: caseDatabase,
+					parentChoices: opening.parentChoices,
+				});
 	const record = formEntryRecord(doc, entryUuid);
 	const own = opening.primaryCaseIds[0];
 	const caseData =
@@ -365,13 +367,11 @@ async function replaySubmission(
 	let nextReading = 0;
 	let nextWidget = 0;
 	let step = 0;
-	const engine = evaluateInDeviceZone(zone, () =>
-		buildCaseCalculationEngine(args, () => {
-			const reading = widgetClocks[nextWidget++];
-			if (reading?.step !== step) throw invalid();
-			return reading.value;
-		}),
-	);
+	const engine = buildCaseCalculationEngine(args, () => {
+		const reading = widgetClocks[nextWidget++];
+		if (reading?.step !== step) throw invalid();
+		return reading.value;
+	});
 	if (!engine) throw invalid();
 	const signal = AbortSignal.timeout(30_000);
 	const evaluate = (async (source, path, mode = "scalar", state) => {
@@ -405,12 +405,10 @@ async function replaySubmission(
 			result,
 		);
 	}) as FormEngineAsyncEvaluator;
-	await evaluateInDeviceZone(zone, () => engine.initializeAsync(evaluate));
+	await engine.initializeAsync(evaluate);
 	for (const action of actions) {
 		step++;
-		const valid = await evaluateInDeviceZone(zone, () =>
-			engine.replayWorkerAction(action, evaluate),
-		);
+		const valid = await engine.replayWorkerAction(action, evaluate);
 		if (step === actions.length && valid !== true) throw invalid();
 	}
 	if (nextReading !== reads.length || nextWidget !== widgetClocks.length)

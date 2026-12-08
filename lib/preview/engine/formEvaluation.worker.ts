@@ -1,5 +1,10 @@
 import { parentPort, workerData } from "node:worker_threads";
 import { CaptureSubmissionRejectedError } from "@/lib/case-store/errors";
+import { resolveViewerTimeZone } from "@/lib/case-store/sql/viewerTimeZone";
+import {
+	evaluateInDeviceZone,
+	evaluateInIsolatedDeviceZone,
+} from "../xpath/coreDays";
 import {
 	evaluateAuthorizedFormOpeningSnapshot,
 	evaluateFormSnapshot,
@@ -8,6 +13,8 @@ import {
 	FormEvaluationInputError,
 	FormRefusedError,
 } from "./formEvaluationTypes";
+import { previewLookupData } from "./lookupEvaluation";
+import { openingSearchAnswers } from "./openingSearchAnswers";
 import { evaluatePostSubmissionSnapshot } from "./postSubmissionEvaluation";
 import { evaluateSearchSnapshot } from "./searchEvaluation";
 import { dataRefusalTransfer } from "./surfacedDataRefusal";
@@ -35,15 +42,35 @@ try {
 				: evaluateFormSnapshot;
 	const result =
 		workerData.kind === "verify-submission"
-			? await verifiedCalculationIndexes(workerData.input)
-			: workerData.kind === "authorized-opening"
-				? await evaluateAuthorizedFormOpeningSnapshot(
-						workerData.doc,
-						workerData.input,
-						workerData.context,
-						workerData.authorized,
+			? await evaluateInIsolatedDeviceZone(
+					resolveViewerTimeZone(workerData.input.viewerTimeZone),
+					() => verifiedCalculationIndexes(workerData.input),
+				)
+			: workerData.kind === "opening-search-answers"
+				? evaluateInDeviceZone(
+						resolveViewerTimeZone(workerData.input.viewerTimeZone),
+						() =>
+							openingSearchAnswers({
+								...workerData.input,
+								lookup: previewLookupData(workerData.input.lookup),
+							}),
 					)
-				: await evaluate(workerData.doc, workerData.input, workerData.context);
+				: workerData.kind === "authorized-opening"
+					? await evaluateInIsolatedDeviceZone(
+							resolveViewerTimeZone(workerData.authorized.viewerTimeZone),
+							() =>
+								evaluateAuthorizedFormOpeningSnapshot(
+									workerData.doc,
+									workerData.input,
+									workerData.context,
+									workerData.authorized,
+								),
+						)
+					: await evaluate(
+							workerData.doc,
+							workerData.input,
+							workerData.context,
+						);
 	parentPort?.postMessage({ ok: true, result });
 } catch (error) {
 	/* A refusal of data the device lacks crosses as its reason, since a

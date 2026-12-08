@@ -5,8 +5,11 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
-import { input, literal, term } from "@/lib/domain/expression";
-import { simpleSearchInputDef } from "@/lib/domain/modules";
+import { input, literal, now, term } from "@/lib/domain/expression";
+import {
+	hiddenSearchInputDef,
+	simpleSearchInputDef,
+} from "@/lib/domain/modules";
 import { submitFormAction } from "../caseDataBinding";
 import { blueprintRevisionDigest } from "../caseDataBindingClient";
 import { readFormOpeningAction } from "../formOpeningAction";
@@ -27,7 +30,10 @@ vi.mock("@/lib/auth-utils", async (original) => ({
 }));
 const h = setupAppStateTestDb("web_form_activity_", { authSchema: "migrated" });
 
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => {
+	vi.useRealTimers();
+	vi.unstubAllEnvs();
+});
 
 it.each([false, true])(
 	"keeps activity receipts and worker restore boundaries with Search defaults enabled: %s",
@@ -52,6 +58,7 @@ it.each([false, true])(
 		const record = testUuid("activity-record-field");
 		const window = testUuid("activity-window-field");
 		const search = testUuid("activity-search-default");
+		const openedOn = testUuid("activity-search-opened-on");
 		const caseId = "activity-patient";
 		const doc = buildDoc({
 			caseTypes: searchDefault ? [{ name: "patient", properties: [] }] : [],
@@ -76,6 +83,7 @@ it.each([false, true])(
 									),
 									default: term(literal("Northern clinic")),
 								},
+								hiddenSearchInputDef(openedOn, "opened_on", "Opened on", now()),
 							],
 						},
 					}),
@@ -90,7 +98,7 @@ it.each([false, true])(
 									kind: "hidden",
 									id: "record",
 									calculate: searchDefault
-										? term(input(search))
+										? term(input(openedOn))
 										: term(literal("Northern clinic")),
 								},
 								{
@@ -164,10 +172,13 @@ it.each([false, true])(
 		};
 		const entry = testUuid("activity-first-open");
 		const left = await open(first, entry);
+		const searchDate = new Map(left.projection.startingSearchAnswers).get(
+			"opened_on",
+		);
 		expect(left.activityNotice).toBeUndefined();
 		if (searchDefault) expect(left.projection.calculationSearches).toEqual([]);
 		expect(left.projection.webActivity).toMatchObject({
-			title: "Northern clinic",
+			title: searchDefault ? searchDate : "Northern clinic",
 			windowSeconds: 90,
 		});
 		const mutation = {
@@ -191,6 +202,32 @@ it.each([false, true])(
 				web,
 			);
 		if (searchDefault) {
+			expect(searchDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+			expect(left.projection.startingSearchAnswers).toEqual([
+				["clinic", "Northern clinic"],
+				["opened_on", searchDate],
+			]);
+			vi.useFakeTimers({ toFake: ["Date"] });
+			vi.setSystemTime(Date.parse(searchDate ?? "") - 2 * 86_400_000);
+			const resumed = await readFormOpeningAction(
+				{
+					app,
+					module,
+					form,
+					blueprintDigest,
+					run: testUuid(first),
+					entry,
+					previous: left.evidence,
+					restore: true,
+				},
+				web,
+			);
+			expect(resumed).toMatchObject({
+				kind: "opening",
+				projection: {
+					startingSearchAnswers: left.projection.startingSearchAnswers,
+				},
+			});
 			expect(await submit()).toMatchObject({ kind: "followup", caseId });
 			return;
 		}

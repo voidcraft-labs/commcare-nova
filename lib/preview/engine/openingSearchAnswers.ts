@@ -8,6 +8,19 @@ import type { PreviewLookupData } from "./lookupEvaluation";
 import type { PreviewDevice } from "./previewDevice";
 import { type CaseDatabaseSnapshot, formSearchReads } from "./xpathInstances";
 
+export function formNeedsStartingSearchAnswers(
+	doc: BlueprintDoc,
+	form: Uuid,
+	module: Uuid,
+): boolean {
+	const menu = menuWithInheritedCaseSettings(doc, module);
+	return !!(
+		menu &&
+		moduleFormsReadSearch(menu) &&
+		formSearchReads(doc, form, module).get(module)?.readsAnswers
+	);
+}
+
 /** A direct opening has the query manager’s starting and hidden answers.
  * Read those values over the same restored objects as the running form. */
 export function openingSearchAnswers(args: {
@@ -15,6 +28,7 @@ export function openingSearchAnswers(args: {
 	readonly form: Uuid;
 	readonly module: Uuid;
 	readonly device: PreviewDevice;
+	readonly viewerTimeZone?: string;
 	readonly identity: ResolvedPreviewIdentity;
 	readonly lookup: PreviewLookupData;
 	readonly cases: CaseDatabaseSnapshot;
@@ -22,11 +36,7 @@ export function openingSearchAnswers(args: {
 }) {
 	const { doc, form, module, device, identity, lookup, cases } = args;
 	const menu = menuWithInheritedCaseSettings(doc, module);
-	if (
-		!menu ||
-		!moduleFormsReadSearch(menu) ||
-		!formSearchReads(doc, form, module).get(module)?.readsAnswers
-	)
+	if (!menu || !formNeedsStartingSearchAnswers(doc, form, module))
 		return undefined;
 	const session = previewSessionValues(identity, device);
 	const rows = new Map(cases.rows.map((row) => [row.case_id, row.case_name]));

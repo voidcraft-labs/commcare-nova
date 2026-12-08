@@ -9,6 +9,7 @@ const answer = z.strictObject({
 	path,
 	value: z.string(),
 	keepPrefix: z.int().positive().optional(),
+	keepSuffix: z.int().positive().optional(),
 	androidApp: path.optional(),
 	widgetTime: z.int().min(0).optional(),
 });
@@ -107,17 +108,39 @@ export function encodeWorkerAnswer(
 		previous[keepPrefix] === answer.value[keepPrefix]
 	)
 		keepPrefix++;
-	// Very short common prefixes cost less to carry as text than as a field.
-	if (keepPrefix < 18) return answer;
-	return { ...answer, keepPrefix, value: answer.value.slice(keepPrefix) };
+	let keepSuffix = 0;
+	while (
+		keepPrefix + keepSuffix < maximum &&
+		previous[previous.length - keepSuffix - 1] ===
+			answer.value[answer.value.length - keepSuffix - 1]
+	)
+		keepSuffix++;
+	// A short common edge costs less to carry as text than as a field.
+	if (keepPrefix < 18) keepPrefix = 0;
+	if (keepSuffix < 18) keepSuffix = 0;
+	if (keepPrefix + keepSuffix === 0) return answer;
+	return {
+		...answer,
+		...(keepPrefix && { keepPrefix }),
+		...(keepSuffix && { keepSuffix }),
+		value: answer.value.slice(keepPrefix, answer.value.length - keepSuffix),
+	};
 }
 
 export function decodeWorkerAnswer(
 	previous: string | undefined,
 	answer: FormWorkerAnswer,
 ): FormWorkerAnswer | undefined {
-	if (answer.keepPrefix === undefined) return answer;
-	if (!previous || answer.keepPrefix > previous.length) return undefined;
-	const { keepPrefix, ...raw } = answer;
-	return { ...raw, value: previous.slice(0, keepPrefix) + answer.value };
+	if (answer.keepPrefix === undefined && answer.keepSuffix === undefined)
+		return answer;
+	const { keepPrefix = 0, keepSuffix = 0, ...raw } = answer;
+	if (previous === undefined || keepPrefix + keepSuffix > previous.length)
+		return undefined;
+	return {
+		...raw,
+		value:
+			previous.slice(0, keepPrefix) +
+			answer.value +
+			previous.slice(previous.length - keepSuffix),
+	};
 }

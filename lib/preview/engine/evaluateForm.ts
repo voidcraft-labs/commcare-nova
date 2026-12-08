@@ -20,6 +20,7 @@ import {
 	type FormRefusalDetails,
 	FormRefusedError,
 } from "./formEvaluationTypes";
+import type { openingSearchAnswers } from "./openingSearchAnswers";
 import type {
 	evaluatePostSubmissionSnapshot,
 	PostSubmissionEvaluationInput,
@@ -91,6 +92,15 @@ export async function evaluateSearch(
 	);
 }
 
+export async function evaluateOpeningSearchAnswers(
+	input: Parameters<typeof openingSearchAnswers>[0],
+) {
+	return runEvaluationWorker<ReturnType<typeof openingSearchAnswers>>({
+		kind: "opening-search-answers",
+		input: { ...input, lookup: transferableLookupData(input.lookup) },
+	});
+}
+
 export async function evaluatePostSubmission(
 	doc: BlueprintDoc,
 	input: PostSubmissionEvaluationInput,
@@ -131,13 +141,17 @@ function evaluateInWorker<T>(
 		authorized,
 		context: {
 			...context,
-			lookup: {
-				projectRevision: context.lookup.projectRevision,
-				definitions: context.lookup.definitions,
-				rowsByTable: context.lookup.rowsByTable,
-			},
+			lookup: transferableLookupData(context.lookup),
 		},
 	});
+}
+
+function transferableLookupData(lookup: FormEvaluationContext["lookup"]) {
+	return {
+		projectRevision: lookup.projectRevision,
+		definitions: lookup.definitions,
+		rowsByTable: lookup.rowsByTable,
+	};
 }
 
 async function runEvaluationWorker<T>(workerData: unknown): Promise<T> {

@@ -2,6 +2,7 @@
 
 import { z } from "zod";
 import { FlatClosePayloadTooLargeError } from "@/lib/case-store/flatCloseBudget";
+import { resolveViewerTimeZone } from "@/lib/case-store/sql/viewerTimeZone";
 import { AppAccessError } from "@/lib/db/appAccess";
 import { entryPointRequirements } from "@/lib/doc/entryPointProjection";
 import {
@@ -46,6 +47,7 @@ import {
 	entrySessionData,
 	entryWalksChoices,
 } from "./entrySessionData";
+import { evaluateOpeningSearchAnswers } from "./evaluateForm";
 import { appReadsPlaces } from "./expressionCaseReads";
 import { FormEvaluationInputError } from "./formEvaluationTypes";
 import {
@@ -66,6 +68,7 @@ import {
 	caseOperationProgramLookupTableIds,
 	collectConfigLookupTableIds,
 } from "./lookupTableReferences";
+import { formNeedsStartingSearchAnswers } from "./openingSearchAnswers";
 import { resolveAuthorizedPreviewContext } from "./previewAuthorization";
 import type { PreviewDevice } from "./previewDevice";
 import {
@@ -96,6 +99,7 @@ const requestSchema = z.strictObject({
 	entry: z.uuid(),
 	blueprintDigest: z.string().regex(/^[0-9a-f]{64}$/),
 	persona: uuidSchema.optional(),
+	viewerTimeZone: z.string().max(128).optional(),
 	bound: z.array(z.string().min(1)).optional(),
 	boundedFlatClose: z.literal(true).optional(),
 	parentChoices: z.record(uuidSchema, z.array(z.string().min(1))).optional(),
@@ -712,6 +716,27 @@ async function readOpening(
 						openedCases: { ...parentChoices, [args.module]: primaryCaseIds },
 					})
 				: undefined;
+		const newStartingSearchAnswers =
+			!prior.complete &&
+			!reached.nextSelection &&
+			!calculationSearches?.length &&
+			formNeedsStartingSearchAnswers(doc, args.form, args.module)
+				? await evaluateOpeningSearchAnswers({
+						doc,
+						form: args.form,
+						module: args.module,
+						device,
+						viewerTimeZone: resolveViewerTimeZone(args.viewerTimeZone),
+						identity: context.identity,
+						lookup: lookupData,
+						cases: snapshot,
+						parentChoices,
+					})
+				: undefined;
+		const startingSearchAnswers =
+			newStartingSearchAnswers === undefined
+				? prior.startingSearchAnswers
+				: [...newStartingSearchAnswers];
 		const actions =
 			!reached.nextSelection && !args.restore
 				? await evaluateFormOpeningActions({
@@ -724,6 +749,8 @@ async function readOpening(
 						cases: snapshot,
 						lookup: lookupData,
 						searches: openingSearches,
+						startingSearchAnswers,
+						viewerTimeZone: resolveViewerTimeZone(args.viewerTimeZone),
 						parentChoices,
 					})
 				: undefined;
@@ -735,6 +762,7 @@ async function readOpening(
 			...(Object.keys(parentChoices).length && { parentChoices }),
 			primaryCaseIds,
 			calculationSearches,
+			startingSearchAnswers,
 			caseListSearchText,
 			entrySupplies,
 			...(activity && { webActivity: activity }),
