@@ -585,8 +585,13 @@ function sortDifference(
 		"blanks",
 		"display",
 	] as const;
+	// Leaving an earlier row out moves each row after it up one, so the
+	// stored row at each later position, a kept one too, stands where the
+	// first publish writes another or none.
+	const firstLeftOut = stored.findIndex((_, index) => !keptIndices.has(index));
 	stored.forEach((row, index) => {
-		if (keptIndices.has(index)) return;
+		if (keptIndices.has(index) && (firstLeftOut < 0 || index < firstLeftOut))
+			return;
 		const emitted = ours[index];
 		if (emitted && sortKeys.every((key) => sameJson(row[key], emitted[key])))
 			return;

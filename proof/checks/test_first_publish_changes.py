@@ -32,7 +32,17 @@ from __future__ import annotations
 
 import pytest
 
-from proof.checks import cases, changes, observations, parity, proof1, proof2, proof3, source
+from proof.checks import (
+    calculated_sort_wording,
+    cases,
+    changes,
+    observations,
+    parity,
+    proof1,
+    proof2,
+    proof3,
+    source,
+)
 from proof.lane import readers
 
 
@@ -51,7 +61,16 @@ if SOURCE:
         records = _records(document, core_runner, editor_driver)
         places = parity.claim_places_of(document, records)
         found = source.differences(document, records)
-        sites = source.search_guard_sites(document, records) if "search-value-guards" in document.first_publish_places else changes.NO_SITES
+        guards = (
+            source.search_guard_sites(document, records)
+            if "search-value-guards" in document.first_publish_places else changes.NO_SITES
+        )
+        # A generated sort wording the first publish moves to another key is held by the sites of the two stored
+        # apps, as the changes judge holds it (``proof2.document_sites``).
+        sites = changes.merged_sites(
+            guards,
+            *(calculated_sort_wording.source_sites(document, records, name) for name in sorted(document.exports)),
+        )
         held, ids = changes.declared(document, "source", found, places=places, sites=sites)
         kept = changes.undeclared(document, "source", found, places=places, sites=sites)
         cases.hold(
