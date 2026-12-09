@@ -11,13 +11,9 @@
  */
 import { describe, expect, it } from "vitest";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
-import type {
-	Expression,
-	SlotContextRef,
-	SlotName,
-} from "@/lib/domain/expression/types";
+import type { Expression, SlotContextRef } from "@/lib/domain/expression/types";
 import { inventoryIndex } from "../../../surface/inventory";
-import { nameGrammarEntry } from "../findings";
+import { nameGrammarEntry, type SlotName } from "../findings";
 import { readExpressions } from "../index";
 import { fieldNamed, readEnv, registration } from "./expressionReadFixture";
 
@@ -116,7 +112,7 @@ describe("a read of a case property by a name a worker reads and Nova's names le
 		expect(nameClaims(ref, text("first.name"))).toEqual([NAME_ROW]);
 	});
 
-	it.each([
+	const slots: readonly SlotName[] = [
 		"form_badge",
 		"module_badge",
 		"repeat_count",
@@ -124,7 +120,8 @@ describe("a read of a case property by a name a worker reads and Nova's names le
 		"module_display_condition",
 		"case_list_filter",
 		"relevant",
-	] satisfies SlotName[])(
+	];
+	it.each(slots)(
 		"claims the name's own entry whatever the slot: %s",
 		(slot) => {
 			const prop = (property: string): Expression => ({
