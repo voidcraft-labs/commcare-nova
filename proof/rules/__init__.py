@@ -121,6 +121,7 @@ from proof.rules import (  # noqa: E402
     repeat_row_count_without_a_repeat,
     required_condition,
     runtime_url_app_id,
+    search_check_true_before_guard,
     select_string_type,
     setvalue_order,
     subcase_empty_strings,
@@ -167,6 +168,8 @@ RULES: tuple[SpellingRule, ...] = (
     open_action_blanks.RULE,
     close_question_blank.RULE,
     form_filter_blank.RULE,
+    # A Search field's check, in HQ's app document and in the suite it builds.
+    search_check_true_before_guard.RULE,
     # A suite's expressions: a three-argument cond read as its if, then each written as Core's lexer reads it.
     suite_cond_as_if.RULE,
     suite_xpath_lexemes.RULE,
