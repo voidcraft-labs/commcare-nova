@@ -281,10 +281,22 @@ interface ValidatorCacheEntry {
 	validate: ValidateFunction<unknown>;
 	/** Property keys the schema declares — the merged-update strip's allowlist. */
 	declared: ReadonlySet<string>;
-	decimal: ReadonlySet<string>;
+	/** Each declared property's data type. */
+	dataTypes: ReadonlyMap<string, CasePropertyDataType>;
+	/** Properties declared whole numbers or decimals: CommCare keeps each as
+	 * text, so a value kept from earlier (a retype's, a copied case value)
+	 * stays the text a worker read (`assertValidProperties`). */
+	numeric: ReadonlySet<string>;
 }
 
-/** AJV checks the numeric value of a known submitted decimal. Keep the
+/** Whether a data type is a number Nova validates new answers against. */
+function isNumericDataType(
+	type: CasePropertyDataType | undefined,
+): type is "int" | "decimal" {
+	return type === "int" || type === "decimal";
+}
+
+/** AJV checks the numeric value of a known submitted number. Keep the
  * string itself wherever it is stored, including when a parked value returns. */
 function submittedDecimalValidationValue(value: unknown): unknown {
 	if (typeof value !== "string") return value;
@@ -3106,7 +3118,7 @@ export class PostgresCaseStore implements CaseStore {
 					.executeTakeFirst();
 				if (
 					prior &&
-					!(existing === "decimal" && typeof prior.value === "string") &&
+					!(isNumericDataType(existing) && typeof prior.value === "string") &&
 					!castConformance(existing)(prior.value)
 				)
 					throw new CaptureSubmissionRejectedError(
@@ -3192,8 +3204,8 @@ export class PostgresCaseStore implements CaseStore {
 				}),
 			declaredProperties: async (trx, appId, caseType) =>
 				(await this.getValidator(appId, caseType, trx)).declared,
-			declaredDecimals: async (trx, appId, caseType) =>
-				(await this.getValidator(appId, caseType, trx)).decimal,
+			declaredTypes: async (trx, appId, caseType) =>
+				(await this.getValidator(appId, caseType, trx)).dataTypes,
 			insertCase: (trx, a, copiedCaseLeaves) =>
 				this.insertRowInTransaction(trx, {
 					appId: a.appId,
@@ -5352,11 +5364,15 @@ export class PostgresCaseStore implements CaseStore {
 
 		const ajv = buildAjv();
 		const validators = new Map<string, ValidateFunction<unknown> | null>();
-		const decimalSchema = schemaForDataType("decimal");
-		const decimalProperties = new Set(
-			Object.entries(args.schema.properties)
-				.filter(([, schema]) => isDeepStrictEqual(schema, decimalSchema))
-				.map(([name]) => name),
+		const numericTypes = (["int", "decimal"] as const).map(
+			(type) => [type, schemaForDataType(type)] as const,
+		);
+		const numericProperties = new Map(
+			Object.entries(args.schema.properties).flatMap(([name, schema]) =>
+				numericTypes
+					.filter(([, numeric]) => isDeepStrictEqual(schema, numeric))
+					.map(([type]) => [name, type] as const),
+			),
 		);
 		const conforms = (
 			property: string,
@@ -5370,15 +5386,12 @@ export class PostgresCaseStore implements CaseStore {
 				validators.set(property, validate);
 			}
 			if (validate === null) return false;
-			if (
-				decimalProperties.has(property) &&
-				fromType === "decimal" &&
-				typeof value === "string"
-			)
-				return true;
+			const numeric = numericProperties.get(property);
+			// The text a worker read under the same number declaration.
+			if (numeric === fromType && typeof value === "string") return true;
 			return (
 				validate(
-					decimalProperties.has(property)
+					numeric !== undefined
 						? submittedDecimalValidationValue(value)
 						: value,
 				) === true
@@ -5889,16 +5902,16 @@ export class PostgresCaseStore implements CaseStore {
 				}
 				if (validate === null) return "undeclared";
 				const dataType = schemasByType.get(caseType)?.dataTypes.get(property);
+				// The text a worker read under the same number declaration.
 				if (
-					dataType === "decimal" &&
-					fromType === "decimal" &&
+					isNumericDataType(dataType) &&
+					fromType === dataType &&
 					typeof value === "string"
 				)
 					return "fits";
-				const candidate =
-					dataType === "decimal"
-						? submittedDecimalValidationValue(value)
-						: value;
+				const candidate = isNumericDataType(dataType)
+					? submittedDecimalValidationValue(value)
+					: value;
 				return validate(candidate) === true ? "fits" : "blocked";
 			},
 			currentTypeOf: (caseType, property) =>
@@ -5956,7 +5969,7 @@ export class PostgresCaseStore implements CaseStore {
 		// its wire spelling in storage. The ordinary case editor continues
 		// to require numeric input for any value it changes.
 		let projected = args.properties;
-		for (const key of validator.decimal) {
+		for (const key of validator.numeric) {
 			if (
 				!args.submitted &&
 				(!args.patchProperties || Object.hasOwn(args.patchProperties, key))
@@ -6056,9 +6069,10 @@ export class PostgresCaseStore implements CaseStore {
 			linkedOnly: row.linked_only,
 			validate,
 			declared: new Set(decoded.dataTypes.keys()),
-			decimal: new Set(
+			dataTypes: decoded.dataTypes,
+			numeric: new Set(
 				[...decoded.dataTypes].flatMap(([key, type]) =>
-					type === "decimal" ? [key] : [],
+					isNumericDataType(type) ? [key] : [],
 				),
 			),
 		};
@@ -6400,9 +6414,11 @@ function occupantRedundant(occupant: unknown, original: unknown): boolean {
 
 /**
  * A transition every stored value ALREADY satisfies — the destination
- * schema is a superset of the source's, so rows need no rewrite and
- * detection skips it: every temporal/geopoint value is a plain string,
- * and every int4 integer is a number.
+ * schema is a superset of the source's and reads each value as the same
+ * text, so rows need no rewrite and detection skips it: every
+ * temporal/geopoint value is a plain string. A whole number to a decimal is
+ * no such widening: the decimal declaration reads a stored `7` as `7.0`, so
+ * that retype keeps each number as the text it read (`normalizeValueForType`).
  */
 function castIsIdentityWidening(
 	fromType: CasePropertyDataType,
@@ -6433,7 +6449,7 @@ function castIsIdentityWidening(
 			fromType === "geopoint"
 		);
 	}
-	return fromType === "int" && toType === "decimal";
+	return false;
 }
 
 /**
@@ -6607,14 +6623,26 @@ function tryCastValue(
 	toType: CasePropertyDataType,
 	fromType?: CasePropertyDataType,
 ): CastResult {
+	// Text a whole-number declaration already held (a retained or copied
+	// case value) is text CommCare kept, and a decimal declaration holds it
+	// as the whole-number one did: this retype never sets a value aside
+	// (`casePropertyTypes.ts::castCanFail`).
+	if (typeof value === "string" && fromType === "int" && toType === "decimal")
+		return { ok: true, value: numberReadAs(value, toType) ?? value };
 	const candidate = normalizeValueForType(value, toType, fromType);
 	if (!candidate.ok) return candidate;
-	// A decimal kept as the text the device read is held for its number,
-	// as a submitted or retained decimal leaf is (`assertValidProperties`).
+	// A number kept as the text the device read is held for the number it
+	// spells, as a submitted or retained number leaf is
+	// (`assertValidProperties`): a whole number's text for a whole number
+	// within the declaration's range.
 	const conforming =
-		toType === "decimal" && typeof candidate.value === "string"
-			? Number(candidate.value.trim())
-			: candidate.value;
+		typeof candidate.value !== "string"
+			? candidate.value
+			: toType === "decimal"
+				? Number(candidate.value.trim())
+				: toType === "int"
+					? exactWholeDecimal(candidate.value.trim())
+					: candidate.value;
 	if (!castConformance(toType)(conforming)) {
 		return {
 			ok: false,
@@ -6622,6 +6650,25 @@ function tryCastValue(
 		};
 	}
 	return candidate;
+}
+
+/**
+ * The number a whole-number or decimal declaration stores for `text`, when
+ * the device reads that number back as exactly `text`
+ * (`restoredCasePropertyText`): `30` for `30` under either declaration's
+ * whole-number reading, `42` for a decimal's `42.0`. Text it would read
+ * otherwise (`007`, ` 7 `, a whole number's `7.0`) has no such number.
+ */
+function numberReadAs(
+	text: string,
+	type: "int" | "decimal",
+): number | undefined {
+	const trimmed = text.trim();
+	if (trimmed === "" || trimmed !== text) return undefined;
+	const number = Number(trimmed);
+	if (!Number.isFinite(number)) return undefined;
+	if (type === "int" && !Number.isInteger(number)) return undefined;
+	return restoredCasePropertyText(number, type) === text ? number : undefined;
 }
 
 /**
@@ -6655,22 +6702,21 @@ function normalizeValueForType(
 		case "geopoint":
 			return { ok: true, value: stringValue.trim() };
 		case "int": {
-			const trimmed = stringValue.trim();
-			const whole =
-				fromType === "decimal"
-					? exactWholeDecimal(trimmed)
-					: /^-?\d+$/.test(trimmed)
-						? Number.parseInt(trimmed, 10)
-						: undefined;
-			if (whole === undefined) {
+			if (exactWholeDecimal(stringValue.trim()) === undefined) {
 				return {
 					ok: false,
 					reason: `value ${JSON.stringify(stringValue)} is not a whole number`,
 				};
 			}
-			// int4 range enforcement is the conformance check's job —
-			// `schemaForDataType` bounds the integer schema to int4.
-			return { ok: true, value: whole };
+			// The number the whole-number declaration reads as the same text
+			// is stored as that number (`30` for text `30`). Any other value
+			// keeps the text the worker read: a decimal's `7` read `7.0`, and a
+			// text `007` read `007`. int4 range enforcement is the conformance
+			// check's job — `schemaForDataType` bounds the integer schema to int4.
+			return {
+				ok: true,
+				value: numberReadAs(stringValue, toType) ?? stringValue,
+			};
 		}
 		case "decimal": {
 			const trimmed = stringValue.trim();
@@ -6681,12 +6727,13 @@ function normalizeValueForType(
 					reason: `value ${JSON.stringify(stringValue)} is not a number`,
 				};
 			}
-			// A number stays a number. Text that reads as one keeps its
-			// spelling: stored as a JSON number it would read in Java's
-			// double spelling (`7` as `7.0`), not as the worker read it.
+			// The number the decimal declaration reads as the same text is
+			// stored as that number (`42` for `42.0`). Any other value keeps its
+			// spelling: a whole number's `7` stored as a JSON number would read
+			// in Java's double spelling (`7.0`), not as the worker read it.
 			return {
 				ok: true,
-				value: typeof value === "number" ? value : stringValue,
+				value: numberReadAs(stringValue, toType) ?? stringValue,
 			};
 		}
 		case "date": {

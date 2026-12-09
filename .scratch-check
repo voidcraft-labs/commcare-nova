@@ -5,6 +5,10 @@ lib/preview/__tests__/standingSearchRunAgain.test.ts
 lib/preview/engine/__tests__/searchResultReceipt.postgres.test.ts
 lib/session/__tests__/previewSearchState.test.ts
 lib/preview/engine/__tests__/engineControllerPublication.test.ts
+lib/case-store
+lib/db/__tests__/casePropertyRenameCommit.postgres.test.ts
+lib/db/__tests__/casePropertyRemoval.postgres.test.ts
+lib/domain/__tests__/temporalValues.test.ts
 lib/preview/__tests__/platformRuleReaders.test.ts
 lib/preview/__tests__/platform.test.ts
 lib/preview/__tests__/registrationReturnSearch.test.ts

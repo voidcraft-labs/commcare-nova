@@ -11,7 +11,7 @@ import { expressionBuilder } from "kysely";
 import type { CaseReading } from "@/lib/domain/expression/temporalType";
 import type { Database } from "./database";
 import { javaLocalTimestamp } from "./javaZone";
-import { resolveViewerTimeZone } from "./viewerTimeZone";
+import { sqlViewerTimeZone } from "./viewerTimeZone";
 
 const eb = expressionBuilder<Database, keyof Database>();
 
@@ -43,7 +43,7 @@ export function compileCoreDayNumber(
 			"date",
 		);
 	}
-	const zone = resolveViewerTimeZone(viewerTimeZone);
+	const zone = sqlViewerTimeZone(viewerTimeZone);
 	const localEpoch = eb.fn("timezone", [
 		eb.val(zone),
 		eb.cast(eb.val("1970-01-01 00:00:00"), "timestamp"),

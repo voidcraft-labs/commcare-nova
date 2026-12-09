@@ -1,6 +1,6 @@
 import { type AliasableExpression, type RawBuilder, sql } from "kysely";
 import { javaWallInstant } from "./javaZone";
-import { resolveViewerTimeZone } from "./viewerTimeZone";
+import { sqlViewerTimeZone } from "./viewerTimeZone";
 
 /** Decimal text accepted by Core's FunctionUtils.toNumeric after Java String.trim. */
 export const PLAIN_DECIMAL_PATTERN = String.raw`^-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)$`;
@@ -17,7 +17,7 @@ export function coreSortNumber(
 	viewerTimeZone: string | undefined,
 ): readonly [RawBuilder<unknown>, RawBuilder<unknown>] {
 	const text = sql<string>`btrim((${value})::text, ${JAVA_TRIMMED_CHARACTERS})`;
-	const zone = resolveViewerTimeZone(viewerTimeZone);
+	const zone = sqlViewerTimeZone(viewerTimeZone);
 	// Calendar reads year, month and day separately. Force the ISO order even when
 	// the source did not pad them. Java split discards trailing empty dash segments.
 	const part = (i: number) =>

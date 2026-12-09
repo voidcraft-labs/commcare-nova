@@ -94,7 +94,7 @@ import {
 	STORED_INSTANT_TEXT_PATTERN,
 } from "./dataTypeTokens";
 import { javaLocalTimestamp } from "./javaZone";
-import { resolveViewerTimeZone } from "./viewerTimeZone";
+import { sqlViewerTimeZone } from "./viewerTimeZone";
 
 // ---------------------------------------------------------------
 // Public types
@@ -911,10 +911,7 @@ function compileReadingDate(
 	if (ctx.reading !== "casedb")
 		return eb.cast(eb.fn<Date>("timezone", [eb.val("UTC"), value]), "date");
 	return eb.cast(
-		javaLocalTimestamp(
-			resolveViewerTimeZone(ctx.bindings.viewerTimeZone),
-			value,
-		),
+		javaLocalTimestamp(sqlViewerTimeZone(ctx.bindings.viewerTimeZone), value),
 		"date",
 	);
 }
