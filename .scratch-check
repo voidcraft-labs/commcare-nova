@@ -2,6 +2,7 @@
 --project unit lib/doc/__tests__/searchAnswerColumns.test.ts lib/doc/__tests__/referenceIndexBatch.property.test.ts lib/doc/__tests__/diffReplay.property.test.ts lib/doc/__tests__/columnSnapshotBatchMutations.test.ts lib/doc/__tests__/commitVerdicts.test.ts
 lib/commcare/reader/expressions/__tests__/resultsInListColumn.test.ts lib/commcare/reader/caseList/__tests__
 lib/commcare/reader/__tests__/canon.test.ts -t "search-answer-column-shape|each canonicalization|its own canonical form"
+proof/ci/__tests__/laneWorkflow.test.ts scripts/infra/__tests__/cloudBuild.test.ts
 lib/commcare/reader/__tests__/targetedReadBack.test.ts
 lib/preview/engine/__tests__/searchResultReceipt.postgres.test.ts
 lib/commcare/reader/__tests__/canon.test.ts lib/commcare/reader/__tests__/canonicalRowsKeepExport.test.ts lib/commcare/reader/__tests__/assemble.test.ts lib/commcare/reader/xform/__tests__/generated.test.ts
