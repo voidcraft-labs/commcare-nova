@@ -35,6 +35,7 @@ import {
 	ParkedValueNotFoundError,
 	type RestoreScope,
 	SEARCH_READING,
+	ViewerTimeZoneUnreadableError,
 } from "@/lib/case-store";
 import { prepareCaptureSubmissionBytes } from "@/lib/case-store/postgres/submissionAttachments";
 import {
@@ -1179,6 +1180,10 @@ export async function loadCasesAction(
 		// A read of data the worker's device lacks (a place key of a worker
 		// assigned nowhere): the screen stops on a phone, so it shows the
 		// refusal, and nothing is reported.
+		// A time zone the server cannot read: the worker's dates would be read
+		// in some other zone, so the screen says which zone and stops.
+		if (err instanceof ViewerTimeZoneUnreadableError)
+			return { kind: "error", message: err.message };
 		const refusal = serverPreviewDataRefusalOf(err);
 		if (refusal !== undefined)
 			return { kind: "data-refused", reason: refusal.reason };
@@ -1429,6 +1434,10 @@ export async function loadSearchResultsSnapshotAction(
 			};
 		if (err instanceof SearchInputValuesError)
 			return { kind: "invalid-search", message: err.message };
+		// A time zone the server cannot read: the worker's dates would be read
+		// in some other zone, so the screen says which zone and stops.
+		if (err instanceof ViewerTimeZoneUnreadableError)
+			return { kind: "error", message: err.message };
 		const refusal = serverPreviewDataRefusalOf(err);
 		if (refusal !== undefined)
 			return { kind: "data-refused", reason: refusal.reason };
@@ -1550,6 +1559,10 @@ export async function keepStandingSearchAction(
 			err instanceof SearchInputValuesError
 		)
 			return { kind: "invalid-search", message: STANDING_SEARCH_CHANGED };
+		// A time zone the server cannot read: the worker's dates would be read
+		// in some other zone, so the screen says which zone and stops.
+		if (err instanceof ViewerTimeZoneUnreadableError)
+			return { kind: "error", message: err.message };
 		const refusal = serverPreviewDataRefusalOf(err);
 		if (refusal !== undefined)
 			return { kind: "data-refused", reason: refusal.reason };
@@ -2184,6 +2197,8 @@ export async function loadCaseDataAction(
 		// `error` arm WITHOUT alerting (`reportUnexpectedActionError`).
 		if (err instanceof AppAccessError)
 			return { kind: "error", message: "App not found." };
+		if (err instanceof ViewerTimeZoneUnreadableError)
+			return { kind: "error", message: err.message };
 		const refusal = serverPreviewDataRefusalOf(err);
 		if (refusal !== undefined)
 			return { kind: "data-refused", reason: refusal.reason };

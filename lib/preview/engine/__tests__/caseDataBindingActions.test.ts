@@ -14,6 +14,7 @@ import {
 	type CaseStore,
 	type JsonObject,
 	SchemaNotSyncedError,
+	ViewerTimeZoneUnreadableError,
 } from "@/lib/case-store";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import {
@@ -31,6 +32,7 @@ import {
 	USERCASE_CASE_TYPE,
 	type Uuid,
 } from "@/lib/domain";
+import { unknownDeviceTimeZoneMessage } from "@/lib/domain/deviceTimeZone";
 import type { Expression } from "@/lib/domain/expression";
 import {
 	dateAdd,
@@ -2749,6 +2751,45 @@ describe("loadCasesAction", () => {
 		expect(appCaseQueryArg(stubStore.query)?.bindings).toBe(
 			stubStore.count.mock.calls[0]?.[0].bindings,
 		);
+	});
+
+	it("names a time zone the server cannot read in place of the list, as a form's opening does", async () => {
+		const { getSession } = await import("@/lib/auth-utils");
+		const { withProjectContext } = await import("@/lib/case-store");
+		const { log } = await import("@/lib/logger");
+		vi.mocked(getSession).mockResolvedValueOnce({
+			user: { id: OWNER_A },
+			session: { id: "preview-session" },
+		} as unknown as Awaited<ReturnType<typeof getSession>>);
+		const query = vi.fn<CaseQuery>(async (args) => {
+			if (args.caseType === USERCASE_CASE_TYPE) return [];
+			// The store compiles the read in the worker's zone and refuses one
+			// it cannot read (`viewerTimeZone.ts::resolveViewerTimeZone`).
+			throw new ViewerTimeZoneUnreadableError("Nowhere/Land");
+		});
+		vi.mocked(withProjectContext).mockResolvedValueOnce({
+			...actionStore(),
+			query,
+			count: vi.fn().mockResolvedValue(1),
+			applySubmission: vi.fn(),
+		} satisfies CaseStore);
+		const reported = vi.spyOn(log, "error");
+		try {
+			const { loadCasesAction } = await import("../caseDataBinding");
+			expect(
+				await loadCasesAction({
+					appId: APP_ID,
+					caseType: "patient",
+					viewerTimeZone: "Nowhere/Land",
+				}),
+			).toEqual({
+				kind: "error",
+				message: unknownDeviceTimeZoneMessage("Nowhere/Land"),
+			});
+			expect(reported).not.toHaveBeenCalled();
+		} finally {
+			reported.mockRestore();
+		}
 	});
 
 	it("rejects an invalid calendar quantity before querying cases", async () => {

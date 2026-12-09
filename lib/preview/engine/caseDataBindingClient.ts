@@ -38,6 +38,7 @@ import {
 	CaseTypeNotInBlueprintError,
 	SchemaNotSyncedError,
 	SubmissionRejectedError,
+	ViewerTimeZoneUnreadableError,
 } from "@/lib/case-store/errors";
 // Leaf module for the same client-bundle reason as `errors` above: the
 // canonical scalar-name map is pure data, while the case-store barrel would
@@ -398,6 +399,9 @@ export function mapFilterPreviewError(err: unknown): LoadFilterPreviewResult {
 	if (err instanceof SchemaNotSyncedError) {
 		return { kind: "schema-not-synced", caseType: err.caseType };
 	}
+	if (err instanceof ViewerTimeZoneUnreadableError) {
+		return { kind: "error", message: err.message };
+	}
 	return {
 		kind: "error",
 		message: "We couldn't load the preview. Try again.",
@@ -435,6 +439,9 @@ export function mapSubmitFormError(err: unknown): SubmissionResult {
 	}
 	if (err instanceof SchemaNotSyncedError) {
 		return { kind: "schema-not-synced", caseType: err.caseType };
+	}
+	if (err instanceof ViewerTimeZoneUnreadableError) {
+		return { kind: "error", message: err.message };
 	}
 	return {
 		kind: "error",
