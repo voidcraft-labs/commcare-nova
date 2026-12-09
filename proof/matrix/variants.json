@@ -35217,6 +35217,21 @@
 		}
 	},
 	{
+		"id": "hq-menus/registration-of-another-type-opening-a-household-under-a-first-menu",
+		"base": "hq-menus",
+		"entry": "menus-and-case-lists/first-menu-registration-return-carrying-a-case-into-another-command",
+		"standing": "not-yet",
+		"place": {
+			"kind": "case-list",
+			"menu": 2,
+			"name": "Follow-ups"
+		},
+		"change": {
+			"op": "named",
+			"name": "registration_of_another_type_opening_a_household_under_a_first_menu"
+		}
+	},
+	{
 		"id": "hq-menus/report-context-tile",
 		"base": "hq-menus",
 		"entry": "menus-and-case-lists/report-context-tile-true",

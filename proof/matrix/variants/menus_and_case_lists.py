@@ -1091,6 +1091,37 @@ def registration_of_another_type_under_a_first_menu(authoring, app_id):
     )
 
 
+_CONDITION_ALWAYS = {"type": "always", "question": None, "answer": None, "operator": "=", "doc_type": "FormActionCondition"}
+
+
+def registration_of_another_type_opening_a_household_under_a_first_menu(authoring, app_id):
+    """The registration above, opening a household beside its patient: HQ gives that subcase a new-case datum of
+    the household type (``entries.py::EntriesHelper.get_new_case_id_datums_meta``), which the return matches to the
+    households' first-menu ``case_id`` by type (``workflow.py::_find_best_match``) and carries ahead of Follow-ups'
+    patient list."""
+    registration_of_another_type_under_a_first_menu(authoring, app_id)
+    ops.set_json(
+        authoring,
+        app_id,
+        "/modules/0/forms/0/actions/subcases/-",
+        {
+            "case_type": "household",
+            "name_update": {
+                "question_path": "/data/head_name",
+                "update_mode": "always",
+                "doc_type": "ConditionalCaseUpdate",
+            },
+            "repeat_context": "",
+            "relationship": "child",
+            "condition": _CONDITION_ALWAYS,
+            "reference_id": "parent",
+            "case_properties": {},
+            "close_condition": {**_CONDITION_ALWAYS, "type": "never"},
+            "doc_type": "OpenSubCaseAction",
+        },
+    )
+
+
 
 def search_only_column_in_a_tile(authoring, app_id):
     """Follow-ups' list laid out as a tile, its search-only village column given a cell."""

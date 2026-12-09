@@ -9779,6 +9779,14 @@ def _listed_forms_and_first_menu():
         "post_form_workflow": "case_list",
     }
     registration = _module([{**_form_json("none", open_case={"condition": ALWAYS}), "unique_id": "reg"}], unique_id="r")
+
+    def household_registration(*subcases):
+        """A registration opening a household, as a household host's Register asks, with ``subcases`` beside it."""
+        form = _form_json("none", open_case={"condition": ALWAYS}, subcases=list(subcases))
+        return _module([{**form, "unique_id": "reg"}], unique_id="r", case_type="household")
+
+    def patient_subcase(**fields):
+        return {"case_type": "patient", "repeat_context": "", "condition": ALWAYS, **fields}
     follow_up_register = _module([{**_form_json(), "unique_id": "reg"}], unique_id="r", case_type="visit")
     return {
         "menus-and-case-lists/mirror-form-deep-links-on-a-menu-listing-survey-forms": (
@@ -9925,7 +9933,9 @@ def _listed_forms_and_first_menu():
         "menus-and-case-lists/first-menu-registration-return-without-a-compatible-case": (
             refused(
                 "app",
-                first_menu({**review, "case_type": "household", "case_list_form": register}, registration, household),
+                first_menu(
+                    {**review, "case_type": "household", "case_list_form": register}, household_registration(), household
+                ),
                 "schema:CaseListForm.form_id",
                 "/modules/1/case_list_form/form_id",
             ),
@@ -9945,7 +9955,7 @@ def _listed_forms_and_first_menu():
                 "app",
                 first_menu(
                     {**review, "case_type": "household", "case_list_form": {**register, "post_form_workflow": "default"}},
-                    registration,
+                    household_registration(),
                     household,
                 ),
                 "schema:CaseListForm.form_id",
@@ -9954,6 +9964,61 @@ def _listed_forms_and_first_menu():
             accepted(
                 "app",
                 first_menu({**review, "case_type": "household", "case_list_form": register}, follow_up_register, household),
+                "schema:CaseListForm.form_id",
+                "/modules/1/case_list_form/form_id",
+            ),
+            # A case the registration creates of the first menu's type is the session value HQ's return matches by
+            # type (`get_new_case_id_datums_meta`), whatever the subcase's condition; one in a repeat has no datum.
+            accepted(
+                "app",
+                first_menu(
+                    {**review, "case_type": "household", "case_list_form": register},
+                    household_registration(patient_subcase()),
+                    household,
+                ),
+                "schema:CaseListForm.form_id",
+                "/modules/1/case_list_form/form_id",
+            ),
+            accepted(
+                "app",
+                first_menu(
+                    {**review, "case_type": "household", "case_list_form": register},
+                    household_registration(patient_subcase(condition=NEVER)),
+                    household,
+                ),
+                "schema:CaseListForm.form_id",
+                "/modules/1/case_list_form/form_id",
+            ),
+            refused(
+                "app",
+                first_menu(
+                    {**review, "case_type": "household", "case_list_form": register},
+                    household_registration(patient_subcase(repeat_context="/data/members")),
+                    household,
+                ),
+                "schema:CaseListForm.form_id",
+                "/modules/1/case_list_form/form_id",
+            ),
+            # A registration opening a case of the first menu's type in its own menu holds it the same way.
+            accepted(
+                "app",
+                first_menu(
+                    {**review, "case_type": "household", "case_list_form": register},
+                    _module(
+                        [
+                            {
+                                **_form_json(
+                                    "none",
+                                    open_case={"condition": ALWAYS},
+                                    subcases=[{"case_type": "household", "repeat_context": "", "condition": ALWAYS}],
+                                ),
+                                "unique_id": "reg",
+                            }
+                        ],
+                        unique_id="r",
+                    ),
+                    household,
+                ),
                 "schema:CaseListForm.form_id",
                 "/modules/1/case_list_form/form_id",
             ),
