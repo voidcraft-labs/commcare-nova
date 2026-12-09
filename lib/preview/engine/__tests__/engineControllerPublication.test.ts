@@ -31,12 +31,14 @@ function workerBarrier() {
 		| ((message: XPathWorkerEvaluateRequest | undefined) => void)
 		| undefined;
 	let held: { release: () => void; fail: () => void } | undefined;
+	let evaluations = 0;
 	const factory: XPathWorkerFactory = () => {
 		const actual = actualFactory();
 		const errors = new Set<() => void>();
 		let terminated = false;
 		const port: XPathWorkerPort = {
 			postMessage(message) {
+				if (message.operation === "evaluate") evaluations++;
 				if (message.operation === "evaluate" && waiting !== undefined) {
 					const accept = waiting;
 					waiting = undefined;
@@ -89,6 +91,8 @@ function workerBarrier() {
 	};
 	return {
 		factory,
+		/** How many evaluation requests have reached a worker, held or not. */
+		evaluations: () => evaluations,
 		holdNext() {
 			if (waiting || held) throw new Error("A worker request is already held");
 			return new Promise<XPathWorkerEvaluateRequest | undefined>((resolve) => {
@@ -367,6 +371,23 @@ describe("validation completion ownership", () => {
 				surface === "form"
 					? ctrl.validateAllAsync()
 					: ctrl.validateSectionAsync(section);
+			/* A whole-form pass over an entry nothing has changed since its
+			 * last valid pass reuses that pass (`validateAsync`, a Submit
+			 * pressed again after a lost response): no request reaches the
+			 * worker and the completion is current. An answer is a worker
+			 * action, so the pass after it runs afresh and can be held. A
+			 * section pass always runs. */
+			const reuseThenAnswer = async (entryKey: string) => {
+				if (surface !== "form") return;
+				const requests = barrier.evaluations();
+				const reused = await validate();
+				expect(reused).toEqual({ kind: "valid" });
+				expect(ctrl.isValidationCurrent(reused)).toBe(true);
+				expect(barrier.evaluations()).toBe(requests);
+				expect(await ctrl.onValueChangeAsync(name, "Ready")).toBe(true);
+				await ctrl.awaitSettled(entryKey);
+				expect(ctrl.isValidationCurrent(reused)).toBe(false);
+			};
 			try {
 				expect(await ctrl.activateFormAsync(form)).toBe(true);
 				await ctrl.onValueChangeAsync(name, "Wrong");
@@ -389,6 +410,7 @@ describe("validation completion ownership", () => {
 				if (!entryKey) throw new Error("Expected an active form entry");
 
 				for (const interruption of ["refresh", "rebuild", "answer"] as const) {
+					if (interruption !== "refresh") await reuseThenAnswer(entryKey);
 					const held = barrier.holdNext();
 					validation = validate();
 					expect(await held).toBeDefined();
@@ -442,6 +464,7 @@ describe("validation completion ownership", () => {
 				);
 				expect(snapshot?.mutation).toMatchObject({ kind: "survey", entryKey });
 
+				await reuseThenAnswer(entryKey);
 				const held = barrier.holdNext();
 				validation = validate();
 				expect(await held).toBeDefined();
