@@ -57635,5 +57635,25 @@
 				"input_": "select1"
 			}
 		}
+	},
+	{
+		"id": "hq-search/value-from-a-row-matched-by-a-joined-name",
+		"base": "hq-search",
+		"entry": "case-search/a-search-value-that-queries-cases-a-table-or-places",
+		"standing": "not-yet",
+		"place": {
+			"kind": "search",
+			"menu": 1,
+			"name": "Active clients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/1/search_config/default_properties/-",
+			"value": {
+				"property": "_xpath_query",
+				"doc_type": "DefaultCaseSearchProperty",
+				"defaultValue": "concat(\"district = '\", instance('item-list:districts')/districts_list/districts[name = concat('Upper', ' valley')][1]/id, \"'\")"
+			}
+		}
 	}
 ]
