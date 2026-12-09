@@ -9583,26 +9583,6 @@ def _listed_forms_and_first_menu():
                 "/modules/1/case_list_form/form_id",
             ),
         ),
-        "menus-and-case-lists/first-menu-registration-return-carrying-a-case-into-another-command": (
-            refused(
-                "app",
-                first_menu({**review, "case_type": "household", "case_list_form": register}, follow_up_register, household),
-                "schema:CaseListForm.form_id",
-                "/modules/1/case_list_form/form_id",
-            ),
-            accepted(
-                "app",
-                first_menu({**review, "case_type": "household", "case_list_form": register}, registration, household),
-                "schema:CaseListForm.form_id",
-                "/modules/1/case_list_form/form_id",
-            ),
-            accepted(
-                "app",
-                first_menu({**review, "case_list_form": register}, registration),
-                "schema:CaseListForm.form_id",
-                "/modules/1/case_list_form/form_id",
-            ),
-        ),
     }
 
 

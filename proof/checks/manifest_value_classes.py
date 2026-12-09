@@ -17566,21 +17566,6 @@ def first_menu_registration_return_otherwise(use, manifest):
     return None if holds is None else not holds
 
 
-def first_menu_registration_return_carries_otherwise(use, manifest):
-    """``menus-and-case-lists/first-menu-registration-return-carrying-a-case-into-another-command``: the return
-    of ``_first_menu_registration_return`` where the registration's session holds a case for the first menu's
-    ``case_id``, or the host reads it as several cases: HQ's frame carries that case on, which Web Apps asks for
-    again and Android keeps for the next command that reads the ID."""
-    carries, holds = _first_menu_registration_return(use)
-    if carries is None:
-        return None
-    if not carries:
-        return False
-    if first_menu_registration_return_otherwise(use, manifest):
-        return False
-    return None if holds is None and not _multi_select(_module_of_detail(use)[1]) else True
-
-
 
 # Menu and form badges, and the navigation conditions beside them -------------------------------------------------
 
@@ -18070,9 +18055,6 @@ VALUE_CLASSES = {
     "menus-and-case-lists/shared-form-menus-with-incomplete-submenus": incomplete_shared_submenus,
     "menus-and-case-lists/first-menu-registration-return-without-a-compatible-case": (
         first_menu_registration_return_otherwise
-    ),
-    "menus-and-case-lists/first-menu-registration-return-carrying-a-case-into-another-command": (
-        first_menu_registration_return_carries_otherwise
     ),
     "forms-and-case-writes/function-datum-endpoints-with-an-unavailable-supplier": function_datum_without_one_creation,
     "forms-and-case-writes/first-menu-selection-used-for-different-records": first_menu_case_read_otherwise,

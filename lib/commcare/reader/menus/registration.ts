@@ -1195,11 +1195,12 @@ function gateFindings(
 				"parent-shares-first-menu-case",
 		);
 		if (shared !== undefined)
-			ctx.accounting.finding(
+			ctx.accounting.findingAt(
 				caseListReturnFirstMenuCase(doc, block.host.uuid)?.unread === true
 					? REGISTRATION.sharesFirstMenuCase
 					: REGISTRATION.carriesFirstMenuCase,
 				caseListPlaceOf(block.host),
+				`${block.host.json.pointer}/case_list_form`,
 			);
 		else
 			ctx.accounting.circumstance("unrecognized", caseListPlaceOf(block.host), {
