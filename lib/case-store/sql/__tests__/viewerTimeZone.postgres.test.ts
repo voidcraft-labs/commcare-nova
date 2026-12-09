@@ -171,6 +171,9 @@ describe("the worker's time zone in SQL", () => {
 
 	test.for(MATRIX)(
 		"filters a case list by its day in %s as Preview reads it",
+		// Each zone writes two cases and reads them back through two SQL
+		// filters, on the database the other suites share.
+		{ timeout: 30_000 },
 		async ([zone], { db }) => {
 			const ids = {
 				[WINTER]: "30000000-0000-0000-0000-0000000000c1",
@@ -213,9 +216,6 @@ describe("the worker's time zone in SQL", () => {
 				).toEqual([caseId]);
 			}
 		},
-		// Each zone writes two cases and reads them back through two SQL
-		// filters, on the shared database the other suites use.
-		30_000,
 	);
 
 	test("refuses a zone Preview cannot read, with Preview's words", ({ db }) => {
@@ -279,47 +279,54 @@ describe("the worker's time zone in SQL", () => {
 			"Turkey",
 			"W-SU",
 		];
-		for (const id of slashless) {
+		const zones = slashless.map((id) => {
 			const zone = resolveDeviceTimeZone(id);
 			expect(zone, id).toBeDefined();
 			expect(zone === "UTC" || zone?.includes("/"), `${id} → ${zone}`).toBe(
 				true,
 			);
-			for (const instant of [WINTER, SUMMER]) {
-				const row = await db
-					.selectNoFrom(
-						sql<string>`to_char(timezone(${sqlViewerTimeZone(id)}, ${instant}::timestamptz), 'YYYY-MM-DD HH24:MI')`.as(
-							"v",
-						),
-					)
-					.executeTakeFirstOrThrow();
-				expect(row.v, `${id} at ${instant}`).toBe(
-					intlWallClock(zone ?? "UTC", instant),
-				);
-			}
+			return zone ?? "UTC";
+		});
+		for (const instant of [WINTER, SUMMER]) {
+			const read = await postgresWallClocks(
+				db,
+				slashless.map((id) => sqlViewerTimeZone(id)),
+				instant,
+			);
+			expect(
+				Object.fromEntries(slashless.map((id, index) => [id, read[index]])),
+				instant,
+			).toEqual(
+				Object.fromEntries(
+					slashless.map((id, index) => [
+						id,
+						intlWallClock(zones[index] ?? "UTC", instant),
+					]),
+				),
+			);
 		}
 	});
 
 	test("reads every fixed offset with ISO 8601's sign", async ({ db }) => {
-		for (const id of [
+		const offsets = [
 			"+14:00",
 			"+05:45",
 			"+00:00",
 			"-00:30",
 			"-09:30",
 			"-12:00",
-		]) {
-			const zone = resolveDeviceTimeZone(id);
-			expect(zone, id).toBe(id);
-			const row = await db
-				.selectNoFrom(
-					sql<string>`to_char(timezone(${sqlViewerTimeZone(id)}, ${WINTER}::timestamptz), 'YYYY-MM-DD HH24:MI')`.as(
-						"v",
-					),
-				)
-				.executeTakeFirstOrThrow();
-			expect(row.v, id).toBe(intlWallClock(id, WINTER));
-		}
+		];
+		for (const id of offsets) expect(resolveDeviceTimeZone(id), id).toBe(id);
+		const read = await postgresWallClocks(
+			db,
+			offsets.map((id) => sqlViewerTimeZone(id)),
+			WINTER,
+		);
+		expect(
+			Object.fromEntries(offsets.map((id, index) => [id, read[index]])),
+		).toEqual(
+			Object.fromEntries(offsets.map((id) => [id, intlWallClock(id, WINTER)])),
+		);
 	});
 
 	test("knows every zone name the server's Intl reads", async ({ db }) => {
@@ -329,13 +336,32 @@ describe("the worker's time zone in SQL", () => {
 				sql<
 					string[]
 				>`array(select name from unnest(${names}::text[]) as listed(name)
-					where not exists (select 1 from pg_timezone_names where pg_timezone_names.name = listed.name)
-					and name <> 'UTC')`.as("missing"),
+					where name <> 'UTC'
+					except select name from pg_timezone_names)`.as("missing"),
 			)
 			.executeTakeFirstOrThrow();
 		expect(rows.missing).toEqual([]);
 	});
 });
+
+/** The wall clock Postgres gives `instant` in each zone, as
+ * `YYYY-MM-DD HH:MI`, in one query. */
+async function postgresWallClocks(
+	db: ExpressionCompileContext["db"],
+	zones: readonly string[],
+	instant: string,
+): Promise<readonly string[]> {
+	const row = await db
+		.selectNoFrom(
+			sql<
+				string[]
+			>`array(select to_char(timezone(zone, ${instant}::timestamptz), 'YYYY-MM-DD HH24:MI')
+				from unnest(${zones}::text[]) with ordinality as listed(zone, position)
+				order by position)`.as("read"),
+		)
+		.executeTakeFirstOrThrow();
+	return row.read;
+}
 
 /** The wall clock `Intl` gives `instant` in `zone`, as `YYYY-MM-DD HH:MI`. */
 function intlWallClock(zone: string, instant: string): string {
