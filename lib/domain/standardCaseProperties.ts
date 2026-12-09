@@ -320,6 +320,25 @@ export function isSavedFormCustomCaseProperty(property: string): boolean {
 }
 
 /**
+ * A name the gate reserves for an operation's write that a Save to Case
+ * change still saves as its leaf is written: every one but the change's own
+ * facets (`case_type`, `case_name`, `owner_id`). CommCare HQ keeps it as a
+ * property of that name or takes the value from the block's header, and Core
+ * keeps the leaf (`proof/editors/test_save_to_case_type_expression.py::
+ * test_saved_case_keys_can_hold_properties_beside_case_metadata`), so a Save
+ * to Case change reads, writes and edits it as any other write.
+ */
+export function isSavedFormReservedCaseUpdateProperty(
+	property: string,
+): boolean {
+	return (
+		FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES.has(property) &&
+		(isDeviceOnlySavedCaseUpdateProperty(property) ||
+			isSavedFormCustomCaseProperty(property))
+	);
+}
+
+/**
  * Case changes can set the recorded opening day explicitly. It remains
  * separate from an ordinary question's property assignment and from a date
  * and time. CommCare's local case database reads the update as a day.

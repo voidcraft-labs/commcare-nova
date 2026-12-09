@@ -572,6 +572,14 @@ A Save to Case change brought in from HQ can keep a property named
 named `last_modified`. Workers still see the built-in modification date
 when a form reads that date from their restored cases.
 
+You can save to these names, and to the other names CommCare keeps for a
+case's own facts such as `closed`, `userid` or `user_id`, only in a Save to
+Case change. HQ keeps most of them as properties of the same name. It takes
+`user_id` from the worker who sent the form and leaves out `case_id` and
+`date_modified`. On the device each one stays as written, and `userid` also
+becomes the case's owner until the next sync. The case's type, name and owner
+still have their own settings on the change.
+
 ### Let a form choose the case type
 
 On a **Create a case** change, choose a question under **Choose the case type

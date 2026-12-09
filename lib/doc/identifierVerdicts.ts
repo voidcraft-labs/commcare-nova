@@ -51,6 +51,7 @@ import {
 	isCaseOperationLinkIdentifier,
 	isCaseOperationProperty,
 	isReservedCaseOperationWrite,
+	isSavedFormReservedCaseUpdateProperty,
 	type Uuid,
 } from "@/lib/domain";
 import { formOfField } from "@/lib/domain/fieldForm";
@@ -522,12 +523,15 @@ const CASE_OPERATION_PROPERTY_OK: CaseOperationPropertyVerdict = { ok: true };
  * closing the case. `alreadyWritten` is the set this operation already
  * writes: one operation may not write the same property twice. A write
  * `throughIndex` saves to a case above the operation's own, whose name and
- * owner it may save (`CASE_FACETS_THROUGH_INDEX`).
+ * owner it may save (`CASE_FACETS_THROUGH_INDEX`). A Save to Case change
+ * (`savedForm`) saves the reserved names other than its own facets as
+ * written (`isSavedFormReservedCaseUpdateProperty`).
  */
 export function caseOperationWritePropertyVerdict(
 	property: string,
 	alreadyWritten: ReadonlySet<string>,
 	throughIndex = false,
+	savedForm = false,
 ): CaseOperationPropertyVerdict {
 	const trimmed = property.trim();
 	if (trimmed.length === 0) {
@@ -570,7 +574,8 @@ export function caseOperationWritePropertyVerdict(
 		isReservedCaseOperationWrite({
 			property: trimmed,
 			...(throughIndex && { via: [] }),
-		})
+		}) &&
+		!(savedForm && isSavedFormReservedCaseUpdateProperty(trimmed))
 	) {
 		return {
 			ok: false,
