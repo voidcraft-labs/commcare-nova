@@ -17,6 +17,14 @@ app as HQ made it and after Nova reads it, publishes it and HQ's form builder an
   ``different``, otherwise the chosen household): the chosen household keeps Case Management's later value, and
   the other case keeps the block's.
 
+- ``save_to_case_positioned_expression_beside_advanced_load`` (the variant
+  ``hq-advanced/save-to-case-positioned-expression-beside-advanced-load``): on hq-advanced's "Member visits"
+  (``m1-f0``), whose member load saves ``notes`` from the ``notes`` answer, the same block among the questions
+  writes ``notes`` of the member the menu chose, ``overlap-other`` (a member of another household) or
+  ``overlap-different-type``; in its ``direct`` shape the block names the chosen member itself and closes it where
+  the answer is ``same``. The chosen member keeps the load's later value, closed where the block closed it, and
+  each other case keeps the block's.
+
 ``proof/formplayer/test_own_case_overlap.py`` is the Web Apps walk of the same shapes. The plausible failures: a
 device that applies the appended block first, so the authored value stands; a block written to another case than
 its expression names; and HQ keeping another value than the device.
@@ -68,13 +76,16 @@ def _sent_and_kept(served, branch, questions, android_walk_evidence, observed, a
     return etree.fromstring(sent[0]), {case["id"]: case for case in form["saved"]["cases"]}, stored[0]
 
 
-def _prepared(unit, document, change):
+def _prepared(unit, document, change, base=BASE, label=None):
+    """The app ``document`` makes in HQ, with ``change`` (a named change, or a function of the authoring and the
+    app's id, under ``label``) made to it."""
     from proof.matrix.registry import named_change
 
-    with unit.operation(f"android-own-case-overlap:{change}", BASE.encode()):
+    with unit.operation(f"android-own-case-overlap:{label or change}", base.encode()):
         app_id, refusal, _ = publish.create_authored(unit, document)
         assert refusal is None
-    named_change(change)(Authoring(unit, {}, base=BASE, operation=unit.operation), app_id)
+    make = named_change(change) if isinstance(change, str) else change
+    make(Authoring(unit, {}, base=base, operation=unit.operation), app_id)
     return app_id
 
 
@@ -183,3 +194,100 @@ def test_android_runs_a_positioned_expression_update_before_case_management(
     android_evidence(
         "android-positioned-expression", {branch: {"ended": one["ended"]} for branch, one in observed.items()},
     )
+
+
+ADVANCED = "hq-advanced"
+ADVANCED_COMMAND = "m1-f0"
+
+
+@pytest.mark.parametrize("direct", [
+    pytest.param(False, id="advanced"),
+    pytest.param(True, id="advanced-selected-close"),
+])
+def test_android_runs_a_positioned_expression_update_before_an_advanced_load(
+    hq, android_documents, editor_driver, android_walk_evidence, android_evidence, direct,
+):
+    """On "Member visits", the block's ``notes`` lands on the case its expression names before the member load's
+    update of the chosen member: the chosen member keeps the load's value (closed where the direct block closed
+    it), every other case keeps the block's, and a hidden section sends no block."""
+    from proof.matrix.variants.questions import _positioned_expression_block
+
+    document = android_documents[ADVANCED]
+    selected, other, different, parent = "overlap-selected", "overlap-other", "overlap-different-type", "overlap-parent"
+    stamp = "2025-12-01T08:00:00.000Z"
+
+    def record(case_id, kind, properties, indices=()):
+        return casedata.CaseRecord(
+            case_id, kind, case_id, casedata.USER_ID, stamp, stamp, None, properties, indices,
+        )
+
+    # The member list under the chosen household holds only the selected member: ``overlap-other`` is a member
+    # of another case, so the walk's first row is the selected one.
+    database = casedata.CaseDatabase(casedata.USER_ID, casedata.USERNAME, (), (
+        record(parent, "household", ()),
+        record(selected, "member", (("notes", "Before"), ("age", "15")),
+               (("parent", "household", parent, "child"),)),
+        record(other, "member", (("notes", "Before"), ("age", "15")),
+               (("parent", "retired_type", different, "child"),)),
+        record(different, "retired_type", (("notes", "Before"),)),
+    ))
+    journey = f"android-positioned-advanced-{'direct' if direct else 'expression'}"
+    observed = {}
+    with hq_check(_configuration(document)) as (unit, _):
+        app_id = _prepared(
+            unit, document,
+            lambda authoring, app_id: _positioned_expression_block(authoring, app_id, advanced=True, direct=direct),
+            base=ADVANCED, label=journey,
+        )
+
+        def walk(stage):
+            with formplayer.serve(
+                unit, document, app_id, database=database, platforms={"android"}, label=f"{journey}-{stage}",
+            ) as served:
+                archive = observe.release_archive(served)
+                for choice in ("other", "different", "skip", "same"):
+                    branch = f"{stage}-{choice}"
+                    blobs, sent, stored = Blobs(), [], []
+                    result = observe.app(
+                        served, blobs, label=f"{journey}-{branch}", archive=archive, commands=[ADVANCED_COMMAND],
+                        questions={"/data/notes": [choice]}, delivered=True, sent=sent, stored=stored,
+                        installation_languages=("en",),
+                    )
+                    steps = blobs.get_json(result["answer"])["walks"][ADVANCED_COMMAND].get("steps", [])
+                    (form,) = [step["form"] for step in steps if step.get("screen") == FORM_ENTRY and "form" in step]
+                    observed[branch] = {
+                        "ended": form.get("ended"), "saved": form.get("saved"),
+                        "sent": [one.decode() for one in sent], "stored": stored,
+                    }
+                    android_walk_evidence(observed)
+                    assert form["saved"]["finishing"] is True, observed[branch]
+                    assert len(sent) == len(stored) == 1, observed[branch]
+                    assert stored[0]["form"]["normal"], observed[branch]
+                    root = etree.fromstring(sent[0])
+                    updates = [
+                        (block.get("case_id"), value.text) for block in root.iter(f"{CASE}case")
+                        for value in block.findall(f"{CASE}update/{CASE}notes")
+                        if block.get("case_id") in {selected, other, different}
+                    ]
+                    target = selected if direct else {"other": other, "different": different}.get(choice, selected)
+                    expected = [] if choice == "skip" else [(target, f"Authored: {choice}")]
+                    assert updates == [*expected, (selected, choice)], etree.tostring(root)
+                    rows = {selected: "Before", other: "Before", different: "Before"}
+                    rows.update(expected)
+                    rows[selected] = choice
+                    device = {case["id"]: case for case in form["saved"]["cases"]}
+                    assert {case_id: device[case_id]["properties"].get("notes") for case_id in rows} == rows, device
+                    closed = direct and choice == "same"
+                    assert device[selected]["closed"] is closed, device[selected]
+                    kept = stored[0]["cases"]
+                    hq_rows = {case_id: case["properties"].get("notes") for case_id, case in kept.items()
+                               if case_id in rows}
+                    assert hq_rows == {case_id: rows[case_id] for case_id in hq_rows}, kept
+                    assert selected in kept and kept[selected]["closed"] is closed, kept
+
+        walk("source")
+        _republish_overlap(
+            unit, app_id, journey, editor_driver, android_evidence, base=ADVANCED, menu=1, form_index=0,
+        )
+        walk("reopened")
+    android_evidence(journey, {branch: {"ended": one["ended"]} for branch, one in observed.items()})
