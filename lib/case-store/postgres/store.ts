@@ -8896,8 +8896,9 @@ function tryCastValue(
 	// spells, as a submitted or retained number leaf is
 	// (`assertValidProperties`): a whole number's text for a whole number
 	// within the declaration's range.
+	// An explicit clear stays the empty text every declaration holds.
 	const conforming =
-		typeof candidate.value !== "string"
+		typeof candidate.value !== "string" || candidate.value === ""
 			? candidate.value
 			: toType === "decimal"
 				? Number(candidate.value.trim())
