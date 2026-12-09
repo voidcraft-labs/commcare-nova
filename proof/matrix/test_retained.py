@@ -347,6 +347,31 @@ def test_each_variant_reads_as_its_row_says(authored_base):
     from proof.checks import parity
 
     checked, unchecked, differences = python_parity(made.variants)
+    _PROBE = {  # TEMPORARY diagnostic, removed before the branch is handed over
+        "hq-advanced/opening-value-reads-the-companion-lookup-counts",
+        "hq-advanced/load-keeps-an-android-unicode-key",
+        "hq-advanced/open-keeps-an-android-unicode-key",
+        "hq-advanced/never-open-index-named-with-a-web-only-letter",
+        "hq-advanced/load-writes-a-preloaded-confirmation",
+        "hq-advanced/load-writes-a-preloaded-banner",
+        "hq-advanced/load-writes-a-preloaded-label",
+        "hq-case-management/datetime-day-beside-a-date-question",
+    }
+    for outcome in made.variants:
+        if outcome.variant.id not in _PROBE or outcome.answer is None:
+            continue
+        variant_source = json.loads(outcome.answers["source"].body)
+        added = parity.added_uses(outcome.base_source, variant_source, entries=row_entries(outcome.variant))
+        print(f"PROBE {outcome.variant.id} added:", [
+            (one.use.key, one.use.artifact, one.use.where, one.standing, [entry.id for entry in one.entries])
+            for one in added
+        ])
+        print(f"PROBE {outcome.variant.id} claims:", [
+            (record.key, record.artifact, record.where, record.entry, record.standing)
+            for record in parity.records_of(outcome.answer.get("claims") or "")
+            if record.entry in row_entries(outcome.variant) or "fingerprintquery" in (record.key or "")
+        ])
+        print(f"PROBE {outcome.variant.id} findings:", outcome.answer.get("findings"))
     out = Path(os.environ.get("PROOF_OUT", ".proof/out")) / "matrix" / base.id
     out.mkdir(parents=True, exist_ok=True)
     shown = {"checked": len(checked), "checkedByPython": checked, "uncheckedByPython": unchecked}
