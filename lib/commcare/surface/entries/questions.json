@@ -4744,11 +4744,11 @@
 		"id": "questions/savetocase-owner-id-condition",
 		"area": "questions",
 		"section": "Question types",
-		"item": "SaveToCase Owner ID Condition on a fresh create or an always-true owner condition on a create that can reuse a case ID",
+		"item": "SaveToCase Owner ID Condition on a create where no block that needs the owner is sent without it",
 		"surfaceKeys": ["mug:SaveToCase", "xform:model/bind@relevant"],
 		"valueClass": "owner-id-condition",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: `ownerCondition` on the create's owner leaf. On a fresh create, the submitting worker owns the new case when the condition is false. A create that can reuse a case ID always sends the owner.",
+		"dispositionCell": "**HELD**: `ownerCondition` on the create's owner leaf. Where the condition is false the owner is left out. On a fresh create the submitting worker owns the new case. On a create that reuses an existing case's ID, the device makes the submitting worker its owner until sync, and HQ keeps the existing owner. An always-true condition always sends the owner.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
