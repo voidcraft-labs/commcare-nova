@@ -45292,7 +45292,7 @@
 		}
 	},
 	{
-		"id": "hq-questions/save-to-case-update-of-a-case-a-typed-query-selects",
+		"id": "hq-questions/save-to-case-update-of-a-household-any-property-selects",
 		"base": "hq-questions",
 		"entry": "questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id",
 		"standing": "not-yet",
@@ -45306,7 +45306,7 @@
 		},
 		"change": {
 			"op": "named",
-			"name": "save_to_case_update_of_a_case_a_typed_query_selects"
+			"name": "save_to_case_update_of_a_household_any_property_selects"
 		}
 	},
 	{

@@ -5281,17 +5281,19 @@ def save_to_case_case_element_beyond_nova_s_shape(authoring, app_id):
     )
 
 
-def save_to_case_update_of_a_case_a_typed_query_selects(authoring, app_id):
-    """In hq-questions' survey, a Save to Case update ``later`` writing ``seen`` to the ``household`` whose case ID
-    ``full_name`` holds, its case ID the ID a query of the worker's cases of that type selects
-    (``instance('casedb')/casedb/case[@case_type = 'household'][@case_id = /data/full_name]/@case_id``)."""
+def save_to_case_update_of_a_household_any_property_selects(authoring, app_id):
+    """In hq-questions' survey, a Save to Case update ``later`` writing ``seen`` to the ``household`` that a query of
+    the worker's cases selects by any of its properties holding the ``full_name`` answer
+    (``instance('casedb')/casedb/case[@case_type = 'household' and * = /data/full_name]/@case_id``). The wildcard
+    child test names no property, and every case property an expression of Nova's reads is a ``(caseType,
+    property)`` pair, so no typed case ID says what this one selects."""
     block = _block(
         "later", "household", "<update><seen/></update>",
-        "instance('casedb')/casedb/case[@case_type = 'household'][@case_id = /data/full_name]/@case_id",
+        "instance('casedb')/casedb/case[@case_type = 'household' and * = /data/full_name]/@case_id",
         [("update/seen", "calculate=\"'yes'\"")],
     )
     _edit(
-        authoring, app_id, "save-to-case-update-of-a-case-a-typed-query-selects",
+        authoring, app_id, "save-to-case-update-of-a-household-any-property-selects",
         lambda text: _with_blocks(
             text, [block], data_before="<intro />", binds_before=FIRST_SETVALUE, group_after="<h:body>", instances=(),
         ),
