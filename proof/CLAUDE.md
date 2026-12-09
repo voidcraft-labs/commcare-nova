@@ -7,7 +7,11 @@ application, HQ's Web Apps client, CommCare Android's own app and CommCare
 Connect's own server, over a reproducible corpus of Nova's documents and of
 apps HQ's own pages and models made. Every pull request runs it
 without the readers (`PROOF_READERS=0`, `proof/lane/readers.py`: HQ and Core
-whole, no state served to Formplayer, the client, a device or Connect); each
+whole, no state served to Formplayer, the client, a device or Connect), and
+still holds every reader test to the fixtures and corpus files its source
+names (`proof/lane/static_reads.py`), so a test it deselects cannot wait for
+the night to meet a fixture its package lacks or a file its document does not
+hold; each
 scheduled night runs it with every reader over what changed since main's last
 store snapshot, and each week runs it whole and fresh, which is what proves the
 store's keys; a scheduled failure of either opens an issue.
