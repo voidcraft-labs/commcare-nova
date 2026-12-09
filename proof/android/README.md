@@ -356,7 +356,8 @@ The requests (`Reader.java`):
   then starts. For each of `paths` (lists of menu item ids), the items chosen
   from the app's first menu as a worker taps them, a list on the way
   answered with its first case, and the screen reached read as a command's
-  is. For each of `endpoints` (`{id, arguments?, complete?}`), the intent
+  is; ids left when a form ends are chosen on the menus home starts after
+  it, in the same session. For each of `endpoints` (`{id, arguments?, complete?}`), the intent
   CommCare's own launcher sends (`CommCareLauncher.launchCommCareForAppId`:
   the action `org.commcare.dalvik.action.CommCareSession`, the installed
   app's id, the entry point's id, its arguments as a list) handed to

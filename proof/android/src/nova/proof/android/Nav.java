@@ -30,7 +30,7 @@ import java.util.List;
  * screen home then starts.</li>
  * <li>{@code path:<ids joined by />}, for each of {@code paths}: the items chosen from the app's first menu as a
  * worker taps them (Menus.choose), a list on the way answered with its first case, and the screen reached read as
- * a command's is.</li>
+ * a command's is; ids left when a form ends are chosen on the menus home starts after it, in the same session.</li>
  * <li>{@code endpoint:<id>}, for each of {@code endpoints} ({@code {id, arguments?, complete?}}): the intent
  * CommCare's own launcher sends (CommCareLauncher.launchCommCareForAppId: the action
  * {@code org.commcare.dalvik.action.CommCareSession}, the installed app's id, the entry point's id and its

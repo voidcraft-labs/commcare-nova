@@ -20,6 +20,7 @@ import pytest
 DOCUMENTS = (
     "hq-empty-search",
     "hq-media",
+    "hq-menus",
     "hq-question-display",
     "hq-search",
     "media-language-files",

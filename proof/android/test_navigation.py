@@ -28,6 +28,9 @@ Android's own home activity reads the session each navigation leaves (``proof.an
   then opened again and left through Back's quit dialog (Discard). Either way home, launched from outside, resets the session and finishes,
   handing RESULT_CANCELED back to the app that opened the link (``SessionLaunchDelegate.kt::exitFromExternalLaunch``),
   so no after-submit runs and the next visit starts fresh.
+- ``hq-menus`` as a person leaves it on HQ's pages with Households' forms on the first menu: Register from
+  Follow-ups under it returns with the first menu's ``case_id`` ahead of Follow-ups' command, which the next
+  command opens on with no list, a blank id where the new case is of another type.
 
 The plausible failures: a destination HQ builds as another (``root`` as the app's home, ``parent_module`` as
 the form's own menu); a device that opens a menu selecting several cases, so a destination there would be one a
@@ -521,3 +524,70 @@ def test_a_worker_can_hold_a_grid_label_to_hear_it_and_choose_that_command(andro
     assert [item["id"] for item in listed["items"]] == ["m2-f0", "m2-f1"]
     assert listed["items"][0]["audio"]["held"] is True
     assert any(step.get("screen") == FORM_ENTRY for step in _steps(navs["path:m0/m1-f0"]))
+
+
+@pytest.mark.parametrize("host_type", ["household", "patient"], ids=["first-menu-type", "another-type"])
+def test_a_register_return_through_a_first_menu_keeps_the_first_menu_case_by_its_id(
+    android_documents, hq, android_walk_evidence, host_type
+):
+    """Register from Follow-ups, under a menu that shows its forms on the first menu, returning to the new case,
+    then the worker chooses Follow-ups' follow-up on the menu home starts.
+
+    HQ builds the return frame with the first menu's ``case_id`` ahead of Follow-ups' command, matched to the
+    registration form's datums by type (``workflow.py::CaseListFormWorkflow._add_stack_children_for_target``,
+    ``_find_best_match``): the new case where it is the first menu's type, and otherwise
+    ``session/data/case_id``, which the registration's session does not hold, so the frame carries a blank
+    ``case_id`` and Follow-ups' own ``case_id`` is left off as already on the frame. Core takes a datum whose key
+    the session holds as chosen, whatever it names (``CommCareSession.getFirstMissingDatum``). Contract: Android
+    lands on Follow-ups' forms holding the frame's ``case_id`` and opens the follow-up on it with no list: the new
+    case, which the follow-up's note reaches; or, with another type, the blank id, whose update Core refuses as
+    the form saves (``CaseXmlParser.parse``), so the device sends HQ only the registration. Plausible failures: a
+    device that asks for Follow-ups' case again, which would make the Android half of Nova's reading of this
+    return untrue, and one that sends the follow-up's update."""
+    from lxml import etree
+
+    from proof.android import observe
+    from proof.android.navigation import nav
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+    from proof.matrix.bases.menus import CASE_TYPE
+    from proof.matrix.variants.menus_and_case_lists import registration_under_a_display_only_menu_sharing_its_case
+    from proof.observe.record import Blobs
+    from proof.webapps.hq import authored_project
+
+    document = android_documents["hq-menus"]
+    path = ["m2", "@action:0", "m2-f0"]
+    with authored_project(document, "A") as project:
+        # As proof/formplayer/test_end_of_form.py::_register_under_a_first_menu leaves the app.
+        author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
+        registration_under_a_display_only_menu_sharing_its_case(author, project.app_id)
+        _pages.save_case_actions(author, project.app_id, 2, 0, updates={"follow_up_note": "/data/follow_up_note"})
+        if host_type != CASE_TYPE:
+            _pages.save_module_attributes(author, project.app_id, 1, [("case_list_form_id", "")], "clear Register")
+            for menu in (0, 2):
+                _pages.save_module_attributes(author, project.app_id, menu, [("case_type", host_type)], "case type")
+        with project.released(None, label=f"android-register-{host_type}") as release:
+            blobs, sent = Blobs(), []
+            run = nav(release, blobs, label=f"android-register-{host_type}",
+                      archive=observe.release_archive(release), sent=sent, paths=[path])
+            answer = blobs.get_json(run["answer"])
+    android_walk_evidence({"answer": answer, "sent": [one.decode() if isinstance(one, bytes) else one for one in sent]})
+    assert answer["install"] == "Installed", answer
+    steps = _steps(answer["navs"]["path:" + "/".join(path)])
+    forms = [index for index, step in enumerate(steps) if step["screen"] == FORM_ENTRY]
+    assert len(forms) == 2, steps
+    registration, landed, follow_up = steps[forms[0]], steps[forms[0] + 1], steps[forms[1]]
+    assert forms[1] == forms[0] + 2, steps
+    assert registration["session"]["command"] == "m0-f0", registration
+    created = etree.fromstring(sent[0]).xpath("string(//*[local-name()='case']/@case_id)")
+    kept = created if host_type == CASE_TYPE else ""
+    assert landed["screen"] == MENU and landed["chose"] == "m2-f0", landed
+    assert landed["session"]["command"] == "m2" and landed["session"]["selectedCase"] == kept, landed
+    assert follow_up["session"]["command"] == "m2-f0" and follow_up["session"]["selectedCase"] == kept, follow_up
+    assert follow_up["form"]["loaded"] is True, follow_up
+    if host_type == CASE_TYPE:
+        assert len(sent) == 2, sent
+        [block] = etree.fromstring(sent[1]).xpath("//*[local-name()='case']")
+        assert block.get("case_id") == created, sent[1]
+    else:
+        assert len(sent) == 1, sent
