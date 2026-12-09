@@ -22557,7 +22557,48 @@
 		"id": "hq-case-management/save-to-case-positioned-expression-beside-own",
 		"base": "hq-case-management",
 		"entry": "questions/a-positioned-case-change-coupled-to-an-hq-case-action",
-		"holds": [],
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [0, 2]
+					}
+				],
+				"pointer": "/caseOperations/3/writes/0/property",
+				"value": "note"
+			},
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [0, 2]
+					}
+				],
+				"pointer": "/caseOperations/3/placement/path",
+				"value": ["when_needed", "earlier"]
+			},
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [0, 2]
+					}
+				],
+				"pointer": "/caseOperations/3/target/kind",
+				"value": "expression"
+			},
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [0, 2]
+					}
+				],
+				"pointer": "/caseOperations/3/target/expr/kind",
+				"value": "if"
+			}
+		],
 		"change": {
 			"op": "named",
 			"name": "save_to_case_positioned_expression_beside_own"
@@ -22567,7 +22608,48 @@
 		"id": "hq-advanced/save-to-case-positioned-expression-beside-advanced-load",
 		"base": "hq-advanced",
 		"entry": "questions/a-positioned-case-change-coupled-to-an-hq-case-action",
-		"holds": [],
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [1, 0]
+					}
+				],
+				"pointer": "/caseOperations/2/writes/0/property",
+				"value": "notes"
+			},
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [1, 0]
+					}
+				],
+				"pointer": "/caseOperations/2/placement/path",
+				"value": ["when_needed", "earlier"]
+			},
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [1, 0]
+					}
+				],
+				"pointer": "/caseOperations/2/target/kind",
+				"value": "expression"
+			},
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [1, 0]
+					}
+				],
+				"pointer": "/caseOperations/2/target/expr/kind",
+				"value": "if"
+			}
+		],
 		"change": {
 			"op": "named",
 			"name": "save_to_case_positioned_expression_beside_advanced_load"
