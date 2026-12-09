@@ -893,6 +893,7 @@
 		"hq-search/address-picker-with-its-own-address-input",
 		"hq-search/address-picker-with-stored-default",
 		"hq-search/address-receiver-blocks-the-search-view",
+		"hq-search/address-receiver-under-a-pattern-namespace",
 		"hq-search/address-receiver-with-a-prototype-component",
 		"hq-search/address-receiver-with-an-extra-hyphen-segment",
 		"hq-search/address-receiver-with-an-unknown-component",
