@@ -9,6 +9,8 @@
 "use client";
 
 import {
+	type CaseChangeOrderNote,
+	caseChangeOrderNotes,
 	type FormCasePlacementView,
 	formCasePlacementView,
 } from "../casePlacements";
@@ -30,5 +32,19 @@ export function useCasePlacements(formUuid: Uuid): FormCasePlacementView {
 	return useBlueprintDocEq(
 		(doc) => formCasePlacementView(doc, formUuid),
 		(a, b) => a === b || casePlacementViewKey(a) === casePlacementViewKey(b),
+	);
+}
+
+/** Which value a case keeps where this case change and another change of
+ *  the form set one thing of it, before and after sync where the worker's
+ *  device and CommCare HQ keep different results
+ *  (`casePlacements.ts::caseChangeOrderNotes`). */
+export function useCaseChangeOrderNote(
+	formUuid: Uuid,
+	operationUuid: Uuid,
+): CaseChangeOrderNote | undefined {
+	return useBlueprintDocEq(
+		(doc) => caseChangeOrderNotes(doc, formUuid).get(operationUuid),
+		(a, b) => a === b || (a?.kind === b?.kind && a?.text === b?.text),
 	);
 }

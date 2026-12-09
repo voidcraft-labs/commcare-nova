@@ -904,6 +904,26 @@ of that query's type. Quantified rows and runtime targets are not promoted to
 proven record identity or a complete read inventory. The own arm's writes are
 reported like every other operation's.
 
+An authored key or an exact case ID expression can name the case a menu chose,
+and a create of a case that exists gives it the create's type on a device
+(`CaseXmlParser.createCase` under `acceptCreateOverwrites`) and on HQ's server
+(`update_strategy.py::_apply_create_action`). A later change that names its case
+directly (the selected case, a case a create of the form makes, a case an
+opening step chooses) submits only that case's ID, and both runtimes write its
+properties to the case whatever type it then holds. The order analysis
+(`lib/doc/caseOperationOrder.ts::analyzeCaseOperationTargetOrder`) therefore
+adds every type an earlier create or type change of a case it cannot prove is
+another one may leave to that change's `directTargetTypes`, and names the
+earlier changes in `typeChangesMet`, rather than refusing the alias. The gate
+requires each written property to mean the same on every such type, a type
+that declares it nowhere taking the write's own declaration, except that text
+on one type and a number on another is admitted: a text answer is saved as
+written, as a retype's retained text is, and only an answer Nova can prove is a
+number is saved as a number. Preview converts the write against the type the
+executed prefix left on the concrete case ID. A link to such a case, a block
+that selects its case by type, and a repeated type change on a case its row
+does not create still refuse.
+
 A saved Basic case action can be inactive and still allocate a case ID when
 the form opens. Nova preserves the action slot, including its name question
 and any name check HQ adds. A Save to Case block can create the record under
@@ -1304,7 +1324,16 @@ to the same restored worker case. A conditional update that omits its property
 leaves the last repeat value in place. The pinned HQ editor, Core, and server
 case-processing proof checks zero and two repeat rows, verifies that a
 different worker's record stays unchanged, and exercises the original app
-before and after publish. Signed Preview runs the captured sources against
+before and after publish. Formplayer's application and an installed Android
+app walk the same HQ-made form before and after Nova publishes it back
+(`proof/formplayer/test_nested_worker_repeat.py`,
+`proof/android/test_nested_worker_repeat.py`): each submits one block of the
+signed-in worker's own record per live inner row of every outer row, in form
+order, then the Basic block, and HQ keeps the last value. The reader claims
+such a block under the nested-repeat entry, and the lane's classifier
+(`manifest_value_classes.py::worker_record_save_to_case_shape`) decides it
+there. A model iteration inside another repeat stays refused under its own
+entry. Signed Preview runs the captured sources against
 Postgres.
 
 A worker update can read the case ID of an earlier conditional creation in
@@ -1580,6 +1609,19 @@ Wire facts the envelope rests on:
   `UNOWNED_EXTENSION_OWNER_ID`.
 - Blocks apply create → update → close → index regardless of child order
   (`parser.py::CaseUpdate`, `xform.py::order_updates`).
+- Across one form's blocks of one case, HQ's server sorts by each block's
+  first action (create, update, index, close), equal ranks in submitted order
+  (`casexml/apps/case/xform.py::get_case_updates`, `order_updates`), while
+  Core applies every block in document order and refuses an update or close of
+  a case it does not hold (`CaseXmlParser.loadCase`). Nova holds a form whose
+  two orders leave a case different: the
+  device's result stands until sync and HQ's after it, the envelope's signed
+  receipt keeps the device's rows (`applyServerCaseBlocks`,
+  `projectReceivedCaseIdentities`), and the builder names both results
+  (`lib/doc/caseOperationOrder.ts::caseEffectOrderDifferences`,
+  `lib/doc/casePlacements.ts::caseChangeOrderNotes`). An update or close before
+  the create that alone makes its case would stop the device, so the
+  placement plan never appends such a create (`case-changed-before-create`).
 - An empty index target removes the link (`CaseXmlParser::indexCase`), and
   create-of-existing merges (`acceptCreateOverwrites` is true in every runtime
   caller).
@@ -1773,8 +1815,17 @@ profile sync can find the row by its saved worker key.
 
 **A form can save an answer into it.** The worker's record is a case
 operation's target, `{ kind: "worker-record" }`, on any form including a survey
-with no case type of its own. Separate direct updates can write different
-properties when each runs at most once. A basic managed worker update can
+with no case type of its own. Any number of updates of it can stand in one
+form, writing the same property or different ones: direct blocks, repeated
+blocks, Basic Case Management's worker update, an Advanced load of the record,
+and the record an entry that shares the form loads in place of one of its
+cases. Each is an update, a device applies a form's case blocks in the form's
+order (Core's `CaseXmlParser`), and HQ's server sorts one case's blocks stably
+by their first action (`casexml/apps/case/xform.py::get_case_updates`), so the
+device, HQ and signed Preview keep the last value the form sends
+(`validator/rules/caseOperations.ts::workerRecordFindings` refuses only a
+change of the record that is no update, or a facet an update of it may not
+carry). A basic managed worker update can
 accompany a namespaced repeated create because the worker has an independent
 UUID. A single direct Save to Case update can also run once for each entry of
 one top-level repeat, including a query-driven repeat. A property may live on
@@ -4396,6 +4447,16 @@ file, and each selected case stores the file's published address, which Preview
 does not create. The operations that run per selected case (the own arm, a
 session-targeted update or close, a create linked to the loaded case) run once
 for each selected case, in array order, while form-level operations run once.
+Two of them may write one property of a selected case, and one may close it:
+HQ builds no Case Management block for such a menu, so the own arm is a Save to
+Case block in that order too, and a device and HQ's server apply one case's
+updates in submitted order and a close after them
+(`casexml/apps/case/xform.py::order_updates`). The later update's nonblank
+value stands on both, and the builder names it
+(`lib/doc/casePlacements.ts::caseChangeOrderNotes`). The same holds on a
+single-case follow-up or close form beside Case Management's appended block
+or an own arm Case Management cannot state; only a registration refuses a
+change that reaches its case before the form creates it.
 A case change can use `selected-case-row-id()` in a write value or in its
 conditions. The XForm reads the same ID from each bind's position, including
 the group that checks for work and the individual property that stores it. Signed Preview reads the same ID

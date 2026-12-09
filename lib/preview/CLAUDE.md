@@ -772,10 +772,14 @@ revalidates the answers it reaches. An active blank `case_name` is invalid; an a
 a real `""` write that clears the value. The own arm of an authored
 several-case form has one additional safeguard: a normalized blank
 `case_name` or `external_id` is also no intent, because one shared blank must
-not erase that scalar across every selected case. No other operation writes
-the `external_id` the own arm writes: the own case's change and every other
-operation of the form are independent, so where HQ runs the own arm's block
-does not decide a value.
+not erase that scalar across every selected case. The XForm sends that
+shared row only where its answer is not blank (`commcare/xform/caseOps.ts`,
+the row's relevance), so where another change of a selected case writes the
+same `external_id`, or any property the own arm writes, a blank leaves that
+change's value on the device and in Preview alike. Otherwise the later block
+of the submitted order keeps its value: Preview applies one case's updates in
+that order and a close after them, as HQ's server does
+(`submissionEnvelope.ts::applyServerCaseBlocks`).
 
 Form completion produces only 2 of the 3 spec-defined JSONB
 states (absent / null / present-and-empty) — the

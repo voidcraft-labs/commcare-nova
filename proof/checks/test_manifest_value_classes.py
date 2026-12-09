@@ -679,6 +679,58 @@ def test_keyed_repeat_requires_an_earlier_root_close(manifest, closed_type):
     assert held(close + repeat)
     assert not held(repeat + close)
 
+
+WORKER_TARGET = ("instance('casedb')/casedb/case[@case_type = 'commcare-user']"
+                 "[hq_user_id = instance('commcaresession')/session/context/userid]/@case_id")
+
+
+def _worker_block_form(outer, inner, *, condition=False):
+    """A form whose one worker update stands in ``inner``'s rows inside ``outer``'s (each ``"count"``, a counted
+    repeat, ``"query"``, a model iteration as the form builder writes one, or None, no repeat there)."""
+    case = "http://commcarehq.org/case/transaction/v2"
+    block = ('<worker vellum:role="SaveToCase" vellum:case_type="commcare-user">'
+             f'<case xmlns="{case}" case_id="" date_modified="" user_id=""><update><visits/></update></case></worker>')
+    if condition:
+        block = f"<nova_condition_worker>{block}</nova_condition_worker>"
+    data, path, body, model = f"<nova_operations>{block}</nova_operations>", "", "", ""
+    for name, kind in (("rows", inner), ("outer", outer)):
+        if kind == "count":
+            data, path = f'<{name} jr:template="">{data}</{name}>', f"/{name}{path}"
+        elif kind == "query":
+            data = f'<{name} ids="" count="" current_index="" vellum:role="Repeat"><item>{data}</item></{name}>'
+            path = f"/{name}/item{path}"
+    for name, kind in (("outer", outer), ("rows", inner)):
+        if kind is None:
+            continue
+        prefix = "/data/outer" + ("/item" if outer == "query" else "") if name == "rows" and outer else "/data"
+        nodeset = f"{prefix}/{name}" + ("/item" if kind == "query" else "")
+        body += f'<repeat nodeset="{nodeset}"/>'
+    path = f"/data{path}/nova_operations"
+    if condition:
+        model += f'<bind nodeset="{path}/nova_condition_worker" relevant="/data/save = 1"/>'
+        path += "/nova_condition_worker"
+    model += f'<bind nodeset="{path}/worker/case/@case_id" calculate={quoteattr(WORKER_TARGET)}/>'
+    return _form(data=f"<save/>{data}", model=model, body=body)
+
+
+@pytest.mark.parametrize(("outer", "inner", "condition", "expected"), [
+    pytest.param(None, "count", False, "repeat", id="one-counted-repeat"),
+    pytest.param(None, "query", False, "repeat", id="one-model-iteration"),
+    pytest.param(None, "count", True, "repeat", id="one-repeat-under-a-condition"),
+    pytest.param("count", "count", False, "nested", id="counted-in-counted"),
+    pytest.param("count", "count", True, "nested", id="counted-in-counted-under-a-condition"),
+    pytest.param("query", "count", False, "nested", id="counted-in-a-model-iteration-row"),
+    pytest.param("count", "query", False, None, id="model-iteration-in-a-counted-row"),
+])
+def test_a_worker_update_in_a_repeat_is_decided_by_its_repeat_levels(manifest, outer, inner, condition, expected):
+    """A model iteration's container and its rows' repeat are one level, so one model iteration is one repeat; a
+    worker update two levels down is the nested class; a model iteration inside another repeat is left to its own
+    refused class."""
+    xml = _worker_block_form(outer, inner, condition=condition)
+    use, = (use for use in _uses(xml, manifest, "vellum-markup:model/instance//*@vellum:role")
+            if use.at.element.get("{http://commcarehq.org/xforms/vellum}role") == "SaveToCase")
+    assert classes.worker_record_save_to_case_shape(use) == expected
+
 def _android_callout_payload(mutation=None):
     appearance = "intent:other" if mutation == "orphan" else "intent:meter"
     ref = "/data/missing" if mutation == "missing-destination" else "/data/reading"

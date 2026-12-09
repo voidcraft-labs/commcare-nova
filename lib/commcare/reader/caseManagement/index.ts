@@ -12,7 +12,9 @@
  * written back.
  */
 
+import { analyzeCaseOperationTargetOrder } from "@/lib/doc/caseOperationOrder";
 import type { BlueprintDoc, CaseOperation, Uuid } from "@/lib/domain";
+import { entryOperationCaseType } from "@/lib/domain/advancedEntryDatums";
 import {
 	caseCreateNameFields,
 	caseScalarTextGuardIsChecked,
@@ -20,8 +22,13 @@ import {
 } from "@/lib/domain/caseScalarTextGuard";
 import { and } from "@/lib/domain/expression/builders";
 import type { Expression } from "@/lib/domain/expression/types";
+import { ownCaseOperationHasEffects } from "@/lib/domain/forms";
 import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import { NO_ENTRIES, ownRecordValue } from "@/lib/domain/records";
+import {
+	addressesWorkerRecord,
+	USERCASE_CASE_TYPE,
+} from "@/lib/domain/workerRecordTarget";
 import { planFormCaseWire } from "../../casePlacementPlan";
 import {
 	entryFactsDifference,
@@ -39,6 +46,7 @@ import {
 import {
 	basicWorkerWriteOrder,
 	managedOwnPropertyOverlaps,
+	ownCaseChangesBesideOwn,
 	type PlacementSubject,
 	placedBasic,
 	planPlacements,
@@ -114,6 +122,7 @@ import {
 	inWireScopeOrder,
 	ORDER_CLAIMS,
 	orderBasicWorkerWrites,
+	positionedChangesBesideCaseManagement,
 } from "./operationOrder";
 import {
 	readPreloads,
@@ -785,36 +794,31 @@ function detail(
  *   physical traversal order;
  * - `CASE_OPERATION_TARGET_TYPE_MISMATCH` reason `type-change`
  *   (`caseOperationTargetTypeOrderViolations`, a violation that is
- *   `retyped`): a block that gives a case another type where a later change,
- *   Case Management's change of the form's own case among them, may read that
- *   case as its earlier type, or a `case_type` row in a repeat that may meet
- *   the type an earlier row gave. A device and CommCare HQ's server apply both
- *   in one order, and Nova's types hold neither;
+ *   `retyped`): a block that gives a case another type where a later link,
+ *   or a later block that selects its case by type, may read that case as
+ *   its earlier type, a `case_type` row in a repeat that may meet the type an
+ *   earlier row gave, or a later change that writes a property the types
+ *   hold as different kinds other than text and a number. A device and
+ *   CommCare HQ's server apply both in one order, and Nova's types hold
+ *   neither. A later change that names its case directly is held with every
+ *   type the case may hold there (`typeChangesMet`, under
+ *   `ORDER_CLAIMS.typeChangeMet`);
  * - `CASE_WRITE_DUPLICATE_PROPERTY` reason `own-case` and
- *   `CASE_OPERATION_CLOSES_OWN_CASE` (`ownCaseIndependenceFindings`), of a
- *   change read from a block: a Save to Case block that writes a property of
- *   the form's own case the form's own change writes too (its name and owner
- *   among them), or closes that case. HQ's build appends Case Management's
- *   block after every authored node (`app_manager/xform.py::XForm.
- *   _create_casexml`, `case_parent.append`), a device applies blocks in the
- *   form's order (Core's `CaseXmlParser`), and HQ's server groups a case's
- *   blocks and sorts them stably by their first action
- *   (`casexml/apps/case/xform.py::get_case_updates`, `order_updates`), so both
- *   run and the later block's row stands where it is present. The ordinary
- *   case-update action's condition does not guard its property row. An
- *   optional question can send an empty row, which overwrites the earlier
- *   value. Nova keeps one
- *   write of each property of the own case and lets no other change close it,
- *   and no one change prints both blocks;
- * - `CASE_OPERATION_TARGET_INVALID` reason `worker-record-twice`
- *   (`workerRecordFindings`), where the reading holds a block of
- *   `commcare-user`: that block beside another update of the worker's record
- *   (HQ's basic `usercase_update`, an advanced form's load of it, or another
- *   such block). HQ's form builder keeps each block (`saveToCase.js` refuses
- *   only a create, a close or a link of `commcare-user`), a device and HQ's
- *   server apply both in the form's order, and Nova keeps a form's every write
- *   of the worker's record in one update. A second load of the worker's record
- *   with no block is refused where it is read.
+ *   `CASE_OPERATION_CLOSES_OWN_CASE` (`ownCaseIndependenceFindings`): on a
+ *   registration, a change that writes what the own change writes, or
+ *   closes the case, before the form creates the case. Of a block ahead of
+ *   Case Management's Basic registration that runs, at the block, which a
+ *   device refuses (`CaseXmlParser.loadCase`); of any other such change, the
+ *   not-yet entry at the form (`SAVE_TO_CASE_CLAIMS.ownCaseBeforeCreate`). On a
+ *   follow-up or close form every change of the loaded case is held as
+ *   written beside the own change (`placement.ts::ownCaseChangesBesideOwn`):
+ *   HQ's build appends Case Management's block after every authored node
+ *   (`app_manager/xform.py::XForm._create_casexml`, `case_parent.append`), a
+ *   device applies blocks in the form's order (Core's `CaseXmlParser`), and
+ *   HQ's server keeps that order for one case's updates and moves only a
+ *   close after them (`casexml/apps/case/xform.py::get_case_updates`,
+ *   `order_updates`), so both keep the later block's value where it is
+ *   present.
  *
  * Of one change read from a block, one finding at the block, unless a reader
  * stage's finding already stands there (a device's refusal first, since it
@@ -871,6 +875,48 @@ const OUTSIDE_VOCABULARY =
 	EXPRESSION_CLAIMS[
 		"savetocase-expressions-outside-nova-s-typed-vocabularies-case-id"
 	];
+
+/** The Save to Case updates of the worker's record that another update of
+ *  that record accompanies: in the form itself, or in an entry that shares
+ *  the form and loads the worker's record in place of one of its cases. A
+ *  load with nothing to save sends no block and accompanies nothing. */
+function workerUpdatesBesideAnother(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	operations: readonly CaseOperation[],
+): ReadonlySet<Uuid> {
+	const form = doc.forms[formUuid];
+	const moduleUuid = moduleUuidOfForm(doc, formUuid);
+	const menuCaseType =
+		moduleUuid === undefined ? undefined : doc.modules[moduleUuid]?.caseType;
+	if (form === undefined) return new Set();
+	const sends = (op: CaseOperation) =>
+		op.action === "own"
+			? ownCaseOperationHasEffects(op)
+			: op.placement?.kind !== "advanced" ||
+				(op.writes?.length ?? 0) > 0 ||
+				op.rename !== undefined ||
+				op.owner !== undefined;
+	const readings = [
+		operations.filter((op) => addressesWorkerRecord(form, op, menuCaseType)),
+		...Object.values(doc.forms)
+			.filter((entry) => entry.shadowOf?.form === formUuid)
+			.map((entry) =>
+				operations.filter(
+					(op) =>
+						entryOperationCaseType(doc, entry.uuid, op) === USERCASE_CASE_TYPE,
+				),
+			),
+	];
+	const found = new Set<Uuid>();
+	for (const worker of readings) {
+		const sent = worker.filter(sends);
+		if (sent.length < 2) continue;
+		for (const op of sent)
+			if (op.placement?.kind === "save-to-case") found.add(op.uuid);
+	}
+	return found;
+}
 
 function settleCaseChanges(
 	ctx: ReadContext,
@@ -933,16 +979,59 @@ function settleCaseChanges(
 					["mug:SaveToCase"],
 				);
 		}
+	const besideOwn = ownCaseChangesBesideOwn(doc, form.uuid);
+	for (const proposal of saveToCaseReading(form)?.proposals ?? [])
+		if (besideOwn.has(proposal.uuid))
+			form.xform?.cursor.within(
+				{ element: proposal.block.element },
+				SAVE_TO_CASE_CLAIMS.ownCaseBeside,
+				["mug:SaveToCase"],
+			);
+	// A change that may meet a type an earlier change gives its case, and
+	// the earlier change's block: both held as written.
+	const typesMet = analyzeCaseOperationTargetOrder(
+		doc,
+		form.uuid,
+		operations,
+		planPlacements(doc, form.uuid).placements,
+	).typeChangesMet;
+	const meeting = new Set<Uuid>(
+		[...typesMet].flatMap(([uuid, met]) => [uuid, ...met.changes]),
+	);
+	for (const proposal of saveToCaseReading(form)?.proposals ?? [])
+		if (meeting.has(proposal.uuid))
+			form.xform?.cursor.within(
+				{ element: proposal.block.element },
+				ORDER_CLAIMS.typeChangeMet,
+				["mug:SaveToCase"],
+			);
+	// A Save to Case update of the worker's record beside another update of
+	// it, in this form or in an entry that shares it: held as written.
+	const besideWorker = workerUpdatesBesideAnother(doc, form.uuid, operations);
+	for (const proposal of saveToCaseReading(form)?.proposals ?? [])
+		if (besideWorker.has(proposal.uuid))
+			form.xform?.cursor.within(
+				{ element: proposal.block.element },
+				SAVE_TO_CASE_CLAIMS.workerBeside,
+				["mug:SaveToCase"],
+			);
+	const authoredWorker = new Set(workerOrder?.authored);
+	const beside = positionedChangesBesideCaseManagement(doc, form.uuid);
+	for (const proposal of saveToCaseReading(form)?.proposals ?? [])
+		if (
+			beside.has(proposal.uuid) &&
+			overlap?.authored.get(proposal.uuid) === undefined &&
+			!authoredWorker.has(proposal.uuid)
+		)
+			form.xform?.cursor.within(
+				{ element: proposal.block.element },
+				ORDER_CLAIMS.mixedPosition,
+				["mug:SaveToCase"],
+			);
 	const operationOf = (finding: { readonly details?: unknown }) => {
 		const uuid = detail(finding, "operationUuid");
 		return operations.find((one) => one.uuid === uuid);
 	};
-	const workerBlock = operations.some(
-		(one) =>
-			one.action !== "own" &&
-			one.target.kind === "worker-record" &&
-			one.placement?.kind === "save-to-case",
-	);
 	// Each finding at the form, with the changes the gate names it of.
 	const formFindings = new Map<Claim<"refuse">, (Uuid | undefined)[]>();
 	let named: Uuid | undefined;
@@ -957,6 +1046,32 @@ function settleCaseChanges(
 		if (claim === SAVE_TO_CASE_CLAIMS.deviceRefuses || !atBlock.has(uuid))
 			atBlock.set(uuid, claim);
 	};
+	// A change of a registration's new case ahead of the change that creates
+	// it, which writes what the own change writes or closes the case. Where
+	// the own change is Case Management's Basic registration, HQ's build
+	// appends its create after every authored block
+	// (`app_manager/xform.py::XForm._create_casexml`) under a fresh
+	// `uuid()`, so a block that runs reaches a case the device does not
+	// hold, and Core stops the submission (`CaseXmlParser.loadCase`). Every
+	// other such change (a block that never runs, an own change that is a
+	// Save to Case block or an Advanced open action, a change no block
+	// holds) is not yet held.
+	const own = operations.find((one) => one.action === "own");
+	const ownPlacement =
+		own === undefined
+			? undefined
+			: (own.placement ??
+				planPlacements(doc, form.uuid).placements.get(own.uuid)?.placement);
+	const ownCaseBeforeCreate = (block: CaseOperation | undefined) => {
+		if (
+			block !== undefined &&
+			ownPlacement?.kind === "basic" &&
+			ownPlacement.slot === "own" &&
+			block.condition?.kind !== "match-none"
+		)
+			refuseBlock(block.uuid, SAVE_TO_CASE_CLAIMS.beforeManagedCreate);
+		else atForm.add(SAVE_TO_CASE_CLAIMS.ownCaseBeforeCreate);
+	};
 	for (const finding of verdict) {
 		const operation = operationOf(finding);
 		named = operation?.uuid;
@@ -966,12 +1081,7 @@ function settleCaseChanges(
 		switch (finding.code) {
 			case "CASE_CHANGE_POSITION_INVALID":
 				if (operation !== undefined)
-					refuseBlock(
-						operation.uuid,
-						reason === "managed-order"
-							? ORDER_CLAIMS.mixedPosition
-							: OUTSIDE_VOCABULARY,
-					);
+					refuseBlock(operation.uuid, OUTSIDE_VOCABULARY);
 				break;
 			case "CASE_OPERATION_TYPE_CHOICE_INVALID":
 				if (block !== undefined)
@@ -988,32 +1098,14 @@ function settleCaseChanges(
 				else atForm.add(ORDER_CLAIMS.typeChange);
 				break;
 			case "CASE_WRITE_DUPLICATE_PROPERTY":
-				if (
-					reason === ("own-case" satisfies CaseWriteDuplicateReason) &&
-					block !== undefined
-				) {
-					atForm.add(SAVE_TO_CASE_CLAIMS.ownCaseBeside);
-					const authored = saveToCaseReading(form)?.proposals.find(
-						(one) => one.uuid === block.uuid,
-					);
-					if (
-						authored !== undefined &&
-						!ctx.accounting.hasFindingAt(authored.place)
-					)
-						form.xform?.cursor.within(
-							{ element: authored.block.element },
-							SAVE_TO_CASE_CLAIMS.ownCaseBeside,
-							["mug:SaveToCase"],
-						);
-				}
+				if (reason === ("own-case" satisfies CaseWriteDuplicateReason))
+					ownCaseBeforeCreate(block);
 				break;
 			case "CASE_OPERATION_CLOSES_OWN_CASE":
-				if (block !== undefined) atForm.add(SAVE_TO_CASE_CLAIMS.ownCaseBeside);
+				ownCaseBeforeCreate(block);
 				break;
 			case "CASE_OPERATION_TARGET_INVALID":
-				if (reason === ("worker-record-twice" satisfies TargetInvalidReason)) {
-					if (workerBlock) atForm.add(SAVE_TO_CASE_CLAIMS.workerTwice);
-				} else if (block === undefined) break;
+				if (block === undefined) break;
 				else if (reason === ("blank-target" satisfies TargetInvalidReason))
 					refuseBlock(block.uuid, SAVE_TO_CASE_CLAIMS.deviceRefuses);
 				else if (

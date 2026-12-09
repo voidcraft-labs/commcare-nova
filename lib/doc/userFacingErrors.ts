@@ -1882,7 +1882,7 @@ const USER_MESSAGE_BY_CODE: Record<
 	CASE_OWN_OPERATION: (e) => ownOperationSentence(e),
 	CASE_WRITE_DUPLICATE_PROPERTY: (e) =>
 		det(e, "reason", "") === "own-case"
-			? `${q(opName(e))} saves ${det(e, "property", "a property")} to this form's case, which this form's own change already saves. You can save it in one of the two.`
+			? `${q(opName(e))} saves ${det(e, "property", "a property")} to the case ${q(formName(e))} creates, before the form creates it. You can save it in the form's own change instead.`
 			: `${q(opName(e))} saves ${det(e, "property", "a property")} twice. You can keep one of them.`,
 	CASE_WRITE_VIA_INVALID: (e) => viaSentence(e),
 	CASE_WRITE_ONLY_IF_CHANGED_INVALID: (e) => onlyIfChangedSentence(e),
@@ -2155,10 +2155,10 @@ const USER_MESSAGE_BY_CODE: Record<
 		switch (det(e, "reason", "")) {
 			case "worker-record-type":
 				return "The worker's record is a commcare-user case, so only an update of commcare-user can save to it.";
-			case "worker-record-twice":
-				return `This form already saves to the worker's record in another case change. You can add the saves of ${q(opName(e))} there.`;
 			case "worker-record-facet":
 				return `The worker's record can only be updated, so ${q(opName(e))} can't ${WORKER_RECORD_FACET_WORDS[det(e, "facet", "")] ?? "do that"}.`;
+			case "before-managed-create":
+				return `${q(opName(e))} reaches the form's new case before CommCare creates it, so the worker can't send the form. You can save this change in the form's registration settings, or choose a case the form already has.`;
 			default:
 				return "A case operation can't resolve the case it should work on. Choose a valid target.";
 		}
@@ -2168,9 +2168,7 @@ const USER_MESSAGE_BY_CODE: Record<
 			? `Another case change in ${q(formName(e))} changes the type of this form's own case, which this form's own change then saves as its menu's case type. You can change the type in a form of its own.`
 			: "A case operation points to the wrong kind of case. Choose a target with the same case type.",
 	CASE_OPERATION_CLOSES_OWN_CASE: (e) =>
-		det(e, "formType", "") === "close"
-			? `${q(formName(e))} already closes its own case. You can remove ${q(opName(e))}, or set when it closes in the form's settings.`
-			: `${q(opName(e))} closes this form's own case. You can make ${q(formName(e))} a close form, which closes it, and remove this change.`,
+		`${q(opName(e))} closes the case ${q(formName(e))} creates, before the form creates it. You can set when the form closes its case in the form's settings instead.`,
 	CASE_OPERATION_REFERENCE_ORDER: () =>
 		"A case operation refers to a case that isn't created yet. Move the create operation before this one.",
 	CASE_OPERATION_EXECUTION_ORDER: () =>
@@ -2205,8 +2203,6 @@ const USER_MESSAGE_BY_CODE: Record<
 				return "This position can hold a direct update or close.";
 			case "selected-cases":
 				return "You can set the change that runs for each selected case in the form's case settings.";
-			case "managed-order":
-				return "You can keep these case changes together in the form's case settings so they run in order.";
 			default:
 				return "Review where this case change appears in the form.";
 		}

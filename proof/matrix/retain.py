@@ -547,6 +547,16 @@ def not_read_message(base_id, answer, kept) -> str:
     )
 
 
+# Each project-data answer ``keep_answers`` retains under its own name, as ``(answer, file name)``.
+PROJECT_ANSWER_FILES = (
+    ("lookupTables", "lookup-tables"),
+    ("workerRestore", "worker-restore"),
+    ("locationTypes", "location-types"),
+    ("locations", "locations"),
+    ("locationsV1", "locations-v1"),
+)
+
+
 def keep_answers(retained, answers, project_answers, media, asked=None):
     """HQ's answers kept under ``retained``: the source, application and version always, and each other answer
     where ``asked`` names it (every one where ``asked`` is None)."""
@@ -572,13 +582,7 @@ def keep_answers(retained, answers, project_answers, media, asked=None):
         retained.keep("project-spaces-case-list-actions", answers["projectSpaces:caseListActions"])
     if wanted("projectSpaces:advancedCaseSearch"):
         retained.keep("project-spaces-advanced-case-search", answers["projectSpaces:advancedCaseSearch"])
-    for name, file_name in (
-        ("lookupTables", "lookup-tables"),
-        ("workerRestore", "worker-restore"),
-        ("locationTypes", "location-types"),
-        ("locations", "locations"),
-        ("locationsV1", "locations-v1"),
-    ):
+    for name, file_name in PROJECT_ANSWER_FILES:
         if name in project_answers and (wanted(name) or (name == "locationsV1" and wanted("locations"))):
             retained.keep(file_name, project_answers[name])
     for name, read in sorted(project_answers.items()):

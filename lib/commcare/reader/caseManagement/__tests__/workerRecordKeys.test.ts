@@ -36,6 +36,8 @@ import { readHqApp } from "./heldReading";
 
 const WORKER =
 	"forms-and-case-writes/a-write-of-the-worker-s-record-to-a-key-no-worker-property-takes";
+const BESIDE =
+	"questions/a-savetocase-update-of-commcare-user-beside-another-update-of-the-worker-s-record";
 /** The worker property each export writes, renamed in the source to each key. */
 const WRITTEN = "zz_worker_note";
 const PROPERTY = testUuid("worker-keys-property") as Uuid;
@@ -615,31 +617,85 @@ describe("operation-level execution of a Save to Case worker update", () => {
 			[],
 			LOOKUP_CONTEXT_UNAVAILABLE,
 		);
-		expect(
-			rootOnly.ok ? [] : rootOnly.findings.map((finding) => finding.details),
-		).not.toContainEqual(
-			expect.objectContaining({ reason: "worker-record-twice" }),
+		expect(rootOnly.ok ? [] : rootOnly.findings).toEqual([]);
+	});
+
+	it("keeps a repeated worker write beside the update of the worker an entry that shares the form loads", () => {
+		const { doc } = sharedWorkerRepeat(true);
+		for (const shared of [sharedWorkerRepeat(false).doc, doc]) {
+			const verdict = mutationCommitVerdict(
+				shared,
+				[],
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			expect(verdict.ok ? [] : verdict.findings).toEqual([]);
+		}
+	});
+
+	it("reads the repeated worker block back under the held entry beside the shared entry's worker update", async () => {
+		const { doc, form, worker } = sharedWorkerRepeat(true, "app-1");
+		const outcome = readHqApp(
+			await inputFor(exportedBody(doc), {
+				resolver: matchingResolver(
+					doc.appId,
+					externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
+				),
+				knownCaseTypes: knownCaseTypesOf(doc),
+			}),
+			{ claims: "full" },
+		);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		expect(outcome.defects).toEqual([]);
+		expect(outcome.draft.doc.forms[form]?.caseOperations).toContainEqual(
+			expect.objectContaining({
+				uuid: worker,
+				target: { kind: "worker-record" },
+				forEach: expect.anything(),
+			}),
+		);
+		expect([...outcome.claims.records()]).toContainEqual(
+			expect.objectContaining({ entry: BESIDE, standing: "held" }),
+		);
+		const readsOnly = sharedWorkerRepeat(false, "app-1").doc;
+		const alone = readHqApp(
+			await inputFor(exportedBody(readsOnly), {
+				resolver: matchingResolver(
+					readsOnly.appId,
+					externalIdentityMap(readsOnly, DERIVED_WIRE_IDENTITY),
+				),
+				knownCaseTypes: knownCaseTypesOf(readsOnly),
+			}),
+			{ claims: "full" },
+		);
+		if (alone.kind !== "read") throw new Error(JSON.stringify(alone.findings));
+		expect([...alone.claims.records()].map((one) => one.entry)).not.toContain(
+			BESIDE,
 		);
 	});
 
-	it("allows an input-only worker load at a shared entry and refuses a second worker write", () => {
+	it("still refuses the shared entry's change of the worker's name, owner or links", () => {
 		const { doc, shared, own } = sharedWorkerRepeat(true);
-		const readsOnly = mutationCommitVerdict(
-			sharedWorkerRepeat(false).doc,
+		const renamed = produce(doc, (draft) => {
+			const parent = draft.forms[draft.forms[shared].shadowOf?.form as Uuid];
+			const operation = parent.caseOperations?.find((op) => op.uuid === own);
+			if (operation?.action !== "own")
+				throw new Error("Expected the own change");
+			operation.name = term(literal("Renamed"));
+		});
+		const verdict = mutationCommitVerdict(
+			renamed,
 			[],
 			LOOKUP_CONTEXT_UNAVAILABLE,
 		);
-		expect(readsOnly.ok ? [] : readsOnly.findings).toEqual([]);
-		const writesAlso = mutationCommitVerdict(
-			doc,
-			[],
-			LOOKUP_CONTEXT_UNAVAILABLE,
-		);
-		expect(writesAlso.ok ? [] : writesAlso.findings).toEqual([
+		expect(verdict.ok ? [] : verdict.findings).toEqual([
 			expect.objectContaining({
 				code: "CASE_OPERATION_TARGET_INVALID",
 				location: expect.objectContaining({ formUuid: shared, field: own }),
-				details: expect.objectContaining({ reason: "worker-record-twice" }),
+				details: expect.objectContaining({
+					reason: "worker-record-facet",
+					facet: "name",
+				}),
 			}),
 		]);
 	});

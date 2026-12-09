@@ -41,6 +41,8 @@ from urllib.parse import quote
 
 import pytest
 
+from proof.matrix import layout
+
 
 def text_of(value) -> str:
     """A retained JSON file's text: tab-indented, its non-ASCII characters as they are, one newline at the end."""
@@ -126,6 +128,17 @@ class Retained:
         self.files: dict[str, bytes] = {}
         self.out = output_root() / tree / group
 
+    def _named(self, relative: str):
+        """Refuses a file the retained layout does not let this directory hold, as it is made: adopting refuses a run
+        that holds one, so a file the lane starts retaining is named in ``proof/matrix/retained-layout.json`` before
+        any run carries it. A tree the layout does not govern (``hq-apps-unread``, which nothing adopts) holds any."""
+        if self.tree in layout.TREES and not layout.load().member(self.tree, tuple(relative.split("/"))):
+            raise AssertionError(
+                f"The {self.group} {self._noun()} made {relative}, which proof/matrix/retained-layout.json does not"
+                f" let a directory of {self.tree}/ hold, so adopting would refuse the run that carries it. Name the"
+                " file in the layout in the change that retains it."
+            )
+
     def _write(self, relative: str, data: bytes):
         if self.held:
             return
@@ -170,6 +183,7 @@ class Retained:
         returns ``value``."""
         retained = getattr(value, "retained", None)
         text = text_of(retained() if callable(retained) else value)
+        self._named(f"{name}.json")
         if name in self.made:
             raise AssertionError(f"The {self.group} {self._noun()} made {name} twice.")
         self.made[name] = text
@@ -181,6 +195,7 @@ class Retained:
         ``data``."""
         if relative.endswith(".json"):
             raise ValueError(f"{relative} is a JSON file, which keep writes; keep_bytes writes every other file.")
+        self._named(relative)
         if relative in self.files:
             raise AssertionError(f"The {self.group} {self._noun()} made {relative} twice.")
         self.files[relative] = bytes(data)

@@ -632,8 +632,6 @@ const NOT_YET_ENTRY_SENTENCES: Readonly<Record<string, string>> = {
 		"This change needs a link that identifies one destination case. In CommCare HQ, you can declare one destination case type for each link in the case-opening form. If the path can still reach more than one case of that type, select the destination case directly.",
 	"forms-and-case-writes/loadupdateaction-case-properties-key-with-on-a-load-with-no-case":
 		"This change saves through a link that starts at the worker’s own record, uses a link name Nova can’t write yet, or reaches a record CommCare keeps for case claims or case ownership. In CommCare HQ, you can save the change from the selected case that holds the link, or select the destination record directly.",
-	"questions/a-savetocase-update-of-commcare-user-under-a-condition-or-inside-a-repeat":
-		"This form saves to the worker’s record from inside two repeats. In CommCare HQ, you can move the inner repeat to the form’s top level or save a single worker update after the repeats.",
 	"menus-and-case-lists/lookup-extra-with-a-fixed-integer-sum":
 		"This case list sends a saved calculation to its Android companion. Depending on how Android is set up, the companion receives the calculation as written or its result. Nova can't hold both behaviors yet.",
 };

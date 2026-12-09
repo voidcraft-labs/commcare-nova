@@ -1,4 +1,12 @@
 # One line of `vitest run` arguments per selection. Removed before the PR heads.
+--project unit lib/doc/__tests__/caseEffectOrderDifferences.test.ts lib/doc/__tests__/casePlacements.test.ts lib/commcare/reader/caseManagement/__tests__/blockGateRefusals.test.ts lib/commcare/reader/caseManagement/__tests__/typeChangeMet.test.ts lib/commcare/reader/caseManagement/__tests__/ownCaseBeside.test.ts lib/commcare/validator/rules/__tests__/caseOwnOperation.test.ts
+--project unit lib/commcare/reader/__tests__/claimsBindManifest.test.ts lib/commcare/reader/__tests__/claimsCounted.test.ts lib/commcare/surface/__tests__/manifest.test.ts lib/commcare/surface/__tests__/inventory.test.ts lib/commcare/surface/__tests__/standing.test.ts lib/publish/__tests__/hqFindingCopy.test.ts proof/ci/__tests__/manifestReaders.test.ts
+--project postgres lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t "link reaches|conditional change to a type that takes"
+--project unit lib/commcare/surface/__tests__/entryCoverage.test.ts
+--project unit lib/commcare/reader/caseManagement lib/commcare/validator/rules lib/commcare/validator/__tests__/caseOperations.test.ts
+--project unit lib/doc/__tests__/caseEffectOrderDifferences.test.ts lib/doc/__tests__/casePlacements.test.ts lib/doc/__tests__/caseOperationMutations.test.ts lib/preview/engine/__tests__/submissionProgramAuthority.test.ts
+--project unit lib/commcare/surface/__tests__ lib/publish/__tests__ proof/ci/__tests__
+--project postgres lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts lib/case-store/postgres/__tests__/submissionEnvelope.postgres.test.ts
 lib/commcare/reader/__tests__/canon.test.ts lib/commcare/reader/__tests__/onePass.test.ts lib/commcare/validator/__tests__/gate.test.ts lib/doc/__tests__/searchAnswerColumns.test.ts lib/commcare/reader/__tests__/targetedReadBack.test.ts
 --project unit lib/doc/__tests__/searchAnswerColumns.test.ts lib/doc/__tests__/referenceIndexBatch.property.test.ts lib/doc/__tests__/diffReplay.property.test.ts lib/doc/__tests__/columnSnapshotBatchMutations.test.ts lib/doc/__tests__/commitVerdicts.test.ts
 lib/commcare/reader/expressions/__tests__/resultsInListColumn.test.ts lib/commcare/reader/caseList/__tests__
@@ -27,6 +35,7 @@ lib/commcare/reader/caseManagement/__tests__/blockGateRefusals.test.ts lib/deplo
 lib/case-store/postgres/__tests__/raisingFunctions.postgres.test.ts lib/case-store/sql/__tests__/migrate.postgres.test.ts
 lib/case-store/migrations/__tests__/migrationNames.test.ts lib/case-store/sql/__tests__/functionVectors.postgres.test.ts
 lib/case-store/postgres/__tests__/store.postgres.test.ts lib/case-store/postgres/__tests__/queryGrouped.postgres.test.ts
+proof/corpus/__tests__/vitestWriters.test.ts proof/ci/__tests__/laneWorkflow.test.ts
 lib/commcare/reader/__tests__/targetedReadBack.test.ts
 lib/preview/engine/__tests__/searchResultReceipt.postgres.test.ts
 lib/commcare/reader/__tests__/canon.test.ts lib/commcare/reader/__tests__/canonicalRowsKeepExport.test.ts lib/commcare/reader/__tests__/assemble.test.ts lib/commcare/reader/xform/__tests__/generated.test.ts
@@ -146,3 +155,15 @@ lib/codemirror/__tests__/instanceCompletion.test.ts lib/codemirror/__tests__/xpa
 lib/commcare/surface/__tests__/manifest.test.ts lib/commcare/surface/__tests__/platformFeatures.test.ts lib/commcare/surface/__tests__/entryCoverage.test.ts lib/commcare/surface/__tests__/inventory.test.ts lib/commcare/surface/__tests__/standing.test.ts
 lib/publish/__tests__/hqFindingCopy.test.ts proof/ci/__tests__/manifestReaders.test.ts lib/agent/authoring/__tests__/readContract.test.ts
 lib/commcare/reader/__tests__/bases.retained.test.ts lib/commcare/reader/__tests__/targetedReadBack.test.ts
+lib/commcare/reader/caseManagement/__tests__/nestedWorkerRepeat.test.ts
+lib/commcare/reader/__tests__/claimsBindManifest.test.ts lib/commcare/reader/__tests__/claimsCounted.test.ts
+lib/commcare/reader/caseManagement/__tests__/saveToCase.roundTrip.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.retained.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts lib/commcare/reader/caseManagement/__tests__/workerRecordKeys.test.ts
+lib/commcare/reader/__tests__/formClaimPlaces.retained.test.ts lib/commcare/reader/__tests__/bases.retained.test.ts
+lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts -t "nested worker"
+lib/doc/__tests__/caseEffectOrderDifferences.test.ts lib/doc/__tests__/casePlacements.test.ts lib/doc/__tests__/caseOperationMutations.test.ts
+lib/commcare/validator/__tests__/caseOperations.test.ts lib/commcare/validator/__tests__/multiSelect.test.ts
+lib/commcare/reader/caseManagement/__tests__
+lib/preview/engine/__tests__/submissionProgramAuthority.test.ts lib/preview/engine/__tests__/evaluateOpeningRecords.test.ts
+lib/case-store/postgres/__tests__/submissionEnvelope.postgres.test.ts -t "until sync|reordered update"
+lib/commcare/validator/rules/__tests__/caseOwnOperation.test.ts
+lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t "own change in a block of its own|authored update before the appended|as the type a create of its ID gives it|worker it loads"

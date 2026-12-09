@@ -283,6 +283,18 @@ def read_product(products: Path, name: str, destination: Path, log: Path):
     return None
 
 
+def family_product(name: str, destination: Path, log: Path):
+    """The family ``name``'s product in ``destination``, its output in ``log``: read from the products the lane's
+    corpus carries, or produced here when it carries none (``npm run proof``, which mounts ``node_modules``).
+    Returns why it failed, or None. A test outside ``proof/native`` that reads what Nova's TypeScript makes reads it
+    so, since a CI shard mounts no ``node_modules`` and runs none of it."""
+    products = produced_directory()
+    if products is not None:
+        return read_product(products, name, destination, log)
+    _, failure = produce_family(FAMILIES[name], destination, log)
+    return failure
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
         prog="python3 -m proof.native.produce",

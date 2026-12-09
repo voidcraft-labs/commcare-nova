@@ -271,14 +271,13 @@ export const SAVE_TO_CASE_CLAIMS = defineClaims("caseManagement.saveToCase", {
 		`${F}/a-write-of-the-worker-s-record-to-a-key-no-worker-property-takes`,
 		"xform:model/instance//*",
 	),
-	workerFacet: refuse(
-		`${Q}/a-savetocase-update-of-commcare-user-under-a-condition-or-inside-a-repeat`,
-		MUG,
-	),
-	/** A form that writes the worker's record in a Save to Case block of
-	 *  `commcare-user` and in another update of it, a block or Case
-	 *  Management's (`index.ts::settleCaseChanges`). */
-	workerTwice: refuse(
+	/** A Save to Case update of the worker's record in a form that also
+	 *  updates that record in another change: another block, Case
+	 *  Management's worker update, a load of the record, the record as an
+	 *  entry's own case, or the record an entry that shares the form loads in
+	 *  place of a case. Every such change is an update, run in the form's
+	 *  order on a device and on HQ's server (`index.ts::settleCaseChanges`). */
+	workerBeside: take(
 		`${Q}/a-savetocase-update-of-commcare-user-beside-another-update-of-the-worker-s-record`,
 		MUG,
 	),
@@ -368,8 +367,8 @@ export const SAVE_TO_CASE_CLAIMS = defineClaims("caseManagement.saveToCase", {
 		`${Q}/a-savetocase-change-that-reads-the-case-a-menu-chooses-on-a-form-whose-menu-chooses-none`,
 		MUG,
 	),
-	/** A form whose Save to Case block writes a property of the form's own
-	 *  case the form's own change also writes, or closes that case beside it
+	/** A Save to Case block that writes a property of the worker's record or
+	 *  of the form's own case the form's Case Management also writes
 	 *  (`index.ts::settleCaseChanges`). */
 	basicWorkerWriteOverlap: take(
 		`${Q}/a-basic-worker-text-write-after-an-authored-update`,
@@ -387,7 +386,19 @@ export const SAVE_TO_CASE_CLAIMS = defineClaims("caseManagement.saveToCase", {
 		`${Q}/savetocase-reaches-registration-case-before-managed-create`,
 		ROLE,
 	),
-	ownCaseBeside: refuse(
+	/** A change of the case a registration's own change creates, ahead of
+	 *  that create, that writes what the own change writes or closes the
+	 *  case, where the own change is not Case Management's Basic
+	 *  registration or the change never runs (`index.ts::settleCaseChanges`). */
+	ownCaseBeforeCreate: refuse(
+		`${Q}/a-change-of-a-registration-s-new-case-ahead-of-the-change-that-creates-it`,
+		MUG,
+	),
+	/** A block of the case a follow-up or close form loads that sets what the
+	 *  form's own change sets, or closes the case, beside an own change that is
+	 *  a Save to Case block itself or a write the narrower entries above do
+	 *  not name (`placement.ts::ownCaseChangesBesideOwn`). */
+	ownCaseBeside: take(
 		`${Q}/a-savetocase-change-of-the-form-s-own-case-beside-the-form-s-own-change-of-it`,
 		MUG,
 	),
@@ -522,6 +533,11 @@ const REGION = {
 		BLOCK_KEYS,
 	),
 	inRepeat: regionClaims("take", `${Q}/savetocase-inside-a-repeat`, BLOCK_KEYS),
+	nestedWorker: regionClaims(
+		"take",
+		`${Q}/a-savetocase-update-of-commcare-user-under-a-condition-or-inside-a-repeat`,
+		BLOCK_KEYS,
+	),
 	hyphenated: regionClaims(
 		"take",
 		`${Q}/savetocase-property-names-with-hyphens-a-z-w-case-insensitive`,
@@ -1178,6 +1194,15 @@ function descendants(element: Element): Element[] {
 function localName(element: Element): string {
 	const colon = element.name.indexOf(":");
 	return colon < 0 ? element.name : element.name.slice(colon + 1);
+}
+
+/** How many repeats a block stands inside: the repeat it stands in and each
+ *  repeat above that one. A model iteration is one repeat. */
+function repeatsAround(block: ReadSaveToCaseBlock): number {
+	let count = 0;
+	for (let field = block.repeat; field !== null; field = field.parent)
+		if (field.kind === "repeat") count += 1;
+	return count;
 }
 
 /** The scope a block stands in, including a group within the form or a row. */
@@ -5518,12 +5543,15 @@ function claimAccepted(
 		...reading.proposals.map((one) => ({
 			block: one.block,
 			links: one.links,
-			// A block is claimed under the entry its own class names: one in a
-			// repeat under the repeat's, one writing a property whose name holds a
-			// hyphen under that one's, any other under its action's.
+			// A block is claimed under the entry its own class names: an update
+			// of the worker's record in a repeat inside another under that one's,
+			// another in a repeat under the repeat's, one writing a property whose
+			// name holds a hyphen under that one's, any other under its action's.
 			claim:
 				one.block.repeat !== null
-					? REGION.inRepeat
+					? one.target.kind === "worker-record" && repeatsAround(one.block) > 1
+						? REGION.nestedWorker
+						: REGION.inRepeat
 					: one.writes.some((row) => row.property.includes("-"))
 						? REGION.hyphenated
 						: one.action === "create" || one.action === "own"

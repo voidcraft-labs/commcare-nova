@@ -81,3 +81,36 @@ def test_a_shard_reads_each_family_as_produced_and_fails_one_whose_producer_fail
             session.family("lookup")
     finally:
         session.close()
+
+
+def test_no_proof_test_runs_novas_typescript_from_the_checkout():
+    """A CI shard mounts no ``node_modules`` (``proof/run.mjs::shard``), so a test that starts one of Nova's
+    TypeScript files or build scripts itself passes where ``npm run proof`` mounts them and fails in every shard.
+    What a test reads of Nova's TypeScript is a product (``produce.family_product``, ``NativeSession.family``):
+    no test or conftest imports the producers' ``NODE`` command, names ``tsx``, or names a producer or a
+    ``scripts/`` file to run."""
+    import ast
+    from pathlib import Path
+
+    proof = Path(produce.__file__).resolve().parents[1]
+    found = []
+    for path in sorted(proof.rglob("*.py")):
+        relative = path.relative_to(proof)
+        # This module names what it looks for.
+        if path == Path(__file__).resolve() or relative.parts[0] in ("hq-apps", "hq-reads") or not (
+            path.name.startswith("test_") or path.name == "conftest.py"
+        ):
+            continue
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.ImportFrom) and node.module == "proof.native.families" and any(
+                alias.name == "NODE" for alias in node.names
+            ):
+                found.append(f"{relative}:{node.lineno} imports NODE")
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                value = node.value
+                if value == "tsx" or (
+                    value.startswith(("proof/native/producers/", "scripts/"))
+                    and value.endswith((".ts", ".mts", ".mjs", ".js"))
+                ):
+                    found.append(f"{relative}:{node.lineno} names {value}")
+    assert found == []

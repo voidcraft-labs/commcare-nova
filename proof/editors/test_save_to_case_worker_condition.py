@@ -920,6 +920,57 @@ def test_a_root_case_change_reads_the_filtered_generated_case_in_a_repeat(
         later_review()
 
 
+def nested_worker_survey(state, driver, base, managed):
+    """A survey made in HQ's pages whose form, saved in HQ's form builder, updates the worker's record
+    (``visits``, the outer and inner row positions) in each row of a counted repeat inside a repeat of two rows,
+    the inner count asked as ``/data/count``; with ``managed``, a Basic ``usercase_update`` saving
+    ``/data/final_note`` to ``visits`` after them. The author, the app's id and the form."""
+    from corehq.apps.app_manager.models import ConditionalCaseUpdate, FormActionCondition, UpdateCaseAction
+
+    from proof.editors import pages
+
+    author, app_id = _new_worker_survey(state, driver, base)
+    form = operations.held_app(state, app_id).modules[0].forms[0]
+    source = _repeated_worker_form_source(form.xmlns, counted=True, last_answer="present", guarded=False)
+    source = source.replace("/data/members", "/data/households/members")
+    source = source.replace("<count/>", "<count/><outer_count/>")
+    source = source.replace('<bind nodeset="/data/count"', '<bind nodeset="/data/outer_count" type="xsd:int" calculate="2"/><bind nodeset="/data/count"')
+    source = source.replace('<members jr:template="">', '<households jr:template=""><members jr:template="">')
+    source = source.replace("</members>\n", "</members></households>\n")
+    source = source.replace(
+        '<group ref="/data/households/members">',
+        '<group ref="/data/households"><label ref="jr:itext(\'households-label\')"/>'
+        '<repeat nodeset="/data/households" jr:count="/data/outer_count" jr:noAddRemove="true()">'
+        '<group ref="/data/households/members">',
+    )
+    source = source.replace("</repeat></group></h:body>", "</repeat></group></repeat></group></h:body>")
+    source = source.replace("concat('member-', position(..))", "concat(position(../..), '-', position(..))")
+    source = source.replace('<text id="members-label">', '<text id="households-label"><value>Households</value></text><text id="members-label">')
+    if managed:
+        source = source.replace("<count/>", "<count/><final_note/>")
+        source = source.replace('<bind nodeset="/data/count"', '<bind nodeset="/data/final_note" type="xsd:string"/><bind nodeset="/data/count"')
+        source = source.replace('<text id="members-label">', '<text id="final"><value>Final note</value></text><text id="members-label">')
+        source = source.replace(
+            '<h:body>',
+            """<h:body><input ref="/data/final_note"><label ref="jr:itext('final')"/></input>""",
+        )
+    _patched(state, app_id, form.unique_id, source, "nested worker changes")
+    saved = vellum.fresh_open_and_save(driver, state, app_id, form.unique_id)
+    assert saved.loaded and saved.saved and not saved.page_errors, saved
+    if managed:
+        action = UpdateCaseAction(
+            condition=FormActionCondition(type="always"),
+            update={"visits": ConditionalCaseUpdate(question_path="/data/final_note")},
+        )
+        name = ConditionalCaseUpdate(question_path="/data/final_note").to_json()
+        ops.set_json(author, app_id, "/modules/0/forms/0/actions/open_case/name_update", name)
+        ops.set_json(author, app_id, "/modules/0/forms/0/actions/open_case/name_update_multi", [name])
+        ops.set_json(author, app_id, "/modules/0/forms/0/actions/usercase_update", action.to_json())
+        saved_properties = pages.fresh_section_save(driver, state, pages.USER_PROPERTIES, app_id, form.unique_id)
+        assert saved_properties.save.status == 200 and not saved_properties.refused, saved_properties
+    return author, app_id, form
+
+
 @pytest.mark.parametrize("managed", [False, True], ids=["authored-only", "before-basic"])
 def test_nested_repeat_worker_updates_run_in_submitted_order(
     hq, core_runner, editor_driver, tmp_path, managed,
@@ -927,8 +978,6 @@ def test_nested_repeat_worker_updates_run_in_submitted_order(
     import json
     from dataclasses import replace
 
-    from corehq.apps.app_manager.models import ConditionalCaseUpdate, FormActionCondition, UpdateCaseAction
-    from proof.editors import pages
     from proof.editors.conftest import write_evidence
     from proof.editors.test_first_advanced_parent_write import republish_linked_form
     from proof.editors.test_remaining_save_to_case import _survey_run
@@ -937,45 +986,7 @@ def test_nested_repeat_worker_updates_run_in_submitted_order(
     base = replace(CASE_MANAGEMENT, configuration=config, declaration=None)
     journey = f"nested-worker-blocks-{managed}"
     with hq_check(config) as (state, record):
-        author, app_id = _new_worker_survey(state, editor_driver, base)
-        form = operations.held_app(state, app_id).modules[0].forms[0]
-        source = _repeated_worker_form_source(form.xmlns, counted=True, last_answer="present", guarded=False)
-        source = source.replace("/data/members", "/data/households/members")
-        source = source.replace("<count/>", "<count/><outer_count/>")
-        source = source.replace('<bind nodeset="/data/count"', '<bind nodeset="/data/outer_count" type="xsd:int" calculate="2"/><bind nodeset="/data/count"')
-        source = source.replace('<members jr:template="">', '<households jr:template=""><members jr:template="">')
-        source = source.replace("</members>\n", "</members></households>\n")
-        source = source.replace(
-            '<group ref="/data/households/members">',
-            '<group ref="/data/households"><label ref="jr:itext(\'households-label\')"/>'
-            '<repeat nodeset="/data/households" jr:count="/data/outer_count" jr:noAddRemove="true()">'
-            '<group ref="/data/households/members">',
-        )
-        source = source.replace("</repeat></group></h:body>", "</repeat></group></repeat></group></h:body>")
-        source = source.replace("concat('member-', position(..))", "concat(position(../..), '-', position(..))")
-        source = source.replace('<text id="members-label">', '<text id="households-label"><value>Households</value></text><text id="members-label">')
-        if managed:
-            source = source.replace("<count/>", "<count/><final_note/>")
-            source = source.replace('<bind nodeset="/data/count"', '<bind nodeset="/data/final_note" type="xsd:string"/><bind nodeset="/data/count"')
-            source = source.replace('<text id="members-label">', '<text id="final"><value>Final note</value></text><text id="members-label">')
-            source = source.replace(
-                '<h:body>',
-                """<h:body><input ref="/data/final_note"><label ref="jr:itext('final')"/></input>""",
-            )
-        _patched(state, app_id, form.unique_id, source, "nested worker changes")
-        saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
-        assert saved.loaded and saved.saved and not saved.page_errors, saved
-        if managed:
-            action = UpdateCaseAction(
-                condition=FormActionCondition(type="always"),
-                update={"visits": ConditionalCaseUpdate(question_path="/data/final_note")},
-            )
-            name = ConditionalCaseUpdate(question_path="/data/final_note").to_json()
-            ops.set_json(author, app_id, "/modules/0/forms/0/actions/open_case/name_update", name)
-            ops.set_json(author, app_id, "/modules/0/forms/0/actions/open_case/name_update_multi", [name])
-            ops.set_json(author, app_id, "/modules/0/forms/0/actions/usercase_update", action.to_json())
-            saved_properties = pages.fresh_section_save(editor_driver, state, pages.USER_PROPERTIES, app_id, form.unique_id)
-            assert saved_properties.save.status == 200 and not saved_properties.refused, saved_properties
+        author, app_id, form = nested_worker_survey(state, editor_driver, base, managed)
         form_id = form.unique_id
 
         def observe(stage):

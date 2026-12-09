@@ -284,6 +284,17 @@ the form and then save an optional answer to the same property through Case
 Management. The optional answer supplies the final value. On submit, a blank
 answer clears the earlier value, including fixed text.
 
+Two changes of the form's own case can save the same property, its name, its
+owner or its external ID, and another change can close it. That works however
+the form's own change is saved: in the form's Case Management settings, which
+CommCare HQ adds after the questions, or as a change of its own, as in a form
+that works on several chosen cases or one whose own change saves an answer only
+under a condition. The worker's device and CommCare HQ both apply the changes in
+the order the form sends them and close the case after its updates, so they
+keep the same result: the value of the change that runs later, whenever it
+saves one. The change's panel says **Which value the case keeps** and names
+that change.
+
 An open CommCare form can keep the record values it initialized with while
 another form changes the same record. A condition on an old value cannot promise
 to protect the record's current value when the open form is submitted. Preview
@@ -434,11 +445,21 @@ and they mean different things:
 
 Both reasons read the same whether you drag or use the keyboard.
 
-An imported form can save several changes to a case with a shared key.
-The device applies those changes in form order. CommCare HQ processes
-blocks that create the same case before its separate update blocks. Preview
-keeps the device’s result while you continue the run, then loads the server’s
-result when you sync.
+A form can make several changes that may reach one case: a change keyed by
+an answer that names a case an earlier submission made, or a Save to Case block
+among the questions beside a change from the form's Case Management settings,
+which CommCare HQ adds after the questions. The worker's device applies the
+changes in the order the form sends them. CommCare HQ applies a case's creation
+first, then its updates, links and closes, each kind in the order sent. Where
+that leaves the case different, Nova keeps the form as you wrote it. Preview
+keeps the device's result while you continue the run, then loads the server's
+result when you sync, and the change's panel says **Before and after sync**:
+which value the worker sees until they sync, and which the case keeps after.
+
+When a Save to Case block updates or closes a new case, Nova saves that case's
+creation ahead of the block rather than in the form's Case Management settings,
+which CommCare HQ adds after the questions: the worker's device can only change
+a case it already has.
 
 ## Edit one change
 
@@ -668,6 +689,16 @@ A type change keeps existing answers in their original form. For example,
 `007` stays `007` when the new type treats it as a number. A numeric comparison
 reads it as 7. Existing text such as `unknown` stays visible and has no numeric
 value. A new answer saved to the numeric property still needs to be a number.
+
+A create whose case ID comes from an answer, rather than a new ID, can name a
+case that already exists. If that is the case the worker selected, the create
+gives it the new case type, and a later change of the selected case saves to it
+as that type. The worker's device and CommCare HQ both do this, and Preview
+does the same. The later change's settings name the create and the type it may
+meet under **Which case type it may meet**. Each property the later change
+saves needs the same kind of value on both types. A property one type keeps as
+text and the other as a number is the exception: a text answer stays the text
+it is, and only an answer that is a number saves as a number.
 
 On Android, before Sync, Preview can show the text a worker submitted and the
 worker’s local transaction date. After Sync, it shows the values and dates

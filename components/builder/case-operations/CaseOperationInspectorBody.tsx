@@ -52,7 +52,10 @@ import {
 	useModuleCaseType,
 } from "@/lib/doc/hooks/useCaseOperationFacts";
 import { useCaseOperations } from "@/lib/doc/hooks/useCaseOperations";
-import { useCasePlacements } from "@/lib/doc/hooks/useCasePlacements";
+import {
+	useCaseChangeOrderNote,
+	useCasePlacements,
+} from "@/lib/doc/hooks/useCasePlacements";
 import { useExpressionSlotContext } from "@/lib/doc/hooks/useExpressionSlotContext";
 import { useFormFieldEntries } from "@/lib/doc/hooks/useFormFieldEntries";
 import {
@@ -554,6 +557,7 @@ export function CaseOperationInspectorBody({
 				)}
 
 				<PlacementRow formUuid={formUuid} operationUuid={operation.uuid} />
+				<OrderNoteRow formUuid={formUuid} operationUuid={operation.uuid} />
 
 				{operationCanEdit && (
 					<RemoveOperationRow
@@ -603,6 +607,7 @@ function OwnCaseRail({
 				</p>
 			</Row>
 			<PlacementRow formUuid={formUuid} operationUuid={own.uuid} />
+			<OrderNoteRow formUuid={formUuid} operationUuid={own.uuid} />
 		</div>
 	);
 }
@@ -632,6 +637,40 @@ function PlacementRow({
 			</h3>
 			<p className="text-[14px] leading-relaxed text-nova-text">
 				{placementLine(entry.placement, entry.held)}
+			</p>
+		</section>
+	);
+}
+
+/**
+ * Where this change and another change of the form set one thing of a case:
+ * which change's value the case keeps, and where the worker's device and
+ * CommCare HQ keep different results (the device applies the form's case
+ * changes in the order the form sends them, HQ applies a case's creation
+ * first), what each keeps, and where an earlier change may give the case
+ * another type before this one saves to it. Read-only; renders nothing where
+ * no other change sets what this one sets.
+ */
+function OrderNoteRow({
+	formUuid,
+	operationUuid,
+}: {
+	readonly formUuid: Uuid;
+	readonly operationUuid: Uuid;
+}) {
+	const note = useCaseChangeOrderNote(formUuid, operationUuid);
+	if (note === undefined) return null;
+	return (
+		<section className="space-y-2" data-case-order-note>
+			<h3 className="text-[13px] font-medium leading-5 text-nova-text-secondary">
+				{note.kind === "after-sync"
+					? "Before and after sync"
+					: note.kind === "another-type"
+						? "Which case type it may meet"
+						: "Which value the case keeps"}
+			</h3>
+			<p className="text-[13px] leading-relaxed text-nova-text-muted">
+				{note.text}
 			</p>
 		</section>
 	);

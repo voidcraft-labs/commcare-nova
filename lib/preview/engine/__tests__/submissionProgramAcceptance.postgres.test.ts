@@ -61,6 +61,7 @@ import type {
 	Uuid,
 } from "@/lib/domain";
 import { formCaseSelections } from "@/lib/domain/advancedEntryDatums";
+import { authoredCaseIdPrefix } from "@/lib/domain/caseOperationIdentity";
 import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
 import {
 	entryDatumSupplies,
@@ -4202,6 +4203,147 @@ describe("engine → builder → executor acceptance", () => {
 		expect(await workers()).toEqual(baseline);
 	});
 
+	it.each([
+		[0, "earlier write"],
+		[2, "second"],
+	] as const)(
+		"applies a shared form's change of the worker it loads and its %i repeated worker rows in form order",
+		async (rows, kept) => {
+			const { doc, shared } = sharedWorkerRepeat(true, APP_ID);
+			const store = makeStore(true);
+			const otherProject = new PostgresCaseStore({
+				projectId: "project-acceptance-other",
+				actorUserId: ACTOR,
+				ownerId: ACTOR,
+				db: dbHandle.db as unknown as Kysely<Database>,
+				sampleGenerator: new HeuristicCaseGenerator(),
+			});
+			// The same worker's record in another Project's app.
+			const otherApp = "app-program-acceptance-other";
+			await sql`
+				INSERT INTO apps (id, owner, project_id, app_name, app_name_lower)
+				VALUES (
+					${otherApp},
+					${ACTOR},
+					'project-acceptance-other',
+					'Another Project',
+					'another project'
+				)
+			`.execute(dbHandle.db);
+			for (const [each, appId] of [
+				[store, APP_ID],
+				[otherProject, otherApp],
+			] as const)
+				await each.applySchemaChange({
+					appId,
+					caseType: "commcare-user",
+					caseTypeSchemas: buildCaseTypeMap(doc),
+				});
+			const worker = (caseId: string, hqUserId: string, appId = APP_ID) => ({
+				appId,
+				row: {
+					case_id: caseId,
+					case_type: "commcare-user",
+					case_name: hqUserId,
+					status: "open" as const,
+					properties: { hq_user_id: hqUserId, visit_note: "before" },
+				},
+			});
+			await store.insert(worker(SESSION_CASE, ACTOR));
+			await store.insert(worker(SECOND_SESSION_CASE, "worker-2"));
+			const elsewhere = "50000000-0000-0000-0000-000000000003";
+			await otherProject.insert(worker(elsewhere, ACTOR, otherApp));
+			const workers = () =>
+				store.query({
+					reading: SEARCH_READING,
+					appId: APP_ID,
+					caseType: "commcare-user",
+				});
+			const baseline = await workers();
+			const audience = {
+				app: APP_ID,
+				project: PROJECT,
+				actor: ACTOR,
+				worker: ACTOR,
+				session: "shared-opening",
+				persona: null,
+				device: webAppsDevice(),
+				module: doc.moduleOrder[1],
+				form: shared,
+				entry: ENTRY_KEY,
+				run: ENTRY_KEY,
+				revision: 0,
+				blueprintDigest: "0".repeat(64),
+			};
+			const secret = "synthetic shared worker writes key";
+			const signed = await signFormOpening(secret, audience, {
+				cases: openingCaseData({ rows: baseline, indices: [] }),
+				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
+				choices: [],
+				primaryCaseIds: [SESSION_CASE],
+				datums: {},
+				resolvedEntries: {},
+				sessionData: {},
+				complete: true,
+			});
+			const input = buildEngineInput(doc, shared, null);
+			if (!input) throw new Error("Expected the shared worker form");
+			const engine = new FormEngine(input);
+			for (const [index, answer] of ["first", "second"]
+				.slice(0, rows)
+				.entries()) {
+				engine.addRepeat("/data/kids");
+				engine.setValue(`/data/kids[${index}]/kid`, answer);
+			}
+			const mutation = engine.computeSubmissionMutation({
+				caseIds: [SESSION_CASE],
+				entryKey: ENTRY_KEY,
+			});
+			const projection = validateCaptureSubmissionProjection(mutation);
+			const built = buildCaseOperationProgramFromDoc({
+				device: webAppsDevice(),
+				blueprint: doc,
+				mutation,
+				projection,
+				identity: IDENTITY,
+				opening: await verifyFormOpening(secret, audience, signed),
+			});
+			await store.applySubmission(
+				submissionEnvelopeArgs(mutation, APP_ID, {
+					...built,
+					submissionReceipt: {
+						...buildSubmissionReceiptIdentity({
+							appId: APP_ID,
+							identity: IDENTITY,
+							mutation,
+							projection,
+						}),
+						expectedAppMutationSeq: 0,
+						blueprintDigest: audience.blueprintDigest,
+					},
+				}),
+			);
+			const after = new Map(
+				(await workers()).map((row) => [row.case_id, row.properties]),
+			);
+			// The shared entry's change of the worker it loads comes first in
+			// the form, then each live row's update of the same record: the
+			// device and HQ keep the last value sent.
+			expect(after.get(SESSION_CASE)).toHaveProperty("visit_note", kept);
+			expect(after.get(SECOND_SESSION_CASE)).toHaveProperty(
+				"visit_note",
+				"before",
+			);
+			const [unrelated] = await otherProject.query({
+				reading: SEARCH_READING,
+				appId: otherApp,
+				caseType: "commcare-user",
+			});
+			expect(unrelated?.case_id).toBe(elsewhere);
+			expect(unrelated?.properties).toHaveProperty("visit_note", "before");
+		},
+	);
+
 	it("applies a root worker update only on the committed condition to the scoped row", async () => {
 		const field = testUuid("worker-condition-answer");
 		const form = testUuid("worker-condition-form");
@@ -5652,6 +5794,332 @@ describe("engine → builder → executor acceptance", () => {
 		).toEqual(["open", "open"]);
 	});
 
+	// The own change of a form whose menu chooses several cases is a Save to
+	// Case block of its own, and so is a follow-up's own write under a
+	// condition Case Management cannot state. A later block of the same case
+	// that saves the same property, and a block that closes it, run after it
+	// on a device and on HQ's server (`casexml/apps/case/xform.py::
+	// order_updates` keeps one case's updates in submitted order and moves a
+	// close after them), on every selected case.
+	it.each([
+		["several selected cases", true],
+		["a guarded own write", false],
+	] as const)(
+		"keeps the later block's value and closes the case beside an own change in a block of its own (%s)",
+		async (_name, severalCases) => {
+			const base = caseListConfig([{ field: "case_name", header: "Name" }]);
+			const doc = buildDoc(
+				{
+					appName: "Own case beside",
+					caseTypes: [
+						{
+							name: "patient",
+							properties: [
+								{
+									name: "outcome",
+									label: proseText("Outcome"),
+									data_type: "text",
+								},
+							],
+						},
+					],
+					modules: [
+						{
+							uuid: "60000000-0000-4000-8000-00000000a030",
+							name: "Patients",
+							caseType: "patient",
+							caseListConfig: severalCases
+								? { ...base, selection: { kind: "multiple", maximum: 4 } }
+								: base,
+							forms: [
+								{
+									uuid: "60000000-0000-4000-8000-00000000a031",
+									name: "Review",
+									type: "followup",
+									fields: [
+										f({
+											kind: "text",
+											id: "note",
+											label: proseText("Note"),
+										}),
+									],
+								},
+							],
+						},
+					],
+				},
+				(draft) => {
+					const [form] = Object.keys(draft.forms);
+					const note = Object.values(draft.fields).find(
+						(field) => field.id === "note",
+					);
+					if (form === undefined || note === undefined) return;
+					const answer = term(formField(note.uuid));
+					draft.forms[form].caseOperations = [
+						{
+							uuid: testUuid("own-beside-own"),
+							id: "patient",
+							action: "own",
+							writes: [
+								{
+									property: "outcome",
+									value: answer,
+									...(!severalCases && {
+										condition: eq(answer, literal("seen")),
+									}),
+								},
+							],
+						},
+						{
+							uuid: testUuid("own-beside-again"),
+							id: "again",
+							action: "update",
+							caseType: "patient",
+							target: { kind: "session" },
+							writes: [
+								{
+									property: "outcome",
+									value: term(literal("From the later change")),
+								},
+							],
+						},
+						{
+							uuid: testUuid("own-beside-shut"),
+							id: "shut",
+							action: "close",
+							caseType: "patient",
+							target: { kind: "session" },
+						},
+					];
+					if (severalCases) draft.appSettings.runsOnlyOn = "web-apps";
+				},
+			);
+			const formUuid = Object.keys(doc.forms)[0] as Uuid;
+			const { placements } = planPlacements(doc, formUuid);
+			expect(
+				[...placements.values()].map(({ placement }) => placement.kind),
+			).toEqual(["save-to-case", "save-to-case", "save-to-case"]);
+			const store = makeStore();
+			await seedSessionCase(store, doc);
+			await seedSecondSessionCase(store);
+			const selected = severalCases
+				? [SECOND_SESSION_CASE, SESSION_CASE]
+				: [SESSION_CASE];
+
+			const engine = engineFor(doc, formUuid);
+			engine.setValue("/data/note", "seen");
+			const mutation = engine.computeSubmissionMutation({
+				caseIds: selected,
+				entryKey: ENTRY_KEY,
+			});
+			const projection = validateCaptureSubmissionProjection(mutation);
+			const built = buildCaseOperationProgramFromDoc({
+				device: webAppsDevice(),
+				blueprint: doc,
+				mutation,
+				projection,
+				identity: IDENTITY,
+			});
+			await store.applySubmission(
+				submissionEnvelopeArgs(mutation, APP_ID, {
+					...built,
+					submissionReceipt: {
+						...buildSubmissionReceiptIdentity({
+							appId: APP_ID,
+							identity: IDENTITY,
+							mutation,
+							projection,
+						}),
+						expectedAppMutationSeq: 0,
+						blueprintDigest: "0".repeat(64),
+					},
+				}),
+			);
+			const rows = await store.query({
+				reading: SEARCH_READING,
+				appId: APP_ID,
+				caseType: "patient",
+			});
+			expect(
+				[SESSION_CASE, SECOND_SESSION_CASE].map((caseId) => {
+					const row = rows.find((one) => one.case_id === caseId);
+					return [row?.status, row?.properties.outcome];
+				}),
+			).toEqual([
+				["closed", "From the later change"],
+				severalCases
+					? ["closed", "From the later change"]
+					: ["open", undefined],
+			]);
+		},
+	);
+
+	// A create whose case ID an answer keys can name the case the worker
+	// chose, and gives that case its own type and name on a device
+	// (`CaseXmlParser.createCase` under `acceptCreateOverwrites`) and on HQ's
+	// server (`update_strategy.py::_apply_create_action`). The later update
+	// of the chosen case then writes to that case as the new type; a text
+	// answer stays its text where the new type keeps the property as a
+	// number. Under another key the create makes a separate visit and the
+	// update writes the chosen patient.
+	it.each([
+		["names the chosen case", "m1"],
+		["names a case of its own", "other"],
+	] as const)(
+		"saves a later update of the chosen case as the type a create of its ID gives it (%s)",
+		async (_name, key) => {
+			const createUuid = testUuid("type-met-create");
+			const doc = buildDoc(
+				{
+					appName: "Type met",
+					caseTypes: [
+						{
+							name: "patient",
+							properties: [
+								{
+									name: "outcome",
+									label: proseText("Outcome"),
+									data_type: "text",
+								},
+							],
+						},
+						{
+							name: "visit",
+							properties: [
+								{
+									name: "outcome",
+									label: proseText("Outcome"),
+									data_type: "int",
+								},
+							],
+						},
+					],
+					modules: [
+						{
+							uuid: "60000000-0000-4000-8000-00000000a040",
+							name: "Patients",
+							caseType: "patient",
+							caseListConfig: caseListConfig([
+								{ field: "case_name", header: "Name" },
+							]),
+							forms: [
+								{
+									uuid: "60000000-0000-4000-8000-00000000a041",
+									name: "Review",
+									type: "followup",
+									fields: [
+										f({ kind: "text", id: "note", label: proseText("Note") }),
+										f({ kind: "text", id: "key", label: proseText("Key") }),
+									],
+								},
+							],
+						},
+					],
+				},
+				(draft) => {
+					const [form] = Object.keys(draft.forms);
+					const field = (id: string) =>
+						Object.values(draft.fields).find((one) => one.id === id);
+					const note = field("note");
+					const keyField = field("key");
+					if (form === undefined || note === undefined || !keyField) return;
+					draft.forms[form].caseOperations = [
+						{ uuid: testUuid("type-met-own"), id: "patient", action: "own" },
+						{
+							uuid: createUuid,
+							id: "mk",
+							action: "create",
+							caseType: "visit",
+							name: term(literal("Visit")),
+							target: { kind: "new", idFrom: keyField.uuid },
+						},
+						{
+							uuid: testUuid("type-met-later"),
+							id: "later",
+							action: "update",
+							caseType: "patient",
+							target: { kind: "session" },
+							writes: [
+								{ property: "outcome", value: term(formField(note.uuid)) },
+							],
+						},
+					];
+				},
+			);
+			const formUuid = Object.keys(doc.forms)[0] as Uuid;
+			const prefix = authoredCaseIdPrefix({
+				appId: APP_ID,
+				formUuid,
+				operationUuid: createUuid,
+				caseType: "visit",
+			});
+			const chosen = `${prefix}m1`;
+			const store = makeStore();
+			await seedSessionCase(store, doc);
+			await store.applySchemaChange({
+				appId: APP_ID,
+				caseType: "visit",
+				caseTypeSchemas: buildCaseTypeMap(doc),
+			});
+			await store.insert({
+				appId: APP_ID,
+				row: {
+					case_id: chosen,
+					case_type: "patient",
+					case_name: "Ada",
+					status: "open",
+					properties: {},
+				},
+			});
+			const engine = engineFor(doc, formUuid);
+			engine.setValue("/data/note", "007");
+			engine.setValue("/data/key", key);
+			const mutation = engine.computeSubmissionMutation({
+				caseIds: [chosen],
+				entryKey: ENTRY_KEY,
+			});
+			const projection = validateCaptureSubmissionProjection(mutation);
+			const built = buildCaseOperationProgramFromDoc({
+				device: webAppsDevice(),
+				blueprint: doc,
+				mutation,
+				projection,
+				identity: IDENTITY,
+			});
+			await store.applySubmission(
+				submissionEnvelopeArgs(mutation, APP_ID, {
+					...built,
+					submissionReceipt: {
+						...buildSubmissionReceiptIdentity({
+							appId: APP_ID,
+							identity: IDENTITY,
+							mutation,
+							projection,
+						}),
+						expectedAppMutationSeq: 0,
+						blueprintDigest: "0".repeat(64),
+					},
+				}),
+			);
+			const rows = (
+				await Promise.all(
+					["patient", "visit"].map((caseType) =>
+						store.query({ reading: SEARCH_READING, appId: APP_ID, caseType }),
+					),
+				)
+			).flat();
+			const row = (caseId: string) => {
+				const one = rows.find((candidate) => candidate.case_id === caseId);
+				return [one?.case_type, one?.case_name, one?.properties.outcome];
+			};
+			if (key === "m1") expect(row(chosen)).toEqual(["visit", "Visit", "007"]);
+			else {
+				expect(row(chosen)).toEqual(["patient", "Ada", "007"]);
+				expect(row(`${prefix}other`)).toEqual(["visit", "Visit", undefined]);
+			}
+		},
+	);
+
 	it("applies the authored update before the appended Case Management update", async () => {
 		const { doc, formUuid } = acceptanceDoc((ids) => [
 			{
@@ -5690,6 +6158,113 @@ describe("engine → builder → executor acceptance", () => {
 		expect(row?.properties).toHaveProperty("visit_note", "");
 		expect(row?.external_id).toBe("from-own-case");
 		expect(row?.properties).not.toHaveProperty("external_id");
+	});
+
+	// The own change's write through the selected case's `parent` link is a
+	// block of its own under `/data/parents`, which HQ's build appends after
+	// the authored content (`app_manager/xform.py::XForm._add_case_updates`).
+	// A Save to Case update of that parent among the questions stands before
+	// it; both are updates, which a device and HQ's server apply in submitted
+	// order (`casexml/apps/case/xform.py::order_updates`), so the parent
+	// keeps the own change's value.
+	it("keeps the own change's write through its link after a positioned update of the case the link reaches", async () => {
+		const HOUSEHOLD = "50000000-0000-0000-0000-000000000003";
+		const POSITION = testUuid("parent-positioned-update");
+		const built = acceptanceDoc(() => [
+			{
+				uuid: OP_ROOT,
+				id: "household_status",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "expression", expr: term(literal(HOUSEHOLD)) },
+				writes: [
+					{
+						property: "op_status",
+						value: term(literal("From the positioned block")),
+					},
+				],
+			} satisfies CaseOperation,
+		]);
+		const { formUuid } = built;
+		const form = built.doc.forms[formUuid];
+		const doc: BlueprintDoc = {
+			...built.doc,
+			caseTypes: (built.doc.caseTypes ?? []).map((caseType) =>
+				caseType.name === "patient"
+					? { ...caseType, parent_type: "patient" }
+					: caseType,
+			),
+			fields: {
+				...built.doc.fields,
+				[POSITION]: {
+					kind: "case_change",
+					id: "save_household",
+					uuid: POSITION,
+					operationUuid: OP_ROOT,
+				},
+			},
+			fieldParent: { ...built.doc.fieldParent, [POSITION]: formUuid },
+			fieldOrder: {
+				...built.doc.fieldOrder,
+				[formUuid]: [POSITION, ...(built.doc.fieldOrder[formUuid] ?? [])],
+			},
+			forms: {
+				...built.doc.forms,
+				[formUuid]: {
+					...form,
+					caseOperations: form.caseOperations?.map((operation) =>
+						operation.action === "own"
+							? {
+									...operation,
+									writes: [
+										...(operation.writes ?? []),
+										{
+											property: "op_status",
+											value: term(formField(built.uuids.note)),
+											via: [{ identifier: "parent" }],
+										},
+									],
+								}
+							: operation,
+					),
+				},
+			},
+		};
+		expect(
+			[...planPlacements(doc, formUuid).placements.values()].map(
+				({ placement }) => placement.kind,
+			),
+		).toEqual(["basic", "save-to-case"]);
+		const store = makeStore();
+		await store.applySchemaChange({
+			appId: APP_ID,
+			caseType: "patient",
+			caseTypeSchemas: buildCaseTypeMap(doc),
+		});
+		for (const row of [
+			{ case_id: HOUSEHOLD, case_name: "Household" },
+			{ case_id: SESSION_CASE, case_name: "Ada", parent_case_id: HOUSEHOLD },
+		])
+			await store.insert({
+				appId: APP_ID,
+				row: { ...row, case_type: "patient", status: "open", properties: {} },
+			});
+
+		const engine = engineFor(doc, formUuid);
+		engine.setValue("/data/note", "From the own change");
+		const result = await submit(doc, engine, store);
+		expect(
+			result.operations.map(({ action, executed }) => [action, executed]),
+		).toEqual([
+			["update", true],
+			["own", true],
+		]);
+		expect((await loadCase(store, HOUSEHOLD))?.properties.op_status).toBe(
+			"From the own change",
+		);
+		expect(
+			(await loadCase(store, SESSION_CASE))?.properties,
+		).not.toHaveProperty("op_status");
 	});
 
 	it.each([
@@ -6056,6 +6631,73 @@ describe("engine → builder → executor acceptance", () => {
 					dbHandle.db,
 				);
 			expect(stored.rows).toEqual([{ case_type: finalType, status: "007" }]);
+		},
+	);
+
+	// A conditional type change to a type that declares the written property
+	// nowhere: the catalog declares it there as the write's own text, and a
+	// device and HQ's server save a case change's text as written whatever
+	// the case's type (Core's `CaseXmlParser.updateCase`, HQ's
+	// `update_strategy.py::_apply_update_action`). A number declaration on
+	// the new type refuses the text answer (`typeChangeMet.test.ts`).
+	it.each(["007", "blue"])(
+		"saves the text answer %s as written beside a conditional change to a type that takes the property as text",
+		async (answer) => {
+			const built = acceptanceDoc(({ note, extra }) => [
+				{
+					uuid: OP_ROOT,
+					id: "record_outreach",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					retype: "outreach",
+					retypeCondition: eq(formField(extra), literal("change type")),
+					writes: [{ property: "op_status", value: term(formField(note)) }],
+				},
+			]);
+			const { formUuid } = built;
+			const form = built.doc.forms[formUuid];
+			const doc: BlueprintDoc = {
+				...built.doc,
+				caseTypes: [
+					...(built.doc.caseTypes ?? []),
+					{
+						name: "outreach",
+						properties: [{ name: "op_status", label: proseText("Op status") }],
+					},
+				],
+				forms: {
+					...built.doc.forms,
+					[formUuid]: {
+						...form,
+						caseOperations: form.caseOperations?.map((operation) =>
+							operation.action === "own"
+								? { ...operation, writes: [] }
+								: operation,
+						),
+					},
+				},
+			};
+			expect(
+				runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).map(({ code }) => code),
+			).toEqual([]);
+			const store = makeStore();
+			await seedSessionCase(store, doc);
+			await store.applySchemaChange({
+				appId: APP_ID,
+				caseType: "outreach",
+				caseTypeSchemas: buildCaseTypeMap(doc),
+			});
+			const engine = engineFor(doc, formUuid);
+			engine.setValue("/data/note", answer);
+			engine.setValue("/data/extra", "change type");
+			await submit(doc, engine, store);
+			const stored =
+				await sql`SELECT case_type, properties->>'op_status' AS status
+			FROM cases WHERE app_id=${APP_ID} AND case_id=${SESSION_CASE}`.execute(
+					dbHandle.db,
+				);
+			expect(stored.rows).toEqual([{ case_type: "outreach", status: answer }]);
 		},
 	);
 

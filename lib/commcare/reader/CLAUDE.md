@@ -1092,11 +1092,26 @@ A change that holds one removes its line.
   earlier one**: one finding at the form under
   `questions/a-savetocase-change-of-a-case-s-type-another-change-of-the-form-may-read-as-its-earlier-type`
   (`caseManagement/index.ts::settleCaseChanges`, over the gate's own
-  `caseOperationTargetTypeOrderViolations`, reason `type-change`): a create keyed by an answer of a
-  type other than the form's loaded case beside Case Management's change of that case, or a
-  `case_type` row on a case a later change reads as its earlier type. A keyed id may name a case an
-  earlier submission made, and a device and HQ's server both give a case that exists the type its
-  create names, so Nova cannot prove the later change is of another case.
+  `caseOperationTargetTypeOrderViolations`, reason `type-change`): a link to a case an earlier
+  create or `case_type` row may give another type, a later block that selects such a case by type,
+  a `case_type` row in a repeat on a case other than its row's, or a later change that writes a
+  property the types hold as different kinds other than text and a number. A keyed id may name a
+  case an earlier submission made, and a device and HQ's server both give a case that exists the
+  type its create names, so Nova cannot prove the later change is of another case.
+- **A Save to Case change of a case it names directly after an earlier change that may give that
+  case another type**: held under
+  `questions/a-savetocase-change-of-a-case-an-earlier-change-of-the-form-may-give-another-type`
+  (`operationOrder.ts::ORDER_CLAIMS.typeChangeMet`, at the later block and the earlier change's
+  block, from `lib/doc/caseOperationOrder.ts::analyzeCaseOperationTargetOrder`'s `typeChangesMet`).
+  An update of the case a menu chose, a case a create of the form makes or a case an opening step
+  chooses submits that case's id and nothing of its type, and both runtimes apply it to the case of
+  whatever type an earlier create of a case that exists or a type change left
+  (`CaseXmlParser.updateCase`, `update_strategy.py::_apply_update_action`). The gate holds it with
+  every type the case may hold there (`directTargetTypes`), each property it writes declared alike
+  on each, or as text on one and a number on another, where a text answer stays its text.
+  Case Management's change of the form's own case after such a create is not among them: the gate
+  admits it whatever kind the other type holds its properties as, and the reading claims neither
+  entry for it (`caseManagement/__tests__/typeChangeMet.test.ts`). No row names that shape yet.
 - **A Save to Case update, close or link that names its case by a type the case does not hold**,
   with no change of its type before it (a link's `case_type` other than the menu's case type, an
   update of a case a create of the form makes as another type): one finding at the block under
@@ -1153,9 +1168,13 @@ A change that holds one removes its line.
   same restored worker in submission order. Several direct property updates can
   write the same property. An answer omitted by relevance contributes no property. A present blank
   answer can overwrite the earlier value. When HQ appends Basic Case
-  Management's worker update, Preview applies it after the authored blocks. Overlapping
-  effects that reach the worker through another route still require alias evidence
-  before the form can use that arrangement.
+  Management's worker update, Preview applies it after the authored blocks. A block
+  beside any other update of the worker's record (another block, Case Management's
+  worker update, an advanced load of the record, or the record an entry that shares
+  the form loads in place of one of its cases) is held as written under
+  `questions/a-savetocase-update-of-commcare-user-beside-another-update-of-the-worker-s-record`
+  (`caseManagement/index.ts::workerUpdatesBesideAnother`): every such change is an
+  update, and a device and HQ's server both apply one case's updates in the form's order.
 - **Separate changes to the same case**. HQ appends the managed changes
   after authored nodes in the submission. A form that opens an existing case
   can keep a direct authored change followed by its managed write, including
@@ -1169,9 +1188,33 @@ A change that holds one removes its line.
   `questions/savetocase-reaches-registration-case-before-managed-create`
   when the source establishes this order. Formplayer observes the refusal
   before the submission gets to HQ. `validateCaseOperations` checks the same
-  dependency for Nova-authored changes. Other overlaps the model cannot
-  order still stand under
-  `questions/a-savetocase-change-of-the-form-s-own-case-beside-the-form-s-own-change-of-it`.
+  dependency for Nova-authored changes; a Basic child or advanced open create
+  that an earlier block updates or closes is kept out of Case Management
+  (`case-changed-before-create`).
+  A positioned block that sets something of a case an HQ case action may set
+  too is held as written under
+  `questions/a-positioned-case-change-coupled-to-an-hq-case-action`
+  (`operationOrder.ts::positionedChangesBesideCaseManagement`): the device
+  keeps the submitted order's result until sync and HQ's server its
+  create-first result after, Preview plays both, and the builder states both
+  (`lib/doc/casePlacements.ts::caseChangeOrderNotes`). A block of the case
+  a follow-up or close form loads that writes what the own change writes, or
+  closes the case, beside an own change the entries above do not name (one
+  that is a Save to Case block itself, on a several-case form or where Case
+  Management cannot state it, or an `external_id` beside Case Management's) is
+  held as written under
+  `questions/a-savetocase-change-of-the-form-s-own-case-beside-the-form-s-own-change-of-it`
+  (`placement.ts::ownCaseChangesBesideOwn`). A block that writes what the
+  own change writes or closes the case, on a registration ahead of the
+  create, reads under the registration refusal where Case Management's Basic
+  registration creates the case; where the own change is a Save to Case
+  block or an Advanced open action, the change never runs, or the change is
+  not a block, the form reads under
+  `questions/a-change-of-a-registration-s-new-case-ahead-of-the-change-that-creates-it`
+  (`caseManagement/index.ts::settleCaseChanges`). A device stops a change of
+  a case it does not hold, and a keyed create may name a case an earlier
+  submission made, so whether CommCare takes the form depends on the
+  create's case ID; no walk has decided those shapes.
 - **A Save to Case block a runtime refuses or does not act on as written**: one finding at the
   block, read in `caseManagement/saveToCase.ts::readBlock` where the source spells it and in
   `caseManagement/index.ts::settleCaseChanges` by the gate's typed `details.reason` otherwise. A

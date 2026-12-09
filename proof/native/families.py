@@ -127,6 +127,9 @@ FAMILIES = {
         _script("localization", "emit-localization-evidence.ts"),
         _script("location", "emit-location-evidence.ts"),
         _script("lookup", "emit-lookup-evidence.ts"),
+        # Nova's lookup workbook writer and readers bundled for the image's Node, which
+        # proof/hq/test_assigned_lookup_runtime.py runs on the rows and workbooks HQ makes.
+        Family("lookup-workbooks", ("node", "proof/native/producers/build-lookup-workbook-tools.mjs")),
         _script("media", "emit-media-evidence.ts"),
         _script("menu-screens", "emit-menu-screens-evidence.ts"),
         _script("navigation", "emit-navigation-evidence.ts"),

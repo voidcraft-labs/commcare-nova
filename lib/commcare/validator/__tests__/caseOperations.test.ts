@@ -146,13 +146,118 @@ it("admits authored writes before an appended Basic action, including shared pro
 	form.caseOperations = [managed, positioned("nickname")];
 	expect(validateCandidate(doc)).toEqual([]);
 
-	// Without an emit-ready question, the plan can't establish the
-	// position of the appended Basic write.
+	// Both blocks update the case, so a device and HQ's server apply them in
+	// the submitted order wherever the plan puts the Basic write.
 	doc.fields[TEXT] = { ...doc.fields[TEXT], id: "first.name" };
 	expect(validateCandidate(doc).map(({ code }) => code)).toEqual([
-		"CASE_CHANGE_POSITION_INVALID",
 		"INVALID_FIELD_ID",
 	]);
+});
+
+describe("a positioned case change beside a Case Management action", () => {
+	function positionedBeside(
+		positioned: TargetedCaseOperation,
+		managed: (own: CaseOperation) => readonly CaseOperation[],
+	) {
+		const { doc, formUuid } = fixture();
+		const form = doc.forms[formUuid];
+		const own = form.caseOperations?.find(
+			(operation) => operation.action === "own",
+		);
+		if (!own) throw new Error("Expected the form's own managed operation.");
+		addFixtureField(doc, formUuid, {
+			uuid: CASE_POSITION,
+			id: "at_position",
+			kind: "case_change",
+			operationUuid: positioned.uuid,
+		});
+		form.caseOperations = [...managed(own), positioned];
+		return { doc, formUuid };
+	}
+	const basicOwn = (patch: Partial<CaseOperation>) => (own: CaseOperation) => [
+		{
+			...own,
+			placement: { kind: "basic", slot: "own" },
+			...patch,
+		} as CaseOperation,
+	];
+	const possiblySameCase = {
+		uuid: SECOND,
+		id: "at_position",
+		caseType: "patient",
+		target: { kind: "expression", expr: term(literal("possible-same-case")) },
+	} as const;
+
+	it("holds a rename, an owner and a close of a case the Basic update renames", () => {
+		for (const positioned of [
+			{
+				...possiblySameCase,
+				action: "update",
+				rename: term(literal("From the positioned block")),
+			},
+			{
+				...possiblySameCase,
+				action: "update",
+				owner: term(literal("positioned-owner")),
+			},
+			{ ...possiblySameCase, action: "close" },
+		] satisfies TargetedCaseOperation[]) {
+			const { doc } = positionedBeside(
+				positioned,
+				basicOwn({
+					name: term(formField(TEXT)),
+					owner: term(formField(TEXT)),
+				}),
+			);
+			expect(validateCandidate(doc)).toEqual([]);
+		}
+	});
+
+	it("keeps a child case out of Case Management when a positioned block updates it first", () => {
+		// Case Management opens a child case only of a type the app's menus
+		// hold, so the child is a patient of the selected patient.
+		const child = create({
+			caseType: "patient",
+			name: term(formField(TEXT)),
+			placement: { kind: "basic", slot: "subcase", index: 0 },
+			links: [
+				{
+					identifier: "parent",
+					targetType: "patient",
+					target: { kind: "session" },
+					relationship: "child",
+				},
+			],
+		});
+		const positioned: TargetedCaseOperation = {
+			uuid: SECOND,
+			id: "at_position",
+			action: "update",
+			caseType: "patient",
+			target: { kind: "op", opUuid: CREATE },
+			writes: [{ property: "nickname", value: term(literal("early")) }],
+		};
+		// HQ appends a Basic child's create after the authored block, and a
+		// device refuses an update of a case it doesn't hold yet
+		// (`CaseXmlParser.loadCase`), so a held Basic slot can't stay...
+		const { doc } = positionedBeside(positioned, (own) => [
+			{ ...own, placement: { kind: "basic", slot: "own" } },
+			child,
+		]);
+		expect(
+			validateCandidate(doc).map(({ code, details }) => [
+				code,
+				details?.reason,
+			]),
+		).toEqual([["HELD_PLACEMENT_INEXPRESSIBLE", "case-changed-before-create"]]);
+		// ...and with no held slot the child is saved ahead of the block.
+		const { placement: _held, ...unplaced } = child;
+		const fresh = positionedBeside(positioned, (own) => [
+			{ ...own, placement: { kind: "basic", slot: "own" } },
+			unplaced,
+		]);
+		expect(validateCandidate(fresh.doc)).toEqual([]);
+	});
 });
 
 it("admits one action for a closing block that only saves case properties", () => {
