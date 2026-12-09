@@ -5283,11 +5283,13 @@ def _search_and_menus():
                 "/modules",
                 standing=manifest_usage.HELD,
             ),
+            # A child in the run after its parent is the ordinary order ``application-and-settings/modules`` holds.
             accepted(
                 "app",
                 _app([plain(), plain(unique_id="c", root_module_id="p"), plain(unique_id="s")]),
                 "schema:Application.modules",
                 "/modules",
+                standing=manifest_usage.HELD,
             ),
         ),
         "menus-and-case-lists/module-unique-id-missing": (
