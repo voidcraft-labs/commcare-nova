@@ -52,6 +52,7 @@ import { sharedRecordFinding } from "./recordFindings";
 import { APP_RULES } from "./rules/app";
 import { runFieldRules } from "./rules/field";
 import { entryPlanContext, runFormRules } from "./rules/form";
+import { groupedRootCaseNeverChosen } from "./rules/groupedRootCase";
 import { MEDIA_ASSET_RULES } from "./rules/media";
 import { MODULE_RULES } from "./rules/module";
 import {
@@ -135,6 +136,9 @@ const SCOPE_EXEMPT_CODES: ReadonlySet<ValidationErrorCode> = new Set([
 	// A child form's entry reads its root menu's first form, so a batch in
 	// the root can strand a form of the child.
 	"NESTED_MENU_NEW_CASE_TAKES_ROOT_CASE",
+	// A submenu's entry reads its root menu's first form and every form of
+	// the root's screen, so a batch in the root can strand the submenu.
+	"NESTED_MENU_GROUPED_ROOT_CASE_NOT_CHOSEN",
 	"NO_MODULES",
 	"EMPTY_APP_NAME",
 	"APP_TEXT_UNREPRESENTABLE",
@@ -392,6 +396,7 @@ export function* structuralValidationSteps(
 	if (lookupFindings.length === 0) {
 		whole.push(...parentSelectionConflicts(doc, lookupContext));
 		whole.push(...rootSelectionTakesNewCase(doc, lookupContext));
+		whole.push(...groupedRootCaseNeverChosen(doc, lookupContext));
 	}
 
 	yield;

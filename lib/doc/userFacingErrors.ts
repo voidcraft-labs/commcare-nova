@@ -1270,6 +1270,12 @@ const USER_MESSAGE_BY_CODE: Record<
 		const root = q(det(e, "rootModuleName", ""));
 		return `${q(formName(e))} creates a new ${caseType} case, and ${q(modName(e))} sits under ${root}, whose first form opens a chosen ${caseType} case. CommCare HQ would give the new case that chosen case's place, so the form couldn't open. Move ${q(formName(e))} to a menu outside ${root}, or start ${root} with a form that doesn't open a chosen ${caseType} case.`;
 	},
+	NESTED_MENU_GROUPED_ROOT_CASE_NOT_CHOSEN: (e) => {
+		const root = q(det(e, "rootModuleName", ""));
+		const caseType = q(det(e, "caseType", ""));
+		const opener = det(e, "openerFormName", "");
+		return `${q(modName(e))} can't open under ${root}. The case list in ${root} groups its cases and the first form there opens a chosen ${caseType} case, so ${q(modName(e))} reads that case's group, but ${root} shows its forms before a case is chosen${opener === "" ? "" : `, because ${q(opener)} opens without one`}. ${opener === "" ? `Put a form that opens without a chosen case first in ${root}` : `Move ${q(opener)} to another menu or first in ${root}`}, stop grouping the cases in ${root}, or move ${q(modName(e))} out from under ${root}.`;
+	},
 	INVALID_CASE_TYPE_FORMAT: (e) =>
 		`${q(modName(e))}'s case type ${q(det(e, "caseType", ""))} holds a character a case type can't. Letters, numbers, underscores and hyphens all work.`,
 	CASE_TYPE_TOO_LONG: (e) =>

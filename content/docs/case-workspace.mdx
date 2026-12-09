@@ -479,6 +479,13 @@ Four things to know before you turn it on:
   on Android.** CommCare stops when the worker picks it from incomplete forms.
   That is CommCare's own behavior, the same for apps built in CommCare HQ.
 
+A menu under a grouped list reads the group of the case chosen in the list's
+menu, so that menu has to ask for its case before it shows its forms. Where it
+also shows a form that opens without a chosen case, such as a registration
+after its follow-up, Nova keeps a submenu of another case type out from under
+it and says what to change. [Organize an app with submenus](/docs/nested-menus) has the
+details.
+
 An action icon in a grouped tile uses the connected case. A body icon runs
 the heading icon’s action at the same position, even when you click it on a
 later row. Web Apps needs a heading action at that position to submit a form.

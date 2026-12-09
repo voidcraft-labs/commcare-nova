@@ -4310,6 +4310,21 @@ and the form, whose case block reads `case_id_new_<type>_0`, could not open ther
 refuses that form (`NESTED_MENU_NEW_CASE_TAKES_ROOT_CASE`), in a submenu that shows its forms
 above as in one that keeps its screen.
 
+**A submenu under a grouped list.** The same alignment carries the parent's first form's
+`<case datum>_parent_ids` (`get_extra_case_id_datums`, written where the parent's list groups
+its tiles) into every submenu entry. The companion reads the parent's chosen case, which a
+submenu of another case type or a survey submenu never chooses itself, so it is held only
+where a screen on the way asked for the case first. Where the parent's screen also lists a
+form that opens without a chosen case, it asks for nothing, and Core's computation of the
+companion throws as the worker chooses the submenu, on Web Apps (`MenuSession.computeDatum`)
+and Android (`SessionNavigator.handleCompute`) alike (`TileGroupingRuntimeTest`, whose
+scenarios bound it: a registration first carries no companion, a case list entry beside the
+follow-up still has the parent ask for its case, a submenu of the parent's own type chooses
+the case itself). The gate refuses the submenu (`NESTED_MENU_GROUPED_ROOT_CASE_NOT_CHOSEN`)
+and the reader refuses it on a bring-in. A parent list that chooses several cases is not
+covered: its companion reads the selection's own instance, which no native proof has opened
+without the selection.
+
 **Which case list entry a screen lists.** A case list entry is a view command, and Core lists
 a view only while the session still needs one of its datums (`MenuLoader.addRelevantCommandEntries`:
 `if (e.isView())`, skipped where `getNeededDatum(e) == null`); Formplayer and Android both list
