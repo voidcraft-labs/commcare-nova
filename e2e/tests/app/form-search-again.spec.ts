@@ -125,7 +125,7 @@ test("a form opens on its Search run again after each edit, and searches again w
 		await expect(noMatches).toBeVisible({ timeout: 20_000 });
 		const renamed = "Clients";
 		await saveEdit(page.context().request, fixture.appId, [
-			{ kind: "updateModule", uuid: moduleUuid, patch: { name: renamed } },
+			{ kind: "renameModule", uuid: moduleUuid, newId: renamed },
 		]);
 		await expect(main.locator("[data-results-title]")).toHaveText(renamed, {
 			timeout: 20_000,
