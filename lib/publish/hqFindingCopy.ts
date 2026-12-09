@@ -579,6 +579,8 @@ export const FIX_IN_HQ_ENTRY_SENTENCES: Readonly<Record<string, string>> = {
 
 	"menus-and-case-lists/null-entry-in-case-columns":
 		"One of this menu’s column entries is missing its definition. CommCare HQ can’t open the Case List editor or build the app with that entry. You can restore a revision with valid columns in CommCare HQ and try again.",
+	"menus-and-case-lists/child-menu-reading-a-grouped-root-case-its-root-never-asks-for":
+		"Workers can't open this menu on Web Apps or Android. The menu it sits under groups the cases in its list, and that menu's first form opens a chosen case, so this menu reads that case's group, but the menu above shows its forms before a case is chosen. In CommCare HQ, you can make a form that opens without a chosen case the first form of the menu above or move it to another menu, stop grouping that list, or move this menu out from under it.",
 	"menus-and-case-lists/case-tile-group-uses-last-position":
 		"CommCare cannot use last() to open the grouped case list. In CommCare HQ’s Case List settings, you can choose a named connection or select it by a specific position.",
 	"menus-and-case-lists/case-tile-group-by-missing-connection-attribute":

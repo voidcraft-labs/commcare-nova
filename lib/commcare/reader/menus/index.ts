@@ -21,6 +21,7 @@ import {
 	firstMenuSharedCaseFrames,
 	linkCarriesFirstMenuCase,
 } from "../../validator/rules/formsInMenuAbove";
+import { groupedRootCaseNeverChosen } from "../../validator/rules/groupedRootCase";
 import { rootSelectionTakesNewCase } from "../../validator/rules/parentSelection";
 import { rethrowWorkStop } from "../../workMeter";
 import { type Claim, defineClaims, derived, refuse } from "../claims";
@@ -92,6 +93,10 @@ const CLAIMS = defineClaims("menus", {
 		"menus-and-case-lists/child-menu-form-creating-a-case-of-the-type-its-root-s-first-form-chooses",
 		null,
 	),
+	groupedRootCaseNotChosen: refuse(
+		"menus-and-case-lists/child-menu-reading-a-grouped-root-case-its-root-never-asks-for",
+		null,
+	),
 }) satisfies Record<string, Claim>;
 
 /** Every menu's registration block, its own navigation, each form's
@@ -113,14 +118,24 @@ export function readMenus(ctx: ReadContext, app: DraftApp): void {
  * build matches the new case's datum to the root's selection by case type
  * alone (`entries.py::EntriesHelper.add_parent_datums`), so the form cannot
  * open there; the finding stands at the form, where the entry facts would
- * otherwise part.
+ * otherwise part. And each child menu that reads the chosen case of a root
+ * menu whose case list groups its cases where no menu on the way asks for
+ * that case (`validator/rules/groupedRootCase.ts::groupedRootCaseNeverChosen`):
+ * HQ's build carries the root's group datum into the child's entries, and
+ * CommCare stops as the worker chooses the child menu; that finding stands
+ * at the child menu.
  */
 export function readRootSelectionsTaken(ctx: ReadContext, app: DraftApp): void {
 	let taken: readonly { readonly formUuid?: string }[];
+	let unchosen: readonly { readonly moduleUuid?: string }[];
 	try {
-		taken = rootSelectionTakesNewCase(provisionalDocument(ctx), {
+		const doc = provisionalDocument(ctx);
+		taken = rootSelectionTakesNewCase(doc, {
 			kind: "unavailable",
 		}).map((error) => ({ formUuid: error.location.formUuid }));
+		unchosen = groupedRootCaseNeverChosen(doc, { kind: "unavailable" }).map(
+			(error) => ({ moduleUuid: error.location.moduleUuid }),
+		);
 	} catch (error) {
 		rethrowWorkStop(error);
 		// A document the projection cannot walk is the entry facts' to report.
@@ -132,6 +147,11 @@ export function readRootSelectionsTaken(ctx: ReadContext, app: DraftApp): void {
 			.find((one) => one.uuid === formUuid);
 		if (form !== undefined)
 			ctx.accounting.finding(CLAIMS.newCaseTakesRootCase, form.place);
+	}
+	for (const { moduleUuid } of unchosen) {
+		const module = app.modules.find((one) => one.uuid === moduleUuid);
+		if (module !== undefined)
+			ctx.accounting.finding(CLAIMS.groupedRootCaseNotChosen, module.place);
 	}
 }
 

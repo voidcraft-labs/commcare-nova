@@ -103,6 +103,25 @@ def conditional_registration_returning_to_search(authoring, app_id):
     })
 
 
+def child_menu_reading_a_grouped_root_case(authoring, app_id):
+    """Follow-ups' list laid out as a tile grouped by each case's parent, with Tools under it showing its survey in
+    Follow-ups' menu, and Calculators at the top level. HQ's build carries Follow-ups' group of parents into the
+    survey's entry, and Follow-ups, listing that survey beside its follow-up, asks for no case first."""
+    _set_each(
+        authoring,
+        app_id,
+        ("/modules/4/root_module_id", None),
+        ("/modules/3/root_module_id", {"$menu": 2}),
+        ("/modules/3/put_in_root", True),
+        ("/modules/2/case_details/short/case_tile_template", "custom"),
+        *_tile_cells(2, 0, 0),
+        (
+            "/modules/2/case_details/short/case_tile_group",
+            {"index_identifier": "parent", "header_rows": 1, "doc_type": "CaseTileGroupConfig"},
+        ),
+    )
+
+
 def child_menu_registering_its_root_s_case_type(authoring, app_id):
     """Tools made a list of households under Follow-ups, whose first form chooses a household, its own form registering
     one."""
