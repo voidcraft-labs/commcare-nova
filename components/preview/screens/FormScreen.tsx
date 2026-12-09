@@ -668,22 +668,27 @@ function SearchBeforeForm({
 						? runtimeMessage(language, "searchResultsLoading")
 						: (error ?? runtimeMessage(language, "searchResultsRefusalBody"))}
 				</p>
-				{!waiting && (
-					<button
-						type="button"
-						className={FORM_PRIMARY_ACTION_CLS}
-						onClick={
-							result.state.kind === "error"
-								? result.retry
-								: () => navigate.openCaseList(menu)
-						}
-					>
-						{runtimeMessage(
-							language,
-							result.state.kind === "error" ? "tryAgain" : "goToSearch",
-						)}
-					</button>
-				)}
+				{/* A time zone the server cannot read: the message says what to
+				 * change, and trying again finds the same. */}
+				{!waiting &&
+					!(
+						result.state.kind === "error" && result.state.reason === "time-zone"
+					) && (
+						<button
+							type="button"
+							className={FORM_PRIMARY_ACTION_CLS}
+							onClick={
+								result.state.kind === "error"
+									? result.retry
+									: () => navigate.openCaseList(menu)
+							}
+						>
+							{runtimeMessage(
+								language,
+								result.state.kind === "error" ? "tryAgain" : "goToSearch",
+							)}
+						</button>
+					)}
 			</section>
 		);
 	}
@@ -4150,7 +4155,17 @@ function ReadyFormScreen({
 					{runtimeMessage(language.language, "searchResultsLoading")}
 				</div>
 			) : null}
-			{readsSearchResults && searchResults.state.kind === "error" ? (
+			{readsSearchResults &&
+			searchResults.state.kind === "error" &&
+			searchResults.state.reason === "time-zone" ? (
+				<div
+					role="alert"
+					data-time-zone-unreadable
+					className="mx-6 mt-4 rounded-lg border border-nova-amber/30 bg-nova-amber/[0.06] px-3 py-2 text-sm leading-relaxed text-nova-text-secondary"
+				>
+					{searchResults.state.message}
+				</div>
+			) : readsSearchResults && searchResults.state.kind === "error" ? (
 				<div
 					role="alert"
 					className="mx-6 mt-4 flex items-center justify-between gap-3 rounded-lg border border-nova-amber/30 bg-nova-amber/[0.06] px-3 py-2 text-sm leading-relaxed text-nova-text-secondary"

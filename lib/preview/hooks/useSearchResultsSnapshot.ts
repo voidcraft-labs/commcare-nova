@@ -73,10 +73,13 @@ export type SearchResultsSnapshotState =
 	| {
 			readonly kind: "error";
 			readonly message: string;
-			/** The device's cases the search reads didn't load: the form
-			 * shows `searchDeviceCasesLoadFailed`, the case list's own copy,
-			 * and its retry reads them again. */
-			readonly reason?: "device-cases";
+			/** `device-cases`: the device's cases the search reads didn't
+			 * load, so the form shows `searchDeviceCasesLoadFailed`, the case
+			 * list's own copy, and its retry reads them again. `time-zone`:
+			 * the server cannot read the worker's time zone, which the
+			 * results are read in, so the form shows `message` and offers no
+			 * Try again, since reading again finds the same. */
+			readonly reason?: "device-cases" | "time-zone";
 	  };
 
 /** Who and what a refusal's copy names: the language the worker reads, the
@@ -117,6 +120,10 @@ export function searchResultsLoadState(
 			);
 			return { kind: "invalid-search", message: `${copy.title}. ${copy.body}` };
 		}
+		case "error":
+			return loaded.timeZone === undefined
+				? { kind: "error", message: loaded.message }
+				: { kind: "error", message: loaded.message, reason: "time-zone" };
 		default:
 			return { kind: "error", message: loaded.message };
 	}

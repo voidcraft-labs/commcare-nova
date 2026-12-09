@@ -87,6 +87,7 @@ import {
 	previewCaseSelectionMaximum,
 	STANDARD_CASE_SELECTION_MAXIMUM,
 } from "@/lib/domain/caseSelectionLimits";
+import { unreadableViewerTimeZoneMessage } from "@/lib/domain/deviceTimeZone";
 import type { Expression } from "@/lib/domain/expression";
 import { unhandledKindMessage } from "@/lib/domain/expression/errors";
 import { caseQueryReadingFor } from "@/lib/domain/expression/temporalType";
@@ -488,6 +489,21 @@ function readsSearchPopulation(
 
 /** What a running list read asks: its live document and settings, the
  * worker it reads as and what that worker searched. */
+/** A read the worker's time zone decides, which the server cannot read:
+ * the screen says so in place of what it reads, with no Try again
+ * (`caseDataBindingTypes.ts::ReadErrorResult`). */
+function unreadableTimeZoneResult(err: ViewerTimeZoneUnreadableError): {
+	readonly kind: "error";
+	readonly message: string;
+	readonly timeZone: string;
+} {
+	return {
+		kind: "error",
+		message: unreadableViewerTimeZoneMessage(err.reported),
+		timeZone: err.reported,
+	};
+}
+
 type RunningCaseReadArgs = {
 	appId: string;
 	caseType: string;
@@ -506,7 +522,8 @@ type RunningCaseReadArgs = {
 	automaticSelection?: true;
 	/**
 	 * The viewer's IANA timezone — drives `format-date` rendering in
-	 * calculated columns (device-local parity). Omitted falls back to UTC.
+	 * calculated columns (device-local parity). Omitted reads UTC; an id the
+	 * server cannot read refuses the read (`ViewerTimeZoneUnreadableError`).
 	 */
 	viewerTimeZone?: string;
 	/** Which persona Preview is running as, if any. A SELECTOR — the
@@ -1183,7 +1200,7 @@ export async function loadCasesAction(
 		// A time zone the server cannot read: the worker's dates would be read
 		// in some other zone, so the screen says which zone and stops.
 		if (err instanceof ViewerTimeZoneUnreadableError)
-			return { kind: "error", message: err.message };
+			return unreadableTimeZoneResult(err);
 		const refusal = serverPreviewDataRefusalOf(err);
 		if (refusal !== undefined)
 			return { kind: "data-refused", reason: refusal.reason };
@@ -1437,7 +1454,7 @@ export async function loadSearchResultsSnapshotAction(
 		// A time zone the server cannot read: the worker's dates would be read
 		// in some other zone, so the screen says which zone and stops.
 		if (err instanceof ViewerTimeZoneUnreadableError)
-			return { kind: "error", message: err.message };
+			return unreadableTimeZoneResult(err);
 		const refusal = serverPreviewDataRefusalOf(err);
 		if (refusal !== undefined)
 			return { kind: "data-refused", reason: refusal.reason };
@@ -1587,7 +1604,7 @@ export async function keepStandingSearchAction(
 		// A time zone the server cannot read: the worker's dates would be read
 		// in some other zone, so the screen says which zone and stops.
 		if (err instanceof ViewerTimeZoneUnreadableError)
-			return { kind: "error", message: err.message };
+			return unreadableTimeZoneResult(err);
 		const refusal = serverPreviewDataRefusalOf(err);
 		if (refusal !== undefined)
 			return { kind: "data-refused", reason: refusal.reason };
@@ -2223,7 +2240,7 @@ export async function loadCaseDataAction(
 		if (err instanceof AppAccessError)
 			return { kind: "error", message: "App not found." };
 		if (err instanceof ViewerTimeZoneUnreadableError)
-			return { kind: "error", message: err.message };
+			return unreadableTimeZoneResult(err);
 		const refusal = serverPreviewDataRefusalOf(err);
 		if (refusal !== undefined)
 			return { kind: "data-refused", reason: refusal.reason };

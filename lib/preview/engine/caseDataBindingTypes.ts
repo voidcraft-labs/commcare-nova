@@ -189,7 +189,19 @@ export type LoadCasesResult =
 	| PreviewUnavailableResult
 	| PreviewDataRefusedResult
 	| { kind: "unauthenticated" }
-	| { kind: "error"; message: string };
+	| ReadErrorResult;
+
+/**
+ * A read that failed. `timeZone` is set where it failed because the server
+ * cannot read the time zone the worker's browser reported
+ * (`ViewerTimeZoneUnreadableError`): reading it again finds the same, so a
+ * screen shows `message` in place of what it reads, with no Try again.
+ */
+export type ReadErrorResult = {
+	kind: "error";
+	message: string;
+	timeZone?: string;
+};
 
 /** A read a phone stops on because it reads data the worker's device lacks
  *  (`dataRefusal.ts`): a worker-data key such as the place of a worker
@@ -235,7 +247,7 @@ export function isPreviewUnavailable<T extends { readonly kind: string }>(
 export type LoadCaseCountResult =
 	| { kind: "count"; count: number }
 	| { kind: "unauthenticated" }
-	| { kind: "error"; message: string };
+	| ReadErrorResult;
 
 export type LoadPersonaOwnedCaseCountResult =
 	| LoadCaseCountResult
@@ -284,7 +296,7 @@ export type CountClaimedCasesResult =
 export type ConversionImpactResult =
 	| ({ kind: "impact" } & ConversionImpact)
 	| { kind: "unauthenticated" }
-	| { kind: "error"; message: string };
+	| ReadErrorResult;
 
 /**
  * One kept value as it crosses the Server Action wire —
@@ -314,19 +326,19 @@ export type { CasePropertyDataType, ParkedValueStanding };
 export type LoadParkedValuesResult =
 	| { kind: "entries"; entries: ParkedValueEntryWire[] }
 	| { kind: "unauthenticated" }
-	| { kind: "error"; message: string };
+	| ReadErrorResult;
 
 /** Result of the review surface's explicit restore. `kept` counts entries that stayed parked (blocked, vanished, dismissed, or foreign) — the client re-lists to show why. `displaced` counts occupying values the put back archived under Dismissed instead of destroying. */
 export type RestoreParkedValuesResult =
 	| { kind: "restored"; restored: number; kept: number; displaced: number }
 	| { kind: "unauthenticated" }
-	| { kind: "error"; message: string };
+	| ReadErrorResult;
 
 /** Result of toggling the soft archive on kept entries. */
 export type SetParkedValuesDismissedResult =
 	| { kind: "toggled"; count: number }
 	| { kind: "unauthenticated" }
-	| { kind: "error"; message: string };
+	| ReadErrorResult;
 
 /**
  * Result of the Replace path (write a replacement value to the case,
@@ -340,7 +352,7 @@ export type ReplaceParkedValueResult =
 	| { kind: "invalid-value"; failures: readonly CasePropertyFailure[] }
 	| { kind: "not-found" }
 	| { kind: "unauthenticated" }
-	| { kind: "error"; message: string };
+	| ReadErrorResult;
 
 /**
  * Result of loading the Filters-section live-preview rows + count.
@@ -391,7 +403,7 @@ export type LoadFilterPreviewResult =
 	 */
 	| { kind: "invalid-blueprint"; message: string }
 	| { kind: "unauthenticated" }
-	| { kind: "error"; message: string };
+	| ReadErrorResult;
 
 /**
  * Result of loading a single case by id (the case-loading form
@@ -424,7 +436,7 @@ export type LoadCaseDataResult =
 	| PreviewUnavailableResult
 	| PreviewDataRefusedResult
 	| { kind: "unauthenticated" }
-	| { kind: "error"; message: string };
+	| ReadErrorResult;
 
 /**
  * Result of seeding sample cases. `inserted` surfaces the actual
@@ -453,7 +465,7 @@ export type PopulateSampleCasesResult =
 	  }
 	| PreviewUnavailableResult
 	| { kind: "unauthenticated" }
-	| { kind: "error"; message: string };
+	| ReadErrorResult;
 
 /**
  * One submission, derived from a completed form. `kind` mirrors `FormType`

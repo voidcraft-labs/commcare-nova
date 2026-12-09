@@ -55,6 +55,18 @@ export function fixedOffsetZone(zone: string): FixedOffset | undefined {
 		: undefined;
 }
 
+/** The heading of a screen that stops on a time zone the server cannot
+ * read, above `unreadableViewerTimeZoneMessage`. */
+export const UNREADABLE_VIEWER_TIME_ZONE_TITLE =
+	"I couldn't read your computer's time zone";
+
+/** What a case list, a case's details or a Search's results say in place of
+ * what they read when the server cannot read the time zone the browser
+ * reported. Reading it again finds the same, so it offers no Try again. */
+export function unreadableViewerTimeZoneMessage(reported: string): string {
+	return `Your computer reports the time zone ${reported}, which I can't read, so I can't show these dates and times as a device in your time zone would. You can set your computer to another time zone, then reload this page.`;
+}
+
 /** What a worker reads when the server cannot read the time zone their
  * browser reported, so the form's dates cannot be checked. */
 export function unknownDeviceTimeZoneMessage(reported: string): string {

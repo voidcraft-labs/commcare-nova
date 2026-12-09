@@ -144,7 +144,13 @@ export type LoadSearchResultsSnapshotResult =
 			readonly message: string;
 	  }
 	| { readonly kind: "unauthenticated" }
-	| { readonly kind: "error"; readonly message: string };
+	| {
+			readonly kind: "error";
+			readonly message: string;
+			/** The time zone the worker's browser reported, where the server
+			 *  cannot read it (`caseDataBindingTypes.ts::ReadErrorResult`). */
+			readonly timeZone?: string;
+	  };
 
 export type LoadCaseDatabaseSnapshotResult =
 	| { readonly kind: "data"; readonly snapshot: CaseDatabaseSnapshot }

@@ -70,9 +70,11 @@ import { useSelectedPreviewIdentity } from "./useSelectedPreviewIdentity";
 function refusalMessage(
 	result: Exclude<KeepStandingSearchResult, { kind: "kept" }>,
 ): string {
-	return result.kind === "invalid-search"
-		? STANDING_SEARCH_CHANGED
-		: SEARCH_RUN_AGAIN_FAILED;
+	if (result.kind === "invalid-search") return STANDING_SEARCH_CHANGED;
+	// A time zone the server cannot read: the message says what to change.
+	if (result.kind === "error" && result.timeZone !== undefined)
+		return result.message;
+	return SEARCH_RUN_AGAIN_FAILED;
 }
 
 export function StandingSearchKeeper() {

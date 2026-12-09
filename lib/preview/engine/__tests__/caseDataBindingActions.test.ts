@@ -32,7 +32,7 @@ import {
 	USERCASE_CASE_TYPE,
 	type Uuid,
 } from "@/lib/domain";
-import { unknownDeviceTimeZoneMessage } from "@/lib/domain/deviceTimeZone";
+import { unreadableViewerTimeZoneMessage } from "@/lib/domain/deviceTimeZone";
 import type { Expression } from "@/lib/domain/expression";
 import {
 	dateAdd,
@@ -2753,7 +2753,9 @@ describe("loadCasesAction", () => {
 		);
 	});
 
-	it("names a time zone the server cannot read in place of the list, as a form's opening does", async () => {
+	/* The action's answer only: the screens render it through
+	 * `searchResultsLoadState` and `CaseListScreen`, which Playwright holds. */
+	it("answers a list read in a time zone the server cannot read with that zone, unreported", async () => {
 		const { getSession } = await import("@/lib/auth-utils");
 		const { withProjectContext } = await import("@/lib/case-store");
 		const { log } = await import("@/lib/logger");
@@ -2784,7 +2786,8 @@ describe("loadCasesAction", () => {
 				}),
 			).toEqual({
 				kind: "error",
-				message: unknownDeviceTimeZoneMessage("Nowhere/Land"),
+				message: unreadableViewerTimeZoneMessage("Nowhere/Land"),
+				timeZone: "Nowhere/Land",
 			});
 			expect(reported).not.toHaveBeenCalled();
 		} finally {

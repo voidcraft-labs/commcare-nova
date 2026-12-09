@@ -51,6 +51,7 @@ import { RESERVED_SCALAR_COLUMN_BY_PROPERTY } from "@/lib/case-store/sql/dataTyp
 import type { BlueprintDoc } from "@/lib/domain";
 import { pickByKeys } from "@/lib/domain";
 import { blueprintDocSchema } from "@/lib/domain/blueprint";
+import { unreadableViewerTimeZoneMessage } from "@/lib/domain/deviceTimeZone";
 import { canonicalJsonText } from "@/lib/utils/canonicalJsonText";
 import type {
 	CaseRow,
@@ -400,7 +401,10 @@ export function mapFilterPreviewError(err: unknown): LoadFilterPreviewResult {
 		return { kind: "schema-not-synced", caseType: err.caseType };
 	}
 	if (err instanceof ViewerTimeZoneUnreadableError) {
-		return { kind: "error", message: err.message };
+		return {
+			kind: "error",
+			message: unreadableViewerTimeZoneMessage(err.reported),
+		};
 	}
 	return {
 		kind: "error",
@@ -453,7 +457,9 @@ export function mapSubmitFormError(err: unknown): SubmissionResult {
  * The browser's IANA timezone, sent with case-data reads so calculated
  * columns' `format-date` renders wall time the way the device would —
  * in Preview the author's browser stands in for the device. The server
- * validates the name and falls back to UTC.
+ * reads it as Preview does (`lib/domain/deviceTimeZone.ts`), and refuses a
+ * read whose dates depend on an id it cannot read
+ * (`ViewerTimeZoneUnreadableError`).
  */
 export function viewerTimeZone(): string {
 	return Intl.DateTimeFormat().resolvedOptions().timeZone;
