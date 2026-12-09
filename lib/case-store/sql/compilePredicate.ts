@@ -756,8 +756,8 @@ function compileSharingOperands(
 					bindOnce(
 						scope.aliases.get(operand) as string,
 						values[index] as AliasableExpression<unknown>,
-						() => body,
-					) as Expression<SqlBool>,
+						() => sql<SqlBool>`${body}`,
+					),
 				combine(compiled),
 			);
 		shared = shared.filter((_, index) => values[index] !== undefined);
