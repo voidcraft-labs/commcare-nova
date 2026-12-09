@@ -660,6 +660,14 @@ def text_with_literal_prefix_greater_than_text(authoring, app_id):
               "text-with-literal-prefix-greater-than-text")
 
 
+def finished_after_a_time_finer_than_a_millisecond(authoring, app_id):
+    """A calculation comparing ``finished_at`` with a time written to a ten-thousandth of a second, which Core
+    compares as it compares any date and time (``XPathCmpExpr``, ``FunctionUtils.toNumeric``) and Nova's checker
+    keeps to the millisecond."""
+    _language(authoring, app_id, "if(/data/finished_at > '2020-01-01T10:00:00.1234', 'later', 'not later')",
+              "finished-after-a-time-finer-than-a-millisecond")
+
+
 def choice_name_on_a_lookup_select(authoring, app_id):
     """``farmer_name`` shown where ``jr:choice-name`` of ``crop``, a select whose choices come from a table, is
     ``Maize``."""

@@ -477,6 +477,14 @@ def callout_with_unspaced_integer_sum(authoring, app_id):
     named_callout(authoring, app_id, value="1+2")
 
 
+def callout_without_a_name(authoring, app_id):
+    """Patients' fixed-text lookup with an empty name, as HQ's import keeps it: the Case List page asks for a
+    name (``case_list_lookup.html``, a required input), and HQ's build then writes the lookup with none
+    (``suite_xml/sections/details.py``, ``name=detail.lookup_name or None``)."""
+    fixed_text_callout(authoring, app_id)
+    ops.set_json(authoring, app_id, "/modules/0/case_details/short/lookup_name", "")
+
+
 def callout_with_partly_spaced_integer_sum(authoring, app_id):
     """The legacy worker spelling with just one space remains held for review."""
     named_callout(authoring, app_id, value="1+ 2")
@@ -1102,6 +1110,37 @@ def registration_of_another_type_under_a_first_menu(authoring, app_id):
     )
 
 
+_CONDITION_ALWAYS = {"type": "always", "question": None, "answer": None, "operator": "=", "doc_type": "FormActionCondition"}
+
+
+def registration_of_another_type_opening_a_household_under_a_first_menu(authoring, app_id):
+    """The registration above, opening a household beside its patient: HQ gives that subcase a new-case datum of
+    the household type (``entries.py::EntriesHelper.get_new_case_id_datums_meta``), which the return matches to the
+    households' first-menu ``case_id`` by type (``workflow.py::_find_best_match``) and carries ahead of Follow-ups'
+    patient list."""
+    registration_of_another_type_under_a_first_menu(authoring, app_id)
+    ops.set_json(
+        authoring,
+        app_id,
+        "/modules/0/forms/0/actions/subcases/-",
+        {
+            "case_type": "household",
+            "name_update": {
+                "question_path": "/data/head_name",
+                "update_mode": "always",
+                "doc_type": "ConditionalCaseUpdate",
+            },
+            "repeat_context": "",
+            "relationship": "child",
+            "condition": _CONDITION_ALWAYS,
+            "reference_id": "parent",
+            "case_properties": {},
+            "close_condition": {**_CONDITION_ALWAYS, "type": "never"},
+            "doc_type": "OpenSubCaseAction",
+        },
+    )
+
+
 
 def search_only_column_in_a_tile(authoring, app_id):
     """Follow-ups' list laid out as a tile, its search-only village column given a cell."""
@@ -1463,6 +1502,13 @@ def tile_grouped_by_a_child_connection(authoring, app_id):
 def tile_grouped_by_the_first_connection_s_kind(authoring, app_id):
     """Cases grouped by the kind of their first connection, whatever its name."""
     _tile_grouped_by_index(authoring, app_id, "*[1]/@relationship", with_body=True)
+
+
+def tile_grouped_by_a_connection_that_has_a_kind(authoring, app_id):
+    """Cases grouped by their parent connection where it carries a kind, a test on the attribute's presence
+    (``parent[@relationship]``) that HQ's Case List page keeps as typed (``views/modules.py``,
+    ``CaseTileGroupConfig.index_identifier``)."""
+    _tile_grouped_by_index(authoring, app_id, "parent[@relationship]", with_body=True)
 
 
 def tile_heading_above_the_core_integer(authoring, app_id):

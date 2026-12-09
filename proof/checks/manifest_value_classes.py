@@ -18083,10 +18083,13 @@ def _first_menu_registration_return(use):
 def _registration_holds_first_menu_case(app, form_id, shared):
     """Whether a registration form's session holds a case HQ's return matches to the first menu's ``case_id``,
     by that ID or by its type (``workflow.py::_find_best_match`` over ``get_form_datums``): a basic follow-up's
-    own ``case_id``. A registration under another menu holds none: its parent passes on only the datums no one
-    chooses (``entries.py::EntriesHelper.add_parent_datums``), and the return matches none of those. ``None`` where
-    the export alone does not say: an advanced or shadow menu, a parent selection, or a follow-up under another
-    menu, whose datums HQ renames against its parent's."""
+    own ``case_id``, or a case the registration itself creates of the first menu's type, whose new-case datum
+    carries that type (``entries.py::EntriesHelper.get_new_case_id_datums_meta``: the active ``open_case`` under
+    its menu's type, and every subcase outside a repeat under its own, whatever its condition). Beyond those, a
+    registration under another menu holds none: its parent passes on only the datums no one chooses
+    (``entries.py::EntriesHelper.add_parent_datums``), and the return matches none of those. ``None`` where the
+    export alone does not say: an advanced or shadow menu, a parent selection, or a follow-up under another menu,
+    whose datums HQ renames against its parent's."""
     form = app.forms_by_id.get(form_id)
     reg_module = app.module_of(form) if form is not None else None
     if reg_module is None:
@@ -18094,8 +18097,11 @@ def _registration_holds_first_menu_case(app, form_id, shared):
     if reg_module.get("doc_type") != "Module" or (reg_module.get("parent_select") or {}).get("active"):
         return None
     if _requires(form) != "case":
+        opened = _actions(form).get("open_case")
+        creates = [reg_module.get("case_type")] if isinstance(opened, dict) and _active(opened) else []
+        creates += [each.get("case_type") for each in _subcases(form) if not each.get("repeat_context")]
         # A parent menu passes on only the datums no one chooses, and the return matches no such one.
-        return False
+        return shared in creates
     return None if reg_module.get("root_module_id") else True
 
 
