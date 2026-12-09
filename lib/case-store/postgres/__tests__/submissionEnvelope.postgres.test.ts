@@ -24,6 +24,7 @@ import {
 	type CaseOperation,
 	type CaseOperationWrite,
 	type CaseType,
+	calculatedColumn,
 	type OrganizationLevel,
 	type OwnCaseOperation,
 	type TargetedCaseOperation,
@@ -44,7 +45,10 @@ import {
 	term,
 	unowned,
 } from "@/lib/domain/expression";
-import { SEARCH_READING } from "@/lib/domain/expression/temporalType";
+import {
+	CASEDB_READING,
+	SEARCH_READING,
+} from "@/lib/domain/expression/temporalType";
 import { proseText } from "@/lib/domain/prose";
 import { buildSimpleBlueprint } from "../../__tests__/fixtures/simpleBlueprint";
 import {
@@ -157,7 +161,33 @@ const NARROW: CaseType = {
 	properties: [{ name: "notes", label: proseText("Notes"), data_type: "text" }],
 };
 
-const ALL_TYPES = [PATIENT, PATIENT_V2, VISIT, NARROW];
+// One record type in three declarations: `score` and `kept` as a whole
+// number, a decimal and text, `reading` as a decimal, a whole number and text.
+const tally = (
+	name: string,
+	score: "int" | "decimal" | "text",
+	reading: "int" | "decimal" | "text",
+): CaseType => ({
+	name,
+	properties: [
+		{ name: "score", label: proseText("Score"), data_type: score },
+		{ name: "kept", label: proseText("Kept"), data_type: score },
+		{ name: "reading", label: proseText("Reading"), data_type: reading },
+	],
+});
+const TALLY_INT = tally("tally_int", "int", "decimal");
+const TALLY_DECIMAL = tally("tally_decimal", "decimal", "int");
+const TALLY_TEXT = tally("tally_text", "text", "text");
+
+const ALL_TYPES = [
+	PATIENT,
+	PATIENT_V2,
+	VISIT,
+	NARROW,
+	TALLY_INT,
+	TALLY_DECIMAL,
+	TALLY_TEXT,
+];
 const SCHEMAS = buildCaseTypeMap(buildSimpleBlueprint(ALL_TYPES, APP_ID));
 let receiptSequence = 0;
 
@@ -4122,6 +4152,77 @@ describe("retype", () => {
 			}),
 		).toEqual([]);
 	});
+
+	it.each(["tally_decimal", "tally_text"] as const)(
+		"keeps the text a worker read when a whole number and a decimal change declaration (to %s)",
+		async (toCaseType) => {
+			const store = makeStore();
+			await store.insert({
+				appId: APP_ID,
+				row: {
+					case_id: SESSION_CASE_ID,
+					case_type: "tally_int",
+					case_name: "Tally",
+					status: "open",
+					properties: JSON.stringify({ score: 7, reading: 7 }),
+				},
+			});
+			// Text a whole-number declaration holds, as a retype keeps it.
+			await (dbHandle.db as Kysely<Database>)
+				.updateTable("cases")
+				.set({
+					properties: JSON.stringify({ score: 7, kept: "007", reading: 7 }),
+				})
+				.where("case_id", "=", SESSION_CASE_ID)
+				.execute();
+			const deviceText = async (caseType: string) => {
+				const columns = ["score", "kept", "reading"].map((property) =>
+					calculatedColumn(
+						testUuid(`tally-${property}`),
+						property,
+						term(prop(caseType, property)),
+					),
+				);
+				const [row] = await store.query({
+					reading: CASEDB_READING,
+					appId: APP_ID,
+					caseType,
+					caseTypeSchemas: SCHEMAS,
+					calculated: columns,
+				});
+				return columns.map((column) => row?.calculated?.[column.uuid]);
+			};
+			// A whole number reads `7`, a decimal's 7 reads `7.0`.
+			expect(await deviceText("tally_int")).toEqual(["7", "007", "7.0"]);
+
+			await submit(store, {
+				appId: APP_ID,
+				ordinary: { kind: "none" },
+				operations: rootProgram([
+					envOp(
+						operation({
+							uuid: OP_A,
+							action: "update",
+							caseType: "tally_int",
+							target: { kind: "session" },
+							retype: toCaseType,
+						}),
+					),
+				]),
+			});
+
+			expect(await deviceText(toCaseType)).toEqual(["7", "007", "7.0"]);
+			const stored = await (dbHandle.db as Kysely<Database>)
+				.selectFrom("cases")
+				.select(["case_type", "properties"])
+				.where("case_id", "=", SESSION_CASE_ID)
+				.executeTakeFirstOrThrow();
+			expect(stored).toEqual({
+				case_type: toCaseType,
+				properties: { score: "7", kept: "007", reading: "7.0" },
+			});
+		},
+	);
 
 	it("rejects a retype whose retained document the destination schema cannot hold", async () => {
 		const store = makeStore();

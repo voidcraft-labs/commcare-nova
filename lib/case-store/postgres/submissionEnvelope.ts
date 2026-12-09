@@ -184,11 +184,12 @@ export interface SubmissionEnvelopeHost {
 		appId: string,
 		caseType: string,
 	): Promise<ReadonlySet<string>>;
-	declaredDecimals(
+	/** The schema row's data type for each declared property. */
+	declaredTypes(
 		trx: Transaction<Database>,
 		appId: string,
 		caseType: string,
-	): Promise<ReadonlySet<string>>;
+	): Promise<ReadonlyMap<string, CasePropertyDataType>>;
 	/** Single-row insert core: validation, creation stamps, parent
 	 * edge — with the envelope's explicit id and owner override. */
 	insertCase(
@@ -3987,16 +3988,29 @@ async function applyRetypeEffect(
 			],
 		});
 	}
+	// CommCare's case block changes only the case type, so the case keeps
+	// each property as the text a worker read under the old declaration
+	// (`Case.getPropertyString`). A number Nova stored for a whole-number or
+	// decimal property keeps that text where the new declaration would read
+	// the stored number differently: a whole number's `7` under a decimal
+	// declaration would read `7.0`, a decimal's `7` under a whole-number one
+	// `7`. Text a number declaration held stays the text it was.
+	const sourceTypes = await host.declaredTypes(trx, appId, row.case_type);
+	const destinationTypes = await host.declaredTypes(trx, appId, toCaseType);
 	const retained: JsonObject = {};
+	const retainedNumbers = new Set<string>();
 	for (const [key, value] of Object.entries(row.properties)) {
-		if (key !== overwritten && sourceDeclared.has(key)) retained[key] = value;
+		if (key === overwritten || !sourceDeclared.has(key)) continue;
+		const sourceType = sourceTypes.get(key);
+		const numeric = sourceType === "int" || sourceType === "decimal";
+		retained[key] =
+			numeric &&
+			typeof value === "number" &&
+			destinationTypes.get(key) !== sourceType
+				? restoredCasePropertyText(value, sourceType)
+				: value;
+		if (numeric) retainedNumbers.add(key);
 	}
-	// A preexisting decimal is still a decimal when both record types
-	// declare the property that way, including its restored text spelling.
-	const sourceDecimals = await host.declaredDecimals(trx, appId, row.case_type);
-	const retainedDecimals = new Set(
-		Object.keys(retained).filter((property) => sourceDecimals.has(property)),
-	);
 	try {
 		await host.validateProperties(
 			trx,
@@ -4005,7 +4019,7 @@ async function applyRetypeEffect(
 				caseType: toCaseType,
 				properties: retained,
 			},
-			retainedDecimals,
+			retainedNumbers,
 		);
 	} catch (err) {
 		if (err instanceof CasePropertiesValidationError) {
@@ -4024,10 +4038,8 @@ async function applyRetypeEffect(
 	const finalDocument: JsonObject = { ...retained, ...patch };
 	for (const key of removals) delete finalDocument[key];
 	if (Object.keys(patch).length > 0) {
-		for (const property of Object.keys(patch))
-			retainedDecimals.delete(property);
-		for (const property of part.copiedCaseLeaves)
-			retainedDecimals.add(property);
+		for (const property of Object.keys(patch)) retainedNumbers.delete(property);
+		for (const property of part.copiedCaseLeaves) retainedNumbers.add(property);
 		await host.validateProperties(
 			trx,
 			{
@@ -4035,7 +4047,7 @@ async function applyRetypeEffect(
 				caseType: toCaseType,
 				properties: finalDocument,
 			},
-			retainedDecimals,
+			retainedNumbers,
 		);
 	}
 	await trx
