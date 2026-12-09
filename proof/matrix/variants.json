@@ -57388,5 +57388,252 @@
 			}
 		},
 		"holds": []
+	},
+	{
+		"id": "hq-search/search-button-shown-by-a-joined-text",
+		"base": "hq-search",
+		"entry": "case-search/search-button-display-condition-outside-predicate",
+		"standing": "not-yet",
+		"place": {
+			"kind": "search",
+			"menu": 0,
+			"name": "Clients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/search_button_display_condition",
+			"value": "join(' ', 'a', 'b') = 'a b'"
+		}
+	},
+	{
+		"id": "hq-search/owner-exclusion-joined-from-fixed-owners",
+		"base": "hq-search",
+		"entry": "case-search/blacklisted-owner-ids-expression-outside-valueexpression",
+		"standing": "not-yet",
+		"place": {
+			"kind": "search",
+			"menu": 1,
+			"name": "Active clients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/1/search_config/blacklisted_owner_ids_expression",
+			"value": "join(' ', 'owner-a', 'owner-b')"
+		}
+	},
+	{
+		"id": "hq-search/choices-filtered-by-a-joined-row-text",
+		"base": "hq-search",
+		"entry": "case-search/itemset-nodeset-filter-predicate-outside-predicate",
+		"standing": "not-yet",
+		"place": {
+			"kind": "search",
+			"menu": 0,
+			"name": "Clients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties/5",
+			"value": {
+				"name": "district",
+				"label": {
+					"en": "District"
+				},
+				"hint": {},
+				"hidden": false,
+				"allow_blank_value": false,
+				"exclude": false,
+				"required": {
+					"test": null,
+					"text": {},
+					"doc_type": "Assertion"
+				},
+				"validations": [],
+				"itemset": {
+					"instance_id": "item-list:districts",
+					"nodeset": "instance('item-list:districts')/districts_list/districts[contains(join(' ', id, name), 'valley')]",
+					"value": "id",
+					"sort": "name",
+					"label": "name",
+					"doc_type": "Itemset"
+				},
+				"is_group": false,
+				"doc_type": "CaseSearchProperty",
+				"input_": "select1"
+			}
+		}
+	},
+	{
+		"id": "hq-search/starting-value-joined-from-two-texts",
+		"base": "hq-search",
+		"entry": "case-search/default-value-outside-valueexpression",
+		"standing": "not-yet",
+		"place": {
+			"kind": "search",
+			"menu": 0,
+			"name": "Clients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties/1/default_value",
+			"value": "join(' ', 'north', 'east')"
+		}
+	},
+	{
+		"id": "hq-search/required-while-the-district-table-has-rows",
+		"base": "hq-search",
+		"entry": "case-search/required-or-validation-test-outside-what-nova-types",
+		"standing": "not-yet",
+		"place": {
+			"kind": "search",
+			"menu": 0,
+			"name": "Clients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties/1",
+			"value": {
+				"name": "village",
+				"label": {
+					"en": "Village"
+				},
+				"hint": {},
+				"hidden": false,
+				"allow_blank_value": false,
+				"exclude": false,
+				"required": {
+					"test": "count(instance('item-list:districts')/districts_list/districts) > 0",
+					"text": {
+						"en": "Give a village."
+					},
+					"doc_type": "Assertion"
+				},
+				"validations": [],
+				"itemset": {
+					"doc_type": "Itemset"
+				},
+				"is_group": false,
+				"doc_type": "CaseSearchProperty"
+			}
+		}
+	},
+	{
+		"id": "hq-search/filter-chosen-by-a-pattern-on-the-worker-name",
+		"base": "hq-search",
+		"entry": "case-search/xpath-query-condition-nova-s-checker-refuses",
+		"standing": "not-yet",
+		"place": {
+			"kind": "search",
+			"menu": 1,
+			"name": "Active clients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/1/search_config/default_properties/-",
+			"value": {
+				"property": "_xpath_query",
+				"doc_type": "DefaultCaseSearchProperty",
+				"defaultValue": "if(regex(instance('commcaresession')/session/context/username, '^a'), \"village = 'north'\", \"village = 'south'\")"
+			}
+		}
+	},
+	{
+		"id": "hq-search/address-picker-holding-a-choice-list",
+		"base": "hq-search",
+		"entry": "case-search/appearance-address-geocoder-broadcast-emitted-input-address",
+		"standing": "not-yet",
+		"place": {
+			"kind": "search",
+			"menu": 0,
+			"name": "Clients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties/5",
+			"value": {
+				"name": "district",
+				"label": {
+					"en": "District"
+				},
+				"hint": {},
+				"hidden": false,
+				"allow_blank_value": false,
+				"exclude": false,
+				"required": {
+					"test": null,
+					"text": {},
+					"doc_type": "Assertion"
+				},
+				"validations": [],
+				"itemset": {
+					"instance_id": "item-list:districts",
+					"nodeset": "instance('item-list:districts')/districts_list/districts",
+					"value": "id",
+					"sort": "name",
+					"label": "name",
+					"doc_type": "Itemset"
+				},
+				"is_group": false,
+				"doc_type": "CaseSearchProperty",
+				"appearance": "address"
+			}
+		}
+	},
+	{
+		"id": "hq-search/address-receiver-under-a-pattern-namespace",
+		"base": "hq-search",
+		"entry": "case-search/receiver-expression",
+		"standing": "not-yet",
+		"place": {
+			"kind": "search",
+			"menu": 4,
+			"name": "Find by address"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/4/search_config/properties/0/receiver_expression",
+			"value": "home.bad[pattern]-city"
+		}
+	},
+	{
+		"id": "hq-search/choices-from-the-worker-groups",
+		"base": "hq-search",
+		"entry": "case-search/itemset-nodeset-other-than-a-table-s-item-list",
+		"standing": "not-yet",
+		"place": {
+			"kind": "search",
+			"menu": 0,
+			"name": "Clients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties/5",
+			"value": {
+				"name": "district",
+				"label": {
+					"en": "District"
+				},
+				"hint": {},
+				"hidden": false,
+				"allow_blank_value": false,
+				"exclude": false,
+				"required": {
+					"test": null,
+					"text": {},
+					"doc_type": "Assertion"
+				},
+				"validations": [],
+				"itemset": {
+					"nodeset": "instance('groups')/groups/group",
+					"value": "@id",
+					"sort": "name",
+					"label": "name",
+					"doc_type": "Itemset"
+				},
+				"is_group": false,
+				"doc_type": "CaseSearchProperty",
+				"input_": "select1"
+			}
+		}
 	}
 ]
