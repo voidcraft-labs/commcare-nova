@@ -492,12 +492,14 @@ export function searchRanAgain(
 				resultReceipt: kept.resultReceipt,
 				resultDocument: kept.document,
 				matchCount: kept.matchCount,
+				ranAgain: true,
 			}
 		: {
 				...rest,
 				previousResultReceipt: kept.resultReceipt,
 				previousResultDocument: kept.document,
 				matchCount: kept.matchCount,
+				ranAgain: true,
 			};
 }
 

@@ -17,6 +17,7 @@
  * runs there opens the form again, which then submits on it.
  */
 
+import { readFileSync } from "node:fs";
 import type { APIRequestContext } from "@playwright/test";
 import { expect, seedFor, test } from "../../lib/appFixtures";
 import { attachErrorGuard, closePageWithUnload } from "../../lib/errorGuard";
@@ -200,5 +201,134 @@ test("a form opens on its Search run again after each edit, and searches again w
 			main.getByRole("list", { name: "Cases" }).getByRole("listitem"),
 		).toHaveCount(0);
 		await expect(registerAction).toHaveCount(0);
+	});
+});
+
+/* The Search a worker registered from finds a case once a teammate registers
+ * that name and an edit arrives. The form the worker is filling in stays as
+ * it is (it opened on the empty Search), and a fresh entry says the Search now
+ * finds cases, with Back to results, which shows the case. */
+test("a registration open on an empty Search stays open when the Search run again finds cases", {
+	tag: "@seed:forms-read-search",
+}, async ({ scenario, page, baseURL }) => {
+	test.setTimeout(150_000);
+	const fixture = seedFor(scenario, "forms-read-search").formsReadSearch;
+	if (fixture === undefined)
+		throw new Error("Forms-read-search fixture missing");
+	const { moduleUuid, prompt, register, unmatchedName } =
+		FORMS_READ_SEARCH_SEED;
+	/** The worker's Preview, on `on`: its Search, Results and the form. */
+	const preview = (on: typeof page) => {
+		const main = on.locator("main");
+		const searchScreen = main.getByRole("search", { name: "Search" });
+		return {
+			main,
+			nameInput: searchScreen.getByRole("textbox", { name: prompt.label }),
+			runSearch: searchScreen.getByRole("button", {
+				name: "Search All Cases",
+				exact: true,
+			}),
+			noMatches: main.getByRole("heading", {
+				name: "No cases match your search",
+				level: 2,
+			}),
+			registerAction: main.getByRole("button", {
+				name: register.actionLabel,
+				exact: true,
+			}),
+			formName: main.getByRole("textbox", {
+				name: new RegExp(`^Question 1\\. ${register.nameFieldLabel}\\b`),
+			}),
+		};
+	};
+	/** Search the name, find nothing, and open the registration. */
+	const registerFromEmptySearch = async (on: typeof page) => {
+		const worker = preview(on);
+		await openBuilder(on, fixture.routes.searchConfig);
+		await on.getByRole("button", { name: "Preview", exact: true }).click();
+		await expect(worker.nameInput).toBeVisible({ timeout: 20_000 });
+		await worker.nameInput.fill(unmatchedName);
+		await worker.runSearch.click();
+		await expect(worker.noMatches).toBeVisible({ timeout: 20_000 });
+		await worker.registerAction.click();
+		await expect(worker.formName).toHaveValue(unmatchedName, {
+			timeout: 20_000,
+		});
+		return worker;
+	};
+	const manifest = JSON.parse(
+		readFileSync(".next/server/server-reference-manifest.json", "utf8"),
+	) as {
+		node: Record<string, { filename: string; exportedName: string }>;
+	};
+	const keepStandingSearch = new Set(
+		Object.entries(manifest.node)
+			.filter(
+				([, action]) =>
+					action.filename === "lib/preview/engine/caseDataBinding.ts" &&
+					action.exportedName === "keepStandingSearchAction",
+			)
+			.map(([id]) => id),
+	);
+	expect(keepStandingSearch.size).toBeGreaterThan(0);
+
+	const worker = await registerFromEmptySearch(page);
+	const typed = `${unmatchedName} Okafor`;
+	await worker.formName.fill(typed);
+
+	await test.step("a teammate registers the name the worker searched", async () => {
+		const peer = await page.context().newPage();
+		const peerGuard = await attachErrorGuard(peer, baseURL);
+		try {
+			const teammate = await registerFromEmptySearch(peer);
+			await teammate.main
+				.getByRole("button", { name: "Submit", exact: true })
+				.click();
+			await expect(teammate.main.locator("[data-results-title]")).toBeVisible({
+				timeout: 20_000,
+			});
+			await closePageWithUnload(peer);
+			await peerGuard.assertNoErrors();
+		} finally {
+			await closePageWithUnload(peer);
+		}
+	});
+
+	await test.step("an edit runs the Search again, and the open form stays", async () => {
+		const ranAgain = page.waitForResponse((response) =>
+			keepStandingSearch.has(response.request().headers()["next-action"] ?? ""),
+		);
+		await saveEdit(page.context().request, fixture.appId, [
+			{ kind: "renameModule", uuid: moduleUuid, newId: "Clients" },
+		]);
+		expect((await ranAgain).ok()).toBe(true);
+		await expect(worker.formName).toHaveValue(typed);
+		await expect(worker.main.locator("[data-no-matches-refusal]")).toHaveCount(
+			0,
+		);
+	});
+
+	await test.step("a fresh entry says the Search now finds cases, and Back to results shows them", async () => {
+		await worker.main
+			.getByRole("button", { name: "Clear form", exact: true })
+			.click();
+		await expect(
+			worker.main.getByText(
+				"This Search now finds cases, so it no longer offers this form. You can choose a case from its results.",
+				{ exact: true },
+			),
+		).toBeVisible({ timeout: 20_000 });
+		await expect(worker.main.locator("[data-no-matches-refusal]")).toHaveCount(
+			0,
+		);
+		await worker.main
+			.getByRole("button", { name: "Back to results", exact: true })
+			.click();
+		const rows = worker.main
+			.getByRole("list", { name: "Cases" })
+			.getByRole("listitem");
+		await expect(rows).toHaveCount(1, { timeout: 20_000 });
+		await expect(rows.first()).toContainText(unmatchedName);
+		await expect(worker.registerAction).toHaveCount(0);
 	});
 });

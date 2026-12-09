@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
 import {
 	HOST_MODULE,
 	noMatchesDoc,
+	REGISTER_FORM,
 } from "@/lib/commcare/__tests__/noMatchesWireFixture";
 import type { BlueprintDoc } from "@/lib/domain";
 import { eq, prop, sessionUser } from "@/lib/domain/expression";
@@ -22,6 +23,7 @@ import {
 	settleSearch,
 } from "@/lib/session/previewSearchState";
 import type { PreviewSearchState } from "@/lib/session/types";
+import { caseListRegistrationAdmission } from "../caseListRegistration";
 import {
 	SEARCH_RAN_ON_EARLIER_APP,
 	STANDING_SEARCH_CHANGED,
@@ -394,6 +396,62 @@ describe("after an edit, the standing Search runs again", () => {
 		// its registration no more.
 		expect(noMatchesActionAvailable(empty)).toBe(true);
 		expect(noMatchesActionAvailable(kept)).toBe(false);
+	});
+
+	/* The registration the worker opened on an empty Search stays open when
+	 * that Search, run again for an edited app, now finds cases: a running
+	 * entry keeps the opening it has, and a new opening asks the server,
+	 * whose answer (`finds-cases`) offers Back to results. The Search the
+	 * worker ran finding cases is still refused here. */
+	it("keeps the registration an empty Search offered admitted when the run again finds cases", () => {
+		const doc = before;
+		const launch = { moduleUuid: HOST_MODULE, attempt: 1 };
+		const admission = (searchState: PreviewSearchState | undefined) =>
+			caseListRegistrationAdmission({
+				doc,
+				formUuid: REGISTER_FORM,
+				moduleUuid: HOST_MODULE,
+				launch,
+				searchState,
+			});
+		expect(admission(empty)).toMatchObject({ kind: "admitted" });
+		const findsCases = searchRanAgain(
+			empty,
+			{
+				submission: "maya",
+				response: "results",
+				answers: { patient_name: "Maya" },
+			},
+			{ document: "doc-after", resultReceipt: "after", matchCount: 1 },
+		);
+		expect(findsCases).toMatchObject({ matchCount: 1, ranAgain: true });
+		expect(admission(findsCases)).toEqual({
+			kind: "admitted",
+			answers: { patient_name: "Maya" },
+		});
+		// Results no longer offer the registration.
+		expect(noMatchesActionAvailable(findsCases)).toBe(false);
+		// The worker's own Search finding cases offers no registration.
+		expect(admission({ ...empty, matchCount: 1 })).toEqual({
+			kind: "refused",
+			reason: "has-matches",
+		});
+		// A new Search starts without the run's mark.
+		const next = settleSearch(
+			beginSearch(findsCases, { patient_name: "Kofi" }, "kofi"),
+			2,
+			{ kind: "completed", matchCount: 1 },
+		);
+		expect(next).not.toHaveProperty("ranAgain");
+		expect(
+			caseListRegistrationAdmission({
+				doc,
+				formUuid: REGISTER_FORM,
+				moduleUuid: HOST_MODULE,
+				launch: { moduleUuid: HOST_MODULE, attempt: 2 },
+				searchState: next,
+			}),
+		).toEqual({ kind: "refused", reason: "has-matches" });
 	});
 
 	it("replaces the response that served the list history ran past", () => {

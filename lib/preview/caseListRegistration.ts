@@ -134,7 +134,11 @@ export function caseListRegistrationAdmission(args: {
 	if (searchState.kind === "failed") {
 		return { kind: "refused", reason: "search-failed" };
 	}
-	if (searchState.matchCount !== 0) {
+	/* A count from the Search run again for an edited app refuses nothing
+	 * here: the form the worker opened on the empty Search keeps the opening
+	 * it has, and a new opening is the server's to answer (`finds-cases`,
+	 * with Back to results). */
+	if (searchState.matchCount !== 0 && searchState.ranAgain !== true) {
 		return { kind: "refused", reason: "has-matches" };
 	}
 	/* A search a registration's return keyed to its case is no search that

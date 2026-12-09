@@ -2325,7 +2325,11 @@ menu's Search screen, and the form opens on the Search the worker runs there.
 Where the run's results no longer hold the case the form opened on
 (`case-not-in-results`), or the registration offered after an empty Search
 stands on a run that now finds cases (`finds-cases`), the form says so with
-Back to results, which returns to the standing results. App Tests pin the
+Back to results, which returns to the standing results. The run marks its count
+(`PreviewSearchState`'s `ranAgain`), so the client's admission of that
+registration (`caseListRegistration.ts::caseListRegistrationAdmission`) refuses
+`has-matches` only for the count of the worker's own Search: an entry already
+open stays open, and a fresh opening takes the server's answer. App Tests pin the
 revision they started on and refuse a continuation after an edit
 (`lib/db/appTests.ts`), so no journey stands on a Search across one. Case edits and live claim authorization do not rewrite it.
 The case a no-matches form registered, and the explicit Web Apps history query

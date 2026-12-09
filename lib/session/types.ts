@@ -314,6 +314,13 @@ export type PreviewSearchState =
 				readonly answers: PreviewSearchAnswers;
 				readonly deviceValues?: PreviewSearchDeviceValues;
 			};
+			/** `matchCount` is what the Search found run again for an edited
+			 *  app (`previewSearchState.ts::searchRanAgain`), not what the
+			 *  worker's own Search found. The registration that Search offered
+			 *  when it found nothing stays admitted: an entry already open
+			 *  keeps the opening it has, and a new opening takes the server's
+			 *  answer (`finds-cases`, with Back to results). */
+			readonly ranAgain?: true;
 			/** The edited app this Search could not run again for, and what
 			 *  the worker is told about it. */
 			readonly runAgainRefused?: {
