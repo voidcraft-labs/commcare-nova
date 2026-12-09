@@ -1,4 +1,5 @@
 # One line of `vitest run` arguments per selection. Removed before the PR heads.
+--project unit lib/commcare/reader/expressions/__tests__/callFunctions.readBack.test.ts
 --project unit lib/doc/__tests__/searchAnswerColumns.test.ts lib/doc/__tests__/diffReplay.property.test.ts lib/doc/__tests__/diffDocsToMutations.fuzz.test.ts lib/doc/__tests__/columnSnapshotBatchMutations.test.ts lib/doc/__tests__/commitVerdicts.test.ts
 components/builder/case-list-config
 lib/commcare/reader/expressions/__tests__/resultsInListColumn.test.ts lib/commcare/reader/caseList/__tests__/listsReadBack.test.ts
