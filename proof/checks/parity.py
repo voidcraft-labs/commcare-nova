@@ -91,6 +91,7 @@ from proof.checks.manifest_value_classes import (
     bounded_flat_followup_maximum,
     bare_fingerprint_query_without_supplier,
     guarded_fingerprint_query_without_supplier,
+    ordered_lookup_counts,
     large_maximum_on_android_only_app,
     HQ_CASE_RESERVED_WORDS,
     case_itemset_survey_readiness,
@@ -580,6 +581,7 @@ EXTENDED_OPEN_INDEX = "forms-and-case-writes/advancedopencaseaction-case-indices
 UNICODE_OPEN_INDEX = "forms-and-case-writes/advanced-open-connection-unicode-name"
 SHADOW_LOAD = "forms-and-case-writes/a-parent-load-tag-not-repeated-in-extra-actions-where-the-parent"
 LOOKUP_COUNT = "expressions-and-data/companion-lookup-count"
+ORDERED_LOOKUP_COUNTS = "expressions-and-data/companion-lookup-counts"
 BARE_LOOKUP_COUNT = "expressions-and-data/bare-fingerprint-query-without-a-supplier"
 GUARDED_LOOKUP_FALLBACK = "expressions-and-data/guarded-fingerprint-query-without-a-supplier"
 SUPPLY_POINT = "expressions-and-data/session-data-supply-point-id-in-an-advanced-form-whose-computed"
@@ -869,6 +871,24 @@ def _direct_lookup_count_uses(found, held, entry, *, guarded):
             yield Decided(use, manifest_usage.HELD, (entry,))
         elif not guarded and bare_fingerprint_query_without_supplier(use, held):
             yield Decided(use, manifest_usage.REFUSED, (entry,))
+
+
+def _ordered_count_uses(found, held, entry):
+    """Each read of the ordered companion counts the manifest check's value class holds
+    (``manifest_value_classes.py::ordered_lookup_counts``), in a form or in an opening value or a link its entry
+    evaluates on the same frame, read from the retained expression as the observed lane reads it through Core."""
+    for expression in found.expressions:
+        if "fingerprintquery" not in expression.text:
+            continue
+        use = manifest_usage.Use(
+            "session-path:session/data/fingerprintquery", expression.artifact, expression.where, expression.at
+        )
+        try:
+            held_read = ordered_lookup_counts(use, held)
+        except manifest_usage.ObservationMissing:
+            continue
+        if held_read is True:
+            yield Decided(use, manifest_usage.HELD, (entry,))
 
 
 def _companion_count_uses(found, entry):
@@ -1274,6 +1294,8 @@ def _forms_variant_uses(found, held, entries):
         yield from _supplied_point_uses(found, held, by_id[SUPPLY_POINT])
     if LOOKUP_COUNT in wanted:
         yield from _companion_count_uses(found, by_id[LOOKUP_COUNT])
+    if ORDERED_LOOKUP_COUNTS in wanted:
+        yield from _ordered_count_uses(found, held, by_id[ORDERED_LOOKUP_COUNTS])
     if BARE_LOOKUP_COUNT in wanted:
         yield from _direct_lookup_count_uses(found, held, by_id[BARE_LOOKUP_COUNT], guarded=False)
     if GUARDED_LOOKUP_FALLBACK in wanted:
@@ -1369,7 +1391,8 @@ def added_uses(base_source: dict, variant_source: dict, *, entries=(), variant_e
 
     def decisions(source, entry_suites=(), lookup_fields=()):
         found = source_uses(source, held, entry_suites=entry_suites, lookup_fields=lookup_fields,
-                            keep_expressions=bool({SUPPLY_POINT, LOOKUP_COUNT, BARE_LOOKUP_COUNT, GUARDED_LOOKUP_FALLBACK}.intersection(entries)))
+                            keep_expressions=bool({SUPPLY_POINT, LOOKUP_COUNT, ORDERED_LOOKUP_COUNTS, BARE_LOOKUP_COUNT,
+                                                  GUARDED_LOOKUP_FALLBACK}.intersection(entries)))
         decided, _ = decided_uses(found, held)
         decided.extend(_forms_variant_uses(found, held, entries))
         decided.extend(_shadowed_positive_uses(found, held, entries))
