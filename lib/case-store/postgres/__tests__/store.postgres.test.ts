@@ -47,6 +47,7 @@ import {
 } from "@/lib/domain/expression/temporalType";
 import type { Expression } from "@/lib/domain/expression/types";
 import { proseText } from "@/lib/domain/prose";
+import { caseDatabaseXPathInstance } from "@/lib/preview/engine/xpathInstances";
 import { buildSimpleBlueprint } from "../../__tests__/fixtures/simpleBlueprint";
 import { runStoreContract } from "../../__tests__/storeContract";
 import { CaseNotFoundError, CasePropertiesValidationError } from "../../errors";
@@ -978,6 +979,29 @@ describe("PostgresCaseStore — atomic case schema changes", () => {
 						}),
 					);
 				};
+				/** What Preview's device reads for each case's score: the casedb
+				 * instance its form engine evaluates, built from the device
+				 * snapshot the store returns. */
+				const previewText = async (declared: Declared) => {
+					const snapshot = await store.readDeviceCaseDatabase({
+						appId: APP_ID,
+						restoreScope: { ownerIds: [OWNER_A] },
+					});
+					return Object.fromEntries(
+						caseDatabaseXPathInstance(snapshot, [schema(declared)])
+							.root()
+							.children("casedb")[0]
+							.children("case")
+							.filter(
+								(entry) =>
+									entry.attributes("case_type")[0]?.value() === caseType,
+							)
+							.map((entry) => [
+								entry.children("case_name")[0]?.value(),
+								entry.children("score")[0]?.value(),
+							]),
+					);
+				};
 				const stored = async () =>
 					Object.fromEntries(
 						(
@@ -1009,6 +1033,7 @@ describe("PostgresCaseStore — atomic case schema changes", () => {
 						.execute();
 				}
 				const before = await deviceText(from);
+				const previewBefore = await previewText(from);
 				const report = await install(to);
 				const parked = parks(from, to);
 				expect(report.parkedIds, `${from} to ${to}`).toHaveLength(
@@ -1021,6 +1046,22 @@ describe("PostgresCaseStore — atomic case schema changes", () => {
 				expect(keptOnly(await deviceText(to)), `${from} to ${to}`).toEqual(
 					keptOnly(before),
 				);
+				// Preview's form engine reads the store's device snapshot, and it
+				// reads every value a list's SQL reads, before the retype and after.
+				expect(
+					previewBefore,
+					`Preview reads the ${from} values as SQL does`,
+				).toEqual(before);
+				const previewAfter = await previewText(to);
+				expect(
+					keptOnly(previewAfter),
+					`Preview reads ${from} to ${to} as SQL does`,
+				).toEqual(keptOnly(before));
+				for (const name of parked)
+					expect(
+						previewAfter[name],
+						`Preview holds no ${name} set aside by ${from} to ${to}`,
+					).toBeUndefined();
 				const values = await stored();
 				for (const name of parked)
 					expect(values[name], `${from} to ${to}: ${name}`).toBeUndefined();
