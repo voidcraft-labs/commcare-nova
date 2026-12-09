@@ -762,3 +762,47 @@ it("refuses an opening value and a link reading the counts by another path as no
 		),
 	);
 });
+
+it("holds a link reading the opening value named for the companion slot and the counts after it", async () => {
+	const { doc, condition, datum } = frameReadingDocument();
+	doc.forms[FORM].computedDatums = [
+		{
+			uuid: COMPANION_SLOT,
+			key: "fingerprintquery",
+			value: { kind: "term", term: { kind: "literal", value: "Clinic A" } },
+		},
+	];
+	const read = readHqApp(
+		await inputFor(exportedBody(doc), {
+			appStrings: readingAppStrings(LOOKUP_CONTEXT_UNAVAILABLE),
+		}),
+		{ claims: "full" },
+	);
+	if (read.kind === "account") throw new Error(JSON.stringify(read.findings));
+	const link = Object.values(read.draft.doc.forms).find(
+		(form) => form.formLinks !== undefined,
+	)?.formLinks?.[0];
+	// Core evaluates the link after the named opening value is computed, so
+	// the slot holds that value first and the counts after it.
+	const mixed = (expression: Expression): Expression =>
+		JSON.parse(
+			JSON.stringify(expression).replaceAll(
+				'{"kind":"case-list-lookup-counts"}',
+				'{"kind":"case-list-lookup-counts","includesOpeningValue":true}',
+			),
+		);
+	expect(link?.condition).toEqual(mixed(condition));
+	expect(link?.datums?.[0]?.xpath).toEqual(mixed(datum));
+	const records = [...read.claims.records()].filter(
+		({ key }) => key === "session-path:session/data/fingerprintquery",
+	);
+	expect(records.length).toBeGreaterThan(0);
+	expect(records).toEqual(
+		records.map(() =>
+			expect.objectContaining({
+				entry: "expressions-and-data/companion-lookup-values",
+				standing: "held",
+			}),
+		),
+	);
+});

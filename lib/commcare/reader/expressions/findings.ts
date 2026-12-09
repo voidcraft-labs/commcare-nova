@@ -611,6 +611,10 @@ export const EXPRESSION_CLAIMS = defineClaims("expressions", {
 		"expressions-and-data/companion-lookup-counts",
 		"session-path:session/data/fingerprintquery",
 	),
+	"companion-lookup-values": take(
+		"expressions-and-data/companion-lookup-values",
+		"session-path:session/data/fingerprintquery",
+	),
 	"fingerprintquery-as-an-opening-value": take(
 		"expressions-and-data/fingerprintquery-as-an-opening-value",
 		"session-path:session/data/fingerprintquery",
