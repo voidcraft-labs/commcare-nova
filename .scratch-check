@@ -1,5 +1,9 @@
 # One line of `vitest run` arguments per selection. Removed before the PR heads.
+--project unit lib/doc/__tests__/searchAnswerColumns.test.ts lib/doc/__tests__/referenceIndexBatch.property.test.ts lib/doc/__tests__/diffReplay.property.test.ts lib/doc/__tests__/columnSnapshotBatchMutations.test.ts lib/doc/__tests__/commitVerdicts.test.ts
+lib/commcare/reader/expressions/__tests__/resultsInListColumn.test.ts lib/commcare/reader/caseList/__tests__/listsReadBack.test.ts lib/commcare/reader/caseList/__tests__/resultDetailText.test.ts
+lib/commcare/reader/__tests__/canon.test.ts -t "search-answer-column-shape|each canonicalization|its own canonical form"
 lib/commcare/reader/__tests__/targetedReadBack.test.ts
+lib/preview/engine/__tests__/searchResultReceipt.postgres.test.ts
 lib/commcare/reader/__tests__/canon.test.ts lib/commcare/reader/__tests__/canonicalRowsKeepExport.test.ts lib/commcare/reader/__tests__/assemble.test.ts lib/commcare/reader/xform/__tests__/generated.test.ts
 lib/commcare/reader/caseManagement/__tests__/advancedActions.hqShapes.test.ts lib/commcare/reader/caseManagement/__tests__/operationOrder.test.ts lib/commcare/reader/caseManagement/__tests__/operationReadBack.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts
 lib/deployment/hqChanges/__tests__/plan.test.ts lib/deployment/hqChanges/__tests__/plan.fuzz.test.ts
