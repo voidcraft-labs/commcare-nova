@@ -268,7 +268,13 @@ projections retain and validate the complete definition; no validator,
 A property column may hold `via`, the ordered names of the case indices it
 follows. The native detail follows each ID without applying a case-type
 predicate. `appCaseRelationCatalog` collects stored case links, form writers,
-typed reads and parent menus. `columnPropertyScope` returns every known
+typed reads and parent menus. A parent menu's relation names the index its
+selection follows: for a menu emitted advanced, the one its loads follow
+(`advancedMenuChainIndex`), and otherwise its held link or `parent`. Because
+that index derives from the whole app, the reference index compares every
+parent-selecting menu's relations after each mutation, and the advanced
+derivations it reaches remember an answer only for a settled document
+(`settled.ts`). `columnPropertyScope` returns every known
 destination and whether a hop can reach an unknown case. A unique destination
 supplies its property labels and options. An open link can read an existing
 property by its stored name. A missing row or property reads blank.

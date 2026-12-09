@@ -1646,6 +1646,16 @@ function relationEvidence(
 	return JSON.stringify(carrierCaseRelations(doc, uuid.data, origin));
 }
 
+/** The menus that select their case under a parent menu's. The index such a
+ *  menu's edge names derives from the whole app (an advanced menu's from the
+ *  links the app's forms write, `appCaseRelations.ts::parentSelectionIndex`),
+ *  so any mutation can change it. */
+function parentSelectingMenus(doc: BlueprintDoc): string[] {
+	return doc.moduleOrder.filter(
+		(uuid) => ownRecordValue(doc.modules, uuid)?.parentCaseModuleUuid,
+	);
+}
+
 const NO_MAINTENANCE: ReferenceIndexMaintenance = { carriers: new Set() };
 
 /** `batch` is the batch `mut` is applied in; a caller that plans one mutation
@@ -2041,7 +2051,10 @@ export function planReferenceIndexMaintenance(
 	return {
 		carriers,
 		previousRelationEvidence: new Map(
-			[...carriers].map((uuid) => [uuid, relationEvidence(doc, uuid, batch)]),
+			[...carriers, ...parentSelectingMenus(doc)].map((uuid) => [
+				uuid,
+				relationEvidence(doc, uuid, batch),
+			]),
 		),
 	};
 }

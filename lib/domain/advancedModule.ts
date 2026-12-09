@@ -21,6 +21,7 @@ import {
 	moduleFormsReadSearch,
 	moduleHasCaseListMenuItem,
 } from "./modules";
+import { isDeeplySettled } from "./settled";
 import type { Uuid } from "./uuid";
 
 /**
@@ -110,7 +111,7 @@ function childLinkIdentifiersOf(
 			}
 		}
 	}
-	childLinkIdentifiers.set(doc, byPair);
+	if (isDeeplySettled(doc)) childLinkIdentifiers.set(doc, byPair);
 	return byPair;
 }
 
@@ -271,7 +272,7 @@ function linkFactsOf(doc: BlueprintDoc): LinkFacts {
 		),
 		creates,
 	};
-	linkFacts.set(doc, facts);
+	if (isDeeplySettled(doc)) linkFacts.set(doc, facts);
 	return facts;
 }
 
