@@ -57277,6 +57277,18 @@
 		"change": {
 			"op": "named",
 			"name": "save_to_case_keyed_create_writes_a_date_the_later_update_writes_as_text"
+		},
+		"second": {
+			"entry": "questions/a-change-of-a-case-that-may-hold-several-types-writing-a-property-they-declare-unlike",
+			"standing": "not-yet",
+			"place": {
+				"kind": "question",
+				"menu": 1,
+				"form": 0,
+				"menuName": "Members",
+				"formName": "Followup Form",
+				"path": "nova_operations/later"
+			}
 		}
 	},
 	{
