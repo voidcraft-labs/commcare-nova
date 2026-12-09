@@ -619,8 +619,6 @@ export const READER_CANONICAL_CHOICES: readonly ReaderCanonicalChoice[] = [
 				if (
 					current !== undefined &&
 					((sameJson(entry?.value, current.source) &&
-						units.get(unit)?.role !== "search-input-group-label" &&
-						units.get(unit)?.role !== "search-input-group-hint" &&
 						(generated === undefined || generated.dormant === true)) ||
 						(entry?.value === "" && generated))
 				)
