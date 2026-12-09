@@ -167,10 +167,11 @@ describe("a form whose blocks a device and HQ's server apply in opposite orders"
 	});
 
 	// A change ahead of a create whose case id may name an existing case is
-	// the walked shape: Core keeps the create's name on the device and HQ's
-	// case processing the earlier change's
+	// the walked shape: the device keeps the create's result and HQ's server
+	// the earlier change's, on Android and in Web Apps
 	// (`proof/editors/test_remaining_save_to_case.py::
-	// test_case_name_written_before_a_repeat_create_depends_on_native_order`).
+	// test_guarded_retype_after_an_earlier_change`, `existing-keyed-*`) and in
+	// Core (`test_case_name_written_before_a_repeat_create_depends_on_native_order`).
 	it("names nothing here for a root rename ahead of a keyed create of the same case", async () => {
 		const doc = survey([
 			rootUpdate({ rename: term(literal("Root name")) }),

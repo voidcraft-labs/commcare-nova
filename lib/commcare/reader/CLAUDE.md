@@ -1220,9 +1220,13 @@ A change that holds one removes its line.
   (`lib/doc/casePlacements.ts::caseChangeOrderNotes`). A change ahead of a
   create whose case id may name an existing case (`after-sync`: the device
   keeps the create's result until sync and HQ's server the earlier change's
-  after it) is held as written, the shape CommCare Core's runtime and HQ's
-  case processing walk (`proof/editors/test_remaining_save_to_case.py::
-  test_case_name_written_before_a_repeat_create_depends_on_native_order`). A
+  after it) is held as written under the rows that hold its blocks, the
+  shape an installed Android app and Web Apps walk
+  (`proof/editors/test_remaining_save_to_case.py::
+  test_guarded_retype_after_an_earlier_change`, `existing-keyed-*`; Web
+  Apps shows the type the device keeps) and CommCare Core's runtime walks
+  for a root rename ahead of the create
+  (`test_case_name_written_before_a_repeat_create_depends_on_native_order`). A
   form two of whose blocks a device and HQ's server apply to one case in
   opposite orders where neither is a create (a link-only block ahead of a
   later update that sets the same link; `operationOrder.ts::

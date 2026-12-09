@@ -450,10 +450,12 @@ export function readingOrderDifferences(
  * orders where the block HQ applies first is no create: a block that only
  * links a case ahead of a later block of that case that sets the same link.
  * A change ahead of a create whose case id may name an existing case is the
- * walked shape: CommCare Core's runtime keeps the later create's result on
- * the device and HQ's case processing the earlier change's
- * (`proof/editors/test_remaining_save_to_case.py::
- * test_case_name_written_before_a_repeat_create_depends_on_native_order`).
+ * walked shape: the device keeps the later create's result until sync and
+ * HQ's server the earlier change's after it, on an installed Android app and
+ * in Web Apps (`proof/editors/test_remaining_save_to_case.py::
+ * test_guarded_retype_after_an_earlier_change`, `existing-keyed-order-*`,
+ * `existing-keyed-values-on-installed-android`) and in CommCare Core's
+ * runtime (`test_case_name_written_before_a_repeat_create_depends_on_native_order`).
  */
 export function afterSyncUnwalked(
 	doc: BlueprintDoc,
