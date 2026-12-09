@@ -67,6 +67,7 @@ from dataclasses import dataclass
 from proof.checks import appearance_rows, changes, lookup_parity, manifest_usage, observations, proof6, readerbundle
 from proof.checks.differences import Difference, pointer_token
 from proof.checks.manifest_value_classes import (
+    POSITIVE_VALUE_CLASSES,
     _absolute,
     _local,
     _basic_accented_update,
@@ -1320,6 +1321,32 @@ def _empty_search_check_messages(found, held):
             )
 
 
+def _shadowed_positive_uses(found, held, entries):
+    """Each use a row's own positive HELD class proves (``POSITIVE_VALUE_CLASSES``) where an allowing entry also names
+    the use's key, decided under that class. ``manifest_usage.standing`` holds such a use under the allowing entry
+    before it reads a positive class, so the class's use is held alike in the base and the variant, and the row whose
+    change makes the class would be decided by nothing. A class that needs an observation a variant's source does not
+    hold says nothing."""
+    found_entries = _entries_by_id(held)
+    decided = []
+    for entry_id in sorted(set(entries)):
+        entry = found_entries.get(entry_id)
+        reader = held.readers.get(entry_id)
+        if entry is None or reader is None or entry.disposition != "HELD" or entry_id not in POSITIVE_VALUE_CLASSES:
+            continue
+        for use in found.uses:
+            plan = manifest_usage._standing_plan(held, use.key, manifest_usage.is_build(use.artifact))
+            if plan is None or not plan.allowed or all(one is not entry for one, _ in plan.positive):
+                continue
+            try:
+                proven = reader(use, held)
+            except manifest_usage.ObservationMissing:
+                continue
+            if proven is True:
+                decided.append(Decided(use, manifest_usage.HELD, (entry,)))
+    return decided
+
+
 def added_uses(base_source: dict, variant_source: dict, *, entries=(), variant_entry_suites=(),
                lookup_fields=(), base_lookup_fields=()) -> list[Decided]:
     """The uses the lane decides in a variant's source answer that it does not decide alike in its base's: each use
@@ -1331,6 +1358,7 @@ def added_uses(base_source: dict, variant_source: dict, *, entries=(), variant_e
                             keep_expressions=bool({SUPPLY_POINT, LOOKUP_COUNT, BARE_LOOKUP_COUNT, GUARDED_LOOKUP_FALLBACK}.intersection(entries)))
         decided, _ = decided_uses(found, held)
         decided.extend(_forms_variant_uses(found, held, entries))
+        decided.extend(_shadowed_positive_uses(found, held, entries))
         if SEARCH_CHECK_NO_MESSAGE in entries:
             decided.extend(_empty_search_check_messages(found, held))
 
