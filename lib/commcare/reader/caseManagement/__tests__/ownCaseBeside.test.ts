@@ -526,4 +526,93 @@ describe("a Save to Case change of the form's own case beside the form's own cha
 			expect.objectContaining({ entry: BESIDE, standing: "held" }),
 		);
 	});
+
+	// A Save to Case block HQ's form builder keeps ahead of a Basic
+	// registration's create, naming the case that create makes by the session
+	// value HQ's build gives it (`case_id_new_patient_0`). A block that runs,
+	// always or on a condition, reaches a case Core does not hold yet. A block
+	// in a group whose condition is `false()` never runs, and still reads as a
+	// block outside Nova's shape: Nova writes no Basic create after a block that
+	// names its case, so the reading never reaches the registration-ahead entry
+	// (`questions/a-change-of-a-registration-s-new-case-ahead-of-the-change-that-creates-it`)
+	// from a source CommCare HQ holds.
+	const AHEAD =
+		"questions/savetocase-reaches-registration-case-before-managed-create";
+	const OUTSIDE = "questions/savetocase-block-outside-nova-s-own-block-shape";
+	const AHEAD_ROW =
+		"questions/a-change-of-a-registration-s-new-case-ahead-of-the-change-that-creates-it";
+	const aheadCases: [
+		string,
+		string | undefined,
+		string,
+		[string, string][],
+		string,
+	][] = [
+		["that always runs", undefined, "<close/>", [], AHEAD],
+		["on a condition", "/data/note = &apos;x&apos;", "<close/>", [], AHEAD],
+		[
+			"that never runs",
+			"false()",
+			"<update><outcome/></update>",
+			[["outcome", "/data/note"]],
+			OUTSIDE,
+		],
+		[
+			"that never runs and closes",
+			"false()",
+			"<update><case_type/></update><close/>",
+			[["case_type", "&apos;patient&apos;"]],
+			OUTSIDE,
+		],
+	];
+	it.each(aheadCases)(
+		"reads a block ahead of a Basic registration's create %s by the entry its source reaches",
+		async (_name, relevant, inner, leaves, entry) => {
+			const doc = app("registration", [
+				{
+					...ownWrites,
+					name: answer,
+					placement: { kind: "basic", slot: "own" },
+				},
+			]);
+			expect(gateCodes(doc)).toEqual([]);
+			const group = "/data/nova_operations/nova_condition_early";
+			const at = `${group}/early/case`;
+			const rows = leaves.map(
+				([leaf, value]) =>
+					`<bind nodeset="${at}/update/${leaf}" calculate="${value}"/>`,
+			);
+			const outcome = await readBack(doc, {
+				xml: (xml) => {
+					if (!xml.includes("<note/>") || !xml.includes("<h:body>"))
+						throw new Error(
+							"The export does not hold the registration's note.",
+						);
+					return xml
+						.replace(
+							"<note/>",
+							`<nova_operations><nova_condition_early><early vellum:role="SaveToCase" vellum:case_type="patient"><case case_id="" date_modified="" user_id="" xmlns="http://commcarehq.org/case/transaction/v2">${inner}</case></early></nova_condition_early></nova_operations><note/>`,
+						)
+						.replace(
+							"<itext>",
+							`${relevant === undefined ? "" : `<bind nodeset="${group}" relevant="${relevant}"/>`}${rows.join("")}<bind type="xsd:dateTime" nodeset="${at}/@date_modified" calculate="/data/meta/timeEnd"/><bind nodeset="${at}/@user_id" calculate="/data/meta/userID"/><bind nodeset="${at}/@case_id" calculate="instance(&apos;commcaresession&apos;)/session/data/case_id_new_patient_0"/><itext>`,
+						)
+						.replace(
+							"</instance>",
+							'</instance><instance id="commcaresession" src="jr://instance/session"/>',
+						)
+						.replace(
+							"<h:body>",
+							`<h:body><group ref="/data/nova_operations"><group ref="${group}"/></group>`,
+						);
+				},
+			});
+			expect(outcome.defects).toEqual([]);
+			if (outcome.kind !== "account")
+				throw new Error("A block ahead of the registration's create was read.");
+			const codes = outcome.findings.map((one) => one.code);
+			expect(codes).toEqual([entry]);
+			expect(codes).not.toContain(AHEAD_ROW);
+		},
+	);
 });

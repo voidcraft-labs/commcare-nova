@@ -14,6 +14,7 @@ import { READER_CANONICAL_CHOICES } from "../../assemble";
 import { matchingResolver } from "../../identity";
 import { externalIdentityMap } from "../../identityMap";
 import { knownCaseTypesOf } from "../../index";
+import { readMenusOf } from "../../menus/__tests__/menuReading";
 import { inWireScopeOrder } from "../operationOrder";
 import { readHqApp } from "./heldReading";
 
@@ -325,4 +326,116 @@ describe("a change of a case's type another change of the form may read as its e
 			"create patient keyed",
 		]);
 	});
+});
+
+// A form whose Save to Case block stands at a position of its own holds a
+// case effect layout, and its reading keeps the source's order without the
+// scope sort (`operationOrder.ts`, `formHoldsCaseEffectLayout`). Beside a
+// child case Case Management opens in each row of a repeat, a root block at
+// any place in the form, or in the operations group, still reads into an
+// order the form's case blocks keep: no source CommCare HQ holds reaches the
+// no-order row (`questions/a-keyed-savetocase-create-in-no-order-nova-holds-beside-the-form-s-other-changes`).
+describe("a root block beside a repeat's Case Management child case", () => {
+	const visit = {
+		name: "Visit",
+		type: "followup" as const,
+		fields: [
+			f({ kind: "text", id: "notes" }),
+			f({
+				kind: "repeat",
+				id: "kids",
+				children: [f({ kind: "text", id: "kid" })],
+			}),
+			f({ kind: "text", id: "other" }),
+		],
+	};
+	const CASE = "/case";
+	it.each([
+		["after the repeat", "<other/>", "/data"],
+		["before the repeat", "<kids", "/data"],
+		["in the operations group", "<other/>", "/data/nova_operations"],
+	])(
+		"reads one %s in an order the gate admits",
+		async (_name, before, group) => {
+			const doc = buildDoc({
+				caseTypes: [
+					{
+						name: "patient",
+						properties: [{ name: "seen", label: proseText("Seen") }],
+					},
+				],
+				modules: [{ name: "Patients", caseType: "patient", forms: [visit] }],
+			});
+			const reading = await readMenusOf(doc, (json) => {
+				const form = (
+					json.modules as unknown as {
+						forms: { actions: Record<string, unknown> }[];
+					}[]
+				)[0].forms[0];
+				form.actions.subcases = [
+					{
+						doc_type: "OpenSubCaseAction",
+						case_type: "patient",
+						name_update: { question_path: "/data/kids/kid" },
+						case_properties: {},
+						condition: { type: "always", doc_type: "FormActionCondition" },
+						close_condition: { type: "never", doc_type: "FormActionCondition" },
+						relationship: "child",
+						repeat_context: "/data/kids",
+						reference_id: "parent",
+					},
+				];
+				const attachments = json._attachments as unknown as Record<
+					string,
+					string
+				>;
+				const [name] = Object.keys(attachments).filter((key) =>
+					attachments[key].includes("<kids"),
+				);
+				if (name === undefined) throw new Error("No form holds the repeat.");
+				const block = `<again vellum:role="SaveToCase" vellum:case_type="patient"><case case_id="" date_modified="" user_id="" xmlns="http://commcarehq.org/case/transaction/v2"><update><seen/></update></case></again>`;
+				const at = `${group}/again${CASE}`;
+				attachments[name] = attachments[name]
+					.replace(
+						before,
+						`${group === "/data" ? block : `<nova_operations>${block}</nova_operations>`}${before}`,
+					)
+					.replace(
+						"<itext>",
+						`<bind nodeset="${at}/update/seen" calculate="/data/other"/><bind type="xsd:dateTime" nodeset="${at}/@date_modified" calculate="/data/meta/timeEnd"/><bind nodeset="${at}/@user_id" calculate="/data/meta/userID"/><bind nodeset="${at}/@case_id" calculate="instance(&apos;commcaresession&apos;)/session/data/case_id"/><itext>`,
+					)
+					.replace(
+						"</instance>",
+						'</instance><instance id="commcaresession" src="jr://instance/session"/>',
+					)
+					.replace(
+						"</h:body>",
+						group === "/data"
+							? "</h:body>"
+							: '<group ref="/data/nova_operations"/></h:body>',
+					);
+			});
+			expect(reading.outcome.defects).toEqual([]);
+			if (reading.doc === undefined)
+				throw new Error(JSON.stringify(reading.findings));
+			const form = Object.values(reading.doc.forms)[0];
+			expect(
+				form?.caseOperations?.map((one) => [one.action, one.placement?.kind]),
+			).toEqual(
+				expect.arrayContaining([
+					["own", "basic"],
+					["create", "basic"],
+					["update", "save-to-case"],
+				]),
+			);
+			const verdict = mutationCommitVerdict(
+				reading.doc,
+				[],
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			expect(verdict.ok ? [] : verdict.findings.map((one) => one.code)).toEqual(
+				[],
+			);
+		},
+	);
 });
