@@ -2827,7 +2827,10 @@ opened without following a link, every name, type and size checked before a
 byte is read, a held record able to name only a file its directory may
 hold, and a run holding anything else, in any output, refused whole, by
 name, with nothing under `proof/` changed. A new file the lane retains is
-named in the layout in the same change. It runs on the standard library,
+named in the layout in the same change: the lane refuses one the moment a
+test makes it (`proof/matrix/retained.py::Retained.keep`), and
+`proof/matrix/test_layout.py` holds every name `retain.py` keeps to the
+layout. Adopting runs on the standard library,
 with no image. `hq-nova-then-builder` starts from Nova's
 own capture of `targeted-save-to-case-shapes`, so a change to that
 document's capture fails `test_retained.py` on this base and is adopted the
@@ -5473,7 +5476,14 @@ A family is one corpus, and each runs as one chain:
    (`python3 -m proof.native.produce`, `proof/native/produce.py`) and the
    corpus carries what they wrote as `native/`, which the session copies in
    place of producing (`NativeSession.family`), a producer's failure with its
-   output.
+   output. A test outside `proof/native` reads a family the same way
+   (`produce.family_product`), and no test starts Nova's TypeScript or a
+   `scripts/` file itself (`proof/native/test_produce.py` holds it): Nova's
+   code a test runs on what HQ made is a family that bundles it for the
+   image's Node, as `lookup-workbooks`
+   (`proof/native/producers/build-lookup-workbook-tools.mjs`) bundles the
+   assignment workbook writer, the selected-workbook reader and the Office
+   parser that `proof/hq/test_assigned_lookup_runtime.py` runs.
 2. **The HQ step** (`proof/native/steps/`) imports each export into HQ
    (`Application.from_source`) and runs the HQ classes the proof names,
    writing each regenerated artifact beside its input: `<scenario>.hq.xml`,

@@ -1,4 +1,10 @@
-"""HQ's assigned row receipts and the installed worker's choice-source boundary."""
+"""HQ's assigned row receipts and the installed worker's choice-source boundary.
+
+Nova's workbook writer and readers run here on the rows and workbooks HQ makes,
+as the ``lookup-workbooks`` family bundles them for the image's Node
+(``proof/native/producers/build-lookup-workbook-tools.mjs``), since a CI shard
+runs none of Nova's TypeScript from the checkout.
+"""
 
 import base64
 from xml.etree import ElementTree
@@ -10,8 +16,24 @@ from proof.hq import operations
 from proof.hq.check import hq_check
 from proof.hq.test_indexed_lookup import _compiled_app
 from proof.hq.test_lookup_upload import workbook
+from proof.native import produce
 from proof.observe import casedata, publish
 from proof.observe.sessions import admitted
+
+WORKBOOK_TOOLS = "lookup-workbooks"
+
+
+@pytest.fixture(scope="module")
+def workbook_tools(tmp_path_factory):
+    """The directory holding ``assignment-workbook.mjs``, ``selected-lookup-workbook.mjs`` and the Office parser
+    under ``runtime/office/`` (the ``lookup-workbooks`` family)."""
+    root = tmp_path_factory.mktemp(WORKBOOK_TOOLS)
+    tools = root / "tools"
+    log = root / f"{WORKBOOK_TOOLS}.log"
+    failure = produce.family_product(WORKBOOK_TOOLS, tools, log)
+    output = log.read_text(errors="replace")[-4000:] if log.is_file() else ""
+    assert failure is None, f"Nova's lookup workbook tools {failure}. Their output ({log}) ends:\n{output}"
+    return tools
 
 
 def _villages(group, *, global_rows=False):
@@ -386,11 +408,10 @@ def test_global_lookup_inventory_changes_a_restore_can_and_cannot_report(hq):
         })
 
 
-def test_selected_workbook_names_match_hq_for_both_upload_paths(hq, tmp_path):
+def test_selected_workbook_names_match_hq_for_both_upload_paths(hq, workbook_tools):
     import json
     import subprocess
     from io import BytesIO
-    from pathlib import Path
 
     import openpyxl
     from couchexport.export import export_raw
@@ -402,13 +423,7 @@ def test_selected_workbook_names_match_hq_for_both_upload_paths(hq, tmp_path):
 
     from proof.editors.conftest import write_evidence
     from proof.hq.test_lookup_upload import CONFIGURATION
-    from proof.native.families import NODE
 
-    root = Path(__file__).resolve().parents[2]
-    parser = tmp_path / "runtime" / "office"
-    built = subprocess.run(("node", "scripts/build-office-parser.mjs", "--out", str(parser)),
-                           cwd=root, capture_output=True, timeout=60)
-    assert built.returncode == 0, built.stderr.decode()
     cases = {
         "routes": "routes",
         "Sheet": "Sheet",
@@ -441,8 +456,8 @@ def test_selected_workbook_names_match_hq_for_both_upload_paths(hq, tmp_path):
             finally:
                 book.close()
             parsed = subprocess.run(
-                (*NODE, "proof/native/producers/read-selected-lookup-workbook.ts", tag, str(tmp_path)),
-                cwd=root, input=selected.getvalue(), capture_output=True, timeout=30,
+                ("node", str(workbook_tools / "selected-lookup-workbook.mjs"), tag, str(workbook_tools)),
+                cwd=workbook_tools, input=selected.getvalue(), capture_output=True, timeout=30,
             )
             assert parsed.returncode == 0, parsed.stderr.decode()
             results = json.loads(parsed.stdout)
@@ -1208,10 +1223,9 @@ def test_group_names_can_swap_without_changing_a_lookup_revision_or_worker_value
     pytest.param("", False, True, "dormant", id="nova-workbook-before-narrowing-distribution"),
     pytest.param("", False, True, "astral", id="nova-workbook-with-astral-cell-at-limit"),
 ])
-def test_workbook_owner_edit_and_original_native_row_ids(hq, description, all_rows, nova, delivery):
+def test_workbook_owner_edit_and_original_native_row_ids(hq, workbook_tools, description, all_rows, nova, delivery):
     import json
     import subprocess
-    from pathlib import Path
     from urllib.parse import urlencode
 
     from corehq import privileges
@@ -1307,11 +1321,9 @@ def test_workbook_owner_edit_and_original_native_row_ids(hq, description, all_ro
             assert restore("new owner still has no rows", "second") == []
 
         if nova:
-            from proof.native.families import NODE
-
             emitted = subprocess.run(
-                (*NODE, "proof/native/producers/emit-assignment-workbook.ts"),
-                cwd=Path(__file__).resolve().parents[2],
+                ("node", str(workbook_tools / "assignment-workbook.mjs")),
+                cwd=workbook_tools,
                 input=json.dumps({
                     "rows": [{"id": row_id, "rank": rank, "name": name}
                              for name, (row_id, rank) in before[2].items()],

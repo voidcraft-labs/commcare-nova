@@ -48,9 +48,51 @@ def test_the_checkouts_own_trees_hold_to_the_layout_file_for_file():
         assert sum(len(members) for members in read.values()) == on_disk > 0
 
 
+def test_a_file_the_layout_does_not_name_is_refused_as_the_lane_makes_it(monkeypatch, tmp_path):
+    """A file a base retains outside the layout fails the run that makes it, before any adoption could meet it;
+    every file the layout names is made, and the unread tree, which nothing adopts, holds any."""
+    from proof.matrix import retained
+    from proof.matrix.retain import UNREAD_TREE
+
+    monkeypatch.setenv("PROOF_OUT", str(tmp_path))
+    base = retained.Retained("hq-plain", tree="hq-apps", held=True)
+    for name in sorted(layout.load().base_files):
+        base.keep(name.removesuffix(".json"), {})
+    base.keep("fixture-rows-crop-types", [])
+    with pytest.raises(AssertionError, match="made unnamed-answers.json, which proof/matrix/retained-layout.json"):
+        base.keep("unnamed-answers", {})
+    with pytest.raises(AssertionError, match="made media/0.exe, which"):
+        base.keep_bytes("media/0.exe", b"\x00")
+    assert "unnamed-answers" not in base.made
+    retained.Retained("hq-plain", tree=UNREAD_TREE).keep("unnamed-answers", {})
+    assert (tmp_path / UNREAD_TREE / "hq-plain" / "unnamed-answers.json").is_file()
+
+
+def test_every_file_the_retaining_code_names_is_one_the_layout_names():
+    """Each name ``retain.py`` keeps a base's answer under is a file the layout lets a base hold, so a new retained
+    answer cannot reach a run, a commit or an adoption without its layout entry."""
+    import ast
+
+    from proof.matrix import retain
+
+    kept = {file_name for _, file_name in retain.PROJECT_ANSWER_FILES}
+    for node in ast.walk(ast.parse((PROOF / "matrix" / "retain.py").read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "keep":
+            first = node.args[0] if node.args else None
+            if isinstance(first, ast.Constant) and isinstance(first.value, str):
+                kept.add(first.value)
+    # ``reading`` is written only under the unread tree, which nothing adopts.
+    kept.discard("reading")
+    assert {"assigned-choice-reads", "project-spaces-advanced-case-search", "worker-restore", "expected"} <= kept
+    retained_layout = layout.load()
+    assert sorted(name for name in kept if not retained_layout.member("hq-apps", (f"{name}.json",))) == []
+
+
 ACCEPTED = {
     "hq-reads/reading/app-source-after-addOns.json": b"{}\n",
     "hq-reads/case-list-inline/ownership.json": b"[]\n",
+    # A witness named by the case property it writes, in CommCare's own spelling.
+    "hq-reads/case-list-inline/create-@user_id-owner_id-reader-source.json": b"{}\n",
     "hq-apps/hq-plain/app.json": APP,
     "hq-apps/hq-plain/fixture-rows-crop-types.json": b"[]\n",
     "hq-apps/hq-media/media.json": json.dumps([{"path": "jr://file/a.mp4", "file": "media/12.mp4"}]).encode(),
@@ -63,7 +105,10 @@ def test_each_shape_a_tree_holds_is_read_member_for_member():
         root = Path(scratch)
         _write(root, ACCEPTED)
         assert layout.read_tree(root, "hq-reads", tree="hq-reads") == {
-            "case-list-inline": {"ownership.json": b"[]\n"},
+            "case-list-inline": {
+                "create-@user_id-owner_id-reader-source.json": b"{}\n",
+                "ownership.json": b"[]\n",
+            },
             "reading": {"app-source-after-addOns.json": b"{}\n"},
         }
         apps = layout.read_tree(root, "hq-apps", tree="hq-apps")
@@ -83,6 +128,8 @@ def test_each_shape_a_tree_holds_is_read_member_for_member():
         ("hq-reads/reading/CLAUDE.md", "CLAUDE.md is not a file a retained tree holds"),
         ("hq-reads/reading/__tests__/a.json", "__tests__/a.json is not a file a retained tree holds"),
         ("hq-reads/reading/a.JSON", "a.JSON is not a file a retained tree holds"),
+        ("hq-reads/reading/owner id.json", "owner id.json is not a file a retained tree holds"),
+        ("hq-reads/reading/owner_id--edit.json", "owner_id--edit.json is not a file a retained tree holds"),
         ("hq-reads/read_ing/a.json", "read_ing is no group name"),
         ("hq-reads/top.json", "top.json is a file at the top of the tree"),
         ("hq-apps/not-a-base/app.json", "not-a-base is no base proof/matrix/bases.json lists"),
