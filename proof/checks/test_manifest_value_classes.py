@@ -8061,7 +8061,7 @@ def _data_binds_and_itext():
         "questions/a-savetocase-retype-of-the-worker-s-record": (
             refused("form", worker_block, node, f"{worker_row}case_type[1]"),  # the next user sync makes a second
             accepted("form", worker_block, node, f"{worker_row}name[1]"),
-            accepted("form", worker_block, node, f"{worker_row}closed[1]"),
+            accepted("form", worker_block, node, f"{worker_row}external_id[1]"),
             accepted("form", worker_block, node, patient_row),  # another case's block
         ),
         "questions/savetocase-update-key-nova-reserves-for-a-case-s-own-facts": (
