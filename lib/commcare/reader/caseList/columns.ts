@@ -2054,7 +2054,9 @@ function readColumn(
 			// search show only what it found. The Details of such a menu can also open from
 			// another route (a registration's return, another menu's tile or form), so there a
 			// formula is search-only only where an ordinary calculation could hold it too: one
-			// over the answers alone, never the results (`searchAnswerColumnAsResultCalculation`).
+			// over the answers alone, never the results (`readsOnlySearchAnswers`, on the wire).
+			// Which of the two shapes the document holds the canonical choice settles
+			// (`canonicalSearchAnswerColumn`).
 			searchOnly: true,
 			answersOnly:
 				options.standaloneResultCalculation !== true && screen === "long",
