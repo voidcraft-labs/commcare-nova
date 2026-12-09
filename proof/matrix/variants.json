@@ -57528,5 +57528,20 @@
 			"op": "named",
 			"name": "deep_link_through_a_first_menu_choosing_fewer_households"
 		}
+	},
+	{
+		"id": "hq-case-management/save-to-case-date-opened-from-a-number-and-text",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/any-other-mixed-writer-pair",
+		"standing": "not-yet",
+		"place": {
+			"kind": "menu",
+			"menu": 0,
+			"name": "Households"
+		},
+		"change": {
+			"op": "named",
+			"name": "save_to_case_date_opened_from_a_number_and_text"
+		}
 	}
 ]
