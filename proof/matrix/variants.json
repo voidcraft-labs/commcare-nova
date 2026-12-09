@@ -4211,6 +4211,27 @@
 		]
 	},
 	{
+		"id": "hq-advanced/link-reads-the-opening-value-named-for-the-companion-slot",
+		"base": "hq-advanced",
+		"entry": "expressions-and-data/fingerprintquery-as-an-opening-value",
+		"change": {
+			"op": "named",
+			"name": "link_reads_the_opening_value_named_for_the_companion_slot"
+		},
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [1, 0]
+					}
+				],
+				"pointer": "/formLinks/0/condition/left/via/term/datum/kind",
+				"value": "entry-value"
+			}
+		]
+	},
+	{
 		"id": "hq-advanced/product-details",
 		"base": "hq-advanced",
 		"entry": "menus-and-case-lists/advancedmodule-product-details-differing-from-the-default",

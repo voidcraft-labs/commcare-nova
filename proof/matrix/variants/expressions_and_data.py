@@ -1399,11 +1399,11 @@ def proto_table_read_by_a_form(authoring, app_id):
     _table_read_by_a_form(authoring, app_id, "__proto__", "proto-table")
 
 
-def link_reads_the_counts_beside_an_opening_value_named_for_them(authoring, app_id):
+def _link_beside_an_opening_value_named_fingerprintquery(authoring, app_id):
     """The advanced form of Member visits keeps an opening value named ``fingerprintquery`` and links back to
-    itself when the companion slot holds more than that value. Core evaluates the link after the opening value is
-    computed, so the slot holds the value first and the lookup counts after it
-    (``SessionInstanceBuilder.addDatums`` before ``addUserQueryData``)."""
+    itself when the companion slot holds more than one node. Core evaluates the link after the opening value is
+    computed, so the slot holds the value first and any lookup counts after it (``SessionInstanceBuilder.addDatums``
+    before ``addUserQueryData``)."""
     form = "/modules/1/forms/0"
     ops.set_json(
         authoring,
@@ -1427,3 +1427,20 @@ def link_reads_the_counts_beside_an_opening_value_named_for_them(authoring, app_
             }
         ],
     )
+
+
+def link_reads_the_opening_value_named_for_the_companion_slot(authoring, app_id):
+    """The link of ``_link_beside_an_opening_value_named_fingerprintquery`` on an entry whose lists offer no
+    companion lookup: the slot holds the opening value alone."""
+    _link_beside_an_opening_value_named_fingerprintquery(authoring, app_id)
+
+
+def link_reads_the_counts_beside_an_opening_value_named_for_them(authoring, app_id):
+    """The link of ``_link_beside_an_opening_value_named_fingerprintquery`` where Member visits' list offers a
+    companion lookup, whose counts follow the opening value in the slot."""
+    short = "/modules/1/case_details/short"
+    ops.set_json(authoring, app_id, f"{short}/lookup_enabled", True)
+    ops.set_json(authoring, app_id, f"{short}/lookup_action", "org.nova.proof.CASE_LOOKUP")
+    ops.set_json(authoring, app_id, f"{short}/lookup_name", "Find a member")
+    ops.set_json(authoring, app_id, f"{short}/lookup_responses", [{"key": "first"}])
+    _link_beside_an_opening_value_named_fingerprintquery(authoring, app_id)
