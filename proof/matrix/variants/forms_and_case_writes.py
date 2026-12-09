@@ -865,6 +865,22 @@ def hidden_clock_saved_as_a_day(authoring, app_id):
     )
 
 
+def datetime_day_beside_a_date_question(authoring, app_id):
+    """The household's date and time follow-up saves ``seen_at`` straight to the household's ``visit_day``, whose day
+    Core keeps (``Recalculate.wrapData``), and the household follow-up form saves a date question ``visit_date`` to
+    the same property: every writer gives the property a day."""
+    _change(
+        authoring, app_id, "visit-date", *_question("visit_date", "Visit date", "input", "xsd:date"),
+        menu=0, form=1,
+    )
+    ops.set_json(
+        authoring, app_id, "/modules/0/forms/1/actions/update_case/update/visit_day", _update("/data/visit_date"),
+    )
+    ops.set_json(
+        authoring, app_id, "/modules/0/forms/3/actions/update_case/update/visit_day", _update("/data/seen_at"),
+    )
+
+
 def hidden_clock_converting_unreadable_text(authoring, app_id):
     """The Member Followup's typed Hidden Value converts text that is no date, which HQ's form builder keeps and
     Core stops on (``proof/editors/test_hidden_datetime_day.py::test_hq_keeps_a_calculation_core_refuses``), and

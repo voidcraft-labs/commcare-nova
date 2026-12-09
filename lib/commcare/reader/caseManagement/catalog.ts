@@ -408,8 +408,12 @@ function declareDays(
 }
 
 /** A direct Date and Time write contributes the device's calendar day.
- * Make that conversion explicit when another writer may save a different
- * shape, then let the ordinary property inference settle all the writers. */
+ * Make that conversion explicit when any other writer is not itself a date
+ * and time saved straight (a date question among them: a date question gives
+ * a day, while the bare date-and-time answer the gate would compare with it
+ * gives a moment), then let the ordinary property inference settle all the
+ * writers. Where every writer is a date and time saved straight, the property
+ * is `date` (`declareDays`) and each answer is held as it came. */
 function retainMixedDays(
 	ctx: ReadContext,
 	writes: readonly CatalogWrite[],
@@ -419,7 +423,7 @@ function retainMixedDays(
 		const day = write.retainedDay;
 		if (day === undefined) continue;
 		const others = writersOf(writes, write);
-		if (others.every(writesDay)) continue;
+		if (others.every((other) => other.day === true)) continue;
 		const operation = day.form.form.caseOperations?.find(
 			({ uuid }) => uuid === day.operation,
 		);
