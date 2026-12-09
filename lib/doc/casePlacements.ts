@@ -153,6 +153,13 @@ function listPhrase(parts: readonly string[]): string {
 	return `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
 }
 
+function throughPhrase(links: readonly string[]): string {
+	const quoted = links.map((link) => `“${link}”`);
+	return quoted.length === 1
+		? `its ${quoted[0]} link`
+		: `its links ${quoted.join(" then ")}`;
+}
+
 function orderNote(
 	difference: CaseEffectOrderDifference,
 	idOf: (uuid: Uuid) => string,
@@ -160,8 +167,13 @@ function orderNote(
 	const what = listPhrase(difference.facets.map(facetPhrase));
 	const earlier = `“${idOf(difference.earlier)}”`;
 	const later = `“${idOf(difference.later)}”`;
+	// A write through `via` saves to the case above its change's own.
+	const where =
+		difference.through === undefined
+			? "this case"
+			: `the case “${idOf(difference.through.change)}” reaches through ${throughPhrase(difference.through.links)}`;
 	if (difference.kind === "same-order")
-		return `${earlier} and ${later} both save ${what} to this case. The worker’s device and CommCare HQ apply ${later} after ${earlier}, so the case keeps ${what} from ${later} whenever ${later} saves it.`;
+		return `${earlier} and ${later} both save ${what} to ${where}. The worker’s device and CommCare HQ apply ${later} after ${earlier}, so the case keeps ${what} from ${later} whenever ${later} saves it.`;
 	const rows = difference.acrossRows ? " in a later row" : "";
 	return `The worker’s device saves ${earlier} first and ${later}${rows} after it, so until the worker syncs, the case keeps ${what} from ${later}. CommCare HQ applies ${later} first, so after sync the case keeps ${what} from ${earlier}.`;
 }

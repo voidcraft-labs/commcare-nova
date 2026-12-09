@@ -3,6 +3,7 @@ import type {
 	CaseOperation,
 	CasePlacement,
 	CaseTarget,
+	CaseWriteVia,
 	TargetedCaseOperation,
 	Uuid,
 } from "@/lib/domain";
@@ -2110,6 +2111,28 @@ function caseOperationTargetsProvablyDistinct(
 	);
 }
 
+/**
+ * `caseOperationTargetsProvablyDistinct` over the cases blocks change,
+ * the cases writes through `via` reach among them. A block through `via`
+ * reaches the case the link path leads to in the case database as the form
+ * opened (`app_manager/xform.py::get_case_parent_id_xpath`): never the
+ * worker's record, nor a case a generated create of the form makes. Two
+ * blocks through `via` may reach one case.
+ */
+function blockTargetsProvablyDistinct(
+	left: BlockTarget,
+	right: BlockTarget,
+	createsByUuid: ReadonlyMap<Uuid, CaseOperation>,
+): boolean {
+	if (left.kind !== "via" && right.kind !== "via")
+		return caseOperationTargetsProvablyDistinct(left, right, createsByUuid);
+	if (left.kind === "via" && right.kind === "via") return false;
+	const other = (left.kind === "via" ? right : left) as KnownTarget;
+	if (other.kind === "worker-record") return true;
+	const uuid = exactOperationTargetUuid(other);
+	return uuid !== undefined && generatedCreate(createsByUuid.get(uuid));
+}
+
 function authoredCreateCannotEqualExpression(
 	operation: CaseOperation | undefined,
 	target: KnownTarget,
@@ -2275,11 +2298,69 @@ export interface CaseEffectOrderDifference {
 	/** Whether the two blocks are rows of one repeat, the earlier block in an
 	 *  earlier row. */
 	readonly acrossRows: boolean;
+	/** Where one of the two blocks saves writes through `via`: the change
+	 *  whose writes they are, and the links they follow from its case. */
+	readonly through?: {
+		readonly change: Uuid;
+		readonly links: readonly string[];
+	};
 }
 
 interface SubmittedCaseBlock {
 	readonly operation: CaseOperation;
 	readonly repeats: readonly Uuid[];
+	/** The links a block of the operation's writes through `via` follows
+	 *  from the operation's case (`withCasesAbove`). */
+	readonly via?: CaseWriteVia;
+}
+
+/** The case a block changes: one an order proof names, or the case a link
+ *  path reaches from one (a block of writes through `via`). */
+type BlockTarget =
+	| KnownTarget
+	| {
+			readonly kind: "via";
+			readonly from: KnownTarget;
+			readonly via: CaseWriteVia;
+	  };
+
+/**
+ * `blocks` with a block of its own for each case above an operation's case
+ * that its writes through `via` save to, one per link path in the order of
+ * its path, as HQ's build writes them (`app_manager/xform.py::XForm.
+ * _add_case_updates`, a `parents/<path>/case` update block per path, sorted).
+ * A Basic change's `parents` element stands before the form's own case block
+ * (`XForm._create_casexml` appends the own block to the data node last); an
+ * Advanced change's stands after its own block inside the change's element
+ * (`XForm._create_casexml_advanced`, `create_case_block`). Save to Case
+ * refuses a write through `via` (`CASE_WRITE_VIA_INVALID`).
+ */
+function withCasesAbove(
+	blocks: readonly SubmittedCaseBlock[],
+	placementOf: (operation: CaseOperation) => CasePlacement | undefined,
+): SubmittedCaseBlock[] {
+	return blocks.flatMap((block) => {
+		const paths = new Map<string, CaseWriteVia>();
+		for (const write of block.operation.writes ?? [])
+			if (write.via !== undefined)
+				paths.set(write.via.map(({ identifier }) => identifier).join("/"), [
+					...write.via,
+				]);
+		if (paths.size === 0) return [block];
+		const above = [...paths]
+			.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+			.map(([, via]) => ({ ...block, via }));
+		return placementOf(block.operation)?.kind === "advanced"
+			? [block, ...above]
+			: [...above, block];
+	});
+}
+
+function sameVia(left: CaseWriteVia, right: CaseWriteVia): boolean {
+	return (
+		left.length === right.length &&
+		left.every((step, index) => step.identifier === right[index]?.identifier)
+	);
 }
 
 /** The blocks of `layout` in submitted order. HQ's build puts the case block
@@ -2318,9 +2399,12 @@ function submittedCaseBlocks(
 }
 
 function serverBlockRank(
-	operation: CaseOperation,
+	{ operation, via }: SubmittedCaseBlock,
 	formType: string | undefined,
 ): ServerBlockRank {
+	// A block of writes through `via` is an update of the case it reaches
+	// (`XFormCaseBlock.make_parent_case_block`: a case id and an update).
+	if (via !== undefined) return "update";
 	if (operation.action === "create") return "create";
 	if (operation.action === "own") {
 		if (formType === "registration") return "create";
@@ -2349,26 +2433,40 @@ function serverBlockRank(
 
 /** The case a block changes, as an order proof names it. */
 function blockTarget(
-	operation: CaseOperation,
+	{ operation, via }: SubmittedCaseBlock,
 	formType: string | undefined,
-): KnownTarget {
-	if (operation.action === "own")
-		return formType === "registration"
-			? { kind: "op", opUuid: operation.uuid }
-			: { kind: "session" };
-	if (operation.action === "create")
-		return { kind: "op", opUuid: operation.uuid };
-	return operation.target as KnownTarget;
+): BlockTarget {
+	const own: KnownTarget =
+		operation.action === "own"
+			? formType === "registration"
+				? { kind: "op", opUuid: operation.uuid }
+				: { kind: "session" }
+			: operation.action === "create"
+				? { kind: "op", opUuid: operation.uuid }
+				: (operation.target as KnownTarget);
+	return via === undefined ? own : { kind: "via", from: own, via };
 }
 
 /** What one block sets of its case, with the value it sets where one
- *  expression or type names it. */
-function blockFacets(
-	operation: CaseOperation,
-): ReadonlyMap<string, Expression | string | undefined> {
+ *  expression or type names it. A block of writes through `via` sets only
+ *  those writes of its link path. */
+function blockFacets({
+	operation,
+	via,
+}: SubmittedCaseBlock): ReadonlyMap<string, Expression | string | undefined> {
 	const facets = new Map<string, Expression | string | undefined>();
 	const set = (facet: string, value: Expression | string | undefined) =>
 		facets.set(facet, facets.has(facet) ? undefined : value);
+	if (via !== undefined) {
+		for (const write of operation.writes ?? []) {
+			if (write.via === undefined || !sameVia(write.via, via)) continue;
+			// HQ's build writes `name` through a link as the reached case's
+			// `case_name` (`XFormCaseBlock.add_case_updates`).
+			const property = write.property === "name" ? "case_name" : write.property;
+			set(property, write.condition === undefined ? write.value : undefined);
+		}
+		return facets;
+	}
 	if (operation.action === "create") {
 		set("case_type", operation.typeExpression ?? operation.caseType);
 		set("case_name", operation.name);
@@ -2443,19 +2541,20 @@ export function caseEffectOrderDifferences(
 		true,
 		placements,
 	);
-	const blocks =
+	const placementOf = (operation: CaseOperation) =>
+		placements?.get(operation.uuid) ?? operation.placement;
+	const blocks = withCasesAbove(
 		layout !== undefined &&
-		caseOperationsInLayout(layout).length === operations.length
-			? submittedCaseBlocks(
-					layout,
-					(operation) => placements?.get(operation.uuid) ?? operation.placement,
-				)
+			caseOperationsInLayout(layout).length === operations.length
+			? submittedCaseBlocks(layout, placementOf)
 			: caseOperationsInSubmissionOrder(doc, formUuid, operations).map(
 					(operation) => ({
 						operation,
 						repeats: operation.forEach ? [operation.forEach.repeat] : [],
 					}),
-				);
+				),
+		placementOf,
+	);
 	const creates = new Map<Uuid, CaseOperation>(
 		operations.flatMap((operation) =>
 			operation.action === "create" ||
@@ -2474,9 +2573,13 @@ export function caseEffectOrderDifferences(
 	) => {
 		const first = earlier.operation;
 		const second = later.operation;
+		// One change's blocks are one author's writes: its own case and the
+		// cases above it that its writes through `via` reach are never
+		// compared with each other.
+		if (first.uuid === second.uuid) return;
 		const reordered =
-			SERVER_BLOCK_RANK[serverBlockRank(first, formType)] >
-			SERVER_BLOCK_RANK[serverBlockRank(second, formType)];
+			SERVER_BLOCK_RANK[serverBlockRank(earlier, formType)] >
+			SERVER_BLOCK_RANK[serverBlockRank(later, formType)];
 		if (!reordered && acrossRows) return;
 		const firstCondition = first.action === "own" ? undefined : first.condition;
 		const secondCondition =
@@ -2489,14 +2592,14 @@ export function caseEffectOrderDifferences(
 			)
 		)
 			return;
-		const firstTarget = blockTarget(first, formType);
-		const secondTarget = blockTarget(second, formType);
-		if (
-			caseOperationTargetsProvablyDistinct(firstTarget, secondTarget, creates)
-		)
+		const firstTarget = blockTarget(earlier, formType);
+		const secondTarget = blockTarget(later, formType);
+		if (blockTargetsProvablyDistinct(firstTarget, secondTarget, creates))
 			return;
-		const freshPerRow = (target: KnownTarget) => {
-			const uuid = exactOperationTargetUuid(target);
+		const exactUuid = (target: BlockTarget) =>
+			target.kind === "via" ? undefined : exactOperationTargetUuid(target);
+		const freshPerRow = (target: BlockTarget) => {
+			const uuid = exactUuid(target);
 			return uuid !== undefined && generatedCreate(creates.get(uuid));
 		};
 		if (acrossRows && (freshPerRow(firstTarget) || freshPerRow(secondTarget)))
@@ -2504,8 +2607,9 @@ export function caseEffectOrderDifferences(
 		if (
 			reordered &&
 			!acrossRows &&
+			later.via === undefined &&
 			generatedCreate(second) &&
-			exactOperationTargetUuid(firstTarget) === second.uuid
+			exactUuid(firstTarget) === second.uuid
 		) {
 			differences.push({
 				kind: "device-refuses",
@@ -2516,12 +2620,12 @@ export function caseEffectOrderDifferences(
 			});
 			return;
 		}
-		const secondFacets = blockFacets(second);
+		const secondFacets = blockFacets(later);
 		const invariant = (value: Expression | string) =>
 			typeof value === "string" ||
 			(earlier.repeats.length === 0 && later.repeats.length === 0) ||
 			repeatInvariantValue(value, rootFields);
-		const shared = [...blockFacets(first)].flatMap(([facet, value]) => {
+		const shared = [...blockFacets(earlier)].flatMap(([facet, value]) => {
 			if (!secondFacets.has(facet)) return [];
 			const other = secondFacets.get(facet);
 			return value !== undefined &&
@@ -2531,6 +2635,7 @@ export function caseEffectOrderDifferences(
 				? []
 				: [facet];
 		});
+		const through = [earlier, later].find((block) => block.via !== undefined);
 		if (shared.length > 0)
 			differences.push({
 				kind: reordered ? "after-sync" : "same-order",
@@ -2538,6 +2643,12 @@ export function caseEffectOrderDifferences(
 				later: second.uuid,
 				facets: shared,
 				acrossRows,
+				...(through?.via !== undefined && {
+					through: {
+						change: through.operation.uuid,
+						links: through.via.map(({ identifier }) => identifier),
+					},
+				}),
 			});
 	};
 	for (const [index, earlier] of blocks.entries()) {

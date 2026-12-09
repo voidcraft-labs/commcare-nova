@@ -291,4 +291,89 @@ describe("the device's order and HQ's order of one form's case blocks", () => {
 			expect(caseChangeOrderNotes(doc, formUuid).get(OP("again"))).toBe(note);
 		},
 	);
+
+	// A Basic follow-up's write of `parent/outcome` is a block of its own, an
+	// update of the case the session case's `parent` link reaches, which HQ's
+	// build writes under `/data/parents` after the authored content
+	// (`app_manager/xform.py::XForm._add_case_updates`). A Save to Case
+	// update of that case among the questions stands before it, and both are
+	// updates, so the device and HQ both keep the Basic block's value.
+	it("names the Basic change's write through its link beside a positioned update of the case the link reaches", () => {
+		const POSITION = testUuid("order-parent-position");
+		const { doc, formUuid } = placementFixture("followup", {
+			operations: () => [
+				own({
+					writes: [
+						{
+							property: "outcome",
+							value: read("status"),
+							via: [{ identifier: "parent" }],
+						},
+					],
+				}),
+				{
+					uuid: OP("household"),
+					id: "household_outcome",
+					action: "update",
+					caseType: "household",
+					target: { kind: "expression", expr: read("flag") },
+					writes: [{ property: "outcome", value: term(literal("Seen")) }],
+				} as CaseOperation,
+			],
+		});
+		doc.caseTypes = (doc.caseTypes ?? []).map((caseType) =>
+			caseType.name === "patient"
+				? { ...caseType, parent_type: "household" }
+				: caseType.name === "household"
+					? {
+							...caseType,
+							properties: [
+								...caseType.properties,
+								{ name: "outcome", label: "Outcome" },
+							],
+						}
+					: caseType,
+		);
+		doc.fields[POSITION] = {
+			kind: "case_change",
+			id: "save_household",
+			uuid: POSITION,
+			operationUuid: OP("household"),
+		};
+		doc.fieldParent[POSITION] = formUuid;
+		doc.fieldOrder[formUuid] = [POSITION, ...doc.fieldOrder[formUuid]];
+		const operations = doc.forms[formUuid].caseOperations ?? [];
+		expect(
+			caseEffectOrderDifferences(doc, formUuid, operations, [OWN]),
+		).toEqual([
+			{
+				kind: "same-order",
+				earlier: OP("household"),
+				later: OWN,
+				facets: ["outcome"],
+				acrossRows: false,
+				through: { change: OWN, links: ["parent"] },
+			},
+		]);
+		const note = caseChangeOrderNotes(doc, formUuid).get(OP("household"));
+		expect(note).toEqual({
+			kind: "same-order",
+			text: "“household_outcome” and “patient” both save “outcome” to the case “patient” reaches through its “parent” link. The worker’s device and CommCare HQ apply “patient” after “household_outcome”, so the case keeps “outcome” from “patient” whenever “patient” saves it.",
+		});
+		expect(caseChangeOrderNotes(doc, formUuid).get(OWN)).toBe(note);
+		// The write through the link and the own case's are other cases'
+		// blocks of one change, never compared with each other.
+		const both = operations.map((operation) =>
+			operation.action === "own"
+				? {
+						...operation,
+						writes: [
+							...(operation.writes ?? []),
+							{ property: "outcome", value: read("status") },
+						],
+					}
+				: { ...operation, target: { kind: "worker-record" as const } },
+		) as CaseOperation[];
+		expect(caseEffectOrderDifferences(doc, formUuid, both, [OWN])).toEqual([]);
+	});
 });
