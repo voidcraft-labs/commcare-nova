@@ -21,6 +21,7 @@ import {
 	functionArityIssue,
 } from "@/lib/domain/expressionFunctions";
 import {
+	anyNameTest,
 	type FormSyntax,
 	staticBoolean,
 	visitSyntax,
@@ -186,8 +187,7 @@ function siblingLeaf([source, attribute, ...rest]: readonly FormSyntax[]) {
 	const { step, filters } = unpackFilters(source);
 	const named =
 		step.kind === "axis" && step.axis === "child" ? step.value : step;
-	const connection =
-		named.kind === "name" && named.wildcard ? "*" : nameOn(step, "child");
+	const connection = anyNameTest(named) ? "*" : nameOn(step, "child");
 	const indexAttribute = attribute && nameOn(attribute, "attribute");
 	const predicates = readPredicates(filters);
 	if (connection && predicates && (!attribute || indexAttribute))

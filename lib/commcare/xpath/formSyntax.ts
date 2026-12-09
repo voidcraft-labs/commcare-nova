@@ -13,7 +13,10 @@ export type FormSyntax = Bounds &
 		| { readonly kind: "number"; readonly value: number }
 		| {
 				readonly kind: "name";
+				/** The name test as written: `*` for any name, `ns:*` for a
+				 *  namespace wildcard. */
 				readonly name: string;
+				/** True for `*` and for `ns:*`; `anyNameTest` tells them apart. */
 				readonly wildcard: boolean;
 		  }
 		| {
@@ -52,6 +55,14 @@ export type FormSyntax = Bounds &
 				readonly args: readonly FormSyntax[];
 		  }
 	);
+
+/** A `*` step that matches any child name. Core's
+ * XPathPathExpr.getReference addresses only this wildcard; a namespace
+ * wildcard such as `ns:*` is an XPathUnsupportedException there, so it is
+ * never read as "every child". */
+export function anyNameTest(node: FormSyntax): boolean {
+	return node.kind === "name" && node.wildcard && node.name === "*";
+}
 
 /** Core takes precisely one XPathStringLiteral as an instance path root
  * (XPathPathExpr.getReference): parentheses around the literal do not supply
