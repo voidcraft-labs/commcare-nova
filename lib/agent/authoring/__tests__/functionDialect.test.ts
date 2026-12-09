@@ -63,8 +63,9 @@ const NO_TABLES = new Map([
 	],
 ]) as never;
 
-/** A call as an author writes it: `cond()`'s tests are conditions (the
- *  function card's condition editors), where the gate's seed holds text. */
+/** A call as an author writes it in the function card: `cond()`'s tests
+ *  are conditions (its condition editors). The gate's seed holds text there,
+ *  the value whose truth Core reads, as a reading of HQ's form holds it. */
 function authored(call: ExpressionOfKind<"call">): Expression {
 	if (call.fn !== "cond") return call;
 	return {
@@ -98,16 +99,20 @@ describe("the record dialect's functions", () => {
 				continue;
 			const condition = context.profile.expectation.kind === "condition";
 			for (const offer of offeredCalls(context, admitsCallAt(context))) {
-				const seed = authored(functionCallSeed(offer.name));
-				const tree: Expression = condition ? eq(seed, seed) : seed;
-				const verdict = recordDialectRoundTrip(
-					site.doc,
-					site.ref,
-					tree,
-					NO_TABLES,
-				);
-				if (verdict !== undefined)
-					failures.push(`${key} ${offer.name}: ${verdict}`);
+				const held = functionCallSeed(offer.name);
+				for (const seed of new Set([held, authored(held)])) {
+					const tree: Expression = condition ? eq(seed, seed) : seed;
+					const verdict = recordDialectRoundTrip(
+						site.doc,
+						site.ref,
+						tree,
+						NO_TABLES,
+					);
+					if (verdict !== undefined)
+						failures.push(
+							`${key} ${offer.name}${seed === held ? "" : " (authored)"}: ${verdict}`,
+						);
+				}
 			}
 		}
 		expect(failures).toEqual([]);
