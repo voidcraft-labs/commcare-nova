@@ -621,6 +621,11 @@ describe("the store's list read with every failing device function evaluated per
 		await sql`INSERT INTO case_indices (case_id, ancestor_id, target_case_type, identifier, relationship, depth)
 			SELECT 'visit-' || n, 'household-' || n, 'household', 'parent', 'child', 1
 			FROM generate_series(1, 200) AS n`.execute(kysely());
+		// The other tenant's visits name their households too, so a per-case
+		// read of the related visits that scans the index table scans all of them.
+		await sql`INSERT INTO case_indices (case_id, ancestor_id, target_case_type, identifier, relationship, depth)
+			SELECT 'other-' || n, 'other-' || (n + 1), 'household', 'parent', 'child', 1
+			FROM generate_series(1, 19999, 2) AS n`.execute(kysely());
 		await sql`ANALYZE cases`.execute(kysely());
 		await sql`ANALYZE case_indices`.execute(kysely());
 
@@ -705,7 +710,7 @@ describe("the store's list read with every failing device function evaluated per
 		// listed tenant's cases through its tenant index and never scans the
 		// table. A per-row function inside `exists` keeps the relation from
 		// becoming a semi-join, so the related cases are reached per listed
-		// case through the primary key; the small side tables may change scan.
+		// case through the primary key and the index table's indexes.
 		const scansOfCases = (outline: readonly string[]) =>
 			outline.filter((line) => /^\s*Seq Scan\b.* on cases$/.test(line)).length;
 		const tenantIndexReads = (outline: readonly string[]) =>
@@ -714,5 +719,11 @@ describe("the store's list read with every failing device function evaluated per
 		expect(tenantIndexReads(folded.outline)).toBe(true);
 		expect(scansOfCases(perRow.outline)).toBe(0);
 		expect(tenantIndexReads(perRow.outline)).toBe(true);
+		// Per listed case, its related visits are reached through an index.
+		expect(
+			perRow.outline.filter((line) =>
+				/^\s*Seq Scan\b.* on case_indices$/.test(line),
+			),
+		).toEqual([]);
 	});
 });
