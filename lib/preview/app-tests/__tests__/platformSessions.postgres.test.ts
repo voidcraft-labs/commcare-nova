@@ -286,8 +286,14 @@ it("turns an unsectioned form one screen per page on Android, holding a required
 	await run.step({ kind: "finish" });
 });
 
-it("turns an answered page to the next on Android and refuses a section", async () => {
+it("turns a held page once its required question is answered on Android and refuses a section", async () => {
 	const { run, formUuid } = await openTwoPageSurveyOnAndroid();
+	/* The held turn leaves the session able to turn once the question has
+	 * its answer. */
+	expect(await run.step({ kind: "pageNext" })).toMatchObject({
+		completed: false,
+		pageNavigation: { canNext: true, canPrevious: false },
+	});
 	await run.step({
 		kind: "answer",
 		answers: [{ path: "first", value: "Answered" }],
@@ -303,8 +309,9 @@ it("turns an answered page to the next on Android and refuses a section", async 
 	await run.step({ kind: "finish" });
 });
 
-/* Each platform's journey runs in a test started with both sessions, so the
- * submission lands its own session while the other stays open. */
+/* Each platform's journey runs in a test started with both sessions, and the
+ * submission reports the session that submitted. A second session submitting
+ * after the first is proven in journey.postgres.test.ts. */
 it.each([
 	["the first screen in Web Apps", "web", [], "home", "web-apps"],
 	[
