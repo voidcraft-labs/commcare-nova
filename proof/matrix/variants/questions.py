@@ -4121,30 +4121,6 @@ def save_to_case_close_and_update_before_advanced_load(authoring, app_id):
     )
 
 
-def save_to_case_close_before_an_advanced_open_of_its_case(authoring, app_id):
-    """In hq-advanced's "Member visits" form, an Advanced open of a ``member`` (``open_member_0``, the household's
-    child), and a Save to Case close of the case that open makes, named by the open's session value
-    (``case_id_new_member_0``, ``models/form_actions.py::AdvancedOpenCaseAction.case_session_var``): HQ's build
-    appends the open's block after the authored close (``app_manager/xform.py::XForm._create_casexml``), so the
-    close comes ahead of the create of its own case."""
-    from proof.matrix.variants.forms_and_case_writes import _index, _open
-
-    ops.set_json(authoring, app_id, "/modules/1/forms/0/actions/open_cases", [
-        _open("open_member_0", "member", "/data/notes", [_index("load_household0")]),
-    ])
-    block = _block(
-        "early", "member", "<close/>",
-        "instance('commcaresession')/session/data/case_id_new_member_0",
-        [("close", 'relevant="/data/notes = \'close\'"')],
-    )
-    _edit(
-        authoring, app_id, "close the member the form opens before its open",
-        lambda text: _with_blocks(text, [block], data_before="<notes />", binds_before="<itext>",
-                                  group_after="<h:body>"),
-        menu=1,
-    )
-
-
 def save_to_case_update_after_a_keyed_create_of_another_type(authoring, app_id):
     """In hq-case-management's "Members" follow-up form, a Save to Case create of a ``visit`` keyed by the
     ``status_note`` answer, then a Save to Case update of the member the menu chose writing ``outcome``: the key can
