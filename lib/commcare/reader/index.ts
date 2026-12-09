@@ -11,7 +11,6 @@ import "server-only";
 import { isSearchChoiceSlot } from "@/lib/domain/expression/types";
 import { searchInputOptions } from "@/lib/domain/modules";
 import { circumstanceFinding } from "@/lib/publish/hqFindings";
-import { hasEffectiveSearch } from "../derivedProfile";
 import { inventoryIndex } from "../surface/inventory";
 import {
 	currentWorkMeter,
@@ -25,7 +24,6 @@ import {
 } from "../xpath/instanceSources";
 import { readApplication } from "./appShell";
 import { assembleDocument, assembleDocumentSteps } from "./assemble";
-import { withCandidate } from "./candidate";
 import { readCaseLists, readCaseListsSteps, settleCaseLists } from "./caseList";
 import {
 	compareEntryFacts,
@@ -64,6 +62,7 @@ import {
 	settleSearchButtonConditions,
 	settleSearches,
 } from "./search";
+import { readSearchResultMode } from "./searchResultMode";
 import { readStructure } from "./structure";
 import { readStoredNameSyntax } from "./syntaxRead";
 import type {
@@ -87,6 +86,7 @@ export { knownCaseTypesOf } from "./caseManagement/knownCaseTypes";
 export { knownFormOpenings } from "./caseManagement/openingAssignments";
 export { knownPositionedCaseOperationIdsOf } from "./caseManagement/operationOrder";
 export { knownLanguageCodesOf } from "./languages";
+export { knownUnwrittenSearchIndexingOf } from "./searchResultMode";
 export type * from "./types";
 
 /** One stage of a reading: reads what it claims, writes the drafts, the facts or the document. */
@@ -149,22 +149,7 @@ const STAGE_PARTS: readonly (readonly [ReaderStage, SteppedStage?])[] = [
 	[settleScalarConstraints],
 	[finishText],
 	[finishForms],
-	[
-		(ctx) => {
-			const doc = ctx.doc;
-			if (doc === undefined || !hasEffectiveSearch(doc)) return;
-			const mode =
-				ctx.input.source.profile.custom_properties?.[
-					"cc-index-case-search-results"
-				];
-			if (mode !== "yes" || ctx.input.sourceSearchIndexingAvailable === false) {
-				ctx.doc = withCandidate(doc, (candidate) => {
-					candidate.appSettings.searchResultMode =
-						mode === "yes" ? "indexing-unavailable" : "unindexed";
-				});
-			}
-		},
-	],
+	[readSearchResultMode],
 	[assembleDocument, assembleDocumentSteps],
 ];
 

@@ -437,7 +437,10 @@ comparison of dates and times each lower by it (`case-catalog-is-as-read` keeps 
 of a property it keeps); and `knownLanguageCodes`
 (`languages.ts::knownLanguageCodesOf`), the language each stored wire code names, read before
 `languageIdentityForHqCode` because a stored code is never re-minted while the minter's spelling
-for an identity can change. A first reading is told neither. A test builds the input through
+for an identity can change; and, where Nova's last publish left HQ's Search indexing key unwritten
+(`searchResultMode.ts::knownUnwrittenSearchIndexingOf` over the baseline's ownership), the Search
+result mode the published document holds, which a source still holding no key reads as. A first
+reading is told none of these. A test builds the input through
 `__tests__/readerInput.ts` and `__tests__/novaExport.ts`, never by hand.
 
 A first reading is told no property's type, so a property no writer types takes the type the
