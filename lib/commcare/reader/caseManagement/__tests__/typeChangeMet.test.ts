@@ -14,7 +14,12 @@
  * `directTargetTypes`), where each property it writes means the same on each
  * type, or is text on one and a number on another, and refuses a property the
  * types hold as other different kinds. The reading holds both blocks under the
- * HELD entry, and the narrower residual (a link to such a case) stays refused.
+ * HELD entry where the types declare each property alike or one declares it
+ * nowhere, the shapes both platforms walk (`proof/formplayer/test_type_met.py`,
+ * `proof/android/test_type_met.py`); where they declare it unlike (text beside
+ * a number), and for the changes the gate holds by several types beyond the
+ * met ones, it names the form not yet held under the unlike-declarations
+ * entry, and the narrower residual (a link to such a case) stays refused.
  *
  * The plausible failure: the old alias refusal returns and the reader refuses
  * the form under the type-change entry, or the gate admits a write whose
@@ -25,7 +30,10 @@ import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
-import { validateCaseOperations } from "@/lib/commcare/validator/rules/caseOperations";
+import {
+	changesHeldAcrossUnlikeDeclarations,
+	validateCaseOperations,
+} from "@/lib/commcare/validator/rules/caseOperations";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { addCaseOperationAfterMutations } from "@/lib/doc/caseOperationMutations";
 import { analyzeCaseOperationTargetOrder } from "@/lib/doc/caseOperationOrder";
@@ -38,7 +46,7 @@ import type {
 	CasePropertyDataType,
 	Uuid,
 } from "@/lib/domain";
-import { eq, formField, literal, term } from "@/lib/domain/expression";
+import { eq, formField, ifExpr, literal, term } from "@/lib/domain/expression";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { matchingResolver } from "../../identity";
@@ -50,11 +58,14 @@ const MET =
 	"questions/a-savetocase-change-of-a-case-an-earlier-change-of-the-form-may-give-another-type";
 const TYPE_CHANGE =
 	"questions/a-savetocase-change-of-a-case-s-type-another-change-of-the-form-may-read-as-its-earlier-type";
+const UNLIKE =
+	"questions/a-change-of-a-case-that-may-hold-several-types-writing-a-property-they-declare-unlike";
 
 const FORM = testUuid("type-met-form") as Uuid;
 const MODULE = testUuid("type-met-module") as Uuid;
 const NOTE = testUuid("type-met-note");
 const KEY = testUuid("type-met-key");
+const COUNT = testUuid("type-met-count");
 const OWN = testUuid("type-met-own") as Uuid;
 const CREATE = testUuid("type-met-create") as Uuid;
 const LATER = testUuid("type-met-later") as Uuid;
@@ -106,6 +117,7 @@ function app(
 							fields: [
 								f({ kind: "text", id: "note", uuid: NOTE }),
 								f({ kind: "text", id: "key", uuid: KEY }),
+								f({ kind: "int", id: "count", uuid: COUNT }),
 							],
 						},
 					],
@@ -164,6 +176,11 @@ function findings(doc: BlueprintDoc) {
 	}));
 }
 
+/** The changes the gate holds by several types declared unlike, sorted. */
+function unlike(doc: BlueprintDoc) {
+	return [...changesHeldAcrossUnlikeDeclarations(doc, FORM, MODULE)].sort();
+}
+
 function met(doc: BlueprintDoc) {
 	return analyzeCaseOperationTargetOrder(
 		doc,
@@ -183,6 +200,14 @@ async function readBack(doc: BlueprintDoc) {
 		}),
 		{ claims: "full" },
 	);
+}
+
+/** The entries the reading of `doc` names not yet held, where it refuses. */
+async function notYet(doc: BlueprintDoc) {
+	const outcome = await readBack(doc);
+	if (outcome.kind === "read")
+		throw new Error("The reading held a form it names no walk for.");
+	return [...new Set(outcome.findings.map((one) => one.code))];
 }
 
 describe("a change of the chosen case after a create that may name it as another type", () => {
@@ -273,9 +298,32 @@ describe("a change of the chosen case after a create that may name it as another
 		]);
 	});
 
+	it("names the met change and the own change not yet where the types hold the property as text and a number", async () => {
+		const doc = app([own, create("keyed"), later()], { data_type: "int" });
+		expect(findings(doc)).toEqual([]);
+		expect(unlike(doc)).toEqual([OWN, LATER].sort());
+		expect(unlike(app([own, create("keyed"), later()], null))).toEqual([]);
+		expect(unlike(app([own, create("keyed"), later()], {}))).toEqual([]);
+		// A reading learns the other type's number from the answer the create
+		// saves there, and names the form not yet held.
+		const counted = app(
+			[
+				own,
+				{
+					...create("keyed"),
+					writes: [{ property: "outcome", value: term(formField(COUNT)) }],
+				} as CaseOperation,
+				later(),
+			],
+			{ data_type: "int" },
+		);
+		expect(findings(counted)).toEqual([]);
+		expect(await notYet(counted)).toEqual([UNLIKE]);
+	});
+
 	it.each([
 		["the same kind", {}],
-		["text and a number", { data_type: "int" }],
+		["text on one type only", null],
 	] as const)(
 		"reads both blocks back under the held entry where the types hold the property as %s",
 		async (_, declared) => {
@@ -309,7 +357,8 @@ describe("a change of the chosen case after a create that may name it as another
 	// own declaration in the catalog
 	// (`caseOperationMutations.ts::caseOperationCatalogMutations`), and the
 	// whole gate admits it. A type that declares it a number refuses a text
-	// answer, as it does without a retype (`FIELD_KIND_PROPERTY_TYPE_MISMATCH`).
+	// answer in the retyping block itself, as it does without a retype
+	// (`FIELD_KIND_PROPERTY_TYPE_MISMATCH`); see the same-block note below.
 	function retyped(declared: Parameters<typeof app>[1]) {
 		const base = app([own], declared);
 		const retyping = later({
@@ -364,14 +413,15 @@ describe("a change of the chosen case after a create that may name it as another
 
 	// Case Management's change of the form's own case after a keyed create of
 	// another type that may name the chosen case: the gate admits it
-	// whatever kind the other type holds the property as, and the reading
-	// claims neither the held nor the not-yet type entry.
+	// whatever kind the other type holds the property as. The reading holds
+	// it under Case Management's own rows where the other type declares the
+	// property alike or nowhere, which both platforms walk, and names it not
+	// yet where the other type declares it as another kind.
 	it.each([
 		["text", {}],
-		["a number", { data_type: "int" }],
-		["a date", { data_type: "date" }],
+		["nothing", null],
 	] as const)(
-		"admits the own change after a keyed create that holds the property as %s",
+		"reads the own change after a keyed create that holds the property as %s",
 		async (_, declared) => {
 			const doc = app([own, create("keyed")], declared);
 			expect(findings(doc)).toEqual([]);
@@ -382,6 +432,185 @@ describe("a change of the chosen case after a create that may name it as another
 			const entries = [...outcome.claims.records()].map((one) => one.entry);
 			expect(entries).not.toContain(MET);
 			expect(entries).not.toContain(TYPE_CHANGE);
+			expect(entries).not.toContain(UNLIKE);
 		},
 	);
+
+	it.each([
+		["a number", { data_type: "int" }],
+		["a date", { data_type: "date" }],
+	] as const)(
+		"admits the own change after a keyed create that holds the property as %s, and names it not yet",
+		(_, declared) => {
+			const doc = app([own, create("keyed")], declared);
+			expect(findings(doc)).toEqual([]);
+			expect(unlike(doc)).toEqual([OWN]);
+		},
+	);
+});
+
+// The gate types a change by every type its case may hold there
+// (`validateCaseOperations`, `writesFitCaseTypes` with `possibleTypes`) for
+// more than the met types above: a later change of a case an earlier
+// conditional type change of the form may have retyped, and a change whose
+// own type change chooses between several types. Each is a change of a case
+// that may hold either type when it runs, which a device and HQ's server
+// write as written whatever the type (Core's `CaseXmlParser.updateCase`,
+// HQ's `_apply_update_action`), so the 2026-12-08 retype ruling holds its
+// text beside a number and a type that declares the property nowhere takes
+// the write's declaration.
+describe("a change of a case that may hold several types, beyond the met types", () => {
+	const AFTER = testUuid("type-met-after") as Uuid;
+	const after = {
+		uuid: AFTER,
+		id: "after",
+		action: "update",
+		caseType: "patient",
+		target: { kind: "session" },
+		writes: [{ property: "outcome", value: answer }],
+	} as CaseOperation;
+	const conditional = later({
+		retype: "visit",
+		retypeCondition: eq(answer, literal("retype")),
+		writes: [],
+	});
+	const chosen = later({
+		retypeExpression: ifExpr(
+			eq(answer, literal("visit")),
+			term(literal("visit")),
+			term(literal("patient")),
+		),
+	});
+
+	function types(doc: BlueprintDoc, uuid: Uuid) {
+		return [
+			...(analyzeCaseOperationTargetOrder(
+				doc,
+				FORM,
+				doc.forms[FORM].caseOperations ?? [],
+			).directTargetTypes.get(uuid) ?? []),
+		].sort();
+	}
+
+	it.each([
+		["declares the property nowhere", null],
+		["declares it as text", {}],
+		["declares it as a number", { data_type: "int" }],
+	] as const)(
+		"holds a later update after a conditional type change where the other type %s",
+		(_, declared) => {
+			const doc = app([own, conditional, after], declared);
+			expect(met(doc).get(AFTER)).toBeUndefined();
+			expect(types(doc, AFTER)).toEqual(["patient", "visit"]);
+			expect(findings(doc)).toEqual([]);
+			// Only where both types declare the property alike does the strict
+			// check pass; otherwise the gate holds the write by its several
+			// types, which no walk shows, and a reading names it not yet.
+			expect(unlike(doc)).toEqual(
+				declared !== null && !("data_type" in declared) ? [] : [AFTER],
+			);
+		},
+	);
+
+	// A reading learns the other type's number from the answer the type
+	// change saves there, and names the later update not yet held.
+	it("names the later update after a conditional type change not yet where the other type declares the property a number", async () => {
+		const counted = later({
+			retype: "visit",
+			retypeCondition: eq(answer, literal("retype")),
+			writes: [{ property: "outcome", value: term(formField(COUNT)) }],
+		});
+		const doc = app([own, counted, after], { data_type: "int" });
+		expect(findings(doc)).toEqual([]);
+		expect(unlike(doc)).toContain(AFTER);
+		expect(await notYet(doc)).toEqual([UNLIKE]);
+	});
+
+	// A create whose type a condition chooses, then an update of the case it
+	// makes: the update reaches either type.
+	const chosenCreate = {
+		uuid: CREATE,
+		id: "mk",
+		action: "create",
+		caseType: "patient",
+		name: answer,
+		target: { kind: "new" },
+		typeChoice: { condition: eq(answer, literal("visit")), otherwise: "visit" },
+	} as CaseOperation;
+	const afterCreate = {
+		...after,
+		target: { kind: "op", opUuid: CREATE },
+	} as CaseOperation;
+
+	it.each([
+		["declares the property nowhere", null, [AFTER]],
+		["declares it as text", {}, []],
+		["declares it as a number", { data_type: "int" }, [AFTER]],
+	] as const)(
+		"holds an update of a create whose type a condition chooses, where the other type %s",
+		(_, declared, named) => {
+			const doc = app([own, chosenCreate, afterCreate], declared);
+			expect(met(doc).get(AFTER)).toBeUndefined();
+			expect(types(doc, AFTER)).toEqual(["patient", "visit"]);
+			expect(findings(doc)).toEqual([]);
+			expect(unlike(doc)).toEqual(named);
+		},
+	);
+
+	// A menu whose list offers a second type: the chosen case may be either.
+	function severalSessionTypes(declared: Parameters<typeof app>[1]) {
+		return produce(app([own, after], declared), (draft) => {
+			const config = draft.modules[MODULE].caseListConfig;
+			if (config === undefined) throw new Error("The menu has no case list.");
+			config.additionalCaseTypes = ["visit"];
+		});
+	}
+
+	it.each([
+		["declares the property nowhere", null, [AFTER]],
+		["declares it as text", {}, []],
+		["declares it as a number", { data_type: "int" }, [AFTER]],
+	] as const)(
+		"holds an update of the chosen case of a menu that offers two types, where the other type %s",
+		(_, declared, named) => {
+			const doc = severalSessionTypes(declared);
+			expect(types(doc, AFTER)).toEqual(["patient", "visit"]);
+			expect(findings(doc)).toEqual([]);
+			expect(unlike(doc)).toEqual(named);
+		},
+	);
+
+	it("refuses a later update after a conditional type change where the other type declares the property as a date", () => {
+		const doc = app([own, conditional, after], { data_type: "date" });
+		expect(findings(doc)).toEqual([
+			{ code: "CASE_OPERATION_TARGET_TYPE_MISMATCH", reason: "type-change" },
+		]);
+	});
+
+	// A block's own writes beside its own type change are typed by the field's
+	// own rule and the retype rows, not by the several-type mode: a type that
+	// declares the property nowhere takes the write, and nothing here names it.
+	it("holds an update whose type change chooses between two types where the other type declares the property nowhere", () => {
+		const doc = app([own, chosen], null);
+		expect(met(doc).get(LATER)).toBeUndefined();
+		expect(findings(doc)).toEqual([]);
+		expect(unlike(doc)).toEqual([]);
+	});
+
+	// Today's gate: a write in the same block as a type change that may give
+	// a type declaring the property a number is typed by that type, so the
+	// operation's own expression check refuses a text answer, as the field's
+	// own rule does for the conditional spelling
+	// (`FIELD_KIND_PROPERTY_TYPE_MISMATCH`, above), while a later change of a
+	// case a conditional type change may have retyped is held (the describe
+	// above). Both leave the case under either type with the text as written.
+	// Whether the 2026-12-08 retype ruling holds a write in the retyping
+	// block itself is not decided; these two tests record the gate as it is,
+	// not a refusal the ruling asks for.
+	it("refuses a text write whose type change may choose a type that declares the property a number", () => {
+		const doc = app([own, chosen], { data_type: "int" });
+		expect(findings(doc)).toEqual([
+			{ code: "CASE_OPERATION_EXPRESSION_TYPE", reason: undefined },
+		]);
+	});
 });

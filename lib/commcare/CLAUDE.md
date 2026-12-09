@@ -1269,6 +1269,33 @@ form (`NESTED_MENU_NEW_CASE_TAKES_ROOT_CASE`), so the local suite never
 writes the shape either. An advanced form's open-action datums follow the
 alignment and are never matched.
 
+The alignment also carries every datum of the root's first form that the
+worker does not choose. Where the root's list groups its tiles and its first
+form opens a chosen case, one of those is the group companion
+`<case datum>_parent_ids`, which reads the root's chosen case. A child entry
+that never chooses that case itself (another case type, a survey) reads it
+only where a menu on the way already asked for it, and Core asks a menu's
+case before listing only while every entry of the menu needs that one datum
+first (`CommCareSession.getDataNeededByAllEntries`). A registration or survey
+on the root's screen, or a child's forms shown there whose entries need the
+companion first, keeps its forms first, and computing the companion then
+throws "… /session/data/case_id which is not a valid question or value" (for a
+list choosing several cases, that the selection's instance has not been
+loaded) as the worker chooses the child, or its form on the root's screen
+(Formplayer's `MenuSession.computeDatum`, Android's
+`SessionNavigator.handleCompute`;
+`proof/native/core/TileGroupingRuntimeTest.java` over the scenarios of
+`__tests__/groupedRootChildFixture.ts`).
+`validator/rules/groupedRootCase.ts::groupedRootCaseNeverChosen` walks Core's
+collection over the projected entries and refuses the child
+(`NESTED_MENU_GROUPED_ROOT_CASE_NOT_CHOSEN`), and the reader refuses the same
+shape on a bring-in. HQ's build writes the same entry for a published app,
+so no wire spelling repairs it short of reordering the author's forms. The
+walk's guard reads only entry metadata (topology and case types) over every
+contributor of every screen on the way, so a reading whose own-case
+operations are still settling is walked, and a menu the projection cannot
+read is left to its own finding.
+
 Two native HQ limitations are target refusals in
 `hqNestedSelection.ts`, called only by the export boundary for HQ JSON/upload.
 A parent datum selecting several cases cannot feed HQ's scalar parent-index

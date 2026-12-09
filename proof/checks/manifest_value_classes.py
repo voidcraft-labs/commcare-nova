@@ -3101,6 +3101,160 @@ def child_menu_separated_from_its_parent(use, manifest):
     return False
 
 
+def _computed_session_reads(text, instances):
+    """The session data ids a computed datum's function reads, by Core's parse of it (``core_xpath_tree``): a path
+    from the session instance through ``session/data/<id>``, and a selected cases instance (an instance datum's
+    own id, ``CommCareInstanceInitializer.setupSelectedEntitiesInstance``); None where the text does not parse."""
+    parsed = core_xpath_tree(text)
+    if parsed is None:
+        return None
+    reads, pending = set(), [parsed]
+    while pending:
+        node = pending.pop()
+        if not isinstance(node, tuple):
+            continue
+        pending.extend(node)
+        if len(node) != 4 or node[0] != "path" or not isinstance(node[2], tuple):
+            continue
+        match node[2]:
+            case ("call", "instance", (("str", identity),)):
+                src = instances.get(identity) or ""
+                names = [step[2] for step in node[3] if isinstance(step, tuple) and step[:2] == ("step", "child")]
+                if src == "jr://instance/session" and names[:2] == ["session", "data"] and len(names) > 2:
+                    reads.add(names[2])
+                elif src.startswith("jr://instance/selected-entities"):
+                    reads.add(identity)
+    return reads
+
+
+def _computed_reads(holder):
+    """Each computed datum of an entry, by id: its function and the ids it reads (None where they do not parse)."""
+    instances = {
+        child.get("id"): child.get("src") for child in _children(holder) if _local(child) == "instance"
+    }
+    return {
+        datum_id: (datum.get("function"), _computed_session_reads(datum.get("function"), instances))
+        for datum_id, datum in _session_ids(holder)
+        if _local(datum) == "datum" and datum.get("function")
+    }
+
+
+def _menu_held(root, menu_id, seen=frozenset()):
+    """The ids the session holds once a menu's items show (``_menu_supplied``), where Core stops at an agreed
+    computed datum that reads an id the session does not hold, since computing it there throws. None where a
+    function does not parse."""
+    if menu_id == "root":
+        return []
+    holders = _entries_under(root, menu_id)
+    if not holders or menu_id in seen:
+        return []
+    bases = []
+    for menu in _children(root):
+        if _local(menu) == "menu" and menu.get("id") == menu_id:
+            base = _menu_held(root, menu.get("root") or "root", seen | {menu_id})
+            if base is None:
+                return None
+            bases.append(base)
+    collected = [datum_id for datum_id in bases[0] if all(datum_id in base for base in bases[1:])] if bases else []
+    lists = [([datum_id for datum_id, _ in _session_ids(holder)], _computed_reads(holder)) for holder in holders]
+    while True:
+        firsts = {next((datum_id for datum_id in ids if datum_id not in collected), None) for ids, _ in lists}
+        if len(firsts) != 1 or None in firsts:
+            return collected
+        first = firsts.pop()
+        for _, computed in lists:
+            if first in computed:
+                reads = computed[first][1]
+                if reads is None:
+                    return None
+                if not reads <= set(collected):
+                    return collected
+        collected.append(first)
+
+
+def _grouped_root_child_unread(root, position, children):
+    """Whether an entry of a child menu (``children``, module positions) carries the root's (``position``) first
+    form's computed datum and reaches it before the session holds what it reads: walked as Core walks it, from what
+    the session holds once each menu listing the entry shows its items (``_menu_held``) through the entry's own
+    datums in order. None where a function does not parse."""
+    first = next(
+        (holder for holder in _children(root)
+         if _local(holder) == "entry" and _command_id(holder) == f"m{position}-f0"),
+        None,
+    )
+    if first is None:
+        return False
+    carried = {
+        (datum_id, function): reads
+        for datum_id, (function, reads) in _computed_reads(first).items()
+    }
+    if any(reads is None for reads in carried.values()):
+        return None
+    carried = {key: reads for key, reads in carried.items() if reads}
+    if not carried:
+        return False
+    undecided = False
+    for holder in _children(root):
+        command = _command_id(holder) or ""
+        if _local(holder) not in ("entry", "remote-request") or not any(
+            command.startswith(f"m{child}-") for child in children
+        ):
+            continue
+        computed = _computed_reads(holder)
+        for menu in _children(root):
+            if _local(menu) != "menu" or not any(
+                _local(child) == "command" and child.get("id") == command for child in _children(menu)
+            ):
+                continue
+            held = _menu_held(root, menu.get("root") or "root")
+            if held is None:
+                undecided = True
+                continue
+            collected = set(held)
+            for datum_id, _ in _session_ids(holder):
+                if datum_id in collected:
+                    continue
+                function = computed.get(datum_id, (None, None))[0]
+                reads = carried.get((datum_id, function))
+                if reads is not None:
+                    if not reads <= collected:
+                        return True
+                    break
+                collected.add(datum_id)
+    return None if undecided else False
+
+
+def child_menu_reading_an_unchosen_grouped_root_case(use, manifest):
+    """``menus-and-case-lists/child-menu-reading-a-grouped-root-case-its-root-never-asks-for``: a module whose case
+    list groups its tiles (the use, its ``index_identifier``) with a child menu (``root_module_id``) whose entry
+    computes the group of parents HQ's build carries from the module's first form
+    (``entries.py::EntriesHelper.add_parent_datums``, ``get_extra_case_id_datums``) before the session holds the
+    case or cases it reads, judged in each suite built beside the app (``_grouped_root_child_unread``); None where
+    no suite is at hand or a function does not parse."""
+    at = _json(use)
+    if at is None:
+        return None
+    module = at.nearest(*MODULES)
+    detail, pair = at.nearest("Detail"), at.nearest("DetailPair")
+    if module is None or detail is None or pair is None or pair.get("short") is not detail:
+        return False
+    modules = at.app.modules
+    position = next((index for index, one in enumerate(modules) if one is module), None)
+    unique_id = module.get("unique_id")
+    if position is None or not unique_id:
+        return None
+    children = [index for index, one in enumerate(modules) if one.get("root_module_id") == unique_id]
+    if not children:
+        return False
+    suites = _app_suites(at.app)
+    if not suites:
+        return None
+    verdicts = {_grouped_root_child_unread(suite.root, position, children) for suite in suites}
+    if True in verdicts:
+        return True
+    return None if None in verdicts else False
+
+
 def missing_module_id(use, manifest):
     """``menus-and-case-lists/module-unique-id-missing``: a module with no ``unique_id``."""
     return _scope_reader(MODULES, lambda at, module: not module.get("unique_id"))(use, manifest)
@@ -4151,20 +4305,44 @@ def _open_relationship_from_text_or_choice_answer(at, form, loads, opens, action
     if xform is None:
         return None
     choices = {load.get("case_tag") for load in loads if not _auto_selected(load)}
-    indices = [index] if index is not None else _indices(action, loads)
-    for link in indices:
+    chosen = {load.get("case_tag") for load in loads if not _auto_selected(load) and not _from_fixture(load)}
+    opened = {other.get("case_tag") for other in opens}
+    plain_open = not (action.get("repeat_context") or at.app.doc.get("case_sharing")
+                      or "owner_id" in (action.get("case_properties") or {}))
+    earlier_open = False
+    for link in _indices(action, loads):
+        after_open, earlier_open = earlier_open, earlier_open or link.get("tag") in opened
+        if index is not None and link is not index:
+            continue
         path = link.get("relationship_question")
         if link.get("tag") not in choices or link.get("relationship") != "question" or not path or xform.in_repeat(path):
             continue
         controls = xform.question_controls(path)
+        if len(controls) != 1 or _local(controls[0]) not in ("input", "select1"):
+            continue
         bind = xform.bind(path)
-        if (bind is not None and _vellum_type(bind.get("type") or "string") == "string"
-                and len(controls) == 1 and _local(controls[0]) in ("input", "select1")):
+        text_answer = bind is not None and _vellum_type(bind.get("type") or "string") == "string"
+        any_answer = plain_open and not after_open and link.get("tag") in chosen
+        if ((text_answer or any_answer)
+                and not _open_relationship_from_unrestricted_text(at, form, loads, opens, action, link)
+                and not _open_relationship_from_constrained_text(at, form, loads, opens, action, link)):
             return True
     return False
 
 
 open_relationship_from_text_or_choice_answer = _advanced_reader(_open_relationship_from_text_or_choice_answer)
+open_relationship_from_text_or_choice_answer.__doc__ = """
+``forms-and-case-writes/advanced-open-relationship-from-text-or-choice-answer``: an open action's index to a
+selected case whose ``relationship`` is ``question`` and whose ``relationship_question`` is one ``input`` or
+``select1`` outside any repeat, under any link name and on any open condition. HQ's build binds the index's
+``@relationship`` to the answer and the create's ``owner_id`` to whether it is ``extension``
+(``xform.py::XForm._create_casexml_advanced``), whatever the question. A Text or Single choice answer (a string bind)
+is in the class wherever it sits. An answer of any other type, or with no bind, is in it only on a plain create: an
+open action with no ``repeat_context`` and no ``owner_id`` update, in an app without case sharing, whose link names a
+case the worker chooses (not from a lookup table) before any index naming an open action. Those other answers beside
+an owner update, case sharing, a repeated create or an earlier open index are the reader's
+``...-the-index-naming-a`` claim or a refusal, never this class. The root case-name Text the
+``...-from-unrestricted-text`` and ``...-from-constrained-text`` classes take is theirs."""
 
 
 def _open_relationship_from_constrained_text(at, form, loads, opens, action, index):
@@ -4208,35 +4386,6 @@ def _open_relationship_from_constrained_text(at, form, loads, opens, action, ind
 
 
 open_relationship_from_constrained_text = _advanced_reader(_open_relationship_from_constrained_text)
-
-
-def _question_relationship_to_chosen_load(at, form, loads, opens, action, index):
-    if (_is_load(action, loads) or action.get("repeat_context") or at.app.doc.get("case_sharing")
-            or "owner_id" in (action.get("case_properties") or {})):
-        return False
-    xform = at.app.xform(form)
-    if xform is None:
-        return None
-    chosen = {load.get("case_tag") for load in loads if not _auto_selected(load) and not _from_fixture(load)}
-    opened = {other.get("case_tag") for other in opens}
-    earlier_open = False
-    for candidate in _indices(action, loads):
-        target = candidate.get("tag")
-        if earlier_open:
-            return False
-        earlier_open = target in opened
-        if (index is not None and candidate is not index) or target not in chosen or candidate.get("relationship") != "question":
-            continue
-        path = candidate.get("relationship_question") or ""
-        controls = xform.question_controls(path)
-        if (not xform.in_repeat(path) and len(controls) == 1 and _local(controls[0]) in ("input", "select1")
-                and not _open_relationship_from_unrestricted_text(at, form, loads, opens, action, candidate)
-                and not _open_relationship_from_constrained_text(at, form, loads, opens, action, candidate)):
-            return True
-    return False
-
-
-question_relationship_to_chosen_load = _advanced_reader(_question_relationship_to_chosen_load)
 
 
 def _question_relationship_to_open_action(at, form, loads, opens, action, index):
@@ -14680,8 +14829,57 @@ def save_to_case_shared_whole_number_key(use):
     return False
 
 
+def _conjuncts(tree):
+    """The operands of a chain of ``and`` in an expression tree (``expression_tree``), or the tree itself."""
+    if isinstance(tree, list) and tree[:2] == ["binary", "and"]:
+        return [*_conjuncts(tree[2]), *_conjuncts(tree[3])]
+    return [tree]
+
+
+def _requires_text(check, context, path):
+    """Whether ``check``, read at ``context``, holds only where the node at ``path`` holds text:
+    ``string-length(<the node>) > 0``, ``>= 1`` or ``!= 0``."""
+    if not isinstance(check, list) or check[0] != "binary" or check[1] not in (">", ">=", "!="):
+        return False
+    _, op, length, limit = check
+    if limit[:1] != ["number"] or float(limit[1]) != (1 if op == ">=" else 0):
+        return False
+    return (
+        isinstance(length, list)
+        and length[:2] == ["call", "string-length"]
+        and len(length[2]) == 1
+        and _anchored(length[2][0], context) == ["node", path]
+    )
+
+
+def _relevance_holders(form, element):
+    """The nodes at and above ``element`` in the main instance whose bind carries a ``relevant``, each with that
+    condition's tree (``expression_tree``): where any is false, Core leaves ``element`` out of the submission."""
+    found = {}
+    while element is not None and element in form.paths:
+        bind = form.bind(form.paths[element])
+        if bind is not None and bind.get("relevant"):
+            found[element] = expression_tree(bind.get("relevant"))
+        element = element.getparent()
+    return found
+
+
 def conditioned_aliased_create_owner(use, manifest):
-    """An authored ID can reuse an existing case when the create owner is absent."""
+    """``questions/savetocase-owner-condition-on-an-aliased-create``: a condition other than ``true()`` on a Save to
+    Case create's owner row, beside another Save to Case block that is sent where the owner is left out and whose
+    case ID is then blank: ``if(<checks>, <case id>, '')`` with ``string-length(<the owner>) > 0`` among the checks
+    joined by ``and``, as HQ's form builder keeps a text guard Nova wrote before the owner had its condition, or as
+    any author writes one. Where the owner is left out that block goes with a blank case ID, and Core refuses the
+    submission (``CaseXmlParserUtil.validateMandatoryProperty``; ``proof/editors/test_remaining_save_to_case.py::
+    test_existing_case_with_conditional_create_owner_and_saved_owner_guard``), whatever the create's own case ID.
+
+    The block is sent where the owner is left out when every condition that can leave the block out also stands
+    above the owner (the same node, so the create is never sent without it), and the owner's own condition and
+    the conditions above it are not all among the block's (compared as written): otherwise the block is left out
+    with the owner and no blank case ID is sent, or the form says nothing either way, and the owner's condition
+    is not this class. Both are the reader's test (``saveToCase.ts::ownerLeftOutBesideRequiringBlock``). A guard
+    that skips the owner's check where the condition is false (Nova's own print) or no such block at all leaves
+    the condition one Nova holds (``proof/editors/test_save_to_case_owner_condition.py``)."""
     form, bind, node = _bind(use)
     if form is None:
         return None
@@ -14692,46 +14890,37 @@ def conditioned_aliased_create_owner(use, manifest):
         return False
     case = create.getparent()
     holder = case.getparent() if case is not None else None
-    if holder is None or holder.get(f"{{{VELLUM}}}role") != "SaveToCase":
+    if holder is None or holder.get(f"{{{VELLUM}}}role") != "SaveToCase" or holder not in form.paths:
         return False
-    tokens = xpath_tokens(bind.get("relevant")) or ()
-    while len(tokens) > 3 and tokens[0].kind == "LPAREN" and tokens[-1].kind == "RPAREN":
-        tokens = tokens[1:-1]
-    if [(token.kind, token.text) for token in tokens] == [
-        ("QNAME", "true"), ("LPAREN", "("), ("RPAREN", ")"),
-    ]:
+    condition = expression_tree(bind.get("relevant"))
+    if condition == ["call", "true", []]:
         return False
-    from proof.checks.xpath_tree import tree
-
-    def fresh(node):
-        match node:
-            case ("call", "uuid", ()):
-                return True
-            case ("call", "concat", parts):
-                return any(fresh(part) for part in parts)
-            case ("call", "if", (_, then, otherwise)):
-                return fresh(then) and fresh(otherwise)
-            case ("call", "cond", parts) if len(parts) >= 3 and len(parts) % 2:
-                return all(fresh(part) for part in (*parts[1:-1:2], parts[-1]))
-            case ("call", "coalesce", (first, *_)):
-                return fresh(first)
-            case _:
-                return False
-
-    def aliases(value):
-        return bool(value and value not in ("''", '""') and not fresh(tree(value)))
-
-    id_path = f"{form.paths[holder]}/case/@case_id"
-    id_bind = form.bind(id_path)
-    if id_bind is not None:
-        value = (id_bind.get("calculate") or "").strip()
-        return form.in_repeat(form.paths[holder]) and aliases(value)
-    return any(
-        step.get("ref") == id_path
-        and step.get("event") == "xforms-ready"
-        and aliases((step.get("value") or "").strip())
-        for step in form.model.findall(f"{{{XFORMS}}}setvalue")
-    )
+    owner = f"{form.paths[holder]}/case/create/owner_id"
+    above_owner = _relevance_holders(form, create)
+    owner_needs = [*_conjuncts(condition), *(part for tree in above_owner.values() for part in _conjuncts(tree))]
+    for block, path in form.paths.items():
+        if block is holder or block.get(f"{{{VELLUM}}}role") != "SaveToCase":
+            continue
+        block_id = f"{path}/case/@case_id"
+        target = form.bind(block_id)
+        tree = expression_tree((target.get("calculate") or "") if target is not None else "")
+        if not (
+            isinstance(tree, list)
+            and tree[:2] == ["call", "if"]
+            and len(tree[2]) == 3
+            and tree[2][2] == ["text", ""]
+            and any(_requires_text(check, block_id, owner) for check in _conjuncts(tree[2][0]))
+        ):
+            continue
+        block_case = next((child for child in _children(block) if child.tag == f"{{{CASE}}}case"), block)
+        above_block = _relevance_holders(form, block_case)
+        if not set(above_block) <= set(above_owner):
+            continue
+        block_needs = [part for tree in above_block.values() for part in _conjuncts(tree)]
+        if all(part in block_needs for part in owner_needs):
+            continue
+        return True
+    return False
 
 
 def save_to_case_calculates_create_type(use):
@@ -18524,6 +18713,9 @@ VALUE_CLASSES = {
     ),
     "menus-and-case-lists/case-tile-group-header-rows-outside-core-integer": tile_group_header_rows_outside_core_integer,
     "menus-and-case-lists/column-reading-an-unknown-hash-property": column_hash_property,
+    "menus-and-case-lists/child-menu-reading-a-grouped-root-case-its-root-never-asks-for": (
+        child_menu_reading_an_unchosen_grouped_root_case
+    ),
     "questions/submitted-node-consumed-as-case": submitted_case_answer,
     "questions/question-lock-the-designer-cannot-represent": unsupported_question_lock,
     "questions/ordinary-answer-in-stock-namespace": ordinary_stock_answer,
@@ -18603,7 +18795,6 @@ POSITIVE_VALUE_CLASSES = {
         open_relationship_from_constrained_text
     ),
     "forms-and-case-writes/advanced-open-relationship-from-unrestricted-text": open_relationship_from_unrestricted_text,
-    "forms-and-case-writes/advanced-open-relationship-from-a-question-on-a-chosen-case": question_relationship_to_chosen_load,
     "menus-and-case-lists/lookup-extra-with-a-fixed-integer-sum": lookup_with_native_integer_sum,
     "menus-and-case-lists/lookup-extras-explicit-evaluation": lookup_with_forced_extras,
     "menus-and-case-lists/lookup-extras-ordered-protocol-rows": lookup_with_ordered_protocol_rows,

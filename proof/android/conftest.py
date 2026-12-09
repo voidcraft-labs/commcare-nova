@@ -99,6 +99,8 @@ DOCUMENTS = (
     "targeted-connect-section-order",
     "targeted-validated-barcode-secret",
     "targeted-saved-form-descriptor",
+    "hq-case-management",
+    "hq-advanced",
 )
 
 
@@ -132,5 +134,19 @@ def android_walk_evidence(request):
         directory = Path(os.environ.get("PROOF_OUT") or "/tmp") / "android" / request.node.name
         directory.mkdir(parents=True, exist_ok=True)
         (directory / "walk.json").write_text(json.dumps(walk, ensure_ascii=False, indent=1), encoding="utf-8")
+
+    return write
+
+
+@pytest.fixture
+def android_evidence(request):
+    """Writes what a test observed under a name of its own (``android/<test>/<name>.json``), for a person to read;
+    the name and value are what ``proof/formplayer/conftest.py::evidence`` takes."""
+    def write(name, value):
+        directory = Path(os.environ.get("PROOF_OUT") or "/tmp") / "android" / request.node.name
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / f"{name}.json").write_text(
+            json.dumps(value, indent=1, sort_keys=True, ensure_ascii=False, default=str), encoding="utf-8"
+        )
 
     return write

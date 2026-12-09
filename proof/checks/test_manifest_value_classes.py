@@ -8905,6 +8905,72 @@ def test_retained_long_text_parity_requires_an_exact_unambiguous_text_role(manif
     assert decided_entries == ([] if entry is None else [f"questions/{entry}"])
 
 
+def _question_relationship(constraint, kind="string", *, identifier="parent", control="input", owner=False,
+                          repeat_context="", case_sharing=False, from_fixture=False, after_open=False):
+    """An advanced form whose one create links to the chosen household load under ``identifier``, taking the
+    relationship from the root question ``/data/q`` (a ``control`` bound to ``kind``), optionally beside an owner
+    update, a repeated create, case sharing, a lookup-table load or an earlier index naming an open action."""
+    index = _index(
+        "load_household_0", reference_id=identifier, relationship="question",
+        relationship_question="/data/q",
+    )
+    chosen = _load("load_household_0", case_type="household", **(
+        {"load_case_from_fixture": {"doc_type": "LoadCaseFromFixture"}} if from_fixture else {}
+    ))
+    create = {
+        "name_update": {"question_path": "/data/q", "doc_type": "ConditionalCaseUpdate"},
+        "open_condition": {"doc_type": "FormActionCondition", "type": "always"},
+        "close_condition": {"doc_type": "FormActionCondition", "type": "never"},
+    }
+    earlier = [_open("open_batch_0", case_type="batch", **create)] if after_open else []
+    if repeat_context:
+        create["repeat_context"] = repeat_context
+    if owner:
+        create["case_properties"] = {"owner_id": _update("/data/q")}
+    app = _advanced_app([chosen], [*earlier, _open(
+        "open_visit_0", case_indices=[*([_index("open_batch_0")] if after_open else []), index], **create,
+    )])
+    if case_sharing:
+        app["case_sharing"] = True
+    constraint_attr = "" if constraint is None else f" constraint={quoteattr(constraint)}"
+    form = _form(
+        data="<q/>",
+        model=f'<bind nodeset="/data/q" required="true()" type="xsd:{kind}"{constraint_attr}/>',
+        body=f'<{control} ref="/data/q"/>',
+    )
+    return _with_forms(app, f=form)
+
+
+@pytest.mark.parametrize("beside", [
+    {"owner": True},
+    {"repeat_context": "/data/q"},
+    {"case_sharing": True},
+    {"from_fixture": True},
+    {"after_open": True},
+], ids=["owner-update", "repeated-create", "case-sharing", "lookup-table-load", "after-an-open-index"])
+def test_a_relationship_answer_that_is_not_text_is_in_the_answer_class_only_on_a_plain_create(beside, manifest):
+    """Contract: ``...-advanced-open-relationship-from-text-or-choice-answer`` is the union of the two classes it
+    was folded from. A Text answer is in it wherever it sits (the class it kept); a Number or Date answer only
+    on a plain create (the class it absorbed, which excluded an owner update, a repeated create, case sharing, a
+    lookup-table load and an index after one naming an open action). The plausible failure: the fold drops one
+    boundary without the other, so a Number answer beside an owner update stands in this class while Nova's reader
+    claims ``...-the-index-naming-a`` for it (``advancedActions.ts``, ``questionWithOwnerOrRepeat``) or refuses
+    it."""
+    entry_id = "forms-and-case-writes/advanced-open-relationship-from-text-or-choice-answer"
+    def verdict(source):
+        create = 1 if len(source["modules"][0]["forms"][0]["actions"]["open_cases"]) == 2 else 0
+        place = f"/modules/0/forms/0/actions/open_cases/{create}/case_indices/{create}/relationship"
+        found = _shape_uses(accepted("app", source, "schema:CaseIndex.relationship", place), manifest)
+        uses = [use for use in found.uses if use.key == "schema:CaseIndex.relationship" and use.where.endswith(place)]
+        assert len(uses) == 1, [use.where for use in found.uses]
+        return manifest.readers[entry_id](uses[0], manifest)
+
+    assert verdict(_question_relationship(None, "int", **beside)) is False
+    assert verdict(_question_relationship(None, "date", **beside)) is False
+    assert verdict(_question_relationship(". = 'child'", **beside)) is True
+    assert verdict(_question_relationship(None, "int")) is True
+
+
 def _held_new():
     """The shapes of the HELD-NEW classes beside an allowing class of their key: a use the class takes (``refused``:
     its reader says True, and the use stands held-new) and one beside it that the allowing class holds."""
@@ -9015,24 +9081,7 @@ def _held_new():
         ))
         return app
 
-    def question_relationship(constraint, kind="string", *, identifier="parent"):
-        index = _index(
-            "load_household_0", reference_id=identifier, relationship="question",
-            relationship_question="/data/q",
-        )
-        app = _advanced_app([household], [_open(
-            "open_visit_0", case_indices=[index],
-            name_update={"question_path": "/data/q", "doc_type": "ConditionalCaseUpdate"},
-            open_condition={"doc_type": "FormActionCondition", "type": "always"},
-            close_condition={"doc_type": "FormActionCondition", "type": "never"},
-        )])
-        constraint_attr = "" if constraint is None else f" constraint={quoteattr(constraint)}"
-        form = _form(
-            data="<q/>",
-            model=f'<bind nodeset="/data/q" required="true()" type="xsd:{kind}"{constraint_attr}/>',
-            body='<input ref="/data/q"/>',
-        )
-        return _with_forms(app, f=form)
+    question_relationship = _question_relationship
 
     relationship = "schema:CaseIndex.relationship"
     relationship_place = f"{opens}/0/case_indices/0/relationship"
@@ -9041,6 +9090,8 @@ def _held_new():
     text_relationship = question_relationship(". = 'child'")
     integer_relationship = question_relationship(None, "int")
     named_relationship = question_relationship(None, identifier="host")
+    named_integer_relationship = question_relationship(None, "int", identifier="host")
+    named_choice_relationship = question_relationship(None, identifier="host", control="select1")
 
     def load_indexed(identifier):
         index = _index("load_household_0", reference_id=identifier)
@@ -9080,28 +9131,79 @@ def _held_new():
         body="""<select1 ref="/data/s"><item><value>a'b"c</value></item><item><value>a'b</value></item></select1>""",
     )
     named = _form(data="<q/>").replace(b"<data ", b'<visit uiVersion="1" ').replace(b"</data>", b"</visit>")
-    def owner_form(create, leaf, case_id):
+    def owner_form(create, leaf, case_id, guard=None, extra="", guard_updates="<case_type/>"):
+        """A Save to Case block ``change`` whose ``leaf`` owner row has a condition; with ``guard``, a Save to Case
+        block ``guard`` beside it whose case ID is the change's only where ``guard``'s checks hold, as HQ's form
+        builder keeps Nova's text guard, updating ``guard_updates``; ``extra`` binds after the owner's."""
         start = "<create><owner_id/></create>" if create and leaf == "create" else (
             "<create><case_type/></create>" if create else ""
         )
         update = "<update><owner_id/></update>" if leaf == "update" else ""
+        guard_data = "" if guard is None else (
+            f'<guard vellum:role="SaveToCase" vellum:case_type="household">{case}<update>{guard_updates}</update>'
+            "</case></guard>"
+        )
+        guard_bind = "" if guard is None else (
+            f'<bind nodeset="/data/guard/case/@case_id" calculate="if({guard},'
+            ' current()/../../../change/case/@case_id, &apos;&apos;)"/>'
+        )
         return _form(
-            data=f'<q/><change vellum:role="SaveToCase" vellum:case_type="household">{case}{start}{update}</case></change>',
+            data=f'<q/><change vellum:role="SaveToCase" vellum:case_type="household">{case}{start}{update}</case></change>'
+                 + guard_data,
             model=f'<bind nodeset="/data/change/case/{leaf}/owner_id" relevant="/data/q &gt; 5" calculate="/data/q"/>'
                   + (f'<setvalue event="xforms-ready" ref="/data/change/case/@case_id" value="{case_id}"/>'
-                     if create else f'<bind nodeset="/data/change/case/@case_id" calculate="{case_id}"/>'),
+                     if create else f'<bind nodeset="/data/change/case/@case_id" calculate="{case_id}"/>')
+                  + guard_bind + extra,
         )
 
+    guarded_owner = "current()/../../../change/case/create/owner_id"
+    requires_owner = (
+        f"string-length({guarded_owner}) &gt; 0 and string-length({guarded_owner}) &lt;= 255"
+    )
+    skips_owner = f"not(/data/q &gt; 5) or {requires_owner}"
     alias = owner_form(True, "create", "'household-01'")
-    always_present = alias.replace(b"/data/q &gt; 5", b"( true() )")
+    alias_guarded = owner_form(True, "create", "'household-01'", requires_owner)
+    always_present = alias_guarded.replace(b"/data/q &gt; 5", b"( true() )")
     fresh = owner_form(True, "create", "uuid()")
+    fresh_guarded = owner_form(True, "create", "uuid()", requires_owner)
+    fresh_skipping = owner_form(True, "create", "uuid()", f"({skips_owner})")
+    alias_skipping = owner_form(True, "create", "'household-01'", f"({skips_owner})")
+    # Core refuses a blank case ID on any block (``CaseXmlParserUtil.validateMandatoryProperty``), whatever it
+    # updates: the requiring block need not be Nova's guard in name or shape.
+    guard_updates_more = owner_form(
+        True, "create", "'household-01'", requires_owner, guard_updates="<case_type/><checked/>",
+    )
+
+    def sent_on(condition, where="/data"):
+        """The requiring block's sending under ``condition`` on the node at ``where``."""
+        return owner_form(
+            True, "create", "'household-01'", requires_owner,
+            extra=f'<bind nodeset="{where}" relevant="{condition}"/>',
+        )
+
+    # Both blocks under one condition wider than the owner's: the guard goes with a blank case ID where it
+    # holds and the owner's does not.
+    shared_wider = sent_on("/data/q &gt; 1")
+    # Both blocks under the owner's own condition: the guard never goes without the owner.
+    shared_same = sent_on("/data/q &gt; 5")
+    # The guard under a condition of its own the create does not share: the form does not show it goes
+    # without the owner.
+    guard_own = sent_on("/data/q &gt; 5", "/data/guard/case")
     update_owner = owner_form(False, "update", "'household-01'")
     owner_key, owner_site = "xform:model/bind@relevant", "bind[1]/@relevant"
     return {
         "questions/savetocase-owner-condition-on-an-aliased-create": (
-            refused("form", alias, owner_key, owner_site),
-            accepted("form", always_present, owner_key, owner_site),
+            refused("form", alias_guarded, owner_key, owner_site),
+            refused("form", fresh_guarded, owner_key, owner_site),
+            refused("form", guard_updates_more, owner_key, owner_site),
+            refused("form", shared_wider, owner_key, owner_site),
+            accepted("form", shared_same, owner_key, owner_site),
+            accepted("form", guard_own, owner_key, owner_site),
+            accepted("form", alias, owner_key, owner_site),
             accepted("form", fresh, owner_key, owner_site),
+            accepted("form", fresh_skipping, owner_key, owner_site),
+            accepted("form", alias_skipping, owner_key, owner_site),
+            accepted("form", always_present, owner_key, owner_site),
             accepted("form", update_owner, owner_key, owner_site),
         ),
         "forms-and-case-writes/advanced-open-relationship-from-unrestricted-text": (
@@ -9118,12 +9220,15 @@ def _held_new():
         ),
         "forms-and-case-writes/advanced-open-relationship-from-text-or-choice-answer": (
             refused("app", text_relationship, relationship, relationship_place),
-            accepted("app", integer_relationship, relationship, relationship_place,
-                     standing=manifest_usage.HELD),
-        ),
-        "forms-and-case-writes/advanced-open-relationship-from-a-question-on-a-chosen-case": (
+            # Any bind type: HQ's build binds the relationship to the answer whatever its type
+            # (``xform.py::XForm._create_casexml_advanced``).
+            refused("app", integer_relationship, relationship, relationship_place),
             refused("app", named_relationship, relationship, relationship_place),
+            refused("app", named_integer_relationship, relationship, relationship_place),
+            refused("app", named_choice_relationship, relationship, relationship_place),
             accepted("app", finite_relationship, relationship, relationship_place, standing=manifest_usage.HELD),
+            accepted("app", unrestricted_relationship, relationship, relationship_place,
+                     standing=manifest_usage.HELD),
         ),
         "forms-and-case-writes/basic-update-key-with-an-unaddressable-uncased-letter": (
             refused("app", own_update("n名字"), update_map, updates),
@@ -10328,6 +10433,76 @@ def _connect_activities():
     }
 
 
+def _grouped_root_child_shapes():
+    """A visit menu whose case list groups its tiles by parent, its first form a follow-up, with a household menu
+    under it (``groupedRootChildFixture.ts``, built as HQ builds it). Beside a registration the root lists its forms
+    with no case chosen, so the child's carried group of parents reads a case no step chose
+    (``TileGroupingRuntimeTest``); alone, the root asks for the visit first; a child showing its form in the root's
+    screen keeps the root forms first too."""
+    group = ("join(' ', distinct-values(instance('casedb')/casedb/case[@case_id = "
+             "instance('commcaresession')/session/data/case_id]/index/parent))")
+    several = ("join(' ', distinct-values(instance('casedb')/casedb/case[selected(join(' ', "
+               "instance('selected_cases')/results/value), @case_id)]/index/parent))")
+    session = '<instance id="casedb" src="jr://instance/casedb"/><instance id="commcaresession" src="jr://instance/session"/>'
+    chosen = '<instance id="casedb" src="jr://instance/casedb"/><instance id="selected_cases" src="jr://instance/selected-entities/selected_cases"/>'
+
+    def suite(menus, *, multiple=False):
+        case, function, instances = (
+            ("selected_cases", several, chosen) if multiple else ("case_id", group, session)
+        )
+        tag = 'instance-datum max-select-value="10"' if multiple else "datum"
+        visits = "instance('casedb')/casedb/case[@case_type='visit']"
+        households = "instance('casedb')/casedb/case[@case_type='household']"
+        return f"""<suite>
+            <entry><command id="m0-f0"/>{instances}<session>
+              <{tag} id="{case}" nodeset="{visits}" value="./@case_id"/>
+              <datum id="{case}_parent_ids" function="{function}"/>
+            </session></entry>
+            <entry><command id="m0-f1"/><session><datum id="case_id_new_visit_0" function="uuid()"/></session></entry>
+            <entry><command id="m1-f0"/>{instances}<session>
+              <datum id="{case}_parent_ids" function="{function}"/>
+              <datum id="case_id_household" nodeset="{households}" value="./@case_id"/>
+            </session></entry>
+            {menus}
+            </suite>""".encode()
+
+    def use(shape, menus, *, registration=True, multiple=False):
+        forms = [{"doc_type": "Form", "unique_id": "visit", "requires": "case"}]
+        if registration:
+            forms.append({"doc_type": "Form", "unique_id": "register", "requires": "none"})
+        short = {
+            "case_tile_template": "custom",
+            "case_tile_group": {"doc_type": "CaseTileGroupConfig", "index_identifier": "parent", "header_rows": 1},
+        }
+        root = _detail_module(short=short, unique_id="visits", case_type="visit", forms=forms)
+        child = _module(
+            [{"doc_type": "Form", "unique_id": "check", "requires": "case"}],
+            unique_id="households", case_type="household", root_module_id="visits",
+        )
+        sources = {"visit": _form(data="<note/>"), "check": _form(data="<remark/>")}
+        if registration:
+            sources["register"] = _form(data="<name/>")
+        app = _with_forms(_app([root, child]), **sources)
+        return shape(
+            "app", app, "schema:CaseTileGroupConfig.index_identifier",
+            "/modules/0/case_details/short/case_tile_group/index_identifier",
+            entry_suites=(suite(menus, multiple=multiple),),
+        )
+
+    beside = '<menu id="m0"><command id="m0-f0"/><command id="m0-f1"/></menu><menu id="m1" root="m0"><command id="m1-f0"/></menu>'
+    alone = '<menu id="m0"><command id="m0-f0"/></menu><menu id="m1" root="m0"><command id="m1-f0"/></menu>'
+    above = '<menu id="m0"><command id="m0-f0"/></menu><menu id="m0"><command id="m1-f0"/></menu>'
+    return {
+        "menus-and-case-lists/child-menu-reading-a-grouped-root-case-its-root-never-asks-for": (
+            use(refused, beside),
+            use(refused, beside, multiple=True),
+            use(refused, above, registration=False),
+            use(accepted, alone, registration=False),
+            use(accepted, alone, registration=False, multiple=True),
+        ),
+    }
+
+
 def _case_list_lookup_shapes():
     valid = {
         "lookup_enabled": True,
@@ -11174,6 +11349,7 @@ SHAPES = {
     **_android_callout_shapes(),
     **_lookup_count_shapes(),
     **_case_list_lookup_shapes(),
+    **_grouped_root_child_shapes(),
     **_connect_activities(),
     **_questions(),
     **_settings_and_forms(),

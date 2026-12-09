@@ -17,6 +17,7 @@ import { describe, expect, it } from "vitest";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import type { BlueprintDoc } from "@/lib/domain";
 import { proseText } from "@/lib/domain";
+import { groupedRootChildFixture } from "../../__tests__/groupedRootChildFixture";
 import { localAppStringTable } from "../../appStrings";
 import { expandDoc } from "../../expander";
 import type { ClaimRecord } from "../accounting";
@@ -102,6 +103,31 @@ const SURVEY = buildDoc({
 });
 
 describe("the claims a reading counts", () => {
+	it("counts a child menu that cannot read its grouped root's case at the root's index identifier, where the lane reads the class", async () => {
+		const entry =
+			"menus-and-case-lists/child-menu-reading-a-grouped-root-case-its-root-never-asks-for";
+		const refused = await readEdited(
+			groupedRootChildFixture("two-forms"),
+			() => {},
+		);
+		expect(findingCodes(refused)).toEqual([entry]);
+		expect(
+			records(refused)
+				.filter((one) => one.entry === entry)
+				.map(({ where, key }) => ({ where, key })),
+		).toEqual([
+			{
+				where: "/modules/0/case_details/short/case_tile_group/index_identifier",
+				key: "schema:CaseTileGroupConfig.index_identifier",
+			},
+		]);
+		const opens = await readEdited(
+			groupedRootChildFixture("one-form"),
+			() => {},
+		);
+		expect(records(opens).some((one) => one.entry === entry)).toBe(false);
+	});
+
 	it("claims each add-on turned on under its entry at its own key, and every other key at the map", async () => {
 		const outcome = await readEdited(SURVEY, (app) => {
 			app.add_ons = {

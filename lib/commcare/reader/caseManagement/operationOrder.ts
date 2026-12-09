@@ -8,6 +8,7 @@
 // one source.
 
 import {
+	type CaseEffectOrderDifference,
 	caseEffectOrderDifferences,
 	caseOperationMultiplicityScopes,
 	formHoldsCaseEffectLayout,
@@ -45,6 +46,15 @@ export const ORDER_CLAIMS = defineClaims("caseManagement.operationOrder", {
 		"questions/a-keyed-savetocase-create-in-no-order-nova-holds-beside-the-form-s-other-changes",
 		"mug:SaveToCase",
 	),
+	/** A form two of whose case blocks a device and CommCare HQ's server
+	 *  apply to one case in opposite orders, neither a create, so the case
+	 *  may keep one value on the device until sync and another at HQ
+	 *  (`readingOrderDifferences`, `afterSyncUnwalked`;
+	 *  `index.ts::settleCaseChanges`). */
+	afterSync: refuse(
+		"questions/a-savetocase-change-a-device-and-hq-s-server-apply-in-opposite-orders",
+		"mug:SaveToCase",
+	),
 	/** A Save to Case block among the form's questions that sets something
 	 *  of a case a Case Management action of the form may set too
 	 *  (`positionedChangesBesideCaseManagement`). */
@@ -61,6 +71,14 @@ export const ORDER_CLAIMS = defineClaims("caseManagement.operationOrder", {
 	 *  `typeChangesMet`; `index.ts::settleCaseChanges`). */
 	typeChangeMet: take(
 		"questions/a-savetocase-change-of-a-case-an-earlier-change-of-the-form-may-give-another-type",
+		"mug:SaveToCase",
+	),
+	/** A change the gate holds by every type its case may hold where those
+	 *  types do not declare alike a property it writes, in a shape no walk
+	 *  shows (`validator/rules/caseOperations.ts::
+	 *  changesHeldAcrossUnlikeDeclarations`; `index.ts::settleCaseChanges`). */
+	unlikeDeclarations: refuse(
+		"questions/a-change-of-a-case-that-may-hold-several-types-writing-a-property-they-declare-unlike",
 		"mug:SaveToCase",
 	),
 	/** A form whose changes the gate's target-type rule refuses in the order
@@ -382,28 +400,22 @@ export function caseManagementOperationsAsRead(
 }
 
 /**
- * The Save to Case blocks among `formUuid`'s questions whose effect on a case
- * depends on their order beside a change Case Management makes of the same
- * case: both set one of its properties, its name, owner, type or a link
- * (`caseEffectOrderDifferences`, `after-sync` or `same-order`). HQ's build
- * appends the root Case Management blocks after the authored content and
- * puts a repeat's child case at the start of its row
- * (`app_manager/xform.py::XForm._create_casexml`). A device applies the
- * blocks in that order; HQ's server applies a case's create first. Nova holds
- * the form as written, so the worker sees the device's result until sync and
- * the case holds HQ's after it.
+ * Where a device's order and CommCare HQ's server order of `formUuid`'s case
+ * blocks, as the reading writes them, can leave a case different
+ * (`caseEffectOrderDifferences`). HQ's build appends the root Case
+ * Management blocks after the authored content and puts a repeat's child
+ * case at the start of its row (`app_manager/xform.py::
+ * XForm._create_casexml`); a device applies the blocks in that order, and
+ * HQ's server applies a case's blocks by their first action, a create
+ * first. A form whose placements cannot be planned has no differences here:
+ * the gate's own finding names it.
  */
-export function positionedChangesBesideCaseManagement(
+export function readingOrderDifferences(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
-): ReadonlySet<Uuid> {
-	const positioned = new Set(
-		Object.values(doc.fields).flatMap((field) =>
-			field.kind === "case_change" ? [field.operationUuid] : [],
-		),
-	);
+): readonly CaseEffectOrderDifference[] {
 	const operations = doc.forms[formUuid]?.caseOperations ?? [];
-	if (!operations.some((one) => positioned.has(one.uuid))) return new Set();
+	if (operations.length < 2) return [];
 	let appendedRoot: readonly Uuid[] | undefined;
 	let placements: ReturnType<typeof planPlacements>["placements"];
 	try {
@@ -417,14 +429,9 @@ export function positionedChangesBesideCaseManagement(
 		);
 	} catch (error) {
 		rethrowWorkStop(error);
-		return new Set();
+		return [];
 	}
-	const managed = (uuid: Uuid) => {
-		const kind = placements.get(uuid)?.placement.kind;
-		return kind === "basic" || kind === "advanced";
-	};
-	const coupled = new Set<Uuid>();
-	for (const difference of caseEffectOrderDifferences(
+	return caseEffectOrderDifferences(
 		doc,
 		formUuid,
 		operations,
@@ -435,8 +442,76 @@ export function positionedChangesBesideCaseManagement(
 				return placement === undefined ? [] : [[uuid, placement] as const];
 			}),
 		),
-	)) {
-		if (difference.kind === "device-refuses") continue;
+	);
+}
+
+/**
+ * Whether `difference` is a pair a device and HQ's server apply in opposite
+ * orders where the block HQ applies first is no create: a block that only
+ * links a case ahead of a later block of that case that sets the same link.
+ * A change ahead of a create whose case id may name an existing case is the
+ * walked shape: the device keeps the later create's result until sync and
+ * HQ's server the earlier change's after it, on an installed Android app and
+ * in Web Apps (`proof/editors/test_remaining_save_to_case.py::
+ * test_guarded_retype_after_an_earlier_change`, `existing-keyed-order-*`,
+ * `existing-keyed-values-on-installed-android`) and in CommCare Core's
+ * runtime (`test_case_name_written_before_a_repeat_create_depends_on_native_order`).
+ */
+export function afterSyncUnwalked(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	difference: CaseEffectOrderDifference,
+): boolean {
+	if (difference.kind !== "after-sync") return false;
+	const form = doc.forms[formUuid];
+	const later = form?.caseOperations?.find(
+		({ uuid }) => uuid === difference.later,
+	);
+	return !(
+		later?.action === "create" ||
+		(later?.action === "own" && form?.type === "registration")
+	);
+}
+
+/**
+ * The Save to Case blocks among `formUuid`'s questions whose effect on a case
+ * depends on their order beside a change Case Management makes of the same
+ * case: both set one of its properties, its name, owner, type or a link
+ * (`readingOrderDifferences`), in an order a device and HQ's server both keep
+ * (`same-order`), or ahead of a create HQ applies first, the walked
+ * `after-sync` shape. Any other pair the two apply in opposite orders is the
+ * form's `ORDER_CLAIMS.afterSync` (`afterSyncUnwalked`).
+ */
+export function positionedChangesBesideCaseManagement(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	differences: readonly CaseEffectOrderDifference[],
+): ReadonlySet<Uuid> {
+	const positioned = new Set(
+		Object.values(doc.fields).flatMap((field) =>
+			field.kind === "case_change" ? [field.operationUuid] : [],
+		),
+	);
+	const operations = doc.forms[formUuid]?.caseOperations ?? [];
+	if (!operations.some((one) => positioned.has(one.uuid))) return new Set();
+	let placements: ReturnType<typeof planPlacements>["placements"];
+	try {
+		placements = planPlacements(doc, formUuid).placements;
+	} catch (error) {
+		rethrowWorkStop(error);
+		return new Set();
+	}
+	const managed = (uuid: Uuid) => {
+		const kind = placements.get(uuid)?.placement.kind;
+		return kind === "basic" || kind === "advanced";
+	};
+	const coupled = new Set<Uuid>();
+	for (const difference of differences) {
+		if (
+			difference.kind === "device-refuses" ||
+			afterSyncUnwalked(doc, formUuid, difference)
+		)
+			continue;
 		for (const [one, other] of [
 			[difference.earlier, difference.later],
 			[difference.later, difference.earlier],

@@ -58,6 +58,23 @@ that doesn't open a case of that type. A registration form for that type
 belongs in a top-level menu, which can show it in the first menu or offer it
 from a case list.
 
+A parent whose case list groups its cases, and whose first form opens a chosen
+case, hands that case's group to every child. Each child reads the group from
+the case chosen in the parent, so the parent has to ask for that case before it
+shows anything, and it does that only while every form it shows opens a chosen
+case. A registration or a survey beside the follow-up keeps the parent's forms
+first, and so does a child that shows its forms in the parent's screen. Then a
+child of another case type, or a survey child, can't open on Web Apps or
+Android: workers see an error as they choose the child, or one of its forms
+where it shows them in the parent's screen. This holds whether the parent's
+list chooses one case or several. Nova names the child and invites you to move
+the form that opens without a chosen case to another menu, to give a child
+that shows its forms in the parent's screen its own screen, to start the
+parent with a form that opens without a chosen case, to stop grouping the
+parent's cases, or to move the child out from under the parent. A child of the
+parent's own case type chooses that case itself, so it opens, and so does any
+child where the parent's first form opens without a chosen case.
+
 Nova will not remove a parent while it still has children. Move or remove those
 children first, then remove the parent.
 

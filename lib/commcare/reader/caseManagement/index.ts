@@ -45,6 +45,7 @@ import {
 } from "../../hq/publishedCaseBlocks";
 import {
 	basicWorkerWriteOrder,
+	isManagedSelectedCasePlacement,
 	managedOwnPropertyOverlaps,
 	ownCaseChangesBesideOwn,
 	type PlacementSubject,
@@ -55,6 +56,7 @@ import {
 import { inventoryIndex } from "../../surface/inventory";
 import {
 	type CaseWriteDuplicateReason,
+	changesHeldAcrossUnlikeDeclarations,
 	type LinkInvalidReason,
 	type SessionUnavailableReason,
 	type TargetInvalidReason,
@@ -119,10 +121,12 @@ import {
 } from "./conditions";
 import { retainOpeningDestinations } from "./openingAssignments";
 import {
+	afterSyncUnwalked,
 	inWireScopeOrder,
 	ORDER_CLAIMS,
 	orderBasicWorkerWrites,
 	positionedChangesBesideCaseManagement,
+	readingOrderDifferences,
 } from "./operationOrder";
 import {
 	readPreloads,
@@ -884,12 +888,18 @@ function workerUpdatesBesideAnother(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 	operations: readonly CaseOperation[],
-): ReadonlySet<Uuid> {
+): {
+	/** Beside Case Management's worker update, another block, or a load of an
+	 *  entry that shares the form. */
+	readonly held: ReadonlySet<Uuid>;
+	/** Beside an Advanced action of the form itself on the worker's record. */
+	readonly besideAdvanced: ReadonlySet<Uuid>;
+} {
 	const form = doc.forms[formUuid];
 	const moduleUuid = moduleUuidOfForm(doc, formUuid);
 	const menuCaseType =
 		moduleUuid === undefined ? undefined : doc.modules[moduleUuid]?.caseType;
-	if (form === undefined) return new Set();
+	if (form === undefined) return { held: new Set(), besideAdvanced: new Set() };
 	const sends = (op: CaseOperation) =>
 		op.action === "own"
 			? ownCaseOperationHasEffects(op)
@@ -908,14 +918,19 @@ function workerUpdatesBesideAnother(
 				),
 			),
 	];
-	const found = new Set<Uuid>();
-	for (const worker of readings) {
+	const held = new Set<Uuid>();
+	const besideAdvanced = new Set<Uuid>();
+	for (const [index, worker] of readings.entries()) {
 		const sent = worker.filter(sends);
 		if (sent.length < 2) continue;
+		const advanced =
+			index === 0 && sent.some((op) => op.placement?.kind === "advanced");
 		for (const op of sent)
-			if (op.placement?.kind === "save-to-case") found.add(op.uuid);
+			if (op.placement?.kind === "save-to-case")
+				(advanced ? besideAdvanced : held).add(op.uuid);
 	}
-	return found;
+	for (const uuid of besideAdvanced) held.delete(uuid);
+	return { held, besideAdvanced };
 }
 
 function settleCaseChanges(
@@ -979,9 +994,31 @@ function settleCaseChanges(
 					["mug:SaveToCase"],
 				);
 		}
+	// A block of the loaded case beside the own change: held where the own
+	// change is Case Management's appended block and the two share a
+	// property, which both platforms walk; not yet where the own change is a
+	// Save to Case block itself or the block sets the case's name or owner or
+	// closes it.
 	const besideOwn = ownCaseChangesBesideOwn(doc, form.uuid);
+	const ownUuid = operations.find((one) => one.action === "own")?.uuid;
+	const ownManaged =
+		ownUuid !== undefined &&
+		isManagedSelectedCasePlacement(
+			planPlacements(doc, form.uuid).placements.get(ownUuid)?.placement,
+		);
+	const besideOwnUnwalked = new Set(
+		[...besideOwn]
+			.filter(
+				([, shared]) =>
+					!ownManaged ||
+					shared.some((facet) =>
+						["case_name", "owner_id", "close"].includes(facet),
+					),
+			)
+			.map(([uuid]) => uuid),
+	);
 	for (const proposal of saveToCaseReading(form)?.proposals ?? [])
-		if (besideOwn.has(proposal.uuid))
+		if (besideOwn.has(proposal.uuid) && !besideOwnUnwalked.has(proposal.uuid))
 			form.xform?.cursor.within(
 				{ element: proposal.block.element },
 				SAVE_TO_CASE_CLAIMS.ownCaseBeside,
@@ -1009,14 +1046,19 @@ function settleCaseChanges(
 	// it, in this form or in an entry that shares it: held as written.
 	const besideWorker = workerUpdatesBesideAnother(doc, form.uuid, operations);
 	for (const proposal of saveToCaseReading(form)?.proposals ?? [])
-		if (besideWorker.has(proposal.uuid))
+		if (besideWorker.held.has(proposal.uuid))
 			form.xform?.cursor.within(
 				{ element: proposal.block.element },
 				SAVE_TO_CASE_CLAIMS.workerBeside,
 				["mug:SaveToCase"],
 			);
 	const authoredWorker = new Set(workerOrder?.authored);
-	const beside = positionedChangesBesideCaseManagement(doc, form.uuid);
+	const orderDifferences = readingOrderDifferences(doc, form.uuid);
+	const beside = positionedChangesBesideCaseManagement(
+		doc,
+		form.uuid,
+		orderDifferences,
+	);
 	for (const proposal of saveToCaseReading(form)?.proposals ?? [])
 		if (
 			beside.has(proposal.uuid) &&
@@ -1072,6 +1114,20 @@ function settleCaseChanges(
 			refuseBlock(block.uuid, SAVE_TO_CASE_CLAIMS.beforeManagedCreate);
 		else atForm.add(SAVE_TO_CASE_CLAIMS.ownCaseBeforeCreate);
 	};
+	for (const uuid of besideOwnUnwalked)
+		refuseBlock(uuid, SAVE_TO_CASE_CLAIMS.ownCaseBesideUnwalked);
+	for (const uuid of besideWorker.besideAdvanced)
+		refuseBlock(uuid, SAVE_TO_CASE_CLAIMS.workerBesideAdvanced);
+	// Two blocks a device and HQ's server apply to one case in opposite
+	// orders, neither a create, so the case may keep one value on the device
+	// until the worker syncs and another at HQ: not yet held, since no walk
+	// shows both results.
+	for (const difference of orderDifferences)
+		if (afterSyncUnwalked(doc, form.uuid, difference))
+			for (const uuid of [difference.earlier, difference.later]) {
+				named = uuid;
+				atForm.add(ORDER_CLAIMS.afterSync);
+			}
 	for (const finding of verdict) {
 		const operation = operationOf(finding);
 		named = operation?.uuid;
@@ -1244,6 +1300,38 @@ function* settleCaseManagementForms(
 	yield;
 	settleWriterTypes(ctx, app, ctx.doc ?? doc);
 	claimParentIndicesAgainstSelections(ctx, ctx.doc ?? doc);
+	claimUnlikeDeclarations(ctx, app, ctx.doc ?? doc);
+}
+
+/**
+ * A change held by every type its case may hold, where those types do not
+ * declare alike a property it writes, in a shape no walk shows: not yet held,
+ * at the block, or at the form for Case Management's own change
+ * (`validator/rules/caseOperations.ts::changesHeldAcrossUnlikeDeclarations`).
+ * Judged once the writers' types have settled the catalog
+ * (`catalog.ts::settleWriterTypes`), since a reading learns a property's kind
+ * from the answers written to it.
+ */
+function claimUnlikeDeclarations(
+	ctx: ReadContext,
+	app: DraftApp,
+	doc: BlueprintDoc,
+): void {
+	for (const module of app.modules)
+		for (const form of module.forms) {
+			if (doc.forms[form.uuid] === undefined) continue;
+			const moduleUuid = moduleUuidOfForm(doc, form.uuid);
+			if (moduleUuid === undefined) continue;
+			for (const uuid of changesHeldAcrossUnlikeDeclarations(
+				doc,
+				form.uuid,
+				moduleUuid,
+			)) {
+				const place = saveToCaseBlockPlace(form, uuid) ?? form.place;
+				if (!ctx.accounting.hasFindingAt(place))
+					ctx.accounting.finding(ORDER_CLAIMS.unlikeDeclarations, place);
+			}
+		}
 }
 
 // ── The entry facts ─────────────────────────────────────────────────────

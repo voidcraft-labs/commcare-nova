@@ -168,16 +168,16 @@ Four rules hold everywhere here:
   where that value sits: in a form, at the node whose value makes its class
   (`Accounting.findingAtNode`: a control's `ref` whose data node sits under another repeat, a
   data node holding text, a repeat a worker adds rows to inside a question list, a model
-  iteration's `vellum:role`, a Save to Case create owner's condition that leaves an aliased
-  create without its guard; a data root's `uiVersion` other than `1` and a data root named other
+  iteration's `vellum:role`; a data root's `uiVersion` other than `1` and a data root named other
   than `data` stand at the data root, whose key the entry names), and in the app's JSON at each
   node its class reads around the value (`Accounting.findingAt`: a form's name, its stored
   after-submit word, the language list, the menu order, a menu's display condition, a detail's
   tabs and its tile's cells and template, an empty case list's details, a key a search's request
   carries twice and a name a default filter shares with a Search field). A subtree refused for
   one node in it records its refusal at that node (`XmlCursor.refuseSubtreeAt`: a Save to Case
-  block's attachment, a case element no role marks, and a row of the worker's record no worker
-  property takes or that retypes it, and a guard under its block's), an object refused under a narrower class is recorded under the wider one it is in
+  block's attachment, a case element no role marks, a row of the worker's record no worker
+  property takes or that retypes it, a create owner's condition that leaves an aliased create
+  without its guard, and a guard under its block's), an object refused under a narrower class is recorded under the wider one it is in
   too (`JsonCursor.alsoOfClass`: a mirror under a mirror menu is a version 2 mirror), an entry
   that names no surface key records none, its slot standing under the slot's allowing entry
   beside it (`Accounting.claimEntry`, `expressions/index.ts`), and a claim's reach and a finding's
@@ -1115,10 +1115,26 @@ A change that holds one removes its line.
   whatever type an earlier create of a case that exists or a type change left
   (`CaseXmlParser.updateCase`, `update_strategy.py::_apply_update_action`). The gate holds it with
   every type the case may hold there (`directTargetTypes`), each property it writes declared alike
-  on each, or as text on one and a number on another, where a text answer stays its text.
+  on each, or as text on one and a number on another, where a text answer stays its text. The
+  reading holds it here where the types declare each property alike or one declares it nowhere.
   Case Management's change of the form's own case after such a create is not among them: the gate
-  admits it whatever kind the other type holds its properties as, and the reading claims neither
-  entry for it (`caseManagement/__tests__/typeChangeMet.test.ts`). No row names that shape yet.
+  admits it whatever kind the other type holds its properties as, and it reads under Case
+  Management's own update rows, as any own change does, where the other type declares the property
+  nowhere or alike. Both platforms walk that shape (`proof/formplayer/test_type_met.py`,
+  `proof/android/test_type_met.py`): HQ's build appends the own block after both Save to Case
+  blocks, and a device and HQ write the answer on the case whatever type the create left it.
+- **A change of a case that may hold several types, writing a property they declare unlike, in a
+  shape no walk shows**: not yet held, under
+  `questions/a-change-of-a-case-that-may-hold-several-types-writing-a-property-they-declare-unlike`
+  (`operationOrder.ts::ORDER_CLAIMS.unlikeDeclarations`, at the block, or at the form for Case
+  Management's own change), from `validator/rules/caseOperations.ts::
+  changesHeldAcrossUnlikeDeclarations`: a met change where two of its types declare a property it
+  writes unlike (text beside a number); a change the gate holds by `writesFitCaseTypes`'
+  `possibleTypes` beyond the met types (after a conditional or calculated type change, or a
+  menu's several types); and Case Management's own change after
+  a keyed create of another type that declares a property the own change writes as another kind.
+  The gate holds each as the 2026-12-08 retype ruling asks (`caseManagement/__tests__/
+  typeChangeMet.test.ts`).
 - **A Save to Case update, close or link that names its case by a type the case does not hold**,
   with no change of its type before it (a link's `case_type` other than the menu's case type, an
   update of a case a create of the form makes as another type): one finding at the block under
@@ -1153,10 +1169,24 @@ A change that holds one removes its line.
   saved connection from it. A passive label or confirmation can supply the value when it
   stands outside a repeat, including in a group or Question List. With the edited-only
   project setting enabled, the write compares with the property's opening value.
-- **A Save to Case create that can reuse a case ID** keeps an explicit always-true owner
-  condition. A condition that can omit the owner receives the dedicated runtime refusal.
-  HQ preserves an existing owner and Core assigns the submitting worker when the same
-  submission omits the owner field.
+- **A Save to Case create whose owner has a condition** comes in with it. Beside any
+  other Save to Case block whose case ID is blank unless the owner holds text
+  (`if(<checks>, <id>, '')` with `string-length(owner) > 0` among the `and` checks, as
+  HQ's form builder keeps a text guard written before the owner had its condition, or
+  as any author writes one, whatever its name or rows), and that is sent where the owner
+  is left out, the block is refused in pass 1 under
+  `savetocase-owner-condition-on-an-aliased-create`, its owner condition recorded under
+  that entry: the other block then goes with a blank case ID and Core refuses the
+  submission, whether the create's case ID is fresh or can reuse a case. The other block
+  is sent without the owner when every condition that can leave it out also stands
+  above the owner (the same node) and the owner's condition and the conditions above it
+  are not all among its own (`ownerLeftOutBesideRequiringBlock`, the lane classifier's
+  test too). Where they are, or where it has a condition the create does not share, no
+  runtime refusal is shown and the create settles as any other: beside Nova's named guard
+  it is one outside Nova's shape, since Nova prints no guard that requires an owner its
+  condition can leave out. On a create with
+  no such block, HQ preserves an existing owner when the owner field is left out and
+  Core assigns the submitting worker.
 - **A Save to Case create with a later owner** holds both owner leaves in its one case
   block, on any create: at the root or in each row of a repeat, under a fresh, keyed or
   expression case id, beside other changes, guarded or a bare answer as HQ's form builder
@@ -1177,11 +1207,15 @@ A change that holds one removes its line.
   answer can overwrite the earlier value. When HQ appends Basic Case
   Management's worker update, Preview applies it after the authored blocks. A block
   beside any other update of the worker's record (another block, Case Management's
-  worker update, an advanced load of the record, or the record an entry that shares
-  the form loads in place of one of its cases) is held as written under
+  worker update, or the record an entry that shares the form loads in place of one of
+  its cases) is held as written under
   `questions/a-savetocase-update-of-commcare-user-beside-another-update-of-the-worker-s-record`
   (`caseManagement/index.ts::workerUpdatesBesideAnother`): every such change is an
   update, and a device and HQ's server both apply one case's updates in the form's order.
+  Beside an Advanced action of the form itself on the worker's record, which no walk
+  shows, the block reads under
+  `questions/a-savetocase-update-of-commcare-user-beside-an-advanced-action-of-the-form-on-the-worker-s-record`
+  (`SAVE_TO_CASE_CLAIMS.workerBesideAdvanced`).
 - **Separate changes to the same case**. HQ appends the managed changes
   after authored nodes in the submission. A form that opens an existing case
   can keep a direct authored change followed by its managed write, including
@@ -1201,17 +1235,36 @@ A change that holds one removes its line.
   A positioned block that sets something of a case an HQ case action may set
   too is held as written under
   `questions/a-positioned-case-change-coupled-to-an-hq-case-action`
-  (`operationOrder.ts::positionedChangesBesideCaseManagement`): the device
-  keeps the submitted order's result until sync and HQ's server its
-  create-first result after, Preview plays both, and the builder states both
-  (`lib/doc/casePlacements.ts::caseChangeOrderNotes`). A block of the case
-  a follow-up or close form loads that writes what the own change writes, or
-  closes the case, beside an own change the entries above do not name (one
-  that is a Save to Case block itself, on a several-case form or where Case
-  Management cannot state it, or an `external_id` beside Case Management's) is
-  held as written under
-  `questions/a-savetocase-change-of-the-form-s-own-case-beside-the-form-s-own-change-of-it`
-  (`placement.ts::ownCaseChangesBesideOwn`). A block that writes what the
+  (`operationOrder.ts::positionedChangesBesideCaseManagement`): where both
+  updates keep one order, both runtimes keep the later block's value
+  (`same-order`), and the builder names it
+  (`lib/doc/casePlacements.ts::caseChangeOrderNotes`). A change ahead of a
+  create whose case id may name an existing case (`after-sync`: the device
+  keeps the create's result until sync and HQ's server the earlier change's
+  after it) is held as written under the rows that hold its blocks, the
+  shape an installed Android app and Web Apps walk
+  (`proof/editors/test_remaining_save_to_case.py::
+  test_guarded_retype_after_an_earlier_change`, `existing-keyed-*`; Web
+  Apps shows the type the device keeps) and CommCare Core's runtime walks
+  for a root rename ahead of the create
+  (`test_case_name_written_before_a_repeat_create_depends_on_native_order`). A
+  form two of whose blocks a device and HQ's server apply to one case in
+  opposite orders where neither is a create (a link-only block ahead of a
+  later update that sets the same link; `operationOrder.ts::
+  afterSyncUnwalked`) reads under
+  `questions/a-savetocase-change-a-device-and-hq-s-server-apply-in-opposite-orders`
+  at the form (`ORDER_CLAIMS.afterSync`): the gate holds it, and no walk yet
+  shows both results. A block of the case a follow-up or close form loads
+  that writes a property Case Management's appended own change writes
+  (`external_id` among them) is held as written under
+  `questions/a-savetocase-change-of-the-form-s-own-case-beside-the-form-s-own-change-of-it`,
+  the shape both platforms walk; beside an own change that is a Save to Case
+  block itself (on a several-case form, or where Case Management cannot state
+  it), or setting the case's name or owner or closing it, the block reads
+  under
+  `questions/a-savetocase-change-of-the-form-s-own-case-s-name-owner-or-close-or-beside-an-own-savetocase-block`
+  (`SAVE_TO_CASE_CLAIMS.ownCaseBesideUnwalked`; both from
+  `placement.ts::ownCaseChangesBesideOwn`). A block that writes what the
   own change writes or closes the case, on a registration ahead of the
   create, reads under the registration refusal where Case Management's Basic
   registration creates the case; where the own change is a Save to Case

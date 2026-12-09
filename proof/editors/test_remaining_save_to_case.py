@@ -717,17 +717,32 @@ def test_a_conditioned_owner_in_the_create_block_has_one_saved_leaf(
                         "owner": owner, "caseId": received.case_id, "submission": payload.decode(),
                     })
 
+@pytest.mark.parametrize("fresh", [False, True], ids=["existing-case-id", "fresh-case-id"])
 def test_existing_case_with_conditional_create_owner_and_saved_owner_guard(
-    hq, core_runner, editor_driver, tmp_path,
+    hq, core_runner, editor_driver, tmp_path, fresh,
 ):
+    """The variant's create, its owner under a condition beside the text guard that still requires the owner,
+    and the same create with a fresh ``uuid()`` case ID: where the condition is false the guard's case ID is
+    blank and Core refuses the submission whatever the create's own case ID."""
     from dataclasses import replace
 
     from proof.editors import vellum
+    from proof.observe.hqside import _patched
 
     variant = "save_to_case_conditional_owner_aliased_create"
     configuration = replace(BASE.configuration, privileges=BASE.configuration.privileges | {"VELLUM_SAVE_TO_CASE"})
     with hq_check(configuration) as (state, record):
         app_id, form = _survey_with_case_change(state, editor_driver, variant)
+        if fresh:
+            root = etree.fromstring(form.source.encode())
+            [identity] = [
+                step for step in root.xpath("//*[local-name()='setvalue']")
+                if (step.get("ref") or "").endswith("/make_household/case/@case_id")
+            ]
+            assert identity.get("value") == "'household-01'"
+            identity.set("value", "uuid()")
+            _patched(state, app_id, form.unique_id, etree.tostring(root, encoding="unicode"), "a fresh case ID")
+            form = operations.held_app(state, app_id).get_module(0).get_form(0)
         saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
         assert saved.loaded and saved.saved and not saved.page_errors, saved
         saved_root = etree.fromstring(saved.stored_source.encode())
@@ -750,13 +765,19 @@ def test_existing_case_with_conditional_create_owner_and_saved_owner_guard(
                 run = _survey_run(core_runner, application["app"], form, {
                     "/data/age": age, "/data/full_name": "Refreshed household",
                 }, restore=etree.tostring(restore))
-                write_evidence(f"conditional-owner-on-existing-case-{age}", {"form": saved.stored_source, "run": run})
+                write_evidence(
+                    f"conditional-owner-on-{'fresh' if fresh else 'existing'}-case-{age}",
+                    {"form": saved.stored_source, "run": run},
+                )
                 payload, _ = unmarked_submission(run)
                 [main, type_guard] = etree.fromstring(payload).xpath(
                     "//*[local-name()='make_household' or local-name()='nova_guard_make_household_text']"
                     "/*[local-name()='case']",
                 )
-                assert main.get("case_id") == "household-01"
+                if fresh:
+                    assert main.get("case_id") not in ("", "household-01")
+                else:
+                    assert main.get("case_id") == "household-01"
                 assert main.findtext(f"{CASE}create/{CASE}owner_id") == (None if age == "4" else "test_uuid")
                 if age == "4":
                     assert type_guard.get("case_id") == ""
@@ -766,7 +787,9 @@ def test_existing_case_with_conditional_create_owner_and_saved_owner_guard(
                     assert "The case_id attribute of a <case>" in refusal["message"] and "wasn't set" in refusal["message"]
                     continue
                 assert run["end"] == "submitted", run
-                assert type_guard.get("case_id") == "household-01"
+                assert type_guard.get("case_id") == main.get("case_id")
+                if fresh:
+                    continue
                 before = operations.process_case_blocks(state, _submission(initial))
                 assert before.refusal is None
                 after = operations.process_case_blocks(state, payload, cases=[before.touched["household-01"].case])
@@ -1908,8 +1931,10 @@ def test_selected_case_keeps_a_later_rename_after_its_type_changes(
             worker("nova-reopened-zero", row_count=0)
 
 
-def _android_keyed_order(state, app_id, restore, keyed_id, control_id):
-    """Read the installed app's local record and the case HQ receives from the same submission."""
+def _android_keyed_order(state, app_id, restore, keyed_id, control_id, values=False):
+    """Read the installed app's local record and the case HQ receives from the same submission; with ``values``,
+    the name and ``priority_note`` the first row's update block writes before the second row's create of the same
+    case."""
     from proof.android import observe
     from proof.editors.conftest import write_evidence
     from proof.formplayer import hq as formplayer_hq
@@ -1946,6 +1971,14 @@ def _android_keyed_order(state, app_id, restore, keyed_id, control_id):
     assert reused["type"] == "visit" and reused["name"] == "New record"
     assert received["cases"][keyed_id]["type"] == "case"
     assert cases[control_id]["name"] == "Independent record" and control_id not in received["cases"]
+    if values:
+        # The device applies the second row's create after the first row's update: the create's name and the
+        # value its block writes stand there until the worker syncs. HQ applies both creates first, so the
+        # update block's name and value stand at HQ.
+        assert reused["properties"].get("priority_note") == "Value from the create block", reused
+        server = received["cases"][keyed_id]
+        assert server["name"] == "Name from the update block", server
+        assert server["properties"].get("priority_note") == "Value from the update block", server
 
 
 def _formplayer_keyed_order(state, app_id, form_title, runner, restore, keyed_id, control_id, decision_caption):
@@ -2017,6 +2050,8 @@ def _formplayer_keyed_order(state, app_id, form_title, runner, restore, keyed_id
     "same-form-key-native-order-diverges-values",
     pytest.param("same-form-key-native-order-diverges-android", marks=pytest.mark.reader("android"),
                  id="existing-keyed-order-on-installed-android"),
+    pytest.param("same-form-key-native-order-diverges-values-android", marks=pytest.mark.reader("android"),
+                 id="existing-keyed-values-on-installed-android"),
     pytest.param("same-form-key-native-order-diverges-formplayer", marks=pytest.mark.reader("formplayer"),
                  id="existing-keyed-order-in-formplayer"),
 ])
@@ -2040,7 +2075,7 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
     independent_guard_type = guard_shape == "independent-guard-type"
     same_form_key = guard_shape.startswith("same-form-key")
     order_diverges = guard_shape.startswith("same-form-key-native-order-diverges")
-    has_overlapping_values = guard_shape == "same-form-key-native-order-diverges-values"
+    has_overlapping_values = guard_shape.startswith("same-form-key-native-order-diverges-values")
     disjoint_external_id = guard_shape == "same-form-key-disjoint-external-id"
     siblings = guard_shape != "same-form-key-no-sibling" and not order_diverges and not disjoint_external_id
     shared_prefix = guard_shape == "same-form-key-shared-prefix"
@@ -2238,7 +2273,10 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
                         assert unrelated_row.findtext("case_name") == "Independent record"
                         assert observed.case_json["retained_text"] == row.findtext("retained_text") == "Kept from the previous type"
                         if decision == "yes" and guard_shape.endswith("-android"):
-                            _android_keyed_order(state, app_id, etree.tostring(restore), case_id, control_id)
+                            _android_keyed_order(
+                                state, app_id, etree.tostring(restore), case_id, control_id,
+                                values=has_overlapping_values,
+                            )
                         if decision == "yes" and guard_shape.endswith("-formplayer"):
                             _formplayer_keyed_order(
                                 state, app_id, form.name["en"], request.getfixturevalue("formplayer_runner"),

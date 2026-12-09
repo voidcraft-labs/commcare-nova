@@ -907,10 +907,14 @@ above keep explicit negative controls. The parent plan owns the shared release r
 | `menus-and-case-lists` | `case-type-commcare-user-on-an-advancedmodule` | F1 |
 | `menus-and-case-lists` | `auto-select-case-on-an-advanced-module` | F1 |
 | `questions` | `a-keyed-savetocase-create-in-no-order-nova-holds-beside-the-form-s-other-changes` | F4 |
+| `questions` | `a-savetocase-change-a-device-and-hq-s-server-apply-in-opposite-orders` | F4 |
+| `questions` | `a-change-of-a-case-that-may-hold-several-types-writing-a-property-they-declare-unlike` | F4 |
 | `questions` | `a-savetocase-change-of-a-case-s-type-another-change-of-the-form-may-read-as-its-earlier-type` | F4 |
 | `questions` | `a-savetocase-update-of-commcare-user-under-a-condition-or-inside-a-repeat` | F4 |
 | `questions` | `a-savetocase-update-of-commcare-user-beside-another-update-of-the-worker-s-record` | F4 |
+| `questions` | `a-savetocase-update-of-commcare-user-beside-an-advanced-action-of-the-form-on-the-worker-s-record` | F4 |
 | `questions` | `a-savetocase-change-of-the-form-s-own-case-beside-the-form-s-own-change-of-it` | F4 |
+| `questions` | `a-savetocase-change-of-the-form-s-own-case-s-name-owner-or-close-or-beside-an-own-savetocase-block` | F4 |
 | `questions` | `a-savetocase-change-whose-case-type-is-not-the-type-of-the-case-it-reaches` | F4 |
 | `questions` | `a-savetocase-change-of-a-case-s-type-to-a-type-that-holds-one-of-its-properties-as-another-type` | F4 |
 

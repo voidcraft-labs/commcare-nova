@@ -598,15 +598,10 @@ export function validateCaseOperations(
 		}
 		seenIds.add(operation.id);
 		validateOperation(ctx, operation, priorCreates, errors);
-		const incomingTypes = targetOrder.directTargetTypes.get(operation.uuid);
-		const writtenTypes =
-			incomingTypes === undefined
-				? undefined
-				: (possibleCaseOperationWriteTypes(operation, incomingTypes) ??
-					(operation.retypeCondition !== undefined &&
-					operation.retypeCondition.kind !== "match-all"
-						? incomingTypes
-						: undefined));
+		const writtenTypes = typesWrittenBy(
+			operation,
+			targetOrder.directTargetTypes.get(operation.uuid),
+		);
 		if (
 			writtenTypes !== undefined &&
 			writtenTypes.size > 1 &&
@@ -2630,6 +2625,152 @@ function validateCreateTypeChoice(
 				"A create that chooses between case types needs a new case, compatible saved properties, and no connected case changes.",
 			),
 		);
+}
+
+/** The types `operation`'s writes may reach, given the types its case may
+ *  hold where it runs (`incomingTypes`): a type change of its own adds the
+ *  type it gives, and one under a condition keeps the incoming types too. */
+function typesWrittenBy(
+	operation: CaseOperation,
+	incomingTypes: ReadonlySet<string> | undefined,
+): ReadonlySet<string> | undefined {
+	return incomingTypes === undefined
+		? undefined
+		: (possibleCaseOperationWriteTypes(operation, incomingTypes) ??
+				(operation.retypeCondition !== undefined &&
+				operation.retypeCondition.kind !== "match-all"
+					? incomingTypes
+					: undefined));
+}
+
+/**
+ * The changes of `formUuid` the gate holds by every type their case may hold
+ * where they run although those types do not declare alike a property they
+ * write, beyond the walked shapes: a change of a case an earlier conditional
+ * or calculated type change of the form may have retyped, or of a menu's
+ * several types (a change
+ * `analyzeCaseOperationTargetOrder` names in `directTargetTypes` but not in
+ * `typeChangesMet`), whose writes fit those types only as `writesFitCaseTypes`
+ * holds possible types; a change a keyed create's met type reaches, where two
+ * of its types declare a property it writes unlike (the walked met shape is a
+ * type that declares it nowhere); and Case Management's own change of the form's case
+ * where an earlier keyed create of another type may name that case and that
+ * type declares a property the own change writes as another kind. A device
+ * and CommCare HQ's server save the text as written whatever the type (Core's
+ * `CaseXmlParser.updateCase`, HQ's `update_strategy.py::
+ * _apply_update_action`); no native walk shows these shapes yet, so a
+ * reading names them as not yet held (`reader/caseManagement/index.ts::
+ * settleCaseChanges`).
+ */
+export function changesHeldAcrossUnlikeDeclarations(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	moduleUuid: Uuid,
+): ReadonlySet<Uuid> {
+	const form = doc.forms[formUuid];
+	const module = doc.modules[moduleUuid];
+	const found = new Set<Uuid>();
+	if (form === undefined || module === undefined) return found;
+	const operations = orderedCaseOperations(form);
+	if (operations.length < 2) return found;
+	const ctx = operationRuleContext(doc, form, module, formUuid, moduleUuid);
+	const placements = planPlacements(doc, formUuid).placements;
+	const order = analyzeCaseOperationTargetOrder(
+		doc,
+		formUuid,
+		operations,
+		placements,
+	);
+	const declaration = (caseType: string, property: string) => {
+		const declared = ctx.caseTypesByName
+			.get(caseType)
+			?.properties.find(({ name }) => name === property);
+		return declared === undefined
+			? undefined
+			: JSON.stringify([
+					declared.data_type ?? "text",
+					(declared.options ?? []).map(({ value }) => value).sort(),
+				]);
+	};
+	// Two of `types` that each declare a property `writes` saves, unlike.
+	const declaredUnlike = (
+		writes: CaseOperation["writes"],
+		types: ReadonlySet<string>,
+	) =>
+		(writes ?? []).some(
+			(write) =>
+				write.via === undefined &&
+				!Object.hasOwn(WRITABLE_STANDARD_CASE_PROPERTY_WORDS, write.property) &&
+				new Set(
+					[...types].flatMap((caseType) => {
+						const one = declaration(caseType, write.property);
+						return one === undefined ? [] : [one];
+					}),
+				).size > 1,
+		);
+	for (const operation of operations) {
+		const met = order.typeChangesMet.get(operation.uuid);
+		if (met !== undefined) {
+			// The walked met shape is a type that declares the property nowhere.
+			if (declaredUnlike(operation.writes, met.types))
+				found.add(operation.uuid);
+			continue;
+		}
+		const written = typesWrittenBy(
+			operation,
+			order.directTargetTypes.get(operation.uuid),
+		);
+		if (
+			written !== undefined &&
+			written.size > 1 &&
+			!writesFitCaseTypes(ctx, operation, written) &&
+			writesFitCaseTypes(ctx, operation, written, undefined, true)
+		)
+			found.add(operation.uuid);
+	}
+	const own = operations.find((operation) => operation.action === "own");
+	const ownType = module.caseType;
+	if (
+		own === undefined ||
+		ownType === undefined ||
+		!CASE_LOADING_FORM_TYPES.has(form.type)
+	)
+		return found;
+	// The own change submits the chosen case's id after every authored block
+	// (`app_manager/xform.py::XForm._create_casexml`), as an update of the
+	// session case at the end of the form would.
+	const asUpdate = {
+		uuid: own.uuid,
+		id: own.id,
+		action: "update",
+		caseType: ownType,
+		target: { kind: "session" },
+		writes: own.writes ?? [],
+	} as CaseOperation;
+	const ownMet = analyzeCaseOperationTargetOrder(
+		doc,
+		formUuid,
+		[...operations.filter(({ uuid }) => uuid !== own.uuid), asUpdate],
+		new Map([...placements].filter(([uuid]) => uuid !== own.uuid)),
+	).typeChangesMet.get(own.uuid);
+	if (ownMet === undefined) return found;
+	if (
+		(own.writes ?? []).some(
+			(write) =>
+				write.via === undefined &&
+				!Object.hasOwn(WRITABLE_STANDARD_CASE_PROPERTY_WORDS, write.property) &&
+				[...ownMet.types].some((caseType) => {
+					const other = declaration(caseType, write.property);
+					return (
+						caseType !== ownType &&
+						other !== undefined &&
+						other !== declaration(ownType, write.property)
+					);
+				}),
+		)
+	)
+		found.add(own.uuid);
+	return found;
 }
 
 /** The same direct write must have the same storage contract on every
