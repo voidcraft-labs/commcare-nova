@@ -1229,9 +1229,13 @@ def test_adding_and_removing_a_search_field_in_hq_renames_an_unreadable_search_g
         change(rows)
         ops.set_json(author, app_id, "/modules/0/search_config/properties", rows)
 
+        credentials = []
+
         def first_read(name):
             with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
-                credential = operations.seed_api_user(unit, READER, mobile_access=True)
+                if not credentials:
+                    credentials.append(operations.seed_api_user(unit, READER, mobile_access=True))
+                [credential] = credentials
                 answers = retain.app_reads(author, app_id, credential)
                 project_data, media = retain.project_data_reads(author, app_id, credential)
                 source = retain.reading_input(answers, project_data, media, registry.base("hq-search"), claims="full")
