@@ -1520,6 +1520,16 @@ const PAIRS: readonly Pair[] = [
 			]),
 	},
 	{
+		id: "search-answer-column-shape",
+		name: "an unsorted column over an inline Search's answer held as its ordinary calculation",
+		other: () => inlineSearchAnswerColumn(false),
+	},
+	{
+		id: "search-answer-column-shape",
+		name: "a sorted column over an inline Search's answer held as its search-only calculation",
+		other: () => inlineSearchAnswerColumn(true),
+	},
+	{
 		id: "dormant-tile-cells",
 		name: "tile cells on a list that is no tile",
 		other: () => tileCells(false),
@@ -2447,6 +2457,26 @@ describe("each canonicalization's pair", () => {
 			expect(stored(chosen.apply(returned))).toEqual(stored(returned));
 		});
 });
+
+/** The inline Search document with its column over the Search's answer in the shape its menu
+ *  does not store: ordinary where it is unsorted, search-only where it is sorted. */
+function inlineSearchAnswerColumn(sorted: boolean): BlueprintDoc {
+	return withCandidate(hydrated(inlineSearchReads()), (draft) => {
+		const config = draft.modules[draft.moduleOrder[0] as Uuid]?.caseListConfig;
+		const index =
+			config?.columns.findIndex(
+				(one) => one.kind === "calculated" && one.searchResultCalculation,
+			) ?? -1;
+		const column = config?.columns[index];
+		if (column?.kind !== "calculated" || !column.searchResultCalculation)
+			throw new Error("The inline Search document lost its answer column.");
+		if (sorted) column.sort = { direction: "asc", priority: 0 };
+		else {
+			column.expression = column.searchResultCalculation.expression;
+			delete column.searchResultCalculation;
+		}
+	});
+}
 
 /** The patient list's three catalogued properties, typed, so the gate admits each list. */
 function catalogued(doc: BlueprintDoc): BlueprintDoc {

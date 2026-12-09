@@ -2,7 +2,7 @@ import type { BlueprintDoc } from "./blueprint";
 import { detailTabForColumn } from "./detailTabs";
 import { expressionChildren } from "./expression/children";
 import type { Expression, Term } from "./expression/types";
-import { walkExpressionNodes } from "./expression/walk";
+import { walkExpression, walkExpressionNodes } from "./expression/walk";
 import {
 	type Column,
 	effectiveCaseSearchConfig,
@@ -237,24 +237,60 @@ export function searchResultCalculationCanRun(
 }
 
 /**
- * A calculated column that reads the Search's answers, on a menu whose forms
- * read its Search, as the search-only result calculation it is there.
+ * A formula over this menu's Search answers alone: it reads an answer
+ * (`input`, or this Search's own `search-field-nodes`) and never the
+ * results themselves (this Search's own result rows). The ordinary
+ * calculation and the search-only result calculation hold such a formula
+ * alike, and both print it as one wire on a menu whose forms read its
+ * Search: `instance('search-input:results:<name>')` and never
+ * `instance('results:<name>')`, the test the reader makes on that wire
+ * (`reader/caseList/resultDetailText.ts::readSearchResultFormula`).
+ */
+export function readsOnlySearchAnswers(expression: Expression): boolean {
+	let answers = false;
+	let results = false;
+	walkExpression(expression, {
+		visitExpression: (node) => {
+			if (
+				node.kind === "cases" &&
+				node.source === "search-results" &&
+				node.supplier === undefined
+			)
+				results = true;
+		},
+		visitTerm: (term) => {
+			if (
+				term.kind === "input" ||
+				(term.kind === "search-field-nodes" && term.supplier === undefined)
+			)
+				answers = true;
+		},
+	});
+	return answers && !results;
+}
+
+/**
+ * The one stored shape of a calculated column over the Search's answers, on
+ * a menu whose forms read its Search, when the column holds the other one.
  *
  * Such a menu lists only what its Search found, in its own case list and its
- * Details, so its ordinary calculation and its search-only result
- * calculation print one wire (`suite/case-list/columns.ts::buildCalculatedField`,
- * `orderPlanOptions.ts::hqExpressionField`) and mean one thing. The document
- * holds the search-only one wherever it can run; a column it cannot run on
- * (a sort, a tile, a menu that also lists its cases) keeps its ordinary
- * calculation. Undefined where the column is not such a column.
+ * Details, so a formula over the answers alone (`readsOnlySearchAnswers`)
+ * prints one wire as the ordinary calculation and as the search-only result
+ * calculation (`suite/case-list/columns.ts::buildCalculatedField`) and means
+ * one thing. Which of the two the document holds follows the menu: the
+ * search-only one wherever it can run (`searchResultCalculationCanRun`), the
+ * ordinary one wherever it cannot (a sort, a tile, a case list menu item),
+ * so a later sort, tile or menu item is judged as the ordinary column it
+ * accepted all along. A search-only formula that reads the results has no
+ * ordinary twin and is never returned. Undefined where the column already
+ * holds its shape or is not such a column.
  */
-export function searchAnswerColumnAsResultCalculation(
+export function canonicalSearchAnswerColumn(
 	module: Module,
 	column: Column,
 ): CalculatedColumn | undefined {
 	if (
 		column.kind !== "calculated" ||
-		column.searchResultCalculation !== undefined ||
 		column.searchResultDetail !== undefined ||
 		column.inlineResultProperty === true ||
 		column.loadBehavior !== undefined ||
@@ -263,28 +299,29 @@ export function searchAnswerColumnAsResultCalculation(
 			undefined
 	)
 		return undefined;
-	let readsAnswer = false;
-	walkExpressionNodes(column.expression, (node) => {
-		if (
-			node.kind === "term" &&
-			(node.term.kind === "input" ||
-				(node.term.kind === "search-field-nodes" &&
-					node.term.supplier === undefined))
-		)
-			readsAnswer = true;
-	});
-	if (!readsAnswer) return undefined;
-	const candidate: CalculatedColumn = {
-		...column,
-		expression: { kind: "term", term: { kind: "literal", value: "" } },
-		searchResultCalculation: {
-			expression: column.expression,
-			searchOnly: true,
-		},
-	};
-	return searchResultCalculationCanRun(module, candidate)
-		? candidate
-		: undefined;
+	const result = column.searchResultCalculation;
+	if (result === undefined) {
+		if (!readsOnlySearchAnswers(column.expression)) return undefined;
+		const candidate: CalculatedColumn = {
+			...column,
+			expression: { kind: "term", term: { kind: "literal", value: "" } },
+			searchResultCalculation: {
+				expression: column.expression,
+				searchOnly: true,
+			},
+		};
+		return searchResultCalculationCanRun(module, candidate)
+			? candidate
+			: undefined;
+	}
+	if (
+		result.searchOnly !== true ||
+		!readsOnlySearchAnswers(result.expression) ||
+		searchResultCalculationCanRun(module, column)
+	)
+		return undefined;
+	const { searchResultCalculation: _searchOnly, ...ordinary } = column;
+	return { ...ordinary, expression: result.expression };
 }
 
 export function showsSearchResultOnDetail(

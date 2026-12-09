@@ -1192,10 +1192,15 @@ the Short detail of a menu whose search launches by itself, and on both details 
 search (`caseList/columns.ts::readColumn`). The Long detail of a menu whose forms read its search
 can open from another route (a registration's return, another menu's tile or form), so there
 only a formula over the answers alone reads as one, the shape an ordinary calculation would
-print identically; one that reads the results stays held. A column showing that one formula on
-both details joins into one column (`details.ts::sameProposal`), and the
-`search-answer-column-as-result-calculation` canonical choice holds a document's ordinary
-calculation over the answers as the reading does.
+print identically (`lib/domain/searchResultDetail.ts::readsOnlySearchAnswers`, tested on the
+wire before the formula is parsed); one that reads the results stays held. A column showing that
+one formula on both details joins into one column (`details.ts::sameProposal`). On such a menu
+the reading then settles a column over the answers alone to the shape an edit stores
+(`caseList/index.ts::settleSearchAnswerColumns`, `canonicalSearchAnswerColumn`): search-only
+where it can run, ordinary where a sort, a tile or a case list menu item keeps it from running.
+So a sorted column over the answers reads back ordinary and an unsorted one search-only, and the
+`search-answer-column-shape` canonical choice moves a document holding the other shape to the
+one the reading returns.
 
 The first-publish comparison carries the actual source that a registered change rewrites. A saved-form title uses the same trimmed text Core reads. A dropped default or changed XForm expression uses the reader’s parsed spelling rules. An untranslated slot identifies its field, choice and language. These facts live in the reading and let a second request distinguish another worker-facing change at the same place.
 

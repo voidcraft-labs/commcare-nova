@@ -34,7 +34,10 @@ import {
 	searchInputRequestKey,
 } from "@/lib/domain/modules";
 import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
-import { resolveSearchResultDetailRoute } from "@/lib/domain/searchResultDetail";
+import {
+	canonicalSearchAnswerColumn,
+	resolveSearchResultDetailRoute,
+} from "@/lib/domain/searchResultDetail";
 import { isStandardCaseListProperty } from "@/lib/domain/standardCaseProperties";
 import type { HqPlace } from "@/lib/publish/hqFindings";
 import {
@@ -1334,6 +1337,7 @@ export function settleCaseLists(ctx: ReadContext, app: DraftApp): void {
 		);
 		ctx.doc = withoutImplicitRule(ctx, ctx.doc, reading);
 		ctx.doc = settleSearchResultDetailColumns(ctx.doc, module.uuid, reading);
+		ctx.doc = settleSearchAnswerColumns(ctx.doc, module.uuid);
 		settleInlineResultPropertyColumns(ctx.doc, module.uuid, reading);
 		const resultBindings = new Set<string>();
 		for (const i of ctx.pending.of("module", module.uuid)) {
@@ -1468,6 +1472,32 @@ function settleInlineResultPropertyColumns(
 				{ reason: "inline-result-text-placement" },
 			);
 	}
+}
+
+/**
+ * A column over the Search's answers alone, on a menu whose forms read its Search, in the one
+ * shape an edit stores (`lib/domain/searchResultDetail.ts::canonicalSearchAnswerColumn`): the
+ * Short detail reads such a formula as the search-only calculation, which a sort, a tile or a
+ * case list menu item keeps from running, so there it is the ordinary calculation that prints
+ * the same field.
+ */
+function settleSearchAnswerColumns(
+	doc: BlueprintDoc,
+	moduleUuid: Uuid,
+): BlueprintDoc {
+	const module = doc.modules[moduleUuid];
+	const settled = (module?.caseListConfig?.columns ?? []).flatMap(
+		(column, index) => {
+			const canonical = module && canonicalSearchAnswerColumn(module, column);
+			return canonical === undefined ? [] : [{ index, canonical }];
+		},
+	);
+	if (settled.length === 0) return doc;
+	return withCandidate(doc, (draft) => {
+		const config = draft.modules[moduleUuid]?.caseListConfig;
+		for (const { index, canonical } of settled)
+			if (config) config.columns[index] = structuredClone(canonical);
+	});
 }
 
 /** Place-bound result expressions are resolved after Search has declared

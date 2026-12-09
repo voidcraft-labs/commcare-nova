@@ -74,7 +74,7 @@ import {
 	ownRecordValue,
 	recordFromEntries,
 } from "@/lib/domain/records";
-import { searchAnswerColumnAsResultCalculation } from "@/lib/domain/searchResultDetail";
+import { canonicalSearchAnswerColumn } from "@/lib/domain/searchResultDetail";
 import {
 	designerScreenOrder,
 	submissionLayout,
@@ -454,19 +454,17 @@ export const READER_CANONICAL_CHOICES: readonly ReaderCanonicalChoice[] = [
 		},
 	},
 	{
-		/** A calculated column over the Search's answers on a menu whose forms read its
-		 *  Search: its ordinary calculation and its search-only result calculation print one
-		 *  wire there, and the reader returns the search-only one, the shape an edit stores
-		 *  (`searchAnswerColumnAsResultCalculation`). */
-		id: "search-answer-column-as-result-calculation",
+		/** A calculated column over the Search's answers alone on a menu whose forms read
+		 *  its Search: its ordinary calculation and its search-only result calculation print
+		 *  one wire there, and the reading holds the one an edit stores
+		 *  (`canonicalSearchAnswerColumn`): search-only where it can run, ordinary where a
+		 *  sort, a tile or a case list menu item keeps it from running. */
+		id: "search-answer-column-shape",
 		kind: "one-wire",
 		apply: (doc) => {
 			const held = Object.values(doc.modules).flatMap((module) =>
 				(module.caseListConfig?.columns ?? []).flatMap((column, index) => {
-					const canonical = searchAnswerColumnAsResultCalculation(
-						module,
-						column,
-					);
+					const canonical = canonicalSearchAnswerColumn(module, column);
 					return canonical === undefined
 						? []
 						: [{ module: module.uuid, index, canonical }];

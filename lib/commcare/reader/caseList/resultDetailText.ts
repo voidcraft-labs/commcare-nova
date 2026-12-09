@@ -166,7 +166,9 @@ export function readSearchResultFormula(
 		readonly inputInstance: string;
 		readonly searchOnly: boolean;
 		/** Keep an unguarded value only where it reads the answers and never the
-		 *  results themselves: one an ordinary calculation could hold too. */
+		 *  results themselves: one an ordinary calculation could hold too. This is
+		 *  `lib/domain/searchResultDetail.ts::readsOnlySearchAnswers` read on the
+		 *  wire it prints, before the formula is parsed into an expression. */
 		readonly answersOnly?: boolean;
 	},
 ): { readonly result: string; readonly local?: string } | undefined {

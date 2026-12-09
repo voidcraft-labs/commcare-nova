@@ -117,7 +117,7 @@ export function inlineSearchReads() {
 						plainColumn(uuid("name-column"), "case_name", "Name"),
 						// The list shows only what the search found, so a column over the
 						// search answer is its search-only result calculation
-						// (`searchAnswerColumnAsResultCalculation`).
+						// (`canonicalSearchAnswerColumn`).
 						{
 							...calculatedColumn(
 								uuid("searched-column"),

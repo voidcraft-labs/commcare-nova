@@ -10,7 +10,8 @@ import { compileCcz } from "@/lib/commcare/compiler";
 import { expandDoc } from "@/lib/commcare/expander";
 import { calculatedColumnTypeCheck } from "@/lib/commcare/validator/rules/case-list/calculatedColumnTypeCheck";
 import { assertAdmittedDoc } from "@/lib/doc/__tests__/admittedDoc";
-import type { BlueprintDoc, Module } from "@/lib/domain";
+import { type BlueprintDoc, calculatedColumn, type Module } from "@/lib/domain";
+import { input, term } from "@/lib/domain/expression";
 import { simpleSearchInputDef } from "@/lib/domain/modules";
 import { proseText } from "@/lib/domain/prose";
 import type { Uuid } from "@/lib/domain/uuid";
@@ -20,6 +21,7 @@ import { readHqApp } from "../../index";
 type JsonObject = Record<string, unknown>;
 
 const VILLAGE = "00000000-0000-4000-8000-0000000c2a01" as Uuid;
+const COLUMN_UUID = "00000000-0000-4000-8000-0000000c2a02" as Uuid;
 const INLINE_OWN_PROPERTY =
 	"instance('results:inline')/results/case[not(commcare_is_related_case = true())][@case_id = current()/@case_id]/village";
 const COLUMN =
@@ -169,6 +171,73 @@ describe("a list column that reads a search's results", () => {
 			emitted[0].case_details.short.columns[0].field,
 		);
 	});
+
+	it.each([
+		[false, "its search-only calculation"],
+		[true, "its ordinary calculation"],
+	])(
+		"reads a column over an inline Search's answer, sorted %s, back as %s",
+		async (sorted) => {
+			const written = app(true);
+			const menu = written.modules[written.moduleOrder[0] as Uuid];
+			const config = menu?.caseListConfig;
+			if (!config) throw new Error("The menu lost its case list.");
+			config.columns.push(
+				calculatedColumn(
+					COLUMN_UUID,
+					"Found in",
+					term(input(VILLAGE)),
+					sorted ? { sort: { direction: "asc", priority: 0 } } : {},
+				),
+			);
+			config.listColumnOrder.push(COLUMN_UUID);
+			config.detailColumnOrder.push(COLUMN_UUID);
+			const body = exportedBody(written);
+			body.cloudcare_enabled = true;
+			const outcome = readHqApp(
+				await inputFor(body, { recordDialect: recordDialectRoundTrip }),
+			);
+			expect(outcome.defects).toEqual([]);
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
+			const doc = outcome.draft.doc;
+			const columns =
+				doc.modules[doc.moduleOrder[0]]?.caseListConfig?.columns ?? [];
+			const column = columns.find((one) => one.header === "Found in");
+			// The shape an edit stores on this menu (`canonicalSearchAnswerColumn`).
+			expect(column).toMatchObject(
+				sorted
+					? {
+							kind: "calculated",
+							expression: { kind: "term", term: { kind: "input" } },
+							sort: { direction: "asc" },
+						}
+					: {
+							kind: "calculated",
+							expression: {
+								kind: "term",
+								term: { kind: "literal", value: "" },
+							},
+							searchResultCalculation: {
+								expression: { kind: "term", term: { kind: "input" } },
+								searchOnly: true,
+							},
+						},
+			);
+			if (sorted) expect(column).not.toHaveProperty("searchResultCalculation");
+			// Either shape prints the formula and its sort as written.
+			const short = (one: JsonObject) =>
+				(
+					(one.modules as JsonObject[])[0] as {
+						case_details: { short: JsonObject };
+					}
+				).case_details.short;
+			const reprinted = short(exportedBody(doc));
+			const printed = short(body);
+			expect(reprinted.columns).toEqual(printed.columns);
+			expect(reprinted.sort_elements).toEqual(printed.sort_elements);
+		},
+	);
 
 	it.each([false, true])(
 		"keeps the inline result column when the long detail has tabs (%s)",
