@@ -363,7 +363,7 @@ export const BASIC_CLAIMS = defineClaims("caseManagement.basicActions", {
 		`${F}/a-case-write-name-or-preload-on-a-question-the-picker-does-not`,
 		"schema:ConditionalCaseUpdate.question_path",
 	),
-	hiddenDay: take(`${F}/a-datetime-question-saved-straight-to-a-case`, null),
+	straightDay: take(`${F}/a-datetime-question-saved-straight-to-a-case`, null),
 	workerDay: take(
 		`${F}/basic-worker-record-stores-a-datetime-calendar-day`,
 		null,
@@ -1837,8 +1837,14 @@ function pathClaimOf(
 	if (read.value.dayAsName) return BASIC_CLAIMS.nameCalendarDay;
 	if (read.value.day === true && keyClaim === BASIC_CLAIMS.categoryStateKey)
 		return BASIC_CLAIMS.categorizationDay;
-	if (read.value.day === true && read.value.field.kind === "hidden")
-		return BASIC_CLAIMS.hiddenDay;
+	// A date and time saved straight to its own case keeps its day there, a
+	// question's as a hidden clock's (`a-datetime-question-saved-straight-to-a-case`).
+	if (
+		read.value.day === true &&
+		(read.value.field.kind === "hidden" ||
+			pathClaim === BASIC_CLAIMS.questionPath)
+	)
+		return BASIC_CLAIMS.straightDay;
 	if (read.datetimeSibling)
 		return read.value.field.kind === "hidden"
 			? "join"

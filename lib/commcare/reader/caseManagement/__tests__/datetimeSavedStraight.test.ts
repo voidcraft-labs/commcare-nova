@@ -694,11 +694,19 @@ describe("a date-and-time question saved straight to a case", () => {
 		expect(update(body.modules, 1).seen_on?.question_path).toBe(
 			"/data/seen_day",
 		);
-		const outcome = await read(body);
+		const outcome = readHqApp(await inputFor(body), { claims: "full" });
 		if (outcome.kind !== "read")
 			throw new Error(
 				`The forms do not come in: ${outcome.findings.map((one) => one.code).join(", ")}`,
 			);
+		// The date and time's write is the held entry's, as a hidden clock's is.
+		expect([...outcome.claims.records()]).toContainEqual(
+			expect.objectContaining({
+				entry:
+					"forms-and-case-writes/a-datetime-question-saved-straight-to-a-case",
+				standing: "held",
+			}),
+		);
 		const reading = outcome.draft.doc;
 		expect(
 			reading.caseTypes
