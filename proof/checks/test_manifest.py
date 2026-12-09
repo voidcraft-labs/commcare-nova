@@ -1613,6 +1613,61 @@ def test_an_app_json_slot_uses_the_schemes_it_reads_and_the_shorthand_hq_finds_i
     ]
 
 
+def _sort(calculation, field=""):
+    return {"doc_type": "SortElement", "field": field, "sort_calculation": calculation, "type": "int"}
+
+
+REPLACED_SORT_APP = {
+    "doc_type": "Application",
+    "langs": ["en"],
+    "modules": [
+        {
+            "doc_type": "Module",
+            "unique_id": "m",
+            "case_type": "patient",
+            "forms": [],
+            "case_details": {
+                "doc_type": "DetailPair",
+                "short": {
+                    "doc_type": "Detail",
+                    "columns": [],
+                    "sort_elements": [
+                        _sort("visits + 1"),
+                        _sort("visits * 2", field="visits"),
+                        _sort("visits + 1"),
+                        _sort("visits - 1", field="visits"),
+                        # A calculation that spells another element's field is keyed apart from it.
+                        _sort("visits"),
+                    ],
+                },
+            },
+        }
+    ],
+}
+
+
+def test_a_sort_element_a_later_one_replaces_uses_nothing_in_its_calculation(hq, manifest, core_runner):
+    """Contract: HQ's build writes a detail's sort elements through ``util.py::get_sort_and_sort_only_columns``,
+    which keys them by ``field`` and, in a map of its own, by ``sort_calculation`` where the field is blank, a later
+    element replacing an earlier one under its key, so the calculation of an element a later one replaces is no
+    XPath the suite holds and uses nothing, while the element that replaces it uses its calculation's grammar. The
+    plausible failure: the lane reads the replaced element's calculation as uses the reader, which reads it as the
+    replaced element it is (``menus-and-case-lists/sort-elements-sharing-a-join-text``), never claims."""
+    found = _read(
+        core_runner,
+        manifest,
+        lambda found: manifest_usage.app_json_uses(REPLACED_SORT_APP, manifest, "app.json", found),
+        apps=[REPLACED_SORT_APP],
+    )
+    sorts = "/modules/0/case_details/short/sort_elements"
+    places = {
+        use.where.removeprefix(f"{sorts}/").removesuffix("/sort_calculation")
+        for use in found.uses
+        if use.key.startswith("xpath-") and use.where.startswith(sorts)
+    }
+    assert places == {"2", "3", "4"}
+
+
 def _shorthand_module(fixture_select, form_filter):
     return {
         "doc_type": "Module",

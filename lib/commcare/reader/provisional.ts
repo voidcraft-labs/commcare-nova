@@ -1058,10 +1058,13 @@ export function applyExpressionReading(
 	for (const claim of reading.claims) {
 		if (claim.source < 0) continue;
 		// A registrar can own the source field without owning the XPath uses
-		// inside it. Retain those uses and any reason why the tree failed to bind.
+		// inside it. Retain those uses and any reason why the tree failed to bind,
+		// but none inside a tree that expands a property name the field holds,
+		// whose uses are no XPath the app writes.
 		if (
 			pending[claim.source]?.readerClaimed === true &&
-			claim.key === pending[claim.source].key &&
+			(claim.key === pending[claim.source].key ||
+				pending[claim.source].expandsAPropertyName === true) &&
 			reading.bound[claim.source] !== undefined
 		)
 			continue;

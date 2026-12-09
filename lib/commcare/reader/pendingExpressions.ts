@@ -46,6 +46,12 @@ export interface PendingExpression {
 	 *  it): the expression stage binds the tree and claims nothing at the node, whose claims are
 	 *  the registrar's. */
 	readonly readerClaimed?: true;
+	/** The tree is an expansion of a property name the node holds (a non-calculated
+	 *  `translatable-enum` column's own property or its walk to a related record), never XPath
+	 *  the node writes: no use inside it is the app's, so the expression stage records none of
+	 *  its claims at the node. A reader-claimed tree without it is the node's own XPath, whose
+	 *  uses the stage records beside the registrar's claim of the node. */
+	readonly expandsAPropertyName?: true;
 	/** This projection shares a single stored XPath with another slot. Account
 	 * for each XPath class used by either branch at that same source node. */
 	readonly sharedSourceClasses?: true;

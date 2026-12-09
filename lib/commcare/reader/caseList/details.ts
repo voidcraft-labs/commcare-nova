@@ -3489,6 +3489,9 @@ export function readCaseDetails(
 					place: expression.place,
 					key: expression.key,
 					...(expression.readerClaimed && { readerClaimed: true }),
+					...(expression.expandsAPropertyName && {
+						expandsAPropertyName: true,
+					}),
 					...(resultFormula !== undefined && { sharedSourceClasses: true }),
 				},
 				expression.at,

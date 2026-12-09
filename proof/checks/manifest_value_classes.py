@@ -16346,11 +16346,17 @@ def three_parent_links_text_prompt_key(use, manifest):
 
 
 def prompt_key_outside_nova_s_name_grammar(use, manifest):
-    """A key HQ's build writes as a translation key Core's locale reader cannot find, or that stops the build."""
-    prompt = _prompt_slot(use, "name")
-    if prompt is None:
-        return None
-    name = prompt.get("name")
+    """A key HQ's build writes as a translation key Core's locale reader cannot find, or that stops the build: on the
+    app JSON's field name, and on a suite ``prompt``'s ``key``, under which Nova's own archive writes the label's
+    ``search_property.m<n>.<key>`` string Core reads the same way."""
+    at = _xml(use, "runtime")
+    if at is not None and _local(at.element) == "prompt":
+        name = at.element.get("key")
+    else:
+        prompt = _prompt_slot(use, "name")
+        if prompt is None:
+            return None
+        name = prompt.get("name")
     if not isinstance(name, str):
         return None
     if "'" in name or name in PROMPT_REQUEST_KEYS:
