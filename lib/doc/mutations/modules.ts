@@ -34,7 +34,7 @@ import {
 	replaceCaseConditions,
 	searchContentWithoutInputs,
 } from "@/lib/domain/searchConditions";
-import { searchAnswerColumnAsResultCalculation } from "@/lib/domain/searchResultDetail";
+import { canonicalSearchAnswerColumn } from "@/lib/domain/searchResultDetail";
 import { cascadeDeleteForm, dropCaseListRegistrationsNaming } from "./helpers";
 
 type ModuleParent = Uuid | null;
@@ -246,7 +246,7 @@ export function applyModuleMutation(
 	if (written !== undefined) holdSearchAnswerColumns(draft, written);
 }
 
-/** The menu whose list or Search a write can turn a column's calculation on. */
+/** The menu whose list or Search a write can change a column's stored shape on. */
 function writtenListModule(mut: ModuleMutation): Uuid | undefined {
 	switch (mut.kind) {
 		case "addModule":
@@ -257,6 +257,9 @@ function writtenListModule(mut: ModuleMutation): Uuid | undefined {
 			return mut.uuid;
 		case "addColumn":
 		case "updateColumn":
+		case "addSearchInput":
+		case "updateSearchInput":
+		case "removeSearchInput":
 			return mut.moduleUuid;
 		default:
 			return undefined;
@@ -265,17 +268,21 @@ function writtenListModule(mut: ModuleMutation): Uuid | undefined {
 
 /**
  * On a menu whose forms read its Search, a calculated column over the
- * Search's answers is held as its search-only result calculation, the one
- * shape of that meaning (`searchAnswerColumnAsResultCalculation`), whichever
- * editor wrote it.
+ * Search's answers alone holds the one shape the menu gives it
+ * (`canonicalSearchAnswerColumn`), whichever editor wrote it: the
+ * search-only result calculation where that can run, the ordinary
+ * calculation where a sort, a tile or a case list menu item keeps it from
+ * running. Every module write that can change either side settles it here,
+ * so a batch settles to what the same writes reach one commit at a time.
  */
 function holdSearchAnswerColumns(draft: Draft<BlueprintDoc>, uuid: Uuid): void {
 	const module = draft.modules[uuid] as Module | undefined;
 	const config = module?.caseListConfig;
 	if (module === undefined || config === undefined) return;
+	const settled = isDraft(module) ? current(module) : module;
 	config.columns.forEach((column, index) => {
-		const held = searchAnswerColumnAsResultCalculation(
-			module,
+		const held = canonicalSearchAnswerColumn(
+			settled,
 			isDraft(column) ? current(column) : column,
 		);
 		if (held !== undefined) config.columns[index] = structuredClone(held);
