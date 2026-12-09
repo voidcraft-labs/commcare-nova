@@ -322,15 +322,21 @@ jobs:
   test:
     # Every test runs once, in isolated workers. Shared database templates avoid
     # reinstalling extensions and replaying migrations for each behavior test.
-    name: Test shard ${{ matrix.shard }}/8
+    name: Test shard ${{ matrix.shard }}/${{ strategy.job-total }}
     runs-on: ubuntu-latest
     # The deadline covers npm and Docker setup, Vitest, and the timing upload.
-    # The largest measured Search shard took over eleven minutes in Vitest.
     timeout-minutes: 15
     strategy:
       fail-fast: false
+      # The shard list below is the one statement of the shard count: the job
+      # name and Vitest's --shard read it back as strategy.job-total. Vitest
+      # orders files by a SHA-1 of their path and gives each shard an equal
+      # number of them, never weighing their time, so each count has its own
+      # slowest shard. Over the timings the shards upload (test-timings-*),
+      # ten shards had the lowest slowest shard of any count from eight to
+      # twelve, about nine minutes of Vitest where eight had over eleven.
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - uses: actions/checkout@v7
       # The released-reader PostgreSQL witness builds from this one immutable
@@ -366,7 +372,7 @@ jobs:
       # container itself.
       - uses: ./.github/actions/pull-test-image
       - name: Test suite
-        run: npm test -- --shard=${{ matrix.shard }}/8
+        run: npm test -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
       - name: Upload test timings
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
