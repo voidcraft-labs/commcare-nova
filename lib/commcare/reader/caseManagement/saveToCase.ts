@@ -172,7 +172,9 @@ import {
 } from "./advancedActions";
 import {
 	basicCaseReading,
+	boundDateTime,
 	dropCreateNameRequired,
+	hiddenClockCalculation,
 	nameBasicOperationsPast,
 	refusedCaseManagement,
 } from "./basicActions";
@@ -2938,10 +2940,30 @@ function readBlock(
 			);
 			const requiresPresentAnswer =
 				hasEntryTarget && condition !== bind.attribs.relevant;
+			// A date-and-time answer read bare into the row's untyped leaf keeps
+			// its day: Core wraps the `Date` there as `DateData`
+			// (`Recalculate.java::wrapData`). So does a Hidden Value bound
+			// `xsd:dateTime` whose calculation holds a date (the date-and-time
+			// split's join among them), read as HQ's basic update reads it
+			// (`basicActions.ts::hiddenClockCalculation`).
+			const hiddenDay =
+				readsField?.kind === "hidden" &&
+				boundDateTime(form, readsField) &&
+				hiddenClockCalculation(form, readsField) === "day";
 			const rawDay =
 				!fixedText &&
-				readsField?.kind === "datetime" &&
+				readsField !== undefined &&
+				(readsField.kind === "datetime" || hiddenDay) &&
 				sameXPathText(text, value.text, { ruleSet: "form" });
+			// The source bind holds the instant though the leaf saves its day,
+			// so the Hidden Value keeps its chosen date-and-time type, as the
+			// split writes it and HQ's basic update reads it.
+			if (rawDay && hiddenDay && readsField !== undefined) {
+				const clock = readsField;
+				ctx.writeDraft(() => {
+					clock.field.answerType = "datetime";
+				});
+			}
 			const directDay = rawDay
 				? {
 						kind: "answer" as const,

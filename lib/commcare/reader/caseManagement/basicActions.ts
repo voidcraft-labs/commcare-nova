@@ -1188,7 +1188,7 @@ export function questionValue(
  * only when the untyped case leaf copies it. */
 type ClockAnswer = "day" | "scalar" | "invalid" | "unknown";
 
-function hiddenClockCalculation(
+export function hiddenClockCalculation(
 	form: DraftForm,
 	field: DraftField,
 	known = new Map<DraftField, ClockAnswer>(),
