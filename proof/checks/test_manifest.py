@@ -1030,27 +1030,42 @@ def test_a_feature_is_hqs_setting_or_the_one_its_template_writes_for_every_app(m
 def test_a_collection_of_hqs_objects_holding_a_member_that_is_no_object_is_undecided(manifest):
     """HQ's wrap keeps a null among a list of its objects (jsonobject's ``JsonArray`` wraps it as the class at its
     defaults while the stored list keeps the null), and Nova's reader holds such a collection where a class takes it
-    whole or leaves it unclaimed where a stage reads its members (``jsonCursor.ts::objectMembers``). The check reads
-    neither, so the list's use is undecided, resting on every entry naming its key, and every object in it is still
-    read. The plausible failure is the old reading, which held the list as an allowing entry names it, a parity
-    difference wherever the reader left it unclaimed."""
+    whole or leaves it unclaimed where a stage reads its members (``jsonCursor.ts::objectMembers``). Where no class
+    the check reads refuses the member, the check reads neither, so the list's use is undecided, resting on every
+    entry naming its key, and every object in it is still read. Where a value class's reader refuses the null
+    (``menus-and-case-lists/null-entry-in-case-columns``: HQ's Case List editor cannot read the column and its build
+    raises TypeError, so Nova's reader refuses it, ``caseList/details.ts``), the use stands refused by that entry
+    alone, and the objects beside it are still read. The plausible failures are the old reading, which held the list
+    as an allowing entry names it, a parity difference wherever the reader left it unclaimed, and a refusal the
+    member's null hides, which would leave undecided a list the reader refuses."""
     column = {"doc_type": "DetailColumn", "field": "name", "header": {"en": "Name"}}
+    sort = {"doc_type": "SortElement", "field": "name", "type": "string", "direction": "ascending"}
 
-    def columns_use(columns):
+    def detail_use(key, members):
         found = manifest_usage.Uses()
         app = {"doc_type": "Application", "modules": [{"doc_type": "Module", "case_details": {"short": {}}}]}
-        app["modules"][0]["case_details"]["short"]["columns"] = columns
+        app["modules"][0]["case_details"]["short"][key] = members
         manifest_usage.app_json_uses(app, manifest, "app.json", found)
-        (use,) = [one for one in found.uses if one.where == "/modules/0/case_details/short/columns"]
-        fields = [one.where for one in found.uses if one.key == "schema:DetailColumn.field"]
+        (use,) = [one for one in found.uses if one.where == f"/modules/0/case_details/short/{key}"]
+        fields = [one.where for one in found.uses if one.key in ("schema:DetailColumn.field", "schema:SortElement.field")]
         return use, fields
 
-    use, fields = columns_use([column, None])
+    # No class refuses a null sort element: undecided, resting on every entry naming the key.
+    use, fields = detail_use("sort_elements", [sort, None])
     standing, entries = manifest_usage.standing(manifest, use)
-    assert (use.key, standing) == ("schema:Detail.columns", manifest_usage.UNDECIDED)
-    assert {entry.id for entry in entries} == {entry.id for entry in manifest.entries["schema:Detail.columns"]}
+    assert (use.key, standing) == ("schema:Detail.sort_elements", manifest_usage.UNDECIDED)
+    assert {entry.id for entry in entries} == {entry.id for entry in manifest.entries["schema:Detail.sort_elements"]}
+    assert fields == ["/modules/0/case_details/short/sort_elements/0/field"]
+    use, _ = detail_use("sort_elements", [sort])
+    assert manifest_usage.standing(manifest, use)[0] == manifest_usage.HELD
+
+    # A null column is refused by its own class, and the column beside it is still read.
+    use, fields = detail_use("columns", [column, None])
+    standing, entries = manifest_usage.standing(manifest, use)
+    assert (use.key, standing) == ("schema:Detail.columns", manifest_usage.REFUSED)
+    assert [entry.id for entry in entries] == ["menus-and-case-lists/null-entry-in-case-columns"]
     assert fields == ["/modules/0/case_details/short/columns/0/field"]
-    use, _ = columns_use([column])
+    use, _ = detail_use("columns", [column])
     assert manifest_usage.standing(manifest, use)[0] == manifest_usage.HELD
 
 

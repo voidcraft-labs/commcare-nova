@@ -9973,7 +9973,11 @@ def _reached_without_a_query(entry, storage):
     begins that frame and the entry's own session fills it, and a stack's ``<create>`` begins a frame of its own
     steps (``CommCareSession.processStackOp``, ``createFrame``), so either holds a query only where the entry's
     session or the frame's steps before the command hold one. A ``<push>`` adds its steps to the frame the session
-    is in (``performPush``): a case list's action, HQ's Register action after an empty search among them
+    is in (``performPush``). A deep link's ``<endpoint>`` runs its stack on a session it starts empty (Formplayer's
+    ``MenuController.navigateToEndpoint`` builds a new menu session, ``MenuSessionRunnerService.
+    advanceSessionWithEndpoint`` runs the operations; Android's ``AndroidSessionWrapper.executeEndpointStack``), so
+    its ``<push>`` holds a query exactly where its steps before the command do, as a ``<create>``'s. Elsewhere, a
+    case list's action, HQ's Register action after an empty search among them
     (``suite_xml/sections/details.py::get_case_list_form_action``, a ``PushFrame``), pushes onto the frame of the
     entry or search whose datum shows that list, which holds its query where that one's session does; a push
     anywhere else is not read here. A menu held off the menu (``_puts_off_the_menu``) offers its commands to no
@@ -10003,7 +10007,7 @@ def _reached_without_a_query(entry, storage):
             if None in names:
                 verdicts.add(None)
             continue
-        if _local(frame) == "create":
+        if _local(frame) == "create" or any(_local(at) == "endpoint" for at in frame.iterancestors()):
             queried = False
             for step in _children(frame):
                 if _local(step) == "command" and _command_literal(step) == command:

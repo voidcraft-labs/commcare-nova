@@ -1,25 +1,25 @@
-"""Load the last streamed fixture row with the pinned Core installer and XPath engine."""
+"""Load the last streamed fixture row with the pinned Core installer and XPath engine.
 
-from pathlib import Path
+Contract: Nova's local archive carries a lookup table whose streamed rows put
+the suite past 16 MiB, and Core installs it whole and reads its last row, as
+a device does. The archive is the ``large-device-lookup`` family's product
+(``proof/native/producers/emit-large-device-lookup.ts``), which the corpus
+carries as ``native/``, so a lane shard reads it without Nova's
+``node_modules``. The plausible failures: an archive Core refuses to install,
+and a fixture whose later rows the installer drops.
+"""
+
 from zipfile import ZipFile
 
 from proof.core.artifacts import form_xmlns
 from proof.core.test_evaluate import restore64
 from proof.observe.sessions import admitted
-from proof.processes import run
+
+FAMILIES = ("large-device-lookup",)
 
 
-def test_core_installs_a_lookup_beyond_the_former_nova_aggregate_limits(core_runner, tmp_path):
-    archive = tmp_path / "large-device-lookup.ccz"
-    log = tmp_path / "large-device-lookup.log"
-    root = Path(__file__).resolve().parents[2]
-    with log.open("wb") as output:
-        result = run(
-            ["node", "--conditions=react-server", "--import", "tsx",
-             "proof/native/producers/emit-large-device-lookup.ts", str(archive)],
-            timeout=120, cwd=root, stdout=output, stderr=output,
-        )
-    assert result == 0, log.read_text()
+def test_core_installs_a_lookup_beyond_the_former_nova_aggregate_limits(native, core_runner):
+    archive = native.family("large-device-lookup") / "large-device-lookup.ccz"
     with ZipFile(archive) as zipped:
         assert zipped.getinfo("suite.xml").file_size > 16 * 1024 * 1024
         name, = [name for name in zipped.namelist() if name.endswith("/forms-0.xml")]

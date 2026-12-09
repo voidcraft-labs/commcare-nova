@@ -1624,6 +1624,47 @@ def test_a_form_the_register_action_opens_is_reached_through_the_searching_entry
 
 
 
+ENDPOINT_SUITE = """<suite version="1">
+  <entry><form>http://example.org/f</form><command id="m0-f0"><text><locale id="c"/></text></command>
+    <instance id="results:inline" src="jr://instance/remote/results:inline"/>
+    <session>{query}<datum id="case_id" nodeset="instance('results:inline')/results/case" value="./@case_id"/>
+    </session></entry>
+  <endpoint id="visit"><argument id="case_id"/><stack><push><command value="'m0'"/>{pushed}
+    <datum id="case_id" value="$case_id"/><command value="'m0-f0'"/></push></stack></endpoint>
+  {other}
+</suite>"""
+ENDPOINT_QUERY = (
+    '<query id="results:inline" value="https://example.org/case_fixture"><data key="case_id" ref="$case_id"/></query>'
+)
+ENDPOINT_MENU = '<menu id="m0"><text><locale id="m"/></text><command id="m0-f0"/></menu>'
+
+
+def test_a_deep_link_s_push_starts_its_own_frame():
+    """Contract: a deep link runs its stack on a session it starts empty (Formplayer's
+    ``MenuController.navigateToEndpoint`` builds a new menu session; Android's ``AndroidSessionWrapper.
+    executeEndpointStack``), so the form its ``<push>`` opens is reached after a query exactly where the push's steps
+    before the form's command, or the entry's own session, hold one, as a ``<create>``'s. The plausible failures: an
+    endpoint's push read as saying nothing, so a deep link into an inline search form leaves its read of the answers
+    undecided (``endpoint-inline``), and one read as holding a query it does not hold."""
+
+    def entry(query, pushed, other=""):
+        root = etree.fromstring(ENDPOINT_SUITE.format(query=query, pushed=pushed, other=other).encode())
+        [found] = [each for each in root if each.tag == "entry"]
+        return found
+
+    # Reached by the menu and by the link: each holds the query.
+    both = entry(INLINE_QUERY, ENDPOINT_QUERY, ENDPOINT_MENU)
+    assert classes._reached_without_a_query(both, "results:inline") is False
+    # Reached by the link alone: its push's query is the frame's.
+    assert classes._reached_without_a_query(entry("", ENDPOINT_QUERY), "results:inline") is False
+    assert classes._reached_without_a_query(entry("", ""), "results:inline") is True
+    # The menu reaches the form with no query, whatever the link holds.
+    assert classes._reached_without_a_query(entry("", ENDPOINT_QUERY, ENDPOINT_MENU), "results:inline") is True
+    # A push in no endpoint and on no case list still says nothing.
+    stray = "<detail-free><stack><push><command value=\"'m0-f0'\"/></push></stack></detail-free>"
+    assert classes._reached_without_a_query(entry(INLINE_QUERY, ENDPOINT_QUERY, stray), "results:inline") is None
+
+
 def test_csql_comparisons_by_what_stands_on_their_value_side(hq, manifest, core_runner):
     queries = {
         "time": "'dob > \"10:30\"'",

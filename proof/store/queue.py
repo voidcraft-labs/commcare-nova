@@ -193,7 +193,7 @@ PACKAGE_DATA = {
     "proof/diagnostics": {"documents": ("proof/diagnostics/test_native.py", "DOCUMENTS")},
     "proof/editors": {"documents": ("proof/editors/conftest.py", "DOCUMENTS"), "reader": EVERY},
     "proof/formplayer": {"documents": ("proof/formplayer/conftest.py", "DOCUMENTS"), "reader": EVERY},
-    "proof/hq": {"documents": ("proof/hq/conftest.py", "DOCUMENTS"), "native": EVERY},
+    "proof/hq": {"documents": ("proof/hq/conftest.py", "DOCUMENTS"), "native": EVERY, "reader": EVERY},
     "proof/lane": {"documents": EVERY, "native": EVERY},
     "proof/matrix": {"documents": ("proof/matrix/conftest.py", "DOCUMENTS"), "reader": EVERY},
     "proof/native": {
@@ -201,7 +201,7 @@ PACKAGE_DATA = {
         "native": EVERY,
         "reader": EVERY,
     },
-    "proof/rules": {"documents": ("proof/rules/conftest.py", "DOCUMENTS")},
+    "proof/rules": {"documents": ("proof/rules/conftest.py", "DOCUMENTS"), "reader": EVERY},
     "proof/store": {"documents": EVERY},
     "proof/views": {"documents": ("proof/views/conftest.py", "DOCUMENTS")},
     "proof/webapps": {"documents": ("proof/webapps/conftest.py", "DOCUMENTS"), "reader": EVERY},

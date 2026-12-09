@@ -16,6 +16,7 @@ lib/commcare/surface/__tests__ lib/publish/__tests__/hqFindings.test.ts lib/publ
 lib/commcare/reader/expressions/__tests__/caseListLookupCount.test.ts lib/commcare/reader/menus/__tests__/navMedia.test.ts lib/publish/__tests__/hqFindingCopy.test.ts lib/commcare/reader/caseManagement/__tests__/linkedRecordExamples.test.ts
 lib/commcare/surface/__tests__
 lib/deployment/hqChanges/__tests__/readings.test.ts lib/commcare/__tests__/derivedProfile.test.ts lib/deployment/__tests__/importApplication.test.ts lib/commcare/reader/__tests__/appShell.test.ts proof/reader/__tests__/laneReading.test.ts proof/corpus/__tests__/bringsIn.test.ts lib/deployment/hqChanges/__tests__/plan.test.ts
+proof/ci/__tests__/laneWorkflow.test.ts
 lib/commcare/reader/__tests__/targetedReadBack.test.ts
 lib/preview/engine/__tests__/searchResultReceipt.postgres.test.ts
 lib/commcare/reader/__tests__/canon.test.ts lib/commcare/reader/__tests__/canonicalRowsKeepExport.test.ts lib/commcare/reader/__tests__/assemble.test.ts lib/commcare/reader/xform/__tests__/generated.test.ts
