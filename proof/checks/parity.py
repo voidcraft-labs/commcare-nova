@@ -1048,14 +1048,9 @@ def _advanced_own_label_write(use):
         for element in form_source.model.iter()
     ):
         return
-    is_preloaded = any(
-        source is form_source.node(path)
-        for row in loads
-        if isinstance(row, dict) and isinstance(row.get("preload"), dict)
-        for path in row["preload"]
-    )
-    if is_preloaded and control.get("appearance") not in {"minimal", "selectable"}:
-        return OTHER_ADVANCED_LABEL
+    # A confirmation or a banner a load's preload also fills is held as a passive label is: Web Apps and
+    # Android each submit the same answer for the app HQ made and for Nova's republish of it
+    # (``proof/editors/test_advanced_label_write.py::test_*_keeps_a_preloaded_message_write_through_nova_republish``).
     kept = {None, "", "minimal", "selectable", "floating-good", "floating-caution", "floating-bad"}
     return PASSIVE_LABEL_WRITE if control.get("appearance") in kept else OTHER_ADVANCED_LABEL
 
