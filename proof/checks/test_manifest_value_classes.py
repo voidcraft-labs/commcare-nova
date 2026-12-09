@@ -8767,10 +8767,9 @@ def test_a_relationship_answer_that_is_not_text_is_in_the_answer_class_only_on_a
     claims ``...-the-index-naming-a`` for it (``advancedActions.ts``, ``questionWithOwnerOrRepeat``) or refuses
     it."""
     entry_id = "forms-and-case-writes/advanced-open-relationship-from-text-or-choice-answer"
-    create = 1 if beside.get("after_open") else 0
-    place = f"/modules/0/forms/0/actions/open_cases/{create}/case_indices/{create}/relationship"
-
     def verdict(source):
+        create = 1 if len(source["modules"][0]["forms"][0]["actions"]["open_cases"]) == 2 else 0
+        place = f"/modules/0/forms/0/actions/open_cases/{create}/case_indices/{create}/relationship"
         found = _shape_uses(accepted("app", source, "schema:CaseIndex.relationship", place), manifest)
         uses = [use for use in found.uses if use.key == "schema:CaseIndex.relationship" and use.where.endswith(place)]
         assert len(uses) == 1, [use.where for use in found.uses]
