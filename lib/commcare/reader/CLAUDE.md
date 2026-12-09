@@ -1177,9 +1177,11 @@ A change that holds one removes its line.
   (`saveToCase.ts::deviceRefusedStructure`, before any other reading of the block): a non-create's
   `case_id` or any block's `date_modified` that no bind calculates, no setvalue sets and the source
   leaves empty (HQ's form builder saves an empty Case ID or Date Modified, and a question with no
-  case action, this way), and a create with no `case_type` or `case_name` element, with any other
-  element, or whose owner is always blank (an `owner_id` with no value, or none beside an always
-  blank `user_id`);
+  case action, this way), and a create with an element other than its type, name and owner, or
+  whose owner is always blank (an `owner_id` with no value, or none beside an always blank
+  `user_id`); a create with no `case_type` or `case_name` element, which HQ's build also refuses
+  once HQ's form builder has saved its form, under its own entry,
+  `questions/a-savetocase-create-with-no-case-type-or-no-case-name`;
   a link to, or a read of, the menu's case on a form whose menu chooses none, under
   `questions/a-savetocase-change-that-reads-the-case-a-menu-chooses-on-a-form-whose-menu-chooses-none`;
   a link name over 255 characters, under `questions/a-savetocase-link-name-longer-than-commcare-hq-stores`;

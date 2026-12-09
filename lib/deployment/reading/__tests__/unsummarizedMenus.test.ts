@@ -28,6 +28,7 @@ import {
 	type HqAlignedModule,
 } from "@/lib/commcare/hq/appReading";
 import { readHqAppSource } from "@/lib/commcare/hq/appSource";
+import { inventoryIndex } from "@/lib/commcare/surface/inventory";
 import type {
 	Finding,
 	HqPlace,
@@ -228,5 +229,49 @@ describe("unsummarizedBeside", () => {
 			expect(unsummarizedBeside(unsummarized, reading)).toEqual(
 				unsummarized.findings,
 			);
+	});
+
+	// A Save to Case question a device refuses (a blank case id, a link of its
+	// case to itself) is one HQ builds, so the menu keeps its own finding
+	// beside it; a create with no Case Type or Case Name, which HQ's build
+	// refuses once its form builder has saved the form, stands in for it. Each
+	// finding carries the cause its manifest entry gives (`fixCauseOf`).
+	it("keeps the menu's finding beside a Save to Case question only a device refuses", async () => {
+		const { source, modules } = await errorAtFirstMenu();
+		const unsummarized = unsummarizedFindings(source, modules);
+		const saveToCase = (code: string): Finding => {
+			const entry = inventoryIndex().entry(code);
+			if (entry?.cause == null)
+				throw new Error(`${code} is no fix-in-hq entry of the manifest.`);
+			return {
+				code,
+				standing: "fix-in-hq",
+				cause: entry.cause,
+				place: {
+					kind: "question",
+					menu: 0,
+					form: 0,
+					menuName: "Patients",
+					formName: "Visit",
+					path: "nova_operations/make_visit",
+				},
+				subject: "save-to-case",
+				detail: {},
+			};
+		};
+		expect(
+			unsummarizedBeside(unsummarized, [
+				saveToCase(
+					"questions/a-savetocase-change-a-device-refuses-a-blank-case-id-or-a-link-of-its-case-to-itself",
+				),
+			]),
+		).toEqual(unsummarized.findings);
+		expect(
+			unsummarizedBeside(unsummarized, [
+				saveToCase(
+					"questions/a-savetocase-create-with-no-case-type-or-no-case-name",
+				),
+			]),
+		).toEqual([]);
 	});
 });

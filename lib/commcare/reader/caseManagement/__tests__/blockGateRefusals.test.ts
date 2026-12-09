@@ -83,6 +83,8 @@ import { readHqApp } from "./heldReading";
 
 const DEVICE =
 	"questions/a-savetocase-change-a-device-refuses-a-blank-case-id-or-a-link-of-its-case-to-itself";
+const CREATE_WITHOUT_TYPE_OR_NAME =
+	"questions/a-savetocase-create-with-no-case-type-or-no-case-name";
 const LINK_NAME = "questions/savetocase-link-name-changes-actions-on-save";
 const AUTHORED_ID =
 	"questions/savetocase-create-with-an-authored-non-uuid-case-id-xpath-inside";
@@ -880,7 +882,11 @@ function unbound(xml: string, nodeset: string): string {
 	return replaceOnce(xml, bindAt(xml, nodeset), "");
 }
 
-const leftEmpty: readonly (readonly [string, (xml: string) => string])[] = [
+const leftEmpty: readonly (readonly [
+	string,
+	(xml: string) => string,
+	string?,
+])[] = [
 	[
 		"an update whose Case ID is left empty",
 		(xml) => emptied(xml, `${SAVE_OUTCOME}/@case_id`),
@@ -920,6 +926,7 @@ const leftEmpty: readonly (readonly [string, (xml: string) => string])[] = [
 				),
 				`${MAKE_VISIT}/create/case_name`,
 			),
+		CREATE_WITHOUT_TYPE_OR_NAME,
 	],
 	[
 		"a create whose Case Type is left empty",
@@ -936,6 +943,7 @@ const leftEmpty: readonly (readonly [string, (xml: string) => string])[] = [
 				),
 				`${MAKE_VISIT}/create/case_type`,
 			),
+		CREATE_WITHOUT_TYPE_OR_NAME,
 	],
 	[
 		"a create with no Owner ID whose User ID is left empty",
@@ -983,15 +991,18 @@ describe("Save to Case questions saved with a required field left empty", () => 
 			throw new Error(JSON.stringify(outcome.findings));
 	});
 
-	for (const [name, xml] of leftEmpty)
+	// A create with no Case Type or Case Name has an entry of its own, since
+	// HQ's build also refuses it once HQ's form builder has saved its form; the
+	// other shapes are the device's refusal alone, which HQ builds.
+	for (const [name, xml, entry = DEVICE] of leftEmpty)
 		it(`reads ${name} as the device's refusal at its question`, async () => {
 			const outcome = await readBack(rootChanges(), { xml });
 			expect(outcome.defects).toEqual([]);
 			if (outcome.kind !== "account")
 				throw new Error(`${name}, which a device refuses, was read.`);
-			expect(outcome.findings.map((one) => one.code)).toEqual([DEVICE]);
+			expect(outcome.findings.map((one) => one.code)).toEqual([entry]);
 			expect(
-				outcome.findings.find((one) => one.code === DEVICE)?.place,
+				outcome.findings.find((one) => one.code === entry)?.place,
 			).toMatchObject({ kind: "question" });
 		});
 
@@ -1696,6 +1707,53 @@ describe("a later owner on any Save to Case create", () => {
 			);
 		});
 
+	// Nova's own guarded print of a later owner: its text guard checks the
+	// later owner under the row's condition. The same print with that check
+	// edited is no print of the create, so it reads as one finding at the
+	// block, never as the held later owner. Python's `later_owner_on_create`
+	// holds the same guards to the same print
+	// (`test_manifest_value_classes.py::test_a_later_owner_beside_nova_s_text_guard`).
+	it("reads Nova's guarded later owner as held, with its guard", async () => {
+		const doc = survey([visitCreate({ ownerAfterCreate: laterOwner })]);
+		const source = exportedBody(doc);
+		expect(
+			Object.values(source._attachments as Record<string, string>).some((xml) =>
+				xml.includes(OWNER_GUARD),
+			),
+		).toBe(true);
+		const outcome = await readBack(doc);
+		expect(outcome.defects).toEqual([]);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		expect(exportedBody(outcome.draft.doc)._attachments).toEqual(
+			source._attachments,
+		);
+	});
+
+	for (const [name, edited] of [
+		[
+			"a bound edited",
+			OWNER_GUARD.replace("owner_id) &lt;= 255)", "owner_id) &lt;= 254)"),
+		],
+		[
+			"its condition's arm removed",
+			"string-length(current()/../../../mk/case/update/owner_id) &gt; 0 and string-length(current()/../../../mk/case/update/owner_id) &lt;= 255 and ",
+		],
+	] as const)
+		it(`reads Nova's guarded later owner with ${name} as one finding at the block`, async () => {
+			const doc = survey([visitCreate({ ownerAfterCreate: laterOwner })]);
+			const outcome = await readBack(doc, {
+				xml: (xml) => replaceOnce(xml, OWNER_GUARD, edited),
+			});
+			if (outcome.kind !== "account")
+				throw new Error("An edited guard was read as the held later owner.");
+			expect(outcome.findings.map((one) => one.code)).toEqual([OUTSIDE]);
+			expect(outcome.findings[0]?.place).toMatchObject({
+				kind: "question",
+				path: "nova_operations/mk",
+			});
+		});
+
 	// Control: the same owner row blank on every submission. A device clears
 	// the case's owner and HQ's server gives the case to the submitting worker;
 	// Nova holds an owner only as text that is never blank.
@@ -1916,6 +1974,59 @@ describe("a Save to Case create's calculated type", () => {
 		expect(forms.some((xml) => xml.includes(OTHER_LABEL))).toBe(false);
 	});
 
+	// The three shapes the reader files under the entry of a create's type it
+	// cannot hold: a saved label with no type calculation, a saved label beside
+	// a calculation Nova cannot parse, and a choice between two types the gate
+	// refuses (`CASE_OPERATION_TYPE_CHOICE_INVALID`, `index.ts::settleCaseChanges`).
+	const CASE_TYPE_XPATH = "questions/savetocase-case-type-given-as-an-xpath";
+
+	it("leaves a saved label beside a calculation Nova cannot parse to its entry", async () => {
+		const outcome = await readBack(doc, {
+			xml: (xml) =>
+				replaceOnce(
+					xml,
+					TYPE_BIND,
+					'nodeset="/data/nova_operations/mk/case/create/case_type" calculate="concat(&apos;vi&apos;, "',
+				),
+		});
+		if (outcome.kind !== "account")
+			throw new Error("An unparsed type calculation was read as a type.");
+		expect(outcome.findings.map((one) => one.code)).toEqual([CASE_TYPE_XPATH]);
+		expect(outcome.findings[0]?.place).toMatchObject({
+			kind: "question",
+			path: "nova_operations/mk",
+		});
+	});
+
+	it("leaves a choice between two case types the gate refuses to its entry", async () => {
+		// A choice that restores its first type at the end, whose new case a
+		// later change of the form updates: the gate holds a choice only where
+		// no later change assumes the new case's type.
+		const chosen = survey([
+			visitCreate({
+				typeChoice: {
+					condition: onYes,
+					otherwise: "patient",
+					reapplyPrimaryAtEnd: true,
+				},
+			}),
+			update({
+				caseType: "visit",
+				target: { kind: "op", opUuid: VISIT },
+				writes: [{ property: "outcome", value: answer }],
+			}),
+		]);
+		expect(gateCodes(chosen)).toEqual(["CASE_OPERATION_TYPE_CHOICE_INVALID"]);
+		const outcome = await readBack(chosen);
+		if (outcome.kind !== "account")
+			throw new Error("A refused type choice was read without a finding.");
+		expect(outcome.findings.map((one) => one.code)).toEqual([CASE_TYPE_XPATH]);
+		expect(outcome.findings[0]?.place).toMatchObject({
+			kind: "question",
+			path: "nova_operations/mk",
+		});
+	});
+
 	it("leaves a saved label with no calculation of the create's type to its entry", async () => {
 		const outcome = await readBack(doc, {
 			xml: (xml) => {
@@ -1929,7 +2040,7 @@ describe("a Save to Case create's calculated type", () => {
 		expect(outcome.kind).toBe("account");
 		expect(
 			outcome.kind === "account" ? outcome.findings.map((one) => one.code) : [],
-		).toContain("questions/savetocase-case-type-given-as-an-xpath");
+		).toContain(CASE_TYPE_XPATH);
 	});
 
 	it("holds a calculation depending on a form answer at its case change", async () => {

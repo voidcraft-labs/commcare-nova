@@ -7,6 +7,9 @@ lib/commcare/reader/expressions/__tests__/propertyNameReads.test.ts lib/commcare
 lib/commcare/reader/caseManagement/__tests__/advancedActions.hqShapes.test.ts lib/commcare/reader/caseManagement/__tests__/basicActions.hqShapes.test.ts
 lib/commcare/surface/__tests__ lib/publish/__tests__/hqFindingCopy.test.ts
 lib/commcare/reader/__tests__/bases.retained.test.ts lib/commcare/reader/__tests__/onePass.test.ts lib/commcare/reader/__tests__/provisional.test.ts lib/commcare/reader/expressions/__tests__/coreComparison.readBack.test.ts lib/commcare/reader/expressions/__tests__/stageClaims.test.ts lib/commcare/reader/expressions/__tests__/everyFinding.test.ts
+lib/commcare/reader/caseManagement/__tests__/blockGateRefusals.test.ts lib/publish/__tests__/hqFindingCopy.test.ts lib/deployment/reading/__tests__/unsummarizedMenus.test.ts lib/commcare/reader/caseManagement/__tests__/oneCauseOneFinding.test.ts
+lib/commcare/surface/__tests__ proof/ci/__tests__/manifestReaders.test.ts
+lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.keys.test.ts lib/commcare/reader/caseManagement/__tests__/operationReadBack.test.ts
 lib/commcare/reader/__tests__/targetedReadBack.test.ts
 lib/preview/engine/__tests__/searchResultReceipt.postgres.test.ts
 lib/commcare/reader/__tests__/canon.test.ts lib/commcare/reader/__tests__/canonicalRowsKeepExport.test.ts lib/commcare/reader/__tests__/assemble.test.ts lib/commcare/reader/xform/__tests__/generated.test.ts

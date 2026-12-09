@@ -14710,12 +14710,91 @@ def _blank_owner_text(calculate):
     return tree is not None and tree[0] == "text" and tree[1].strip(JAVA_TRIMMED) == ""
 
 
+def _anchored(tree, context):
+    """An expression tree with each location path from the document's root, the context node or ``current()``
+    replaced by ``["node", <the node path it names from context>]`` (``_resolved``), so that expressions of two
+    binds compare by the nodes they read; a path ``_resolved`` cannot follow is kept as it is."""
+    if not isinstance(tree, list):
+        return tree
+    if tree[:1] == ["path"] and tree[1] in ("absolute", "relative", "call:current") and not tree[3]:
+        resolved = _resolved("/" if tree[1] == "absolute" else context, tree[4])
+        if resolved is not None:
+            return ["node", resolved]
+    return [_anchored(part, context) for part in tree]
+
+
+def _replaced(tree, hole, value):
+    """``tree`` with each subtree equal to ``hole`` replaced by ``value``."""
+    if tree == hole:
+        return value
+    if not isinstance(tree, list):
+        return tree
+    return [_replaced(part, hole, value) for part in tree]
+
+
+def _later_owner_guard_holds(form, holder, bind):
+    """Whether Nova's text guard beside a create with a later owner, where the block's parent holds one
+    (``nova_guard_<name>_text``, as the allocator names it), is one Nova's emitter writes for it
+    (``caseOps.ts``: the guard's case id is the create's only where each text the guard checks is 1 to 255
+    characters): ``if(<checks>, current()/../../../<name>/case/@case_id, '')``, whose checks are the create's
+    name and, where the create holds one, its own owner, led by the later owner's under its condition,
+    ``(not(<condition>) or <the later owner is 1 to 255 characters>)``, where Nova checks it (the reader's
+    ``laterOwnerGuardIsHeld``) and with no such check where the row is the form builder's own answer. Any other
+    guard is no print of the create, which the reader files as a block outside Nova's shape. True where no
+    guard stands beside the block."""
+    name = _local(holder)
+    allocated = re.compile(rf"nova_guard_{re.escape(name)}_text(?:_[1-9][0-9]*)?")
+    parent = holder.getparent()
+    guard = next(
+        (sibling for sibling in _children(parent) if sibling is not holder and allocated.fullmatch(_local(sibling))),
+        None,
+    )
+    if guard is None:
+        return True
+    if guard not in form.paths:
+        return False
+    guard_id = f"{form.paths[guard]}/case/@case_id"
+    target = form.bind(guard_id)
+    actual = expression_tree((target.get("calculate") or "") if target is not None else "")
+    if actual is None:
+        return False
+    sibling = f"current()/../../../{name}/case"
+
+    def text_bound(path):
+        return f"string-length({path}) > 0 and string-length({path}) <= 255"
+
+    create = holder.find(f"{{{CASE}}}case/{{{CASE}}}create")
+    checks = [text_bound(f"{sibling}/create/case_name")]
+    if create is not None and create.find(f"{{{CASE}}}owner_id") is not None:
+        checks.append(text_bound(f"{sibling}/create/owner_id"))
+    hole = "/nova_later_owner_condition"
+    unchecked = expression_tree(f"if({' and '.join(checks)}, {sibling}/@case_id, '')")
+    checked = expression_tree(
+        f"if((not({hole}) or {text_bound(sibling + '/update/owner_id')}) and {' and '.join(checks)},"
+        f" {sibling}/@case_id, '')"
+    )
+    condition = expression_tree(bind.get("relevant") or "")
+    if unchecked is None or checked is None or condition is None:
+        return False
+    # The emitter prints the row's condition again at the guard's case id, so each expression is compared by
+    # the nodes it reads from its own bind's node.
+    anchored = _anchored(actual, guard_id)
+    relocated = _replaced(
+        _anchored(checked, guard_id),
+        ["node", hole],
+        _anchored(condition, f"{form.paths[holder]}/case/update/owner_id"),
+    )
+    return anchored in (_anchored(unchecked, guard_id), relocated)
+
+
 def later_owner_on_create(use):
     """``questions/savetocase-guarded-owner-after-fresh-create``: the condition on a later owner, the
     ``update/owner_id`` row of a Save to Case block that also creates its case, whatever the create's case id,
     scope or neighbours. HQ's form builder keeps the row as a create property beside the create's own owner
     (``saveToCase.js::parseBindElement``, ``getBindList``), and the block applies its create, then its update.
-    An owner that is blank text on every submission is outside Nova's owner values, an entry of its own."""
+    An owner that is blank text on every submission is outside Nova's owner values, an entry of its own; a
+    block beside a text guard Nova did not write for it is outside Nova's block shape
+    (``_later_owner_guard_holds``)."""
     form, bind, node = _bind(use)
     if form is None or bind is None or node is None or isinstance(node, tuple):
         return False
@@ -14732,6 +14811,7 @@ def later_owner_on_create(use):
         and holder.get(f"{{{VELLUM}}}case_type") != USER_CASE_TYPE
         and case.find(f"{{{CASE}}}create") is not None
         and not _blank_owner_text(bind.get("calculate"))
+        and _later_owner_guard_holds(form, holder, bind)
     )
 
 

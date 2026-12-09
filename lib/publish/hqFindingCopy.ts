@@ -603,6 +603,8 @@ export const FIX_IN_HQ_ENTRY_SENTENCES: Readonly<Record<string, string>> = {
 		"A case tile’s group tries to read inside a case connection. Choose the connection itself in CommCare HQ’s Case List settings, save, then bring the app in again.",
 	"expressions-and-data/bare-fingerprint-query-without-a-supplier":
 		"This Hidden Value reads a lookup count the form never receives, so the form cannot open on Android. In CommCare HQ, you can remove the calculation or check for a result before reading the count.",
+	"questions/a-savetocase-create-with-no-case-type-or-no-case-name":
+		"A Save to Case question here creates a case with its Case Type or Case Name left empty, so CommCare stops every submission of the form, and once CommCare HQ's form builder saves the form, CommCare HQ won't build the app. You can fill in the Case Type and Case Name in CommCare HQ, or remove the question.",
 	"questions/video-inline-as-the-only-content-of-a-help-text":
 		"The inline video in this question’s help cannot play. Add help text and attach the file as a regular video, or move the inline video to the question label.",
 	"expressions-and-data/non-ascii-lookup-name-in-a-condition-hq-checks":

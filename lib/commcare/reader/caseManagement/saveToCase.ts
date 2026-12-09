@@ -291,6 +291,13 @@ export const SAVE_TO_CASE_CLAIMS = defineClaims("caseManagement.saveToCase", {
 		`${Q}/a-savetocase-change-a-device-refuses-a-blank-case-id-or-a-link-of-its-case-to-itself`,
 		MUG,
 	),
+	/** A create with no `case_type` or no `case_name` element, which Core
+	 *  refuses on every submission and HQ's build refuses once HQ's form
+	 *  builder has saved its form (`deviceRefusedStructure`). */
+	createWithoutTypeOrName: refuse(
+		`${Q}/a-savetocase-create-with-no-case-type-or-no-case-name`,
+		MUG,
+	),
 	/** A block's, a `case_type` row's or a link's case type the gate refuses by
 	 *  its name: outside the case type grammar, or longer than 255 characters
 	 *  (`readBlock`, over `caseOperationCaseTypeNameProblem`). */
@@ -2063,7 +2070,9 @@ function elementText(element: Element): string {
  *
  * Once HQ's form builder saves a create with no Case Name or Case Type, HQ's
  * build refuses it as well, over the properties the save records
- * (`helpers/validators.py::IndexedFormBaseValidator.check_save_to_case_references`).
+ * (`helpers/validators.py::IndexedFormBaseValidator.check_save_to_case_references`),
+ * so that create has an entry of its own (`createWithoutTypeOrName`), whose
+ * fix is the same, and whose finding says CommCare HQ may not build it.
  * A create's own id is read with its create (`readBlock`). Undefined where
  * the structure is one Core reads.
  */
@@ -2073,7 +2082,24 @@ function deviceRefusedStructure(
 	caseElement: Element,
 	parts: ReadonlyMap<string, Element>,
 	calc: (key: string) => string | undefined,
-): Element | undefined {
+): { readonly at: Element; readonly claim: Claim<"refuse"> } | undefined {
+	const refused = deviceRefusedPart(xform, block, caseElement, parts, calc);
+	if (refused === undefined) return undefined;
+	return {
+		at: refused.at,
+		claim: refused.missingTypeOrName
+			? SAVE_TO_CASE_CLAIMS.createWithoutTypeOrName
+			: SAVE_TO_CASE_CLAIMS.deviceRefuses,
+	};
+}
+
+function deviceRefusedPart(
+	xform: ReadXForm,
+	block: ReadSaveToCaseBlock,
+	caseElement: Element,
+	parts: ReadonlyMap<string, Element>,
+	calc: (key: string) => string | undefined,
+): { readonly at: Element; readonly missingTypeOrName?: true } | undefined {
 	const casePath = [...block.path, "case"];
 	const header = (name: "case_id" | "date_modified" | "user_id") =>
 		alwaysEmpty(
@@ -2084,8 +2110,8 @@ function deviceRefusedStructure(
 			false,
 		);
 	const create = parts.get("create");
-	if (create === undefined && header("case_id")) return caseElement;
-	if (header("date_modified")) return caseElement;
+	if (create === undefined && header("case_id")) return { at: caseElement };
+	if (header("date_modified")) return { at: caseElement };
 	if (create === undefined) return undefined;
 	const fields = children(create);
 	const named = (name: string) =>
@@ -2094,11 +2120,12 @@ function deviceRefusedStructure(
 		(field) =>
 			!["case_type", "case_name", "owner_id"].includes(localName(field)),
 	);
-	if (other !== undefined) return other;
+	if (other !== undefined) return { at: other };
 	if (named("case_type") === undefined || named("case_name") === undefined)
-		return create;
+		return { at: create, missingTypeOrName: true };
 	const owner = named("owner_id");
-	if (owner === undefined) return header("user_id") ? create : undefined;
+	if (owner === undefined)
+		return header("user_id") ? { at: create } : undefined;
 	return alwaysEmpty(
 		xform,
 		[...casePath, "create", "owner_id"],
@@ -2106,7 +2133,7 @@ function deviceRefusedStructure(
 		elementText(owner),
 		true,
 	)
-		? owner
+		? { at: owner }
 		: undefined;
 }
 
@@ -2180,7 +2207,7 @@ function readBlock(
 		calc,
 	);
 	if (refusedPart !== undefined)
-		return fail(SAVE_TO_CASE_CLAIMS.deviceRefuses, undefined, refusedPart);
+		return fail(refusedPart.claim, undefined, refusedPart.at);
 	const casePath = [...block.path, "case"];
 	const idPath = [...casePath, "@case_id"];
 	const idCalculate = calc("case/@case_id");
