@@ -33,6 +33,7 @@ import { caseEffectOrderDifferences } from "@/lib/doc/caseOperationOrder";
 import { caseChangeOrderNotes } from "@/lib/doc/casePlacements";
 import type { BlueprintDoc, CaseOperation, Uuid } from "@/lib/domain";
 import { eq, formField, literal, term } from "@/lib/domain/expression";
+import { proseText } from "@/lib/domain/prose";
 
 const FORM = testUuid("order-form");
 const ROOT_NAME = testUuid("order-root-name");
@@ -329,7 +330,7 @@ describe("the device's order and HQ's order of one form's case blocks", () => {
 							...caseType,
 							properties: [
 								...caseType.properties,
-								{ name: "outcome", label: "Outcome" },
+								{ name: "outcome", label: proseText("Outcome") },
 							],
 						}
 					: caseType,
