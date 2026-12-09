@@ -28659,6 +28659,27 @@
 		]
 	},
 	{
+		"id": "hq-media/translation-overrides-a-menu-icon-with-an-empty-first-line",
+		"base": "hq-media",
+		"entry": "application-and-settings/translations-generated-navigation-unresolved-icon-address",
+		"change": {
+			"op": "named",
+			"name": "menu_icon_override_with_an_empty_first_line"
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/mediaByLanguage/eng/iconAddressOverride",
+				"value": "\rjr://file/commcare/image/module0_en.png"
+			}
+		]
+	},
+	{
 		"id": "hq-media/translation-names-a-menu-icon-holding-a-nul",
 		"base": "hq-media",
 		"entry": "application-and-settings/translations-generated-navigation-file-not-packaged",

@@ -94,6 +94,31 @@ def test_a_mapped_path_no_ordinary_carrier_requests_leaves_the_release_as_a_lite
             assert not {bare_image, bare_audio} & set(native.multimedia_map)
 
 
+def test_an_icon_whose_first_line_is_empty_carries_its_carriage_return_into_the_default_table(hq, documents):
+    """HQ's ``commcare_translations.dumps`` writes a value whose first line holds nothing before a
+    carriage return as stored, and ``load`` splits only on line feeds, so the default merge
+    (``app_strings.py::create_default_app_strings``) reads it as no blank and keeps the first build
+    language's value over a later language's file. Core ends the line at the carriage return
+    (``LocalizationUtils.parseAndAdd``), so neither that language nor the default table defines the
+    icon."""
+    value = "\r" + OVERRIDE
+
+    def configure(body):
+        body["langs"] = ["en", "es"]
+        body["modules"][0]["media_image"] = {"en": ORIGINAL, "es": ORIGINAL}
+        body["translations"].setdefault("en", {})[KEY] = value
+
+    with published(documents["case-list-inline"], None, configuration="maximum") as app:
+        with app.unit.fork():
+            app._write(edited(configure))
+            native = app._app()
+            assert native.modules[0].uses_image()
+            english = native.create_app_strings("en")
+            assert f"\n{KEY}={value}\n" in f"\n{english}"
+            assert parse_app_strings(native.create_app_strings("es"))[KEY] == ORIGINAL
+            assert parse_app_strings(native.create_app_strings("default"))[KEY] == value
+
+
 def test_the_override_file_reaches_hq_media_only_through_its_ordinary_carrier(hq, documents):
     def configure(body):
         body["modules"][0]["media_image"] = {"en": ORIGINAL}
