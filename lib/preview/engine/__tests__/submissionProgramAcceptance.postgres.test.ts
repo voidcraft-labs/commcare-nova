@@ -6683,6 +6683,11 @@ describe("engine → builder → executor acceptance", () => {
 			).toEqual([]);
 			const store = makeStore();
 			await seedSessionCase(store, doc);
+			await store.applySchemaChange({
+				appId: APP_ID,
+				caseType: "outreach",
+				caseTypeSchemas: buildCaseTypeMap(doc),
+			});
 			const engine = engineFor(doc, formUuid);
 			engine.setValue("/data/note", answer);
 			engine.setValue("/data/extra", "change type");
