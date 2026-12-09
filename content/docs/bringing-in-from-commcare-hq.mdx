@@ -156,6 +156,15 @@ Cyrillic letter can produce this finding. You can choose a name such as
 `last_visit` in CommCare HQ and move any values that existing cases use
 before changing the mapping.
 
+An Advanced form that chooses a case under the one chosen before it follows a
+case link name, which CommCare reads as part of that case list's filter. If
+the name is blank, starts with a digit, holds a space or a letter CommCare
+can't read there, or is a star (`*`), neither Web Apps nor Android can use the
+list, so the review lists it as something to change in CommCare HQ. A name
+with a letter only Web Apps reads, such as a Georgian letter, or a path such
+as `my/parent`, runs in Web Apps, and Nova can't hold it yet. A name such as
+`parent`, `my.parent` or `métrique` comes in as it is.
+
 A Save to Case update or close in a Basic registration can refer to the same
 case Case Management creates. CommCare checks the authored block first and
 stops the submission if the new case does not exist yet. The review points to

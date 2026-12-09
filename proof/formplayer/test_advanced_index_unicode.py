@@ -205,14 +205,18 @@ def test_web_only_georgian_advanced_connection_resolves_the_signed_worker_route(
 # ``[index/<name>=<the previous load's case>]`` (``entries.py::EntriesHelper.get_parent_filter_by_ref_id``, which
 # writes a blank name as it is), and Core parses that filter when it reads the suite, before any menu shows
 # (``EntityDatum``'s constructor, ``XPathReference.getPathExpr``). A name the filter cannot parse stops the
-# install on both workers; a name the filter reads as another path (``*``, any connection) runs.
+# install on both workers. ``*`` parses, and both workers stop loading the list: Core's case index lookup reads the
+# step's name, which a wildcard has none of (``CaseInstanceTreeElement.translateFilterExpr``). A name the filter
+# reads as a longer path runs, and names no connection a case holds.
 LOAD_INDEX_NAMES = (
-    pytest.param("métrique", False, id="decomposed-accent"),
-    pytest.param("1parent", False, id="digit-first"),
-    pytest.param("", False, id="blank"),
-    pytest.param("*", True, id="any-connection"),
+    pytest.param("me\u0301trique", "install-stops", id="decomposed-accent"),
+    pytest.param("1parent", "install-stops", id="digit-first"),
+    pytest.param("", "install-stops", id="blank"),
+    pytest.param("*", "list-fails", id="any-connection"),
+    pytest.param("my/parent", "lists-none", id="longer-path"),
 )
 LINKED_REQUISITION = "linked-requisition"
+WILDCARD_LOOKUP = 'Cannot read field "name" because "matchingExpr.steps[1].name" is null'
 
 
 def _load_index_app(state, name, *, web_apps):
@@ -238,9 +242,9 @@ def _load_index_database():
 
 
 @pytest.mark.reader("formplayer")
-@pytest.mark.parametrize(("name", "runs"), LOAD_INDEX_NAMES)
+@pytest.mark.parametrize(("name", "outcome"), LOAD_INDEX_NAMES)
 def test_formplayer_reads_a_load_index_name_only_where_its_list_filter_parses(
-    hq, formplayer_runner, evidence, name, runs,
+    hq, formplayer_runner, evidence, name, outcome,
 ):
     from proof.formplayer.webapps import FormplayerRefused
 
@@ -254,7 +258,7 @@ def test_formplayer_reads_a_load_index_name_only_where_its_list_filter_parses(
                 home = web.navigate()
             except FormplayerRefused as refused:
                 home = {"status": "error", "exception": refused.exchange.response.body.decode("utf-8", "replace")}
-            if not runs:
+            if outcome == "install-stops":
                 failure = home.get("exception") or ""
                 evidence("load-index-name-stops-the-install", {"name": name, "reply": home})
                 assert screen_kind(home) != "commands", home
@@ -265,15 +269,20 @@ def test_formplayer_reads_a_load_index_name_only_where_its_list_filter_parses(
             clinic = _open_command(web, menu, "Receive Requisition")
             assert screen_kind(clinic) == "entities", clinic
             requisition = web.navigate([*map(str, clinic["selections"]), PARENT])
+            evidence("load-index-name-list", {"name": name, "reply": requisition})
+            if outcome == "list-fails":
+                assert requisition.get("status") == "error", requisition
+                assert WILDCARD_LOOKUP in requisition.get("exception", ""), requisition
+                return
             assert screen_kind(requisition) == "entities", requisition
-            assert [row["id"] for row in requisition["entities"]] == [LINKED_REQUISITION], requisition
-            evidence("load-index-name-runs", {"name": name, "listed": [LINKED_REQUISITION]})
+            assert requisition["entities"] == [], requisition
 
 
 @pytest.mark.reader("android")
-@pytest.mark.parametrize(("name", "runs"), LOAD_INDEX_NAMES)
-def test_installed_android_reads_a_load_index_name_only_where_its_list_filter_parses(hq, evidence, name, runs):
+@pytest.mark.parametrize(("name", "outcome"), LOAD_INDEX_NAMES)
+def test_installed_android_reads_a_load_index_name_only_where_its_list_filter_parses(hq, evidence, name, outcome):
     from proof.android import observe
+    from proof.android.client import AndroidReaderError
     from proof.observe.record import Blobs
 
     with hq_check(Configuration(privileges={"CHILD_CASES"})) as (state, _):
@@ -281,15 +290,25 @@ def test_installed_android_reads_a_load_index_name_only_where_its_list_filter_pa
         with serve(state, None, app_id, database=_load_index_database(), platforms={"android"}) as served:
             archive = observe.release_archive(served)
             blobs = Blobs()
-            result = observe.app(
-                served, blobs, label="load-index-name", archive=archive, commands=["m1-f2"],
-                installation_languages=("en",), install_diagnostics=True,
-            )
+            try:
+                result = observe.app(
+                    served, blobs, label="load-index-name", archive=archive, commands=["m1-f2"],
+                    installation_languages=("en",), install_diagnostics=True,
+                )
+            except AndroidReaderError as stopped:
+                # The device's list loader runs off the main thread, and a failure there ends the reader's JVM.
+                evidence("load-index-name-android-stopped", {"name": name, "error": str(stopped)[-4000:]})
+                assert outcome == "list-fails", stopped
+                assert "Loading entities failed" in str(stopped), stopped
+                assert WILDCARD_LOOKUP in str(stopped), stopped
+                return
             observed = blobs.get_json(result["answer"])
             evidence("load-index-name-android", {
                 "name": name, "install": observed.get("install"), "invalidResource": observed.get("invalidResource"),
+                "walk": observed.get("walks", {}).get("m1-f2"),
             })
-            if runs:
+            assert outcome != "list-fails", observed
+            if outcome == "lists-none":
                 assert observed["install"] == "Installed", observed
                 return
             assert observed["install"] == "InvalidResource", observed

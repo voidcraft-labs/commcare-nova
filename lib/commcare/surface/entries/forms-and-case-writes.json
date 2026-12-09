@@ -6556,6 +6556,66 @@
 		"gates": []
 	},
 	{
+		"id": "forms-and-case-writes/load-index-name-no-worker-runs-in-the-list-filter",
+		"area": "forms-and-case-writes",
+		"section": "Advanced form actions",
+		"item": "`LoadUpdateAction.case_index.reference_id` on a chosen load linked to the load before it, where no worker runs the case list filter HQ's build writes for it, `[index/<reference_id>=…]`: a name the filter cannot parse (a blank name, one starting with a digit or holding a space, or a letter neither worker's XPath lexer reads, such as a decomposed accent), or `*`",
+		"surfaceKeys": [
+			"schema:LoadUpdateAction.case_index",
+			"schema:CaseIndex.reference_id"
+		],
+		"valueClass": "load-index-name-no-worker-runs-in-the-list-filter",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: broken at runtime. HQ's build writes the name only into the load's case list filter, as stored, a blank name included (`entries.py::EntriesHelper.get_parent_filter_by_ref_id`), and Core parses that filter while it reads the suite, before any menu shows (`EntityDatum`, `XPathReference.getPathExpr`): with a name the filter cannot parse, neither Web Apps nor Android installs the app. With `*`, both install it and stop loading the list, because Core's case index lookup reads the step's name, which a wildcard does not have (`CaseInstanceTreeElement.translateFilterExpr`). Walked on both (`proof/formplayer/test_advanced_index_unicode.py::test_formplayer_reads_a_load_index_name_only_where_its_list_filter_parses`, `::test_installed_android_reads_a_load_index_name_only_where_its_list_filter_parses`).",
+		"subject": "advanced-forms",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "Neither Web Apps nor Android can use this case list: with this connection name, each stops at the list's filter, at install or when the list loads."
+			}
+		],
+		"platforms": {
+			"kind": "none",
+			"cell": "—"
+		},
+		"emission": {
+			"cell": "—",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "forms-and-case-writes/load-index-name-a-worker-runs-that-nova-does-not-hold",
+		"area": "forms-and-case-writes",
+		"section": "Advanced form actions",
+		"item": "`LoadUpdateAction.case_index.reference_id` on a chosen load linked to the load before it, outside the name alphabet both workers read, where Web Apps runs the case list filter HQ's build writes for it: a letter only Formplayer's lexer reads, such as `აprobe`, or a name the filter reads as a longer path, such as `my/parent`",
+		"surfaceKeys": [
+			"schema:LoadUpdateAction.case_index",
+			"schema:CaseIndex.reference_id"
+		],
+		"valueClass": "load-index-name-a-worker-runs-that-nova-does-not-hold",
+		"disposition": "HELD-NEW",
+		"dispositionCell": "**HELD-NEW**: Web Apps lists the cases the filter names: the chosen case's children through a Georgian name (`proof/formplayer/test_advanced_index_unicode.py::test_web_only_georgian_advanced_connection_resolves_the_signed_worker_route`), and none through `my/parent`, a path no connection holds (`::test_formplayer_reads_a_load_index_name_only_where_its_list_filter_parses`). Android installs a filter whose letters its lexer reads (`::test_installed_android_reads_a_load_index_name_only_where_its_list_filter_parses` for `my/parent`); at the supported floor, API 23, its lexer lacks letters Formplayer's reads (`proof/android/lookup_names/runtimes.json`), and Core parses the filter while it reads the suite, so such an app does not install there. Nova's connection names hold only the alphabet both workers read (`caseOperationIdentifiers.ts::isAdvancedCaseIndexIdentifier`).",
+		"subject": "advanced-forms",
+		"owner": "forms-and-case-management",
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / DIFFERENT (Android API 23 cannot install an app whose filter holds a letter only Formplayer's lexer reads)",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "different",
+				"note": "Android API 23 cannot install an app whose filter holds a letter only Formplayer's lexer reads"
+			}
+		},
+		"emission": {
+			"cell": "`case_index.reference_id`",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "forms-and-case-writes/an-index-on-the-first-chosen-load-naming-the-worker-s-record-loaded-before-it",
 		"area": "forms-and-case-writes",
 		"section": "Advanced form actions",

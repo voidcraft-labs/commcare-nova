@@ -4172,6 +4172,64 @@ only action the editor links a load to (``advanced/actions.js``, the load's ``su
 action is ``forms-and-case-writes/case-index-tag-naming-no-action``'s, which HQ's build refuses."""
 
 
+# The list filter HQ's build writes for a chosen load indexed to the load before it
+# (``entries.py::EntriesHelper.get_parent_filter_by_ref_id``), with the name as stored.
+LOAD_INDEX_FILTER = "instance('casedb')/casedb/case[index/{}=instance('commcaresession')/session/data/case_id]"
+
+
+def _load_index_name_reading(action, loads):
+    """How the workers read the list filter of a chosen load's index name: ``held`` for a name both lexers read as
+    one XML name, ``fails`` where no worker runs the filter (it is no expression Core's parser reads, on either
+    worker, since Android's name table is a subset of Formplayer's; or the name is ``*``, whose step Core's case
+    index lookup reads a name of, ``CaseInstanceTreeElement.translateFilterExpr``), ``runs`` where Formplayer runs
+    it (a letter only its table holds, or a longer path), ``undecided`` for a non-ASCII name holding XPath
+    punctuation this port cannot lex, and None for a load that is no chosen load indexed to the load before it. A
+    stored ``reference_id`` that is no text is None too: HQ's build writes no filter for it."""
+    if not _is_load(action, loads) or not _indices(action, loads) or _auto_selected(action):
+        return None
+    position = next(i for i, load in enumerate(loads) if load is action)
+    if position == 0 or action["case_index"].get("tag") != loads[position - 1].get("case_tag"):
+        return None
+    name = action["case_index"].get("reference_id", "parent")
+    if not isinstance(name, str):
+        return None
+    if _index_is_xml_name(name) and all(_worker_name_acceptance(name)):
+        return "held"
+    if name == "*":
+        return "fails"
+    if name.isascii():
+        return "fails" if core_xpath_tree(LOAD_INDEX_FILTER.format(name)) is None else "runs"
+    if any(_worker_name_acceptance(name)):
+        return "runs"
+    # Every character the lexer reads as punctuation is ASCII: a name holding none is one name step to Core's
+    # lexer, and neither table reads it.
+    if all(not character.isascii() or character.isalnum() or character in "_.-" for character in name):
+        return "fails"
+    return "undecided"
+
+
+def _load_index_name_class(reading):
+    def test(at, form, loads, opens, action, index):
+        read = _load_index_name_reading(action, loads)
+        return None if read == "undecided" else read == reading
+
+    return test
+
+
+load_index_name_fails = _advanced_reader(_load_index_name_class("fails"))
+load_index_name_fails.__doc__ = """
+``forms-and-case-writes/load-index-name-no-worker-runs-in-the-list-filter``: a chosen load's
+``case_index.reference_id`` whose list filter ``[index/<name>=…]`` no worker runs: one Core cannot parse, a blank
+name included (Core parses the filter when it reads the suite, ``EntityDatum``, ``XPathReference.getPathExpr``, so
+neither worker installs the app), and ``*`` (both stop loading the list)."""
+
+load_index_name_runs = _advanced_reader(_load_index_name_class("runs"))
+load_index_name_runs.__doc__ = """
+``forms-and-case-writes/load-index-name-a-worker-runs-that-nova-does-not-hold``: a chosen load's
+``case_index.reference_id`` outside the name alphabet both workers read whose list filter Formplayer's parser reads:
+a letter only its table holds, or a name the filter reads as a longer path (``a/b``)."""
+
+
 def _open_action_slash_key(at, form, loads, opens, action, index):
     if _is_load(action, loads):
         return False
@@ -18408,6 +18466,8 @@ VALUE_CLASSES = {
     "forms-and-case-writes/loadupdateaction-case-index-tag-naming-a-load-other-than-the-one": (
         tag_names_other_than_previous_load
     ),
+    "forms-and-case-writes/load-index-name-no-worker-runs-in-the-list-filter": load_index_name_fails,
+    "forms-and-case-writes/load-index-name-a-worker-runs-that-nova-does-not-hold": load_index_name_runs,
     "forms-and-case-writes/advancedopencaseaction-case-properties-key-with-parent-p": open_action_slash_key,
     "forms-and-case-writes/a-write-of-the-worker-s-record-to-a-key-no-worker-property-takes": worker_record_key,
     "forms-and-case-writes/two-or-more-open-actions-whose-repeat-context-is-one-repeat": shared_block_in_repeat,

@@ -587,6 +587,57 @@ describe("an advanced form's loads and open actions", () => {
 		},
 	);
 
+	const NO_WORKER = "load-index-name-no-worker-runs-in-the-list-filter";
+	const RUNS = "load-index-name-a-worker-runs-that-nova-does-not-hold";
+	it.each([
+		["me\u0301trique", NO_WORKER],
+		["mét·rique", NO_WORKER],
+		["1parent", NO_WORKER],
+		["", NO_WORKER],
+		["my parent", NO_WORKER],
+		["აprobe", RUNS],
+		["ʰparent", RUNS],
+		["*", NO_WORKER],
+		["my/parent", RUNS],
+	])(
+		"reads the chosen load's connection %j as %s, once",
+		async (identifier, entry) => {
+			// HQ's build writes the name only into the load's case list filter,
+			// `[index/<name>=…]`, which Core parses while it reads the suite: a
+			// filter no worker parses stops both installs, `*` stops both lists,
+			// and every other one runs on Web Apps.
+			const { doc } = advancedFixture({
+				formType: "registration",
+				heldKind: true,
+				operations: () => [
+					{
+						uuid: OP("own"),
+						id: "household",
+						action: "own",
+						name: read("name"),
+					},
+				],
+				configure: (built) => {
+					built.modules[MEMBERS] = {
+						...built.modules[MEMBERS],
+						heldKind: "advanced",
+					};
+				},
+			});
+			const reading = await readMenusOf(doc, (app) => {
+				const actions = app.modules[1].forms[0].actions as {
+					load_update_cases: Record<string, unknown>[];
+				};
+				const member = actions.load_update_cases[1] as Record<string, unknown>;
+				member.case_index = {
+					...(member.case_index as object),
+					reference_id: identifier,
+				};
+			});
+			expect(codesOf(reading)).toEqual([`${F}/${entry}`]);
+		},
+	);
+
 	it("gates the authored Unicode write on Android and keeps ASCII producer names on both platforms", () => {
 		const { doc, formUuid } = registration([kid]);
 		const edit = (before: BlueprintDoc, identifier: string) => {
