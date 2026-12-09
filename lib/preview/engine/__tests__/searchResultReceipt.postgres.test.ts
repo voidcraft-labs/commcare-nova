@@ -43,6 +43,7 @@ import {
 } from "../caseDataBindingClient";
 import { EngineController } from "../engineController";
 import { readFormOpeningAction } from "../formOpeningAction";
+import { STANDING_SEARCH_CHANGED } from "../formOpeningMessages";
 import { restoreOpeningCases } from "../formOpeningSnapshot";
 import { previewSessionValues } from "../identity";
 import { resolveAuthorizedPreviewContext } from "../previewAuthorization";
@@ -2044,6 +2045,42 @@ it("opens a form on the Search run again for the saved edit", async () => {
 				},
 			),
 		).not.toMatchObject({ kind: "kept" });
+	} finally {
+		vi.unstubAllEnvs();
+	}
+});
+
+/* A standing Search run again keeps only what the server's run of that
+ * Search found. A read of named cases (the case a no-matches form
+ * registered) skips the Search's checks and rows, so a hand-made call that
+ * names cases keeps nothing: neither a case the Search would not return nor
+ * an empty set standing in for a Search that finds cases. */
+it("keeps no Search run again for a read that names its cases", async () => {
+	const { doc, moduleUuid, device } = await seedSearchingApp();
+	vi.stubEnv("BETTER_AUTH_SECRET", "standing search names no cases");
+	try {
+		const named = (caseIds: string[], inputValues?: Record<string, string>) =>
+			keepStandingSearchAction({
+				appId: APP,
+				caseType: "patient",
+				moduleUuid,
+				blueprint: toRscSerializableDoc(doc),
+				caseListConfig: doc.modules[moduleUuid].caseListConfig,
+				device,
+				...(inputValues && { inputValues }),
+				searchSubmission: crypto.randomUUID(),
+				// The action's type leaves case ids out; a caller can still send them.
+				...({ caseIds } as object),
+			});
+		const refused = {
+			kind: "invalid-search",
+			message: STANDING_SEARCH_CHANGED,
+		};
+		expect(await named(["served"])).toEqual(refused);
+		expect(await named(["served"], { name: "Nobody" })).toEqual(refused);
+		expect(await named(["no-such-case"], { name: "Old name" })).toEqual(
+			refused,
+		);
 	} finally {
 		vi.unstubAllEnvs();
 	}

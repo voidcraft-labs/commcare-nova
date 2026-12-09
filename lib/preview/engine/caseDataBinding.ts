@@ -1502,7 +1502,29 @@ export async function keepStandingSearchAction(
 			message: STANDING_SEARCH_CHANGED,
 		} as const;
 		if (!z.uuid().safeParse(submission).success) return changed;
-		const prepared = await prepareRunningCaseRead({ ...args, search: true });
+		/* Only the fields a standing Search carries reach the read. A Server
+		 * Action's arguments are whatever the caller sent, and a read keyed by
+		 * case ids (the case a no-matches form registered) skips the Search
+		 * itself, so it must never arrive here and be kept as one. */
+		const prepared = await prepareRunningCaseRead({
+			appId,
+			caseType,
+			moduleUuid,
+			search: true,
+			searchSubmission: submission,
+			blueprint: args.blueprint,
+			caseListConfig: args.caseListConfig,
+			inputValues: args.inputValues,
+			excludedOwnerIdsExpression: args.excludedOwnerIdsExpression,
+			parentCase: args.parentCase,
+			caseTypes: args.caseTypes,
+			viewerTimeZone: args.viewerTimeZone,
+			personaUuid: args.personaUuid,
+			device: args.device,
+			language: args.language,
+			defaultSearch: args.defaultSearch,
+			csqlRuntime: args.csqlRuntime,
+		});
 		if (prepared.kind === "invalid-search") return changed;
 		if (prepared.kind !== "read" && prepared.kind !== "matched-none")
 			return prepared;
@@ -1525,7 +1547,10 @@ export async function keepStandingSearchAction(
 				searchPopulation,
 				...read
 			} = prepared.read;
-			if (searchPopulation === undefined) return changed;
+			/* A response is kept as a Search's only when the server ran that
+			 * Search's request: never for a read of named cases. */
+			if (searchPopulation?.request === undefined || read.caseIds !== undefined)
+				return changed;
 			snapshot = await readSearchResultsSnapshot(prepared.store, {
 				...read,
 				searchPopulation,
