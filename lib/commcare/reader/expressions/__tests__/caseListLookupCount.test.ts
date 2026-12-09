@@ -11,6 +11,7 @@ import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { NEW_APP_SETTINGS } from "@/lib/domain";
 import { checkExpression, slotContext } from "@/lib/domain/expression";
 import type { Expression, SlotContextRef } from "@/lib/domain/expression/types";
+import { implicitFormSelectionId } from "@/lib/domain/formEntryCases";
 import { contentRunsOn } from "@/lib/domain/platformUses";
 import { androidDevice } from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
 import { buildEngineInput } from "@/lib/preview/engine/engineInput";
@@ -538,14 +539,51 @@ it("checks the counts in an opening value and a link, which run on the entry's f
 		if (!context) throw new Error(`Missing ${ref.slot}.`);
 		expect(checkExpression(expression, context).errors).toEqual([]);
 	}
-	// A case list is evaluated where Nova holds no such read yet.
-	const filter = slotContext(
-		doc,
+});
+
+it("refuses the counts by the lookup-count gate where no entry frame is evaluated", () => {
+	const { doc } = frameReadingDocument();
+	const counts: Expression = { kind: "case-list-lookup-counts", position: 1 };
+	const places: readonly SlotContextRef[] = [
 		{ entity: "module", uuid: MENU, slot: "case_list_filter" },
-		new Map(),
-	);
-	if (!filter) throw new Error("Missing case list filter.");
-	expect(checkExpression(condition, filter).errors).not.toEqual([]);
+		{ entity: "module", uuid: MENU, slot: "module_display_condition" },
+		{ entity: "form", uuid: FORM, slot: "form_display_condition" },
+		{
+			entity: "form",
+			uuid: FORM,
+			slot: "form_selection_source",
+			member: { supplyUuid: implicitFormSelectionId(FORM, MENU) },
+		},
+	];
+	for (const ref of places) {
+		const context = slotContext(doc, ref, new Map());
+		if (!context) throw new Error(`Missing ${ref.slot}.`);
+		expect({
+			slot: ref.slot,
+			reasons: checkExpression(counts, context).errors.map(
+				(error) => error.reason,
+			),
+		}).toEqual({ slot: ref.slot, reasons: ["case-list-lookup-count-slot"] });
+	}
+	// A record rule refuses `count(...)` of any node list before it reaches
+	// the counts, so the link's own condition names the count rule there; a
+	// later selection reads node lists and reaches the lookup-count gate.
+	const { condition } = frameReadingDocument();
+	const reasons = (ref: SlotContextRef) => {
+		const context = slotContext(doc, ref, new Map());
+		if (!context) throw new Error(`Missing ${ref.slot}.`);
+		return checkExpression(condition, context).errors.map(
+			({ reason, path }) => ({ reason, path }),
+		);
+	};
+	for (const ref of places.slice(0, 3))
+		expect(reasons(ref)).toEqual([{ reason: "count", path: ["left"] }]);
+	expect(reasons(places[3] as SlotContextRef)).toEqual([
+		{
+			reason: "case-list-lookup-count-slot",
+			path: ["left", "count", "via"],
+		},
+	]);
 });
 
 it("keeps Web Apps for a guarded link and refuses it for a read that needs a result", () => {
