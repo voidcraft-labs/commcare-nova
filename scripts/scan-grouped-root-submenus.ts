@@ -6,15 +6,18 @@
  * The shape: a menu whose case list groups its cases and whose first form
  * opens a chosen case, with a submenu that never chooses that case itself
  * (another case type, a survey), where the menu also shows a form that opens
- * without a chosen case (a registration, a survey). Every entry of the
- * submenu reads the menu's chosen case, which no menu on the way asks for,
- * so Web Apps and Android stop as the worker chooses the submenu. The gate
- * admitted it before the rule, so saved apps may hold it.
+ * without a chosen case (a registration, a survey) or a submenu's forms that
+ * read the group first. Every entry of the submenu reads the menu's chosen
+ * case or cases, which no menu on the way asks for, so Web Apps and Android
+ * stop as the worker chooses the submenu (or its form, where it shows its
+ * forms in the menu). The gate admitted it before the rule, so saved apps may
+ * hold it.
  *
  * For each app, in one read-only transaction: the persisted blueprint,
  * hydrated, through the same rule the gate runs. Prints one JSON line per
- * finding (app, submenu, root, the root's first form and the form that keeps
- * the root forms first), then a summary. Exit 0 when nothing is found, 1
+ * finding (app, submenu, root, the root's first form, what keeps the root
+ * forms first, whether the submenu shows its forms in the root's screen and
+ * whether the root's list chooses several cases), then a summary. Exit 0 when nothing is found, 1
  * when some app holds the shape, 2 when an app could not be read. Writes
  * nothing to the database.
  */
@@ -75,7 +78,9 @@ runMain(async () => {
 							root: finding.details?.rootModuleUuid,
 							rootName: finding.details?.rootModuleName,
 							rootFirstForm: finding.details?.rootFormUuid,
-							openerForm: finding.details?.openerFormUuid ?? null,
+							because: finding.details?.because ?? null,
+							shownAbove: finding.details?.shownAbove === "true",
+							several: finding.details?.several === "true",
 						}),
 					);
 			} catch (error) {

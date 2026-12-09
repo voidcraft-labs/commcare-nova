@@ -4315,15 +4315,19 @@ above as in one that keeps its screen.
 its tiles) into every submenu entry. The companion reads the parent's chosen case, which a
 submenu of another case type or a survey submenu never chooses itself, so it is held only
 where a screen on the way asked for the case first. Where the parent's screen also lists a
-form that opens without a chosen case, it asks for nothing, and Core's computation of the
-companion throws as the worker chooses the submenu, on Web Apps (`MenuSession.computeDatum`)
-and Android (`SessionNavigator.handleCompute`) alike (`TileGroupingRuntimeTest`, whose
-scenarios bound it: a registration first carries no companion, a case list entry beside the
-follow-up still has the parent ask for its case, a submenu of the parent's own type chooses
-the case itself). The gate refuses the submenu (`NESTED_MENU_GROUPED_ROOT_CASE_NOT_CHOSEN`)
-and the reader refuses it on a bring-in. A parent list that chooses several cases is not
-covered: its companion reads the selection's own instance, which no native proof has opened
-without the selection.
+form that opens without a chosen case, or a submenu's forms shown there (`formsInMenuAbove`),
+whose entries need the companion first, it asks for nothing, and Core's computation of the
+companion throws as the worker chooses the submenu, or the submenu's form on the parent's
+screen, on Web Apps (`MenuSession.computeDatum`) and Android (`SessionNavigator.handleCompute`)
+alike. Where the parent's list chooses several cases the companion reads the selection's own
+instance, which no step of the frame loaded, and Core throws that the instance has not been
+loaded. `TileGroupingRuntimeTest`'s scenarios bound it: a registration or a survey first
+carries no companion, a case list entry beside the follow-up still has the parent ask for its
+case, a submenu of the parent's own type chooses the case itself, and a parent of one
+follow-up, choosing one case or several, asks for it first. The gate refuses the submenu
+(`NESTED_MENU_GROUPED_ROOT_CASE_NOT_CHOSEN`), the reader refuses it on a bring-in, and the
+lane's manifest check classifies it from HQ's built suite at the parent's
+`case_tile_group.index_identifier`.
 
 **Which case list entry a screen lists.** A case list entry is a view command, and Core lists
 a view only while the session still needs one of its datums (`MenuLoader.addRelevantCommandEntries`:

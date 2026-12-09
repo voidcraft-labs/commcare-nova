@@ -11,6 +11,12 @@ import { proseText, tileCell } from "@/lib/domain";
  * - `case-list-root`: the follow-up beside the root's case list entry.
  * - `same-type-child`: `two-forms`, its submenu of the root's own case type.
  * - `survey-child`: `two-forms`, its submenu a survey menu with no case type.
+ * - `survey-first`: a survey before the follow-up.
+ * - `shown-above`: `one-form`, its submenu showing its form in the root's
+ *   screen (`formsInMenuAbove`).
+ * - `shown-above-survey`: `shown-above`, its submenu a survey menu.
+ * - `several-one-form`: `one-form`, the root's list choosing several cases.
+ * - `several-two-forms`: `two-forms`, the root's list choosing several cases.
  */
 export const groupedRootChildScenarios = [
 	"one-form",
@@ -20,6 +26,11 @@ export const groupedRootChildScenarios = [
 	"case-list-root",
 	"same-type-child",
 	"survey-child",
+	"survey-first",
+	"shown-above",
+	"shown-above-survey",
+	"several-one-form",
+	"several-two-forms",
 ] as const;
 export type GroupedRootChildScenario =
 	(typeof groupedRootChildScenarios)[number];
@@ -28,7 +39,26 @@ export type GroupedRootChildScenario =
  *  (`NESTED_MENU_GROUPED_ROOT_CASE_NOT_CHOSEN`): the submenu reads the root's
  *  chosen case, which no menu on the way asks for. */
 export const groupedRootChildRefused: ReadonlySet<GroupedRootChildScenario> =
-	new Set(["two-forms", "survey-beside", "survey-child"]);
+	new Set([
+		"two-forms",
+		"survey-beside",
+		"survey-child",
+		"shown-above",
+		"shown-above-survey",
+		"several-two-forms",
+	]);
+
+/** The scenarios whose submenu shows its forms in the root's screen. */
+const shownAbove: ReadonlySet<GroupedRootChildScenario> = new Set([
+	"shown-above",
+	"shown-above-survey",
+]);
+
+/** The scenarios whose root list chooses several cases. */
+const several: ReadonlySet<GroupedRootChildScenario> = new Set([
+	"several-one-form",
+	"several-two-forms",
+]);
 
 const followUp = {
 	name: "Record visit",
@@ -57,7 +87,12 @@ function rootForms(scenario: GroupedRootChildScenario) {
 	switch (scenario) {
 		case "one-form":
 		case "case-list-root":
+		case "shown-above":
+		case "shown-above-survey":
+		case "several-one-form":
 			return [followUp];
+		case "survey-first":
+			return [survey, followUp];
 		case "registration-first":
 			return [registration, followUp];
 		case "survey-beside":
@@ -65,6 +100,7 @@ function rootForms(scenario: GroupedRootChildScenario) {
 		case "two-forms":
 		case "same-type-child":
 		case "survey-child":
+		case "several-two-forms":
 			return [followUp, registration];
 	}
 }
@@ -89,6 +125,7 @@ function childModule(scenario: GroupedRootChildScenario) {
 				],
 			};
 		case "survey-child":
+		case "shown-above-survey":
 			return {
 				name: "Tools",
 				forms: [
@@ -136,6 +173,8 @@ export function groupedRootChildFixture(scenario: GroupedRootChildScenario) {
 		tile: tileCell(0, 0, 12, 1),
 	}));
 	visits.tile = { grouping: { identifier: "parent", headerRows: 1 } };
+	if (several.has(scenario))
+		visits.selection = { kind: "multiple", maximum: 10 };
 	const doc = buildDoc({
 		appName: `Grouped root child ${scenario}`,
 		modules: [
@@ -166,5 +205,6 @@ export function groupedRootChildFixture(scenario: GroupedRootChildScenario) {
 	});
 	const [root, child] = doc.moduleOrder;
 	doc.modules[child].parentModuleUuid = root;
+	if (shownAbove.has(scenario)) doc.modules[child].formsInMenuAbove = true;
 	return doc;
 }
