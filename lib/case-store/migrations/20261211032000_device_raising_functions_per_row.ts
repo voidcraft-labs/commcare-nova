@@ -16,14 +16,16 @@ import { type Kysely, sql } from "kysely";
  * SQL function over a VOLATILE body instead of inlining it. No index,
  * constraint or generated column uses any of them.
  *
+ * `nova_device_json_property` reads malformed JSON as `''` but decodes a
+ * `\u0000` escape to U+0000, which the `nova_device_utf16_text` read of its
+ * answer cannot hold as Postgres text, so it is VOLATILE too: a list with no
+ * cases is then empty, though with a case the store fails where Core answers.
+ *
  * The other device functions stay IMMUTABLE: they answer every value
- * (`nova_case_math` and `nova_device_float_math` keep Java's special values,
- * `nova_device_json_property` reads malformed JSON as `''`), and they raise
- * only for an operation or a byte length the compiler never passes. The one
- * exception is `nova_device_utf16_text` given U+0000, which `json-property`
- * decodes from a `\u0000` escape and Postgres text cannot hold; there Core
- * answers where the case store fails with or without rows, so volatility
- * does not decide it.
+ * (`nova_case_math` and `nova_device_float_math` keep Java's special values),
+ * and they raise only for an operation or a byte length the compiler never
+ * passes, or, for `nova_device_utf16_text`, a U+0000 that only
+ * `nova_device_json_property` produces.
  *
  * `ALTER FUNCTION` takes no table lock and leaves running statements alone;
  * the five-second lock timeout bounds the wait for the catalog row.
@@ -38,6 +40,7 @@ export const RAISING_DEVICE_FUNCTIONS = [
 	"nova_device_weighted_checklist(double precision, double precision, boolean[], double precision[], boolean)",
 	"nova_device_date_parts(text)",
 	"nova_device_date_text(text)",
+	"nova_device_json_property(bytea, bytea)",
 ] as const;
 
 export async function up(db: Kysely<unknown>): Promise<void> {
