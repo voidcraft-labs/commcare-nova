@@ -5020,7 +5020,7 @@
 		],
 		"valueClass": "search-heading-name-or-key-outside-grammar",
 		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: a heading name holding `=`, a carriage return, a control character, a `#` after an `=`, or space at either end, and a heading or field key holding a line break or a carriage return. HQ's build writes the heading's wording under a key Core reads as another (`LocalizationUtils.parseAndAdd`), so Formplayer cannot open the Web Apps search unless another saved wording supplies the heading's key; Android shows the fields in order.",
+		"dispositionCell": "**HELD-NEW**: a heading name holding `=`, a carriage return, a control character, a `#` after an `=`, or space at either end, and a heading or field key holding a line break or a carriage return. HQ's build writes the heading's wording under a key Core reads as another (`LocalizationUtils.parseAndAdd`), so Formplayer cannot open the Web Apps search unless another saved wording supplies the heading's key. A field's own key holding a line break or a carriage return names no heading, and Web Apps shows no search whose field's heading it cannot find, as for `field-key-without-a-search-heading` (`proof/webapps/test_search_group_language_fallback.py`, `field-key-with-line-break`). Android shows the fields in order.",
 		"subject": "search-fields",
 		"owner": "case-search",
 		"platforms": {
