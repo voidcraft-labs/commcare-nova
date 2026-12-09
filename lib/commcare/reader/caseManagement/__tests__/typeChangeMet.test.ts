@@ -14,7 +14,12 @@
  * `directTargetTypes`), where each property it writes means the same on each
  * type, or is text on one and a number on another, and refuses a property the
  * types hold as other different kinds. The reading holds both blocks under the
- * HELD entry, and the narrower residual (a link to such a case) stays refused.
+ * HELD entry where the types declare each property alike or one declares it
+ * nowhere, the shapes both platforms walk (`proof/formplayer/test_type_met.py`,
+ * `proof/android/test_type_met.py`); where they declare it unlike (text beside
+ * a number), and for the changes the gate holds by several types beyond the
+ * met ones, it names the form not yet held under the unlike-declarations
+ * entry, and the narrower residual (a link to such a case) stays refused.
  *
  * The plausible failure: the old alias refusal returns and the reader refuses
  * the form under the type-change entry, or the gate admits a write whose
@@ -50,6 +55,8 @@ const MET =
 	"questions/a-savetocase-change-of-a-case-an-earlier-change-of-the-form-may-give-another-type";
 const TYPE_CHANGE =
 	"questions/a-savetocase-change-of-a-case-s-type-another-change-of-the-form-may-read-as-its-earlier-type";
+const UNLIKE =
+	"questions/a-change-of-a-case-that-may-hold-several-types-writing-a-property-they-declare-unlike";
 
 const FORM = testUuid("type-met-form") as Uuid;
 const MODULE = testUuid("type-met-module") as Uuid;
@@ -185,6 +192,14 @@ async function readBack(doc: BlueprintDoc) {
 	);
 }
 
+/** The entries the reading of `doc` names not yet held, where it refuses. */
+async function notYet(doc: BlueprintDoc) {
+	const outcome = await readBack(doc);
+	if (outcome.kind === "read")
+		throw new Error("The reading held a form it names no walk for.");
+	return [...new Set(outcome.findings.map((one) => one.code))];
+}
+
 describe("a change of the chosen case after a create that may name it as another type", () => {
 	it.each(["keyed", "answer"] as const)(
 		"holds the later update with both types after a create whose id is %s",
@@ -273,9 +288,15 @@ describe("a change of the chosen case after a create that may name it as another
 		]);
 	});
 
+	it("names the met change and the own change not yet where the types hold the property as text and a number", async () => {
+		const doc = app([own, create("keyed"), later()], { data_type: "int" });
+		expect(findings(doc)).toEqual([]);
+		expect(await notYet(doc)).toEqual([UNLIKE]);
+	});
+
 	it.each([
 		["the same kind", {}],
-		["text and a number", { data_type: "int" }],
+		["text on one type only", null],
 	] as const)(
 		"reads both blocks back under the held entry where the types hold the property as %s",
 		async (_, declared) => {
@@ -364,14 +385,15 @@ describe("a change of the chosen case after a create that may name it as another
 
 	// Case Management's change of the form's own case after a keyed create of
 	// another type that may name the chosen case: the gate admits it
-	// whatever kind the other type holds the property as, and the reading
-	// claims neither the held nor the not-yet type entry.
+	// whatever kind the other type holds the property as. The reading holds
+	// it under Case Management's own rows where the other type declares the
+	// property alike or nowhere, which both platforms walk, and names it not
+	// yet where the other type declares it as another kind.
 	it.each([
 		["text", {}],
-		["a number", { data_type: "int" }],
-		["a date", { data_type: "date" }],
+		["nothing", null],
 	] as const)(
-		"admits the own change after a keyed create that holds the property as %s",
+		"reads the own change after a keyed create that holds the property as %s",
 		async (_, declared) => {
 			const doc = app([own, create("keyed")], declared);
 			expect(findings(doc)).toEqual([]);
@@ -382,6 +404,19 @@ describe("a change of the chosen case after a create that may name it as another
 			const entries = [...outcome.claims.records()].map((one) => one.entry);
 			expect(entries).not.toContain(MET);
 			expect(entries).not.toContain(TYPE_CHANGE);
+			expect(entries).not.toContain(UNLIKE);
+		},
+	);
+
+	it.each([
+		["a number", { data_type: "int" }],
+		["a date", { data_type: "date" }],
+	] as const)(
+		"admits the own change after a keyed create that holds the property as %s, and names it not yet",
+		async (_, declared) => {
+			const doc = app([own, create("keyed")], declared);
+			expect(findings(doc)).toEqual([]);
+			expect(await notYet(doc)).toEqual([UNLIKE]);
 		},
 	);
 });
@@ -435,11 +470,22 @@ describe("a change of a case that may hold several types, beyond the met types",
 		["declares it as a number", { data_type: "int" }],
 	] as const)(
 		"holds a later update after a conditional type change where the other type %s",
-		(_, declared) => {
+		async (_, declared) => {
 			const doc = app([own, conditional, after], declared);
 			expect(met(doc).get(AFTER)).toBeUndefined();
 			expect(types(doc, AFTER)).toEqual(["patient", "visit"]);
 			expect(findings(doc)).toEqual([]);
+			// Only where both types declare the property alike does the strict
+			// check pass; otherwise the gate holds the write by its several
+			// types, which no walk shows, and the reading names it not yet.
+			if (declared !== null && !("data_type" in declared)) {
+				const outcome = await readBack(doc);
+				if (outcome.kind !== "read")
+					throw new Error(JSON.stringify(outcome.findings));
+				expect(
+					[...outcome.claims.records()].map((one) => one.entry),
+				).not.toContain(UNLIKE);
+			} else expect(await notYet(doc)).toContain(UNLIKE);
 		},
 	);
 
@@ -450,15 +496,18 @@ describe("a change of a case that may hold several types, beyond the met types",
 		]);
 	});
 
-	it("holds an update whose type change chooses between two types where the other type declares the property nowhere", () => {
+	it("holds an update whose type change chooses between two types where the other type declares the property nowhere, and names it not yet", async () => {
 		const doc = app([own, chosen], null);
 		expect(met(doc).get(LATER)).toBeUndefined();
 		expect(findings(doc)).toEqual([]);
+		expect(await notYet(doc)).toContain(UNLIKE);
 	});
 
-	// Where the chosen type declares the property a number, the write's own
-	// expression check refuses the text before the several-type mode is
-	// reached: the 2026-12-08 ruling would hold it, which the report names.
+	// A write in the same block as a type change that may give a type
+	// declaring the property a number is typed by that type: the operation's
+	// own expression check refuses a text answer there, as the field's own rule
+	// does for the conditional spelling (`FIELD_KIND_PROPERTY_TYPE_MISMATCH`,
+	// above). The several-type mode reaches only a later change.
 	it("refuses a text write whose type change may choose a type that declares the property a number", () => {
 		const doc = app([own, chosen], { data_type: "int" });
 		expect(findings(doc)).toEqual([

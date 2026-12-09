@@ -282,6 +282,13 @@ export const SAVE_TO_CASE_CLAIMS = defineClaims("caseManagement.saveToCase", {
 		`${Q}/a-savetocase-update-of-commcare-user-beside-another-update-of-the-worker-s-record`,
 		MUG,
 	),
+	/** A Save to Case update of the worker's record in an advanced form that
+	 *  also loads or opens that record in an Advanced action of its own, which
+	 *  no walk shows yet (`index.ts::settleCaseChanges`). */
+	workerBesideAdvanced: refuse(
+		`${Q}/a-savetocase-update-of-commcare-user-beside-an-advanced-action-of-the-form-on-the-worker-s-record`,
+		MUG,
+	),
 	/** A block a device refuses on every submission: its case id is the case a
 	 *  menu chooses on a form that chooses none, or a blank literal, or it links
 	 *  its case to itself (`index.ts::settleCaseChanges`, over the gate; and
@@ -401,6 +408,14 @@ export const SAVE_TO_CASE_CLAIMS = defineClaims("caseManagement.saveToCase", {
 	 *  not name (`placement.ts::ownCaseChangesBesideOwn`). */
 	ownCaseBeside: take(
 		`${Q}/a-savetocase-change-of-the-form-s-own-case-beside-the-form-s-own-change-of-it`,
+		MUG,
+	),
+	/** Such a block where the own change is a Save to Case block itself, or
+	 *  where the block sets the case's name or owner or closes it beside the
+	 *  own change, which no walk on both platforms shows yet
+	 *  (`index.ts::settleCaseChanges`). */
+	ownCaseBesideUnwalked: refuse(
+		`${Q}/a-savetocase-change-of-the-form-s-own-case-s-name-owner-or-close-or-beside-an-own-savetocase-block`,
 		MUG,
 	),
 
