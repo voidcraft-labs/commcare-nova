@@ -2380,7 +2380,7 @@ describe("each canonicalization's pair", () => {
 /** The inline Search document with its column over the Search's answer in the shape its menu
  *  does not store: ordinary where it is unsorted, search-only where it is sorted. */
 function inlineSearchAnswerColumn(sorted: boolean): BlueprintDoc {
-	return withCandidate(inlineSearchReads().doc, (draft) => {
+	return withCandidate(hydrated(inlineSearchReads()), (draft) => {
 		const config = draft.modules[draft.moduleOrder[0] as Uuid]?.caseListConfig;
 		const index =
 			config?.columns.findIndex(

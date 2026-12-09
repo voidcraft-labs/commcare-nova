@@ -34,6 +34,7 @@ import {
 	blueprintDocSchema,
 	type Column,
 	calculatedColumn,
+	tileCell,
 	type Uuid,
 } from "@/lib/domain";
 import {
@@ -253,14 +254,32 @@ describe("the stored shape of a column over the Search answers follows its menu 
 
 	it("admits a list tile over the search-only column as its ordinary one, and takes the shape back without it", () => {
 		const { doc, moduleUuid, column } = fixture();
+		const columns = doc.modules[moduleUuid]?.caseListConfig?.columns ?? [];
+		const cells = columns.map((one, index) => ({
+			uuid: one.uuid,
+			cell: tileCell(index * 6, 0, 6, 1),
+		}));
 		const tiled = admitted(doc, [
 			{ kind: "setCaseListMeta", uuid: moduleUuid, patch: { tile: {} } },
+			...cells.map(
+				({ uuid, cell }): Mutation => ({
+					kind: "updateColumn",
+					moduleUuid,
+					uuid,
+					tilePatch: cell,
+				}),
+			),
 		]);
-		expect(columnIn(tiled, column.uuid)).toEqual(ordinaryOf(column));
+		const cell = cells.find((one) => one.uuid === column.uuid)?.cell;
+		expect(columnIn(tiled, column.uuid)).toEqual({
+			...ordinaryOf(column),
+			tile: cell,
+		});
 		const untiled = admitted(tiled, [
 			{ kind: "setCaseListMeta", uuid: moduleUuid, patch: { tile: null } },
 		]);
-		expect(columnIn(untiled, column.uuid)).toEqual(column);
+		// Its cell stays, unused while the list is no tile.
+		expect(columnIn(untiled, column.uuid)).toEqual({ ...column, tile: cell });
 	});
 
 	it("admits a case list menu item beside the search-only column as its ordinary one, and takes the shape back without it", () => {

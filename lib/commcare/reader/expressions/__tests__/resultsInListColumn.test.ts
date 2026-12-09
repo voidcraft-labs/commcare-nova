@@ -190,6 +190,8 @@ describe("a list column that reads a search's results", () => {
 					sorted ? { sort: { direction: "asc", priority: 0 } } : {},
 				),
 			);
+			config.listColumnOrder.push(COLUMN_UUID);
+			config.detailColumnOrder.push(COLUMN_UUID);
 			const body = exportedBody(written);
 			body.cloudcare_enabled = true;
 			const outcome = readHqApp(
