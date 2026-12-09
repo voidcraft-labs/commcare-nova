@@ -1499,6 +1499,11 @@ INPUT_SUITE = b"""<suite version="1">
 </suite>"""
 
 
+def _prompt_key_suite(key):
+    """``SEARCH_SUITE`` with its one Search field keyed ``key``."""
+    return SEARCH_SUITE.replace(b'key="indices.parent"', f"key={quoteattr(key)}".encode())
+
+
 def test_a_suites_search_instances_and_prompts(manifest):
     found = manifest_usage.Uses()
     manifest_usage.runtime_xml_uses(SEARCH_SUITE, "SuiteParser", manifest, "local.ccz/suite.xml", found)
@@ -9021,6 +9026,14 @@ def _held_new():
             *(accepted("app", search(name=key, exclude=True), "schema:CaseSearchProperty.name", f"{prompts}/name")
               for key in ("_x", "1st_zone", "region.name", "region:name", "region name", "region/name", "région")),
             refused("app", search(name="s=1", exclude=True), "schema:CaseSearchProperty.name", f"{prompts}/name"),
+            # Nova's own archive writes the field's label under its suite key, which Core reads the same way.
+            *(refused("suite", _prompt_key_suite(key), "parser:QueryPromptParser/prompt@key", "prompt[1]/@key")
+              for key in ("zone=code", "zone ", "zone\u00a0", "zone#code", "zone\ncode", "zone\rcode")),
+            *(accepted("suite", _prompt_key_suite(key), "parser:QueryPromptParser/prompt@key", "prompt[1]/@key")
+              for key in ("dob", "zone\\#code", " zone", "_x", "@status", "parent/dob", "région")),
+            # An apostrophe and a key HQ reads as request configuration are other classes'.
+            accepted("suite", _prompt_key_suite("zone's"), "parser:QueryPromptParser/prompt@key", "prompt[1]/@key"),
+            accepted("suite", SEARCH_SUITE, "parser:QueryPromptParser/prompt@key", "prompt[1]/@key"),
         ),
         "case-search/related-prompt-key-hq-s-search-cannot-read": (
             refused("app", search(name="parent//dob"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
