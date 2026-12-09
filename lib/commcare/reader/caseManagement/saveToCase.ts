@@ -386,6 +386,14 @@ export const SAVE_TO_CASE_CLAIMS = defineClaims("caseManagement.saveToCase", {
 		`${Q}/savetocase-reaches-registration-case-before-managed-create`,
 		ROLE,
 	),
+	/** A change of the case a registration's own change creates, ahead of
+	 *  that create, that writes what the own change writes or closes the
+	 *  case, where the own change is not Case Management's Basic
+	 *  registration or the change never runs (`index.ts::settleCaseChanges`). */
+	ownCaseBeforeCreate: refuse(
+		`${Q}/a-change-of-a-registration-s-new-case-ahead-of-the-change-that-creates-it`,
+		MUG,
+	),
 	/** A block of the case a follow-up or close form loads that sets what the
 	 *  form's own change sets, or closes the case, beside an own change that is
 	 *  a Save to Case block itself or a write the narrower entries above do

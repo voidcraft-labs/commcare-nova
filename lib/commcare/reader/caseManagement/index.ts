@@ -804,10 +804,12 @@ function detail(
  *   type the case may hold there (`typeChangesMet`, under
  *   `ORDER_CLAIMS.typeChangeMet`);
  * - `CASE_WRITE_DUPLICATE_PROPERTY` reason `own-case` and
- *   `CASE_OPERATION_CLOSES_OWN_CASE` (`ownCaseIndependenceFindings`), of a
- *   change read from a block, at the block: on a registration, a block that
- *   writes what the own change writes, or closes the case, before the form
- *   creates the case, which a device refuses (`CaseXmlParser.loadCase`). On a
+ *   `CASE_OPERATION_CLOSES_OWN_CASE` (`ownCaseIndependenceFindings`): on a
+ *   registration, a change that writes what the own change writes, or
+ *   closes the case, before the form creates the case. Of a block ahead of
+ *   Case Management's Basic registration that runs, at the block, which a
+ *   device refuses (`CaseXmlParser.loadCase`); of any other such change, the
+ *   not-yet entry at the form (`SAVE_TO_CASE_CLAIMS.ownCaseBeforeCreate`). On a
  *   follow-up or close form every change of the loaded case is held as
  *   written beside the own change (`placement.ts::ownCaseChangesBesideOwn`):
  *   HQ's build appends Case Management's block after every authored node
@@ -1044,6 +1046,32 @@ function settleCaseChanges(
 		if (claim === SAVE_TO_CASE_CLAIMS.deviceRefuses || !atBlock.has(uuid))
 			atBlock.set(uuid, claim);
 	};
+	// A change of a registration's new case ahead of the change that creates
+	// it, which writes what the own change writes or closes the case. Where
+	// the own change is Case Management's Basic registration, HQ's build
+	// appends its create after every authored block
+	// (`app_manager/xform.py::XForm._create_casexml`) under a fresh
+	// `uuid()`, so a block that runs reaches a case the device does not
+	// hold, and Core stops the submission (`CaseXmlParser.loadCase`). Every
+	// other such change (a block that never runs, an own change that is a
+	// Save to Case block or an Advanced open action, a change no block
+	// holds) is not yet held.
+	const own = operations.find((one) => one.action === "own");
+	const ownPlacement =
+		own === undefined
+			? undefined
+			: (own.placement ??
+				planPlacements(doc, form.uuid).placements.get(own.uuid)?.placement);
+	const ownCaseBeforeCreate = (block: CaseOperation | undefined) => {
+		if (
+			block !== undefined &&
+			ownPlacement?.kind === "basic" &&
+			ownPlacement.slot === "own" &&
+			block.condition?.kind !== "match-none"
+		)
+			refuseBlock(block.uuid, SAVE_TO_CASE_CLAIMS.beforeManagedCreate);
+		else atForm.add(SAVE_TO_CASE_CLAIMS.ownCaseBeforeCreate);
+	};
 	for (const finding of verdict) {
 		const operation = operationOf(finding);
 		named = operation?.uuid;
@@ -1070,15 +1098,11 @@ function settleCaseChanges(
 				else atForm.add(ORDER_CLAIMS.typeChange);
 				break;
 			case "CASE_WRITE_DUPLICATE_PROPERTY":
-				if (
-					reason === ("own-case" satisfies CaseWriteDuplicateReason) &&
-					block !== undefined
-				)
-					refuseBlock(block.uuid, SAVE_TO_CASE_CLAIMS.beforeManagedCreate);
+				if (reason === ("own-case" satisfies CaseWriteDuplicateReason))
+					ownCaseBeforeCreate(block);
 				break;
 			case "CASE_OPERATION_CLOSES_OWN_CASE":
-				if (block !== undefined)
-					refuseBlock(block.uuid, SAVE_TO_CASE_CLAIMS.beforeManagedCreate);
+				ownCaseBeforeCreate(block);
 				break;
 			case "CASE_OPERATION_TARGET_INVALID":
 				if (block === undefined) break;

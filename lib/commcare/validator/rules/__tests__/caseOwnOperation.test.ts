@@ -21,7 +21,7 @@ import { planPlacements } from "@/lib/commcare/placement";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { userFacingError } from "@/lib/doc/userFacingErrors";
 import type { BlueprintDoc, CaseOperation } from "@/lib/domain";
-import { concat, eq, literal, term } from "@/lib/domain/expression";
+import { concat, eq, literal, matchNone, term } from "@/lib/domain/expression";
 import type { ValidationError, ValidationErrorCode } from "../../errors";
 import { runValidation } from "../../runner";
 
@@ -177,30 +177,43 @@ describe("the own case's independence", () => {
 		expect(placements.get(OP("again"))?.placement.kind).toBe("save-to-case");
 	});
 
-	// The authored block that creates a registration's case comes after the
-	// block that writes it, which a device refuses (`CaseXmlParser.loadCase`).
-	// The same block after the create changes the case in submitted order.
+	// A registration CommCare HQ keeps in Case Management's Basic slot (a
+	// held placement, as a reading brings it in) creates the case after
+	// every authored block (`app_manager/xform.py::XForm._create_casexml`),
+	// so a block that writes the case runs before the create, which a device
+	// refuses (`CaseXmlParser.loadCase`): the gate names the block's target.
+	// A block that never runs reaches nothing, and saving what the own
+	// change saves is still two writes of one property of the own case.
 	it("refuses another change saving what the own case saves before a registration creates it", () => {
-		const again = update("again", {
-			target: { kind: "op", opUuid: OWN },
-			writes: [{ property: "age", value: read("age") }],
-		});
-		const creating = own({
-			name: read("name"),
-			writes: [{ property: "age", value: read("age") }],
-		});
-		const before = placementFixture("registration", {
-			operations: () => [again, creating],
-		});
-		expect(
-			findings(before.doc, "CASE_WRITE_DUPLICATE_PROPERTY").map(
-				(finding) => finding.details?.reason,
-			),
-		).toEqual(["own-case"]);
-		const after = placementFixture("registration", {
-			operations: () => [creating, again],
-		});
-		expect(findings(after.doc, "CASE_WRITE_DUPLICATE_PROPERTY")).toEqual([]);
+		const doc = (condition?: CaseOperation["condition"]) =>
+			placementFixture("registration", {
+				operations: () => [
+					own({
+						name: read("name"),
+						writes: [{ property: "age", value: read("age") }],
+						placement: { kind: "basic", slot: "own" },
+					}),
+					update("again", {
+						target: { kind: "op", opUuid: OWN },
+						writes: [{ property: "age", value: read("age") }],
+						placement: {
+							kind: "save-to-case",
+							path: ["nova_operations", "again"],
+						},
+						...(condition !== undefined && { condition }),
+					}),
+				],
+			}).doc;
+		const codes = (one: BlueprintDoc) =>
+			runValidation(one, LOOKUP_CONTEXT_UNAVAILABLE)
+				.filter(({ code }) => code !== "HELD_PLACEMENT_INEXPRESSIBLE")
+				.map((finding) => [finding.code, finding.details?.reason]);
+		expect(codes(doc())).toEqual([
+			["CASE_OPERATION_TARGET_INVALID", "before-managed-create"],
+		]);
+		expect(codes(doc(matchNone()))).toEqual([
+			["CASE_WRITE_DUPLICATE_PROPERTY", "own-case"],
+		]);
 	});
 
 	it("keeps a registration's later block writing the case its first block creates", () => {

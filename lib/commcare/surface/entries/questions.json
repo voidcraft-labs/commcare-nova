@@ -3992,7 +3992,7 @@
 		"surfaceKeys": ["mug:SaveToCase"],
 		"valueClass": "own-case-change-beside-the-own-change",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: both blocks stay as written. CommCare HQ's build appends Case Management's block after every authored node and builds none for a menu that chooses several cases (`app_manager/xform.py::XForm._create_casexml`). A worker's device applies the blocks in the form's order (Core's `CaseXmlParser`), and HQ's server keeps that order for one case's updates and moves only a close after them (`casexml/apps/case/xform.py::get_case_updates`, `order_updates`), so a device and HQ keep the same result: the later block's value where its row is present, and a closed case whose properties every block wrote (`update_strategy.py::_apply_close_action` touches no property). Preview applies the blocks in that order, per selected case on a form of a menu that chooses several, and the change's settings name the block whose value the case keeps (`lib/doc/casePlacements.ts::caseChangeOrderNotes`). On a registration, a block that reaches the case before the form creates it stays refused under `questions/savetocase-reaches-registration-case-before-managed-create`.",
+		"dispositionCell": "**HELD**: both blocks stay as written. CommCare HQ's build appends Case Management's block after every authored node and builds none for a menu that chooses several cases (`app_manager/xform.py::XForm._create_casexml`). A worker's device applies the blocks in the form's order (Core's `CaseXmlParser`), and HQ's server keeps that order for one case's updates and moves only a close after them (`casexml/apps/case/xform.py::get_case_updates`, `order_updates`), so a device and HQ keep the same result: the later block's value where its row is present, and a closed case whose properties every block wrote (`update_strategy.py::_apply_close_action` touches no property). Preview applies the blocks in that order, per selected case on a form of a menu that chooses several, and the change's settings name the block whose value the case keeps (`lib/doc/casePlacements.ts::caseChangeOrderNotes`). On a registration, a change that reaches the case ahead of its create is refused where Case Management's Basic registration creates it (`questions/savetocase-reaches-registration-case-before-managed-create`) and not yet held otherwise (`questions/a-change-of-a-registration-s-new-case-ahead-of-the-change-that-creates-it`).",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -4007,6 +4007,33 @@
 		"emission": {
 			"cell": "The block and the own change's block, Case Management's or Save to Case, stay separate in the form's order.",
 			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "questions/a-change-of-a-registration-s-new-case-ahead-of-the-change-that-creates-it",
+		"area": "questions",
+		"section": "Question types",
+		"item": "a change of the case a registration's own change creates, ahead of that create, that writes a property the own change writes (its name or owner among them) or closes the case, where the own change is a Save to Case block or an Advanced open action, where the change never runs, or where the change is not a Save to Case block",
+		"surfaceKeys": ["mug:SaveToCase"],
+		"valueClass": "registration-new-case-change-ahead-of-its-create",
+		"disposition": "HELD-NEW",
+		"dispositionCell": "**HELD-NEW**: two changes of the case a registration creates, the earlier ahead of the create. A device applies the blocks in the form's order (Core's `CaseXmlParser`): an update or close of a case it does not hold stops the submission (`CaseXmlParser.loadCase`), and one of a case an earlier submission made under a keyed ID runs before the create, which overwrites its type and name (`createCase` under `acceptCreateOverwrites`). HQ's server applies the create first (`casexml/apps/case/xform.py::order_updates`). Which of these happens depends on the create's case ID, and Nova keeps one write of each property of the own case and lets no other change close it (`validator/rules/caseOperations.ts::ownCaseIndependenceFindings`: `CASE_WRITE_DUPLICATE_PROPERTY` reason `own-case`, `CASE_OPERATION_CLOSES_OWN_CASE`). A Save to Case update or close ahead of Case Management's Basic registration stays refused under `questions/savetocase-reaches-registration-case-before-managed-create`.",
+		"subject": "form-case-management",
+		"owner": "forms-and-case-management",
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "runs"
+			}
+		},
+		"emission": {
+			"cell": "omit",
+			"markers": ["omit"]
 		},
 		"gates": []
 	},

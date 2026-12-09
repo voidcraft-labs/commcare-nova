@@ -1201,8 +1201,17 @@ A change that holds one removes its line.
   Management cannot state it, or an `external_id` beside Case Management's) is
   held as written under
   `questions/a-savetocase-change-of-the-form-s-own-case-beside-the-form-s-own-change-of-it`
-  (`placement.ts::ownCaseChangesBesideOwn`); on a registration such a block
-  before the form creates the case reads under the registration refusal.
+  (`placement.ts::ownCaseChangesBesideOwn`). A block that writes what the
+  own change writes or closes the case, on a registration ahead of the
+  create, reads under the registration refusal where Case Management's Basic
+  registration creates the case; where the own change is a Save to Case
+  block or an Advanced open action, the change never runs, or the change is
+  not a block, the form reads under
+  `questions/a-change-of-a-registration-s-new-case-ahead-of-the-change-that-creates-it`
+  (`caseManagement/index.ts::settleCaseChanges`). A device stops a change of
+  a case it does not hold, and a keyed create may name a case an earlier
+  submission made, so whether CommCare takes the form depends on the
+  create's case ID; no walk has decided those shapes.
 - **A Save to Case block a runtime refuses or does not act on as written**: one finding at the
   block, read in `caseManagement/saveToCase.ts::readBlock` where the source spells it and in
   `caseManagement/index.ts::settleCaseChanges` by the gate's typed `details.reason` otherwise. A
