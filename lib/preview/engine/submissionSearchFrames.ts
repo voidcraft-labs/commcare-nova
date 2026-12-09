@@ -20,15 +20,46 @@ import {
 export const SEARCH_FRAME_UNAVAILABLE =
 	"The Search that supplied this form is no longer available. You can run Search again and reopen the form.";
 
-/** The Search a form stands on is no evidence for it: it ran on another
- * version of the app, it is gone, or it does not hold what the form opened
- * on. Reopening the form names it again, so the worker runs `menu`'s Search
- * again instead. */
+/** The Search ran again for the edited app, and its results no longer hold
+ * the case the worker chose. */
+export const SEARCH_CASE_NOT_IN_RESULTS =
+	"The case you chose is no longer in this Search's results. You can choose a case from the results again.";
+
+/** The Search ran again for the edited app and now finds cases, so the
+ * registration it offered when it found none is offered no more. */
+export const SEARCH_NOW_FINDS_CASES =
+	"This Search now finds cases, so it no longer offers this form. You can choose a case from its results.";
+
+/** Why a Search is no evidence for the form it supplied:
+ * - `unavailable`: it ran on another version of the app, it is gone, or it
+ *   is not the Search the form names. Reopening the form names it again, so
+ *   the worker runs `menu`'s Search again instead.
+ * - `case-not-in-results`: its results do not hold the case the form opened
+ *   on, so the worker chooses again from them.
+ * - `finds-cases`: the registration a menu offers after an empty Search,
+ *   on a Search that found cases, so the worker chooses from its results. */
+export type SearchFrameUnavailableReason =
+	| "unavailable"
+	| "case-not-in-results"
+	| "finds-cases";
+
+const REASON_MESSAGES: Record<SearchFrameUnavailableReason, string> = {
+	unavailable: SEARCH_FRAME_UNAVAILABLE,
+	"case-not-in-results": SEARCH_CASE_NOT_IN_RESULTS,
+	"finds-cases": SEARCH_NOW_FINDS_CASES,
+};
+
+/** The Search a form stands on is no evidence for it, for `reason`. */
 export class SearchFrameUnavailableError extends CaptureSubmissionRejectedError {
 	readonly menu: Uuid;
-	constructor(menu: Uuid) {
-		super(SEARCH_FRAME_UNAVAILABLE);
+	readonly reason: SearchFrameUnavailableReason;
+	constructor(
+		menu: Uuid,
+		reason: SearchFrameUnavailableReason = "unavailable",
+	) {
+		super(REASON_MESSAGES[reason]);
 		this.menu = menu;
+		this.reason = reason;
 	}
 }
 
@@ -100,12 +131,10 @@ export async function readSubmissionSearchFrames(args: {
 			throw invalid(menu);
 		// Only a Search with no matches offers this registration. A genuine
 		// receipt with matches is not evidence for that launch.
-		if (
-			offeredOnEmpty &&
-			(snapshot.totalMatches !== 0 ||
-				snapshot.confirmedSelectionIds !== undefined)
-		)
+		if (offeredOnEmpty && snapshot.confirmedSelectionIds !== undefined)
 			throw invalid(menu);
+		if (offeredOnEmpty && snapshot.totalMatches !== 0)
+			throw new SearchFrameUnavailableError(menu, "finds-cases");
 		const selected = args.openedCases?.[menu];
 		if (args.openedCases && snapshot.confirmedSelectionIds !== undefined) {
 			// A replay confirmed exactly the cases the worker chose on the
@@ -120,7 +149,8 @@ export async function readSubmissionSearchFrames(args: {
 				throw invalid(menu);
 		} else if (selected?.length) {
 			const matching = new Set(searchSnapshotSelectableIds(snapshot));
-			if (selected.some((id) => !matching.has(id))) throw invalid(menu);
+			if (selected.some((id) => !matching.has(id)))
+				throw new SearchFrameUnavailableError(menu, "case-not-in-results");
 		}
 		result.push({
 			menu,

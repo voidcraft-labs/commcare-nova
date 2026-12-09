@@ -43,12 +43,14 @@ import {
 	previewMenuCaseContext,
 	previewSearchAgainReturn,
 } from "@/lib/preview/menuProjection";
+import { previewPlatformRules } from "@/lib/preview/platform";
 import {
 	formSearchFrames,
 	registrationReturnMenu,
 	startingSearchOutcome,
 	startingSearchRequest,
 } from "@/lib/preview/registrationReturnSearch";
+import { standingSearchResponseStatus } from "@/lib/preview/standingSearchRunAgain";
 import { useNavigate } from "@/lib/routing/hooks";
 import {
 	pushBuilderHistory,
@@ -406,6 +408,34 @@ function ConfiguredFormEntry({
 							message:
 								"Your latest edit hasn't saved yet, so the form can't open. Try again once it saves.",
 						};
+					const blueprintDigest = await blueprintRevisionDigest(doc);
+					/* A kept Search response is evidence only for the document it
+					 * ran on: after an edit the form waits while the Search it
+					 * stands on runs again for the edited app
+					 * (`StandingSearchKeeper`), and says so where it cannot. */
+					if (!stored && searchFrames) {
+						const runsAgain = previewPlatformRules(
+							device.platform,
+						).formSearchRerun;
+						for (const menu of [
+							...searchFrames.references.map((frame) => frame.menu),
+							...searchFrames.replays.map((replay) => replay.menu),
+						]) {
+							const status = standingSearchResponseStatus(
+								standingSearches[menu],
+								blueprintDigest,
+								runsAgain,
+							);
+							if (status.kind === "running-again") return { kind: "loading" };
+							if (status.kind === "refused")
+								return {
+									kind: "search-unavailable",
+									menu,
+									reason: "unavailable",
+									message: status.message,
+								};
+						}
+					}
 					const calculationSearches = searchFrames?.references.slice();
 					if (!stored && calculationSearches && searchFrames?.replays.length) {
 						const blueprint = toRscSerializableDoc(doc);
@@ -517,7 +547,6 @@ function ConfiguredFormEntry({
 							calculationSearches.push(restarted.keptFrame);
 						}
 					}
-					const blueprintDigest = await blueprintRevisionDigest(doc);
 					const result = await readFormOpeningAction(
 						{
 							app,
@@ -650,16 +679,22 @@ function ConfiguredFormEntry({
 				</button>
 			</div>
 		);
-	/* The Search the form stood on is gone or ran on another version of the
-	 * app: reopening would name it again, so the worker runs that menu's
-	 * Search again, from its Search screen as Search again on Results does. */
-	if (failure?.kind === "search-unavailable")
+	/* The Search the form stood on cannot supply it. Where it is gone, ran on
+	 * an app it could not run again for, or is not the Search the form names,
+	 * reopening would name it again, so the worker runs that menu's Search
+	 * again, from its Search screen as Search again on Results does. Where it
+	 * ran again for the edited app and its results no longer hold the case
+	 * the worker chose, or now find cases where the form was offered on
+	 * finding none, the worker goes back to those results, which still
+	 * stand. */
+	if (failure?.kind === "search-unavailable") {
+		const searchAgain = failure.reason === "unavailable";
 		return (
 			<div className="space-y-3 p-4">
 				<p role="status">{failure.message}</p>
 				<Button
 					onClick={() => {
-						setSearchState(failure.menu, manualSearch());
+						if (searchAgain) setSearchState(failure.menu, manualSearch());
 						setSelectedCase(undefined);
 						const back = previewSearchAgainReturn(
 							session.getState().previewCaseTarget,
@@ -670,10 +705,11 @@ function ConfiguredFormEntry({
 						navigate.replace({ kind: "cases", moduleUuid: back.moduleUuid });
 					}}
 				>
-					Search again
+					{searchAgain ? "Search again" : "Back to results"}
 				</Button>
 			</div>
 		);
+	}
 	if (failure?.kind === "data-refused")
 		return (
 			<PreviewDataRefusalPanel

@@ -10,10 +10,12 @@
  * (`PreviewSearchState.deviceValues`, the value Results read with). A search
  * reads the Project's open cases, not the worker's restore, and those values
  * are kept with the search, so a claim the form's entry posts reads nothing
- * again. It is never keyed by the document's identity either: an edit
- * elsewhere in the app does not read the search again, and the form keeps the
- * snapshot it opened with for the whole entry, as a device's session keeps
- * its query step.
+ * again. It is never keyed by the document's identity or the receipt either:
+ * an edit elsewhere in the app, and the Search run again for it
+ * (`lib/preview/standingSearchRunAgain.ts`), do not read the search again,
+ * and the form keeps the snapshot it opened with for the whole entry, as a
+ * device's session keeps its query step. A form that first reads it after an
+ * edit waits for that run, and reads the response kept for the edited app.
  *
  * The values are the ones kept with the search, recorded on the session
  * from the Search press (`SearchDeviceValuesRecorder.tsx`), as the device
@@ -42,12 +44,18 @@ import {
 	usePreviewPersonaUuid,
 } from "@/lib/session/hooks";
 import type { PreviewSearchState } from "@/lib/session/types";
+import { previewPlatformRules } from "../platform";
 import {
 	type RegistrationReturnSearch,
 	startingSearchOutcome,
 	startingSearchRequest,
 } from "../registrationReturnSearch";
 import { dataRefusalCopy } from "../runtimeMessages";
+import {
+	type StandingSearchResponseStatus,
+	standingSearchResponseStatus,
+} from "../standingSearchRunAgain";
+import { useDocumentDigest } from "./useDocumentDigest";
 import { useRegistrationReturnSearch } from "./useRegistrationReturnSearch";
 import {
 	type SubmissionValuesState,
@@ -181,7 +189,6 @@ export function searchResultsSnapshotKey(args: {
 		args.formUuid,
 		args.caseType,
 		completed.submission,
-		completed.resultReceipt,
 		completed.answers,
 		completed.registeredCaseId ?? null,
 		args.personaUuid ?? null,
@@ -273,6 +280,34 @@ export function useSearchResultsSnapshot(args: {
 		keptFrame: args.keptFrame,
 		registrationReturn: restart,
 	});
+	/* A response kept for another document than the builder holds is read
+	 * only once the Search has run again for this one, unless the form
+	 * already holds what it read. */
+	const readsKeptResponse =
+		args.enabled &&
+		completed !== undefined &&
+		!args.keptFrame &&
+		!completed.rerunPastList &&
+		completed.registeredCaseId === undefined &&
+		completed.resultReceipt !== undefined;
+	const document = useDocumentDigest(readsKeptResponse ? args.doc : undefined);
+	const responseStatus: StandingSearchResponseStatus | { kind: "waiting" } =
+		!readsKeptResponse
+			? { kind: "current" }
+			: document === undefined
+				? { kind: "waiting" }
+				: standingSearchResponseStatus(
+						completed,
+						document,
+						previewPlatformRules(device.platform).formSearchRerun,
+					);
+	const [result, setResult] = useState<{
+		readonly key: string;
+		readonly state: SearchResultsSnapshotState;
+	}>();
+	const held = result?.state.kind === "data" && result.key === key;
+	const gated = key !== undefined && !held && responseStatus.kind !== "current";
+	const loadKey = gated ? undefined : key;
 	/* The latest inputs, read when a load starts; the key alone decides
 	 * whether one starts. */
 	const csqlRuntime =
@@ -295,12 +330,9 @@ export function useSearchResultsSnapshot(args: {
 	};
 	const latestRestart = useRef(restart);
 	latestRestart.current = restart;
-	const [result, setResult] = useState<{
-		readonly key: string;
-		readonly state: SearchResultsSnapshotState;
-	}>();
 
 	useEffect(() => {
+		const key = loadKey;
 		if (key === undefined) return;
 		let current = true;
 		const input = latest.current;
@@ -404,7 +436,7 @@ export function useSearchResultsSnapshot(args: {
 		return () => {
 			current = false;
 		};
-	}, [key]);
+	}, [loadKey]);
 
 	const state: SearchResultsSnapshotState =
 		restart.kind === "refused"
@@ -423,9 +455,13 @@ export function useSearchResultsSnapshot(args: {
 						(deviceValues.kind === "pending" || restart.kind === "waiting")
 						? { kind: "loading" }
 						: { kind: "idle" }
-					: result?.key === key
-						? result.state
-						: { kind: "loading" };
+					: gated
+						? responseStatus.kind === "refused"
+							? { kind: "invalid-search", message: responseStatus.message }
+							: { kind: "loading" }
+						: result?.key === key
+							? result.state
+							: { kind: "loading" };
 	return {
 		state,
 		retry: () => {

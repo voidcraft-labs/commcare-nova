@@ -104,6 +104,9 @@ export type LoadCasesResult =
 			/** Primary matches before the device filters or groups them. */
 			searchMatchCount?: number;
 			resultReceipt?: string;
+			/** The document a form response's `resultReceipt` was kept for
+			 *  (`searchResultReceipt.ts::searchDocumentDigest`). */
+			resultDocument?: string;
 			/** Empty with a nonzero count when automatic selection exceeds its maximum. */
 			rows: ReadonlyArray<CaseRowWithCalculated>;
 			/** Full ROW population matching the authored + worker query, in
@@ -159,6 +162,9 @@ export type LoadCasesResult =
 			kind: "empty";
 			searchMatchCount?: number;
 			resultReceipt?: string;
+			/** The document a form response's `resultReceipt` was kept for
+			 *  (`searchResultReceipt.ts::searchDocumentDigest`). */
+			resultDocument?: string;
 			/** When a worker Search and authored availability are both active,
 			 * this count isolates the authored-only population. Zero proves that
 			 * clearing Search cannot reveal a case; a positive value proves that

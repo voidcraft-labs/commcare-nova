@@ -2286,12 +2286,41 @@ that leaves out the menu's list settings or its owner exclusion is refused,
 not read as having none (`caseDataBinding.ts::candidateSearchEnvironment`).
 Preview runs a Search on the app as the builder has it, saved or not;
 a form opens on that response, and a submission reads it, only where the
-saved app is that document. A form whose Search is no evidence for it (run
-before an edit, gone, or not holding what the form opened on) says so with
-Search again in place of Reopen form, since reopening would name the same
-Search (`submissionSearchFrames.ts::SearchFrameUnavailableError`,
-`menuProjection.ts::previewSearchAgainReturn`): it opens that menu's Search
-screen, and the form opens on the Search the worker runs there. Case edits and live claim authorization do not rewrite it.
+saved app is that document. The session holds the document each kept
+response ran on (`PreviewSearchState`'s `resultDocument`, and
+`previousResultDocument` with the `listed` answers and device values for the
+response that served a list history ran past). Once the builder holds another
+document (the author's edit, or another member's arriving over the realtime
+channel), `hooks/StandingSearchKeeper.tsx`, mounted beside
+`SearchDeviceValuesRecorder` above every screen, runs each standing Search
+again on the server for that document with the same answers and device values
+(`caseDataBinding.ts::keepStandingSearchAction`: authorized and checked against
+the live document's own settings as any Search is, kept under the search's
+own identity for that document's digest) and writes the new receipt, document
+and match count onto the search (`previewSearchState.ts::searchRanAgain`), on
+the platform that runs a form's Search again (`formSearchRerun`). The list on
+show reads the same Search for the same document, so a Register offered after
+an empty Search stays exactly where the run found nothing. A response kept
+before the edit stays evidence for its own document only. A fresh opening
+(`FormEntryScreen.tsx`) and a form's first read of the results
+(`hooks/useSearchResultsSnapshot.ts`) wait while the run is in flight
+(`standingSearchRunAgain.ts::standingSearchResponseStatus`); a running entry
+keeps the snapshot it opened with. What a run cannot cover stays with Search
+again: answers naming a field the edited Search no longer has, a menu whose
+forms no longer read the Search (`standingSearchesToRunAgain`'s `changed`), a
+run the server refuses, and a platform that keeps its step's response. A form
+whose Search is no evidence for it (run before an edit and not run again,
+gone, or not the Search the form names) says so with Search again in place of
+Reopen form, since reopening would name the same Search
+(`submissionSearchFrames.ts::SearchFrameUnavailableError`, reason
+`unavailable`; `menuProjection.ts::previewSearchAgainReturn`): it opens that
+menu's Search screen, and the form opens on the Search the worker runs there.
+Where the run's results no longer hold the case the form opened on
+(`case-not-in-results`), or the registration offered after an empty Search
+stands on a run that now finds cases (`finds-cases`), the form says so with
+Back to results, which returns to the standing results. App Tests pin the
+revision they started on and refuse a continuation after an edit
+(`lib/db/appTests.ts`), so no journey stands on a Search across one. Case edits and live claim authorization do not rewrite it.
 The case a no-matches form registered, and the explicit Web Apps history query
 that runs with changed answers past the list, use their own entry reads.
 `xpathInstances.ts::searchResultsXPathInstance(rows, catalog)`
@@ -2304,9 +2333,10 @@ writes HQ's `CaseDBXMLGenerator` shape: every row `status="open"`,
 attempt, its answers, the case a case list registration added, the worker and
 the parent selection. It is never keyed by claims, because a search reads the
 Project's open cases rather than the restore and the claim posts as the form
-opens, nor by the document's identity: the entry keeps the snapshot it opened
-with through every rebuild and **Clear form**, as a device's session keeps its
-query step, and a new attempt reads again. The engine waits for it
+opens, nor by the document's identity or the receipt: the entry keeps the
+snapshot it opened with through every rebuild, **Clear form** and run of its
+Search for an edited app, as a device's session keeps its query step, and a
+new attempt reads again. The engine waits for it
 (`FormEngineRuntimeOptions.searchResults`, carried by `entrySessionData`), and
 the after-submit links read the same snapshot. With no completed attempt the
 form shows the case list registration form's refusal panel with **Go to Search** and the

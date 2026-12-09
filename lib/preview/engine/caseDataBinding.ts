@@ -161,6 +161,7 @@ import {
 	EvaluationDeadlineError,
 	withEvaluationDeadline,
 } from "./evaluationDeadline";
+import { STANDING_SEARCH_CHANGED } from "./formOpeningMessages";
 import {
 	type FormSearchFrameReference,
 	formNeedsOpeningEvidence,
@@ -982,14 +983,9 @@ export async function loadCasesAction(
 				!moduleFormsReadSearch(module)
 			)
 				return prepared.answer;
+			const resultDocument = searchDocumentDigest(prepared.environment.doc);
 			const resultReceipt = await keepSearchResult(
-				{
-					appId,
-					caseType,
-					moduleUuid,
-					submission,
-					document: searchDocumentDigest(prepared.environment.doc),
-				},
+				{ appId, caseType, moduleUuid, submission, document: resultDocument },
 				prepared.context,
 				{
 					primaryIds: [],
@@ -1001,7 +997,12 @@ export async function loadCasesAction(
 					),
 				},
 			);
-			return { ...prepared.answer, resultReceipt, searchMatchCount: 0 };
+			return {
+				...prepared.answer,
+				resultReceipt,
+				resultDocument,
+				searchMatchCount: 0,
+			};
 		}
 		if (prepared.kind !== "read") return prepared;
 		const doc = prepared.environment?.doc;
@@ -1026,20 +1027,21 @@ export async function loadCasesAction(
 				: undefined;
 		const answers = prepared.read.inputValues;
 		let retain: Parameters<typeof readCases>[2];
-		if (scope && doc && module && moduleFormsReadSearch(module))
+		/* The document a kept form response ran on, which the session holds
+		 * beside its receipt. */
+		let keptOn: string | undefined;
+		if (scope && doc && module && moduleFormsReadSearch(module)) {
+			const document = searchDocumentDigest(doc);
+			keptOn = document;
 			retain = {
 				kind: "instance",
 				keep: (instance) =>
-					keepSearchResult(
-						{ ...scope, document: searchDocumentDigest(doc) },
-						prepared.context,
-						{
-							...searchResultsSnapshotFromInstance(instance),
-							formSearchAnswers: keptInlineSearchAnswers(module, answers),
-						},
-					),
+					keepSearchResult({ ...scope, document }, prepared.context, {
+						...searchResultsSnapshotFromInstance(instance),
+						formSearchAnswers: keptInlineSearchAnswers(module, answers),
+					}),
 			};
-		else if (scope && answers && detailColumns.length > 0) {
+		} else if (scope && answers && detailColumns.length > 0) {
 			const previewRun = args.previewRun;
 			if (previewRun === undefined)
 				return {
@@ -1062,8 +1064,16 @@ export async function loadCasesAction(
 					}),
 			};
 		}
+		const keptFor = (result: LoadCasesResult): LoadCasesResult =>
+			keptOn !== undefined &&
+			(result.kind === "rows" || result.kind === "empty") &&
+			result.resultReceipt !== undefined
+				? { ...result, resultDocument: keptOn }
+				: result;
 		if (!args.automaticSelection) {
-			const result = await readCases(prepared.store, prepared.read, retain);
+			const result = keptFor(
+				await readCases(prepared.store, prepared.read, retain),
+			);
 			if (
 				result.kind !== "rows" ||
 				prepared.read.reading !== SEARCH_READING ||
@@ -1125,16 +1135,18 @@ export async function loadCasesAction(
 						"The current list settings have not saved. Try again once they save.",
 				};
 		}
-		return await readCases(
-			prepared.store,
-			{
-				...prepared.read,
-				page: undefined,
-				datumOrder: true,
-				automaticMaximum: previewCaseSelectionMaximum(selection.maximum),
-				...(boundedFlatClose && { boundedFlatClose: true }),
-			},
-			retain,
+		return keptFor(
+			await readCases(
+				prepared.store,
+				{
+					...prepared.read,
+					page: undefined,
+					datumOrder: true,
+					automaticMaximum: previewCaseSelectionMaximum(selection.maximum),
+					...(boundedFlatClose && { boundedFlatClose: true }),
+				},
+				retain,
+			),
 		);
 	} catch (err) {
 		if (
@@ -1427,6 +1439,127 @@ export async function loadSearchResultsSnapshotAction(
 		return {
 			kind: "error",
 			message: "We couldn't load what the search found. Try again.",
+		};
+	}
+}
+
+/** What running a standing Search again for an edited app leaves the
+ * session with (`keepStandingSearchAction`). */
+export type KeepStandingSearchResult =
+	| {
+			readonly kind: "kept";
+			readonly resultReceipt: string;
+			/** `searchResultReceipt.ts::searchDocumentDigest` of the document
+			 * the Search ran on. */
+			readonly resultDocument: string;
+			/** The Search's primary matches on that document. */
+			readonly matchCount: number;
+	  }
+	| { readonly kind: "invalid-search"; readonly message: string }
+	| Exclude<
+			LoadSearchResultsSnapshotResult,
+			{ kind: "data" | "invalid-search" }
+	  >;
+
+/**
+ * Run a standing Search of a menu whose forms read it again for the document
+ * the builder now holds, with the answers and device values the worker
+ * searched with, and keep its response under that document's digest. A
+ * response is evidence only for the document it ran on
+ * (`searchResultReceipt.ts::searchDocumentDigest`), so after an edit the
+ * Search a worker stands on is run again as Web Apps runs it on every request
+ * (`platform.ts::formSearchRerun`), and a form opens on what it finds for the
+ * edited app. It is a Search like any other: authorized, checked against the
+ * live document's own settings for the menu and run on the case store, and
+ * kept under the search's own identity (`searchSubmission`).
+ */
+export async function keepStandingSearchAction(
+	args: Omit<
+		RunningCaseReadArgs,
+		| "page"
+		| "search"
+		| "viewerLocation"
+		| "caseIds"
+		| "automaticSelection"
+		| "previewRun"
+		| "sortChoice"
+		| "chosenCaseIds"
+	> & { readonly searchSubmission: string; readonly moduleUuid: string },
+): Promise<KeepStandingSearchResult> {
+	try {
+		const { searchSubmission: submission, moduleUuid, appId, caseType } = args;
+		const changed = {
+			kind: "invalid-search",
+			message: STANDING_SEARCH_CHANGED,
+		} as const;
+		if (!z.uuid().safeParse(submission).success) return changed;
+		const prepared = await prepareRunningCaseRead({ ...args, search: true });
+		if (prepared.kind === "invalid-search") return changed;
+		if (prepared.kind !== "read" && prepared.kind !== "matched-none")
+			return prepared;
+		const environment = prepared.environment;
+		const module = environment?.doc.modules[moduleUuid];
+		if (
+			!environment ||
+			!module ||
+			module.caseType !== caseType ||
+			!moduleFormsReadSearch(module) ||
+			!previewPlatformRules(prepared.context.device.platform).formSearchRerun
+		)
+			return changed;
+		let snapshot: SearchResultsSnapshot;
+		if (prepared.kind === "matched-none")
+			snapshot = { primaryIds: [], rows: [], totalMatches: 0 };
+		else {
+			const {
+				restoreScope: _restoreScope,
+				searchPopulation,
+				...read
+			} = prepared.read;
+			if (searchPopulation === undefined) return changed;
+			snapshot = await readSearchResultsSnapshot(prepared.store, {
+				...read,
+				searchPopulation,
+			});
+		}
+		const resultDocument = searchDocumentDigest(environment.doc);
+		const resultReceipt = await keepSearchResult(
+			{ appId, caseType, moduleUuid, submission, document: resultDocument },
+			prepared.context,
+			{
+				...snapshot,
+				formSearchAnswers: keptInlineSearchAnswers(
+					module,
+					prepared.kind === "read"
+						? prepared.read.inputValues
+						: prepared.inputValues,
+				),
+			},
+		);
+		return {
+			kind: "kept",
+			resultReceipt,
+			resultDocument,
+			matchCount: snapshot.totalMatches,
+		};
+	} catch (err) {
+		if (err instanceof AppAccessError)
+			return { kind: "error", message: "App not found." };
+		if (
+			err instanceof CaseSearchUnavailableError ||
+			err instanceof SearchInputValuesError
+		)
+			return { kind: "invalid-search", message: STANDING_SEARCH_CHANGED };
+		const refusal = serverPreviewDataRefusalOf(err);
+		if (refusal !== undefined)
+			return { kind: "data-refused", reason: refusal.reason };
+		reportUnexpectedActionError("keepStandingSearch", err, {
+			appId: args.appId,
+			caseType: args.caseType,
+		});
+		return {
+			kind: "error",
+			message: "We couldn't run the search again. Try again.",
 		};
 	}
 }

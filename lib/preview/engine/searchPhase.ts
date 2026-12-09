@@ -29,6 +29,9 @@ export function searchOutcomeFromLoad(
 				...(state.resultReceipt !== undefined && {
 					resultReceipt: state.resultReceipt,
 				}),
+				...(state.resultDocument !== undefined && {
+					resultDocument: state.resultDocument,
+				}),
 			};
 		case "empty":
 			return {
@@ -36,6 +39,9 @@ export function searchOutcomeFromLoad(
 				matchCount: 0,
 				...(state.resultReceipt !== undefined && {
 					resultReceipt: state.resultReceipt,
+				}),
+				...(state.resultDocument !== undefined && {
+					resultDocument: state.resultDocument,
 				}),
 			};
 		case "invalid-search":

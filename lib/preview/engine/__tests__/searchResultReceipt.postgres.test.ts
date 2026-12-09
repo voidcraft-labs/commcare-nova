@@ -30,6 +30,7 @@ import { resolvePreviewSearchFacts } from "../../searchSettings";
 import { createInProcessXPathWorkerFactory } from "../../xpath/inProcessWorkerClient";
 import { XPathRuntime } from "../../xpath/workerClient";
 import {
+	keepStandingSearchAction,
 	loadCaseDataAction,
 	loadCasesAction,
 	loadSearchResultsSnapshotAction,
@@ -52,7 +53,9 @@ import {
 } from "../searchResultReceipt";
 import {
 	readSubmissionSearchFrames,
+	SEARCH_CASE_NOT_IN_RESULTS,
 	SEARCH_FRAME_UNAVAILABLE,
+	SEARCH_NOW_FINDS_CASES,
 } from "../submissionSearchFrames";
 import { packSubmissionWorkerHistory } from "../workerHistoryTransport";
 import { secondaryXPathInstances } from "../xpathInstances";
@@ -1838,8 +1841,209 @@ it("opens a form only on a Search run on the saved app", async () => {
 		expect(await open(honest.frame, editedDigest)).toEqual({
 			kind: "search-unavailable",
 			menu: moduleUuid,
+			reason: "unavailable",
 			message: SEARCH_FRAME_UNAVAILABLE,
 		});
+	} finally {
+		vi.unstubAllEnvs();
+	}
+});
+
+/* After a saved edit, the Search a worker stands on runs again on the server
+ * for the edited app with the same answers (`keepStandingSearchAction`), and
+ * a form opens on what that run finds. The run is a Search like any other,
+ * kept for the document it ran on: the response kept before the edit still
+ * opens nothing on the edited app. */
+it("opens a form on the Search run again for the saved edit", async () => {
+	const { doc, moduleUuid, visit, registration, device, search } =
+		await seedSearchingApp();
+	vi.stubEnv("BETTER_AUTH_SECRET", "standing search run again");
+	try {
+		const honest = await search(doc, { name: "Old name" });
+		const empty = await search(doc, { name: "Nobody" });
+		const edited = createBlueprintDocStore();
+		edited.getState().load(doc);
+		const rename = { kind: "setAppName" as const, name: "Home visits" };
+		edited.getState().applyMany([rename]);
+		const saved = pickBlueprintDoc(edited.getState());
+		await applyBlueprintChangeProposal({
+			appId: APP,
+			userId: ACTOR,
+			expectedProjectId: PROJECT,
+			batchId: crypto.randomUUID(),
+			kind: "autosave",
+			guard: { mutations: [rename] },
+		});
+		const savedDigest = await blueprintRevisionDigest(saved);
+		const open = (
+			form: string,
+			frame: { menu: string; submission: string; resultReceipt: string },
+			bound?: string[],
+		) =>
+			readFormOpeningAction(
+				{
+					app: APP,
+					module: moduleUuid,
+					form,
+					run: crypto.randomUUID(),
+					entry: crypto.randomUUID(),
+					blueprintDigest: savedDigest,
+					navigationWidth: 1179,
+					...(bound && { bound }),
+					calculationSearches: [frame],
+				},
+				device,
+			);
+		const runAgain = (
+			blueprint: BlueprintDoc,
+			submission: string,
+			inputValues: Record<string, string>,
+			onDevice = device,
+		) =>
+			keepStandingSearchAction({
+				appId: APP,
+				caseType: "patient",
+				moduleUuid,
+				blueprint: toRscSerializableDoc(blueprint),
+				caseListConfig: blueprint.modules[moduleUuid].caseListConfig,
+				device: onDevice,
+				inputValues,
+				searchSubmission: submission,
+			});
+
+		// The response kept before the edit opens nothing on the edited app.
+		expect(await open(visit, honest.frame, ["served"])).toEqual({
+			kind: "search-unavailable",
+			menu: moduleUuid,
+			reason: "unavailable",
+			message: SEARCH_FRAME_UNAVAILABLE,
+		});
+
+		const again = await runAgain(saved, honest.frame.submission, {
+			name: "Old name",
+		});
+		expect(again).toMatchObject({
+			kind: "kept",
+			resultDocument: savedDigest,
+			matchCount: 1,
+		});
+		if (again.kind !== "kept") throw new Error(JSON.stringify(again));
+		const frame = { ...honest.frame, resultReceipt: again.resultReceipt };
+		expect(await open(visit, frame, ["served"])).toMatchObject({
+			kind: "opening",
+			projection: {
+				completedSearchAnswers: { [moduleUuid]: [["name", "Old name"]] },
+			},
+		});
+		// The run is kept under its own search alone.
+		expect(
+			await open(visit, { ...frame, submission: crypto.randomUUID() }, [
+				"served",
+			]),
+		).toMatchObject({ kind: "search-unavailable", reason: "unavailable" });
+		// A run on a copy of the app the builder does not hold is kept for
+		// that copy, and opens nothing on the saved app.
+		const copy = structuredClone(saved);
+		const copied = copy.modules[moduleUuid].caseListConfig;
+		if (!copied) throw new Error("Expected the Search settings.");
+		copied.searchInputs = copied.searchInputs.map((field) => ({
+			...field,
+			name: "nickname",
+		}));
+		const onCopy = await runAgain(copy, honest.frame.submission, {
+			nickname: "Old name",
+		});
+		expect(onCopy).toMatchObject({ kind: "kept", matchCount: 1 });
+		if (onCopy.kind !== "kept") throw new Error(JSON.stringify(onCopy));
+		expect(onCopy.resultDocument).not.toBe(savedDigest);
+		expect(
+			await open(
+				visit,
+				{ ...honest.frame, resultReceipt: onCopy.resultReceipt },
+				["served"],
+			),
+		).toMatchObject({ kind: "search-unavailable", reason: "unavailable" });
+
+		// Results that no longer hold the chosen case say so.
+		const elsewhere = await runAgain(saved, honest.frame.submission, {
+			name: "1179",
+		});
+		if (elsewhere.kind !== "kept") throw new Error(JSON.stringify(elsewhere));
+		expect(
+			await open(
+				visit,
+				{ ...honest.frame, resultReceipt: elsewhere.resultReceipt },
+				["served"],
+			),
+		).toEqual({
+			kind: "search-unavailable",
+			menu: moduleUuid,
+			reason: "case-not-in-results",
+			message: SEARCH_CASE_NOT_IN_RESULTS,
+		});
+
+		/* The registration offered after an empty Search opens on the empty
+		 * Search run again for the edited app, and on no run that finds a
+		 * case. */
+		expect(await open(registration, empty.frame)).toMatchObject({
+			kind: "search-unavailable",
+			reason: "unavailable",
+		});
+		const stillEmpty = await runAgain(saved, empty.frame.submission, {
+			name: "Nobody",
+		});
+		expect(stillEmpty).toMatchObject({ kind: "kept", matchCount: 0 });
+		if (stillEmpty.kind !== "kept") throw new Error(JSON.stringify(stillEmpty));
+		expect(
+			await open(registration, {
+				...empty.frame,
+				resultReceipt: stillEmpty.resultReceipt,
+			}),
+		).toMatchObject({ kind: "opening" });
+		const store = await withProjectContext(PROJECT, ACTOR, ACTOR);
+		await store.insert({
+			appId: APP,
+			row: {
+				case_id: "nobody",
+				case_type: "patient",
+				case_name: "Nobody",
+				properties: {},
+			},
+		});
+		const nowFinds = await runAgain(saved, empty.frame.submission, {
+			name: "Nobody",
+		});
+		expect(nowFinds).toMatchObject({ kind: "kept", matchCount: 1 });
+		if (nowFinds.kind !== "kept") throw new Error(JSON.stringify(nowFinds));
+		expect(
+			await open(registration, {
+				...empty.frame,
+				resultReceipt: nowFinds.resultReceipt,
+			}),
+		).toEqual({
+			kind: "search-unavailable",
+			menu: moduleUuid,
+			reason: "finds-cases",
+			message: SEARCH_NOW_FINDS_CASES,
+		});
+
+		// A search identity that is not one Preview gives keeps nothing.
+		expect(
+			await runAgain(saved, "not-a-search", { name: "Old name" }),
+		).toMatchObject({ kind: "invalid-search" });
+		// Android keeps the response its step got, and this app runs only in
+		// Web Apps: no run is kept there.
+		expect(
+			await runAgain(
+				saved,
+				honest.frame.submission,
+				{ name: "Old name" },
+				{
+					...androidDevice(),
+					searchConfiguration: device.searchConfiguration,
+				},
+			),
+		).not.toMatchObject({ kind: "kept" });
 	} finally {
 		vi.unstubAllEnvs();
 	}

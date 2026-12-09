@@ -1038,9 +1038,10 @@ export function previewCaseListReturn(
 }
 
 /**
- * Where Search again goes from a form whose Search is no longer evidence for
- * it (`submissionSearchFrames.ts::SearchFrameUnavailableError`): the case
- * list of `menu`, the menu whose Search the worker runs again. Where that is
+ * Where Search again (or Back to results) goes from a form whose Search is no
+ * longer evidence for it (`submissionSearchFrames.ts::SearchFrameUnavailableError`):
+ * the case list of `menu`, the menu whose Search the worker runs again or
+ * whose results they choose from again. Where that is
  * the list the form returns to anyway, it holds what that return holds
  * (`previewCaseListReturn`); on any other list, such as a parent menu's whose
  * Search the form reads, it holds nothing.

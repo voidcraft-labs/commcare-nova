@@ -1,31 +1,49 @@
 /**
- * A form whose Search no longer stands for it offers Search again.
+ * A form stands on the Search the worker ran, across edits to the app.
  *
- * A form opens on the Search the worker ran only where the saved app is the
- * document that Search ran on (`submissionSearchFrames.ts`). Here the worker
- * searches, finds nothing and opens the registration the menu offers, and
- * the author saves an edit to the app from another tab. Clear form starts a
- * fresh entry, whose opening is asked for on the edited app: its Search is no
- * evidence for it, and the form says so with Search again in place of Reopen
- * form, since reopening would name the same Search. Search again opens the menu's
- * Search screen (`menuProjection.ts::previewSearchAgainReturn`: the form's
- * own menu, the list it returns to), and the Search the worker runs there
- * opens the form again, which then submits on it.
+ * A form opens on a Search only where the saved app is the document that
+ * Search ran on (`submissionSearchFrames.ts`). After an edit, whoever saves
+ * it, Preview runs the Search the worker stands on again for the edited app
+ * with the same answers (`StandingSearchKeeper.tsx`), and a form opens on what
+ * that run finds without the worker searching again. Here the worker searches,
+ * finds nothing and opens the registration the menu offers. The author saves
+ * an edit from another tab while the worker is in the form, and Clear form's
+ * fresh entry opens on the Search run again. Back on Results, another saved
+ * edit arrives, and Register opens the form again on the run for that one.
+ * Then an edit renames the search field the worker answered: that Search can't
+ * run again as it was, so the form says so with Search again in place of
+ * Reopen form. Search again opens the menu's Search screen
+ * (`menuProjection.ts::previewSearchAgainReturn`), and the Search the worker
+ * runs there opens the form again, which then submits on it.
  */
 
+import type { APIRequestContext } from "@playwright/test";
 import { expect, seedFor, test } from "../../lib/appFixtures";
 import { attachErrorGuard, closePageWithUnload } from "../../lib/errorGuard";
 import { FORMS_READ_SEARCH_SEED } from "../../lib/formsReadSearchSeed";
 import { openBuilder } from "../../lib/pageLoads";
 
-test("a form whose Search an edit retired searches again and opens on the new Search", {
+/** Save `mutations` to the app as another tab of the same member does. */
+async function saveEdit(
+	request: APIRequestContext,
+	appId: string,
+	mutations: readonly unknown[],
+) {
+	const saved = await request.put(`/api/apps/${appId}`, {
+		data: { batchId: crypto.randomUUID(), mutations },
+	});
+	expect(saved.ok(), await saved.text()).toBe(true);
+}
+
+test("a form opens on its Search run again after each edit, and searches again where the Search changed", {
 	tag: "@seed:forms-read-search",
 }, async ({ scenario, page, baseURL }) => {
-	test.setTimeout(120_000);
+	test.setTimeout(150_000);
 	const fixture = seedFor(scenario, "forms-read-search").formsReadSearch;
 	if (fixture === undefined)
 		throw new Error("Forms-read-search fixture missing");
-	const { prompt, register, unmatchedName } = FORMS_READ_SEARCH_SEED;
+	const { moduleUuid, searchInputs, prompt, register, unmatchedName } =
+		FORMS_READ_SEARCH_SEED;
 	const main = page.locator("main");
 	const searchScreen = main.getByRole("search", { name: "Search" });
 	const nameInput = searchScreen.getByRole("textbox", { name: prompt.label });
@@ -50,6 +68,14 @@ test("a form whose Search an edit retired searches again and opens on the new Se
 		name: "Search again",
 		exact: true,
 	});
+	const reopenForm = main.getByRole("button", {
+		name: "Reopen form",
+		exact: true,
+	});
+	const clearForm = main.getByRole("button", {
+		name: "Clear form",
+		exact: true,
+	});
 
 	await test.step("the worker registers from an empty Search", async () => {
 		await openBuilder(page, fixture.routes.searchConfig);
@@ -62,7 +88,7 @@ test("a form whose Search an edit retired searches again and opens on the new Se
 		await expect(formName).toHaveValue(unmatchedName, { timeout: 20_000 });
 	});
 
-	await test.step("after an edit saved from another tab, a fresh entry finds its Search behind", async () => {
+	await test.step("after an edit saved from another tab, a fresh entry opens on the Search run again", async () => {
 		const edited = `${register.formName} today`;
 		const peer = await page.context().newPage();
 		const peerGuard = await attachErrorGuard(peer, baseURL);
@@ -88,17 +114,70 @@ test("a form whose Search an edit retired searches again and opens on the new Se
 			main.getByRole("textbox", { name: "Form name", exact: true }),
 		).toHaveValue(edited, { timeout: 20_000 });
 		await expect(formName).toHaveValue(unmatchedName);
-		await main.getByRole("button", { name: "Clear form", exact: true }).click();
+		await clearForm.click();
+		await expect(formName).toHaveValue(unmatchedName, { timeout: 20_000 });
+		await expect(searchAgain).toHaveCount(0);
+		await expect(reopenForm).toHaveCount(0);
+	});
+
+	await test.step("an edit that arrives while the worker is on Results opens Register on the Search run again", async () => {
+		await page.goBack();
+		await expect(noMatches).toBeVisible({ timeout: 20_000 });
+		const renamed = "Clients";
+		await saveEdit(page.context().request, fixture.appId, [
+			{ kind: "updateModule", uuid: moduleUuid, patch: { name: renamed } },
+		]);
+		await expect(main.locator("[data-results-title]")).toHaveText(renamed, {
+			timeout: 20_000,
+		});
+		await expect(noMatches).toBeVisible();
+		await registerAction.click();
+		await expect(formName).toHaveValue(unmatchedName, { timeout: 20_000 });
+		await expect(searchAgain).toHaveCount(0);
+	});
+
+	await test.step("an edit that renames the field the worker answered asks them to search again", async () => {
+		const snapshot = await page
+			.context()
+			.request.get(`/api/apps/${fixture.appId}`);
+		expect(snapshot.ok()).toBe(true);
+		const { blueprint } = (await snapshot.json()) as {
+			blueprint: {
+				modules: Record<
+					string,
+					{
+						caseListConfig: {
+							searchInputs: { uuid: string; name: string }[];
+						};
+					}
+				>;
+			};
+		};
+		const field = blueprint.modules[
+			moduleUuid
+		].caseListConfig.searchInputs.find(
+			(input) => input.uuid === searchInputs.patientName,
+		);
+		if (field === undefined)
+			throw new Error("The name search field is missing.");
+		const { uuid: _uuid, ...content } = field;
+		await saveEdit(page.context().request, fixture.appId, [
+			{
+				kind: "updateSearchInput",
+				moduleUuid,
+				uuid: searchInputs.patientName,
+				searchInput: { ...content, name: `${prompt.name}_part` },
+			},
+		]);
+		await clearForm.click();
 		await expect(
 			main.getByText(
-				"The Search that supplied this form is no longer available. You can run Search again and reopen the form.",
+				"This app's Search changed after you searched, so that Search can't supply this form. You can run Search again.",
 				{ exact: true },
 			),
 		).toBeVisible({ timeout: 20_000 });
 		await expect(searchAgain).toBeVisible();
-		await expect(
-			main.getByRole("button", { name: "Reopen form", exact: true }),
-		).toHaveCount(0);
+		await expect(reopenForm).toHaveCount(0);
 		await expect(formName).toHaveCount(0);
 	});
 

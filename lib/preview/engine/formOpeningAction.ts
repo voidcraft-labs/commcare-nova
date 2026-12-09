@@ -924,11 +924,12 @@ async function readOpening(
 		if (refusal)
 			return { kind: "data-refused", reason: refusal.reason } as const;
 		/* Reopening names the same Search again, so the worker is asked to run
-		 * it again instead. */
+		 * it again, or to choose again from its results, instead. */
 		if (error instanceof SearchFrameUnavailableError)
 			return {
 				kind: "search-unavailable",
 				menu: error.menu,
+				reason: error.reason,
 				message: error.message,
 			} as const;
 		if (
