@@ -2374,9 +2374,9 @@ describe("each canonicalization's pair", () => {
 			return one.ok ? [] : one.findings.map(({ code }) => code);
 		};
 		expect(verdict(sorted)).toEqual([]);
-		expect(
-			stored(row("search-answer-column-shape").apply(sorted)),
-		).toEqual(stored(sorted));
+		expect(stored(row("search-answer-column-shape").apply(sorted))).toEqual(
+			stored(sorted),
+		);
 		const searchOnly = withCandidate(sorted, (draft) => {
 			const config =
 				draft.modules[draft.moduleOrder[0] as Uuid]?.caseListConfig;
