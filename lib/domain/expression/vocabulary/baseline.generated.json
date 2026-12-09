@@ -6080,11 +6080,11 @@
 		]
 	},
 	"form/lookup_options_source:l": {
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:abs)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:abs)": [
 			"call:abs/literal",
 			"call:abs/typed"
 		],
-		"arm-unavailable:function-arity>questions/itemset-filter-outside-predicate": [
+		"arm-unavailable:function-arity>questions/itemset-over-casedb-or-another-instance-advanced-data-source": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -6314,7 +6314,7 @@
 			"call:weighted-checklist/arity-3",
 			"call:weighted-checklist/arity-3-typed"
 		],
-		"arm-unavailable:count>questions/itemset-filter-outside-predicate(count)": [
+		"arm-unavailable:count>questions/itemset-over-casedb-or-another-instance-advanced-data-source(count)": [
 			"call:abs/node-test",
 			"call:acos/node-test",
 			"call:asin/node-test",
@@ -6381,77 +6381,77 @@
 			"collection:count-cases",
 			"collection:count-table-rows"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:acos)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:acos)": [
 			"call:acos/literal",
 			"call:acos/typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:asin)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:asin)": [
 			"call:asin/literal",
 			"call:asin/typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:atan)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:atan)": [
 			"call:atan/literal",
 			"call:atan/typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:atan2)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:atan2)": [
 			"call:atan2/literal",
 			"call:atan2/typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:boolean)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:boolean)": [
 			"call:boolean/literal",
 			"call:boolean/typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:boolean-from-string)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:boolean-from-string)": [
 			"call:boolean-from-string/literal",
 			"call:boolean-from-string/typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:ceiling)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:ceiling)": [
 			"call:ceiling/literal",
 			"call:ceiling/typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:checklist)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:checklist)": [
 			"call:checklist/literal",
 			"call:checklist/typed",
 			"call:checklist/arity-3",
 			"call:checklist/arity-3-typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:checksum)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:checksum)": [
 			"call:checksum/literal",
 			"call:checksum/typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:closest-point-on-polygon)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:closest-point-on-polygon)": [
 			"call:closest-point-on-polygon/literal",
 			"call:closest-point-on-polygon/typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:cond)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:cond)": [
 			"call:cond/literal",
 			"call:cond/typed",
 			"call:cond/arity-5",
 			"call:cond/arity-5-typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:contains)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:contains)": [
 			"call:contains/literal",
 			"call:contains/typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:cos)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:cos)": [
 			"call:cos/literal",
 			"call:cos/typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:count-selected)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:count-selected)": [
 			"call:count-selected/literal",
 			"call:count-selected/typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:decrypt-string)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:decrypt-string)": [
 			"call:decrypt-string/literal",
 			"call:decrypt-string/typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:depend)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:depend)": [
 			"call:depend/literal",
 			"call:depend/typed",
 			"call:depend/arity-2",
 			"call:depend/arity-2-typed"
 		],
-		"arm-unavailable:device-datetime-default>questions/itemset-filter-outside-predicate": [
+		"arm-unavailable:device-datetime-default>questions/itemset-over-casedb-or-another-instance-advanced-data-source": [
 			"call:device-datetime-default/literal",
 			"call:device-datetime-default/typed",
 			"call:device-datetime-default/arity-0",
@@ -6459,205 +6459,205 @@
 			"call:device-datetime-default/arity-2",
 			"call:device-datetime-default/arity-2-typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:distance)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:distance)": [
 			"call:distance/literal",
 			"call:distance/typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:distinct-values)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:distinct-values)": [
 			"call:distinct-values/literal",
 			"call:distinct-values/typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:encrypt-string)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:encrypt-string)": [
 			"call:encrypt-string/literal",
 			"call:encrypt-string/typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:ends-with)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:ends-with)": [
 			"call:ends-with/literal",
 			"call:ends-with/typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:exp)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:exp)": [
 			"call:exp/literal",
 			"call:exp/typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:floor)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:floor)": [
 			"call:floor/literal",
 			"call:floor/typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:format-date-for-calendar)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:format-date-for-calendar)": [
 			"call:format-date-for-calendar/literal",
 			"call:format-date-for-calendar/typed",
 			"call:format-date-for-calendar/arity-3",
 			"call:format-date-for-calendar/arity-3-typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:id-compress)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:id-compress)": [
 			"call:id-compress/literal",
 			"call:id-compress/typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:index-of)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:index-of)": [
 			"call:index-of/literal",
 			"call:index-of/typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:int)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:int)": [
 			"call:int/literal",
 			"call:int/typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:is-point-inside-polygon)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:is-point-inside-polygon)": [
 			"call:is-point-inside-polygon/literal",
 			"call:is-point-inside-polygon/typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:is-selected)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:is-selected)": [
 			"call:is-selected/literal",
 			"call:is-selected/typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:join)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:join)": [
 			"call:join/literal",
 			"call:join/typed",
 			"call:join/arity-2",
 			"call:join/arity-2-typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:join-chunked)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:join-chunked)": [
 			"call:join-chunked/literal",
 			"call:join-chunked/typed",
 			"call:join-chunked/arity-4",
 			"call:join-chunked/arity-4-typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:json-property)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:json-property)": [
 			"call:json-property/literal",
 			"call:json-property/typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:log)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:log)": [
 			"call:log/literal",
 			"call:log/typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:log10)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:log10)": [
 			"call:log10/literal",
 			"call:log10/typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:lower-case)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:lower-case)": [
 			"call:lower-case/literal",
 			"call:lower-case/typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:max)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:max)": [
 			"call:max/literal",
 			"call:max/typed",
 			"call:max/arity-2",
 			"call:max/arity-2-typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:min)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:min)": [
 			"call:min/literal",
 			"call:min/typed",
 			"call:min/arity-2",
 			"call:min/arity-2-typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:normalize-space)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:normalize-space)": [
 			"call:normalize-space/literal",
 			"call:normalize-space/typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:number)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:number)": [
 			"call:number/literal",
 			"call:number/typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:pi)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:pi)": [
 			"call:pi/literal",
 			"call:pi/typed"
 		],
-		"record-position:condition-expected>questions/itemset-filter-outside-predicate": [
+		"record-position:condition-expected>questions/itemset-over-casedb-or-another-instance-advanced-data-source": [
 			"call:position/literal",
 			"call:position/typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:position)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:position)": [
 			"call:position/arity-1",
 			"call:position/arity-1-typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:pow)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:pow)": [
 			"call:pow/literal",
 			"call:pow/typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:random)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:random)": [
 			"call:random/literal",
 			"call:random/typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:replace)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:replace)": [
 			"call:replace/literal",
 			"call:replace/typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:round)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:round)": [
 			"call:round/literal",
 			"call:round/typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:selected-at)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:selected-at)": [
 			"call:selected-at/literal",
 			"call:selected-at/typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:sin)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:sin)": [
 			"call:sin/literal",
 			"call:sin/typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:sleep)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:sleep)": [
 			"call:sleep/literal",
 			"call:sleep/typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:sort)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:sort)": [
 			"call:sort/literal",
 			"call:sort/typed",
 			"call:sort/arity-2",
 			"call:sort/arity-2-typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:sort-by)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:sort-by)": [
 			"call:sort-by/literal",
 			"call:sort-by/typed",
 			"call:sort-by/arity-3",
 			"call:sort-by/arity-3-typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:sqrt)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:sqrt)": [
 			"call:sqrt/literal",
 			"call:sqrt/typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:string)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:string)": [
 			"call:string/literal",
 			"call:string/typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:string-length)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:string-length)": [
 			"call:string-length/literal",
 			"call:string-length/typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:substr)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:substr)": [
 			"call:substr/literal",
 			"call:substr/typed",
 			"call:substr/arity-3",
 			"call:substr/arity-3-typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:substring-after)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:substring-after)": [
 			"call:substring-after/literal",
 			"call:substring-after/typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:substring-before)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:substring-before)": [
 			"call:substring-before/literal",
 			"call:substring-before/typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:sum)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:sum)": [
 			"call:sum/literal",
 			"call:sum/typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:tan)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:tan)": [
 			"call:tan/literal",
 			"call:tan/typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:translate)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:translate)": [
 			"call:translate/literal",
 			"call:translate/typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:upper-case)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:upper-case)": [
 			"call:upper-case/literal",
 			"call:upper-case/typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:uuid)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:uuid)": [
 			"call:uuid/literal",
 			"call:uuid/typed",
 			"call:uuid/arity-1",
 			"call:uuid/arity-1-typed"
 		],
-		"arm-unavailable:call>questions/itemset-filter-outside-predicate(call:weighted-checklist)": [
+		"arm-unavailable:call>questions/itemset-over-casedb-or-another-instance-advanced-data-source(call:weighted-checklist)": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/typed",
 			"call:weighted-checklist/arity-4",
@@ -6666,35 +6666,35 @@
 		"arm-unavailable:here>expressions-and-data/here-in-a-form": [
 			"arm:here"
 		],
-		"pattern-match-unavailable>questions/itemset-filter-outside-predicate": [
+		"pattern-match-unavailable>questions/itemset-over-casedb-or-another-instance-advanced-data-source": [
 			"arm:matches-pattern"
 		],
-		"arm-unavailable:record-pattern-length>questions/itemset-filter-outside-predicate": [
+		"arm-unavailable:record-pattern-length>questions/itemset-over-casedb-or-another-instance-advanced-data-source": [
 			"arm:matches-pattern/empty"
 		],
-		"arm-unavailable:if>questions/itemset-filter-outside-predicate": [
+		"arm-unavailable:if>questions/itemset-over-casedb-or-another-instance-advanced-data-source": [
 			"arm:if/condition",
 			"arm:if/value"
 		],
-		"arm-unavailable:switch>questions/itemset-filter-outside-predicate": [
+		"arm-unavailable:switch>questions/itemset-over-casedb-or-another-instance-advanced-data-source": [
 			"arm:switch/value"
 		],
-		"arm-unavailable:cases>questions/itemset-filter-outside-predicate(cases)": [
+		"arm-unavailable:cases>questions/itemset-over-casedb-or-another-instance-advanced-data-source(cases)": [
 			"collection:cases"
 		],
-		"arm-unavailable:project>questions/itemset-filter-outside-predicate(project)": [
+		"arm-unavailable:project>questions/itemset-over-casedb-or-another-instance-advanced-data-source(project)": [
 			"collection:project-cases",
 			"collection:project-table-rows"
 		],
-		"arm-unavailable:table-rows>questions/itemset-filter-outside-predicate(table-rows)": [
+		"arm-unavailable:table-rows>questions/itemset-over-casedb-or-another-instance-advanced-data-source(table-rows)": [
 			"collection:table-rows"
 		],
-		"arm-unavailable:places-unavailable>questions/itemset-filter-outside-predicate": [
+		"arm-unavailable:places-unavailable>questions/itemset-over-casedb-or-another-instance-advanced-data-source": [
 			"collection:locations",
 			"collection:count-locations",
 			"collection:project-locations"
 		],
-		"arm-unavailable:worker-groups>questions/itemset-filter-outside-predicate": [
+		"arm-unavailable:worker-groups>questions/itemset-over-casedb-or-another-instance-advanced-data-source": [
 			"collection:worker-groups"
 		]
 	},
