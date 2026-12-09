@@ -1202,3 +1202,102 @@ it("builds the corpus with the same native architecture as its proof shards", as
 		)?.run,
 	).toContain("python3 -m proof.native.produce");
 });
+
+// A pull request's proof shard ran its blocks and uploaded its output whatever its items did, and its job said
+// "success" while items failed inside it, so only the aggregate was red and a shard's own status meant nothing. The
+// shard now ends red, after its upload, when the lane's exit says an item failed or a claimed group was not run
+// (exit 1), naming each failed item its run recorded, and stays green on exit 0; any other exit fails the lane step
+// itself. Each step runs here as written, over a `node` that exits as the lane would and a jq that reads the
+// recorded run. The plausible failures: a shard green over failed items, a red shard that never uploaded its output
+// for the gate, and a lane step that hides the shard's own failure.
+it("ends a pull request's proof shard red, after its upload, when an item it ran failed", async () => {
+	const workflow = parse(
+		await readFile(join(WORKTREE, ".github/workflows/ci.yml"), "utf8"),
+	);
+	const steps = workflow.jobs.proof.steps as {
+		id?: string;
+		name?: string;
+		if?: string;
+		uses?: string;
+		run?: string;
+	}[];
+	const lane = steps.findIndex((step) => step.id === "lane");
+	const upload = steps.findIndex((step) =>
+		step.uses?.startsWith("actions/upload-artifact@"),
+	);
+	const verdict = steps.findIndex(
+		(step) => step.name === "Every item this shard ran passed",
+	);
+	expect(lane).toBeGreaterThan(-1);
+	expect(upload).toBeGreaterThan(lane);
+	expect(verdict).toBe(steps.length - 1);
+	expect(verdict).toBeGreaterThan(upload);
+	expect(steps[verdict]?.if).toBe(
+		expression("!cancelled() && steps.lane.outputs.status == '1'"),
+	);
+	const scratch = await mkdtemp(join(tmpdir(), "proof-shard-status-"));
+	try {
+		const bin = join(scratch, "bin");
+		await mkdir(bin);
+		await writeFile(join(bin, "node"), '#!/bin/sh\nexit "$LANE_EXIT"\n');
+		await chmod(join(bin, "node"), 0o755);
+		const exits = async (script: string, env: Record<string, string>) => {
+			try {
+				const { stdout } = await run("bash", ["-e", "-c", script], {
+					cwd: WORKTREE,
+					env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, ...env },
+				});
+				return { code: 0, stdout };
+			} catch (error) {
+				const failed = error as { code: number; stdout: string };
+				return { code: failed.code, stdout: failed.stdout };
+			}
+		};
+		for (const [code, step, status] of [
+			["0", 0, "0"],
+			["1", 0, "1"],
+			["3", 3, "3"],
+		] as const) {
+			const output = join(scratch, `output-${code}`);
+			const ran = await exits(`${steps[lane]?.run}`, {
+				LANE_EXIT: code,
+				GITHUB_OUTPUT: output,
+				RUNNER_TEMP: scratch,
+				PROOF_CLAIMS: "static",
+				SHARD: "1/2",
+				ATTEMPT: "1",
+				WORKERS: "2",
+			});
+			expect(ran.code, `the lane step on exit ${code}`).toBe(step);
+			expect(await readFile(output, "utf8")).toBe(`status=${status}\n`);
+		}
+		const temp = join(scratch, "failed");
+		await mkdir(join(temp, "proof-out"), { recursive: true });
+		const failing = [
+			"checks/test_manifest.py::test_every_item_novas_exports_use_is_classified[case-list-local]",
+			"lane/test_blocks.py::test_the_packages_keyed_by_the_reader_bundle_are_those_whose_tests_run_it",
+		];
+		await writeFile(
+			join(temp, "proof-out", "serve.json"),
+			JSON.stringify({ exit: 1, failing }),
+		);
+		const failed = await exits(`${steps[verdict]?.run}`, { RUNNER_TEMP: temp });
+		expect(failed.code).toBe(1);
+		for (const item of failing) expect(failed.stdout).toContain(`${item}\n`);
+		expect(failed.stdout).toContain("::error::2 items this shard ran failed");
+		await writeFile(
+			join(temp, "proof-out", "serve.json"),
+			JSON.stringify({ exit: 1, failing: [] }),
+		);
+		const unrun = await exits(`${steps[verdict]?.run}`, { RUNNER_TEMP: temp });
+		expect(unrun.code).toBe(1);
+		expect(unrun.stdout).toContain(
+			"::error::A group this shard claimed was not run",
+		);
+	} finally {
+		await rm(scratch, { recursive: true, force: true });
+	}
+	const gate = workflow.jobs["proofs-gate"].steps[0];
+	expect(gate.name).toBe("Every proof shard passed");
+	expect(gate.run).toContain("an item a shard ran failed");
+});
