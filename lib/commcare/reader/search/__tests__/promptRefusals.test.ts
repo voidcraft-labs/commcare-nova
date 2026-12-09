@@ -1265,6 +1265,40 @@ const CASES: readonly Case[] = [
 			],
 		],
 	},
+	// A key that is one `subcase-count` call is the count HQ compares the answer with; a key whose
+	// left side is another call, or a count already compared, stops the search for any answer.
+	...[
+		'subcase-count("parent", parent/age > 1)',
+		'(subcase-count("host", parent/age > 1))',
+	].map(
+		(name): Case => ({
+			title: `the related key ${name}, which HQ compiles as a count of related records`,
+			edit: (body) => {
+				promptsOf(body).push({ name, label: { en: "Visits" } });
+			},
+			findings: [
+				[
+					`${S}related-prompt-key-hq-reads-as-a-count-of-related-records`,
+					"search",
+					name,
+				],
+			],
+		}),
+	),
+	...[
+		'subcase-exists("parent", parent/age > 1)',
+		'subcase-count("parent", parent/age > 1) > 2',
+	].map(
+		(name): Case => ({
+			title: `the related key ${name}, which HQ's search cannot read`,
+			edit: (body) => {
+				promptsOf(body).push({ name, label: { en: "Visits" } });
+			},
+			findings: [
+				[`${S}related-prompt-key-hq-s-search-cannot-read`, "search", name],
+			],
+		}),
+	),
 ];
 
 /** The document a reading of the edited export gives, with no finding and no defect, and the

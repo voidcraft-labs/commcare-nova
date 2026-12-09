@@ -1295,8 +1295,9 @@ def test_hq_matches_the_records_own_detail_under_a_bare_at_key(hq):
 
 @pytest.mark.parametrize(
     "key", ["parent//village", "/village", "parent/village + 1", "(parent/village or x)", "parent/village < 5",
-            "parent/siteÀ"],
-    ids=["descendant-step", "absolute-path", "sum", "grouped-alternative", "ordering", "unlexed-letter"],
+            "parent/siteÀ", 'subcase-exists("parent", parent/age > 1)', 'subcase-count("parent", parent/age > 1) > 2'],
+    ids=["descendant-step", "absolute-path", "sum", "grouped-alternative", "ordering", "unlexed-letter",
+         "related-records-exist", "compared-count"],
 )
 def test_hq_refuses_any_answer_to_a_related_key_its_search_cannot_read(hq, key):
     """HQ compiles ``<key> = "<answer>"`` for a request key holding ``/`` (``utils.py::CaseSearchQueryBuilder._get_query``,
@@ -1308,9 +1309,14 @@ def test_hq_refuses_any_answer_to_a_related_key_its_search_cannot_read(hq, key):
     reading the key's last step as a property anyway, or leaving the key out, so the field would search."""
     from corehq.apps.case_search.exceptions import CaseFilterError
 
-    from proof.checks.manifest_value_classes import _key_joins_conditions, _reads_related_request_path
+    from proof.checks.manifest_value_classes import (
+        _key_counts_related_records,
+        _key_joins_conditions,
+        _reads_related_request_path,
+    )
 
     assert not _reads_related_request_path(key) and not _key_joins_conditions(key)
+    assert not _key_counts_related_records(key)
     ranged = "__range__2025-01-01__2025-01-31"
     configuration = Configuration(case_search_enabled=True, flags=frozenset({"CASE_SEARCH_RELATED_LOOKUPS"}))
     with hq_check(configuration) as (state, _):
@@ -1333,3 +1339,25 @@ def test_hq_compiles_a_related_key_joining_conditions_as_a_query_of_its_own(hq):
         for key in ("parent/visits > 5 or village", "parent/visits < 5 and village"):
             assert _key_joins_conditions(key)
             _built_search(state, ((key, "north"),))
+
+
+def test_hq_compiles_a_related_key_counting_related_records_against_its_answer(hq):
+    """A key holding ``/`` that is one ``subcase-count`` call is the left side of the query HQ compiles from
+    ``<key> = "<answer>"`` (``utils.py::CaseSearchQueryBuilder._get_query``), which HQ compiles as a count of related
+    records before any property comparison (``filter_dsl.py::build_filter_from_ast``, ``_is_subcase_count``): a whole
+    number answer searches, and any other answer raises (``subcase_functions.py::_extract_subcase_query_parts``:
+    ``int(case_count)``). Nova keeps this class held-new. The plausible failures: HQ raising for every answer, which
+    would make it a refusal, or searching by any answer."""
+    from corehq.apps.case_search.exceptions import CaseFilterError
+
+    from proof.checks.manifest_value_classes import _key_counts_related_records
+
+    configuration = Configuration(case_search_enabled=True, flags=frozenset({"CASE_SEARCH_RELATED_LOOKUPS"}))
+    with hq_check(configuration) as (state, _):
+        for key in ('subcase-count("parent", parent/age > 1)', '(subcase-count("parent", parent/age > 1))'):
+            assert _key_counts_related_records(key)
+            for count in ("3", "0"):
+                _built_search(state, ((key, count),))
+            for answer in ("north", "2.5"):
+                with pytest.raises(CaseFilterError):
+                    _built_search(state, ((key, answer),))

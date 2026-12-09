@@ -654,8 +654,9 @@ under a key Core's locale reader cannot find, or stops. An active name holding
 `/` that HQ's search reads as no related property is refused
 (`related-prompt-key-hq-s-search-cannot-read`): HQ compiles `<key> = "<answer>"`
 and raises for any answer. One that joins conditions with `and` or `or`
-(`nativeFilters.ts::searchKeyJoinsConditions`) is held-new: HQ compiles it as a
-query of its own.
+(`nativeFilters.ts::searchKeyJoinsConditions`), or is one `subcase-count` call
+(`nativeFilters.ts::searchKeyCountsRelatedRecords`, the answer the count it
+compares with), is held-new: HQ compiles it as a query of its own.
 
 `matchingResolver` answers a key the map holds with its UUID and gives any other key a UUID the
 map holds under no key (`identity.ts::freeEntityUuid`): a map holds a renamed entity's UUID, minted

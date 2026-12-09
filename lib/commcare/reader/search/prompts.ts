@@ -86,6 +86,7 @@ import {
 	isLiteralRelatedDateRangeKey,
 	isNativeLiteralSearchProperty,
 	isNativeRelatedSearchParameter,
+	searchKeyCountsRelatedRecords,
 	searchKeyJoinsConditions,
 } from "../../suite/case-search/nativeFilters";
 import {
@@ -217,6 +218,10 @@ export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 	),
 	relatedNameConditions: refuse(
 		`${S}related-prompt-key-hq-reads-as-several-conditions`,
+		"schema:CaseSearchProperty.name",
+	),
+	relatedNameCount: refuse(
+		`${S}related-prompt-key-hq-reads-as-a-count-of-related-records`,
 		"schema:CaseSearchProperty.name",
 	),
 	nameContainsApostrophe: refuse(
@@ -2664,7 +2669,8 @@ function readPrompt(
 			// (`_x`, `date-opened`, `@status`). A path HQ's search reads as no related property is
 			// refused: HQ places the key before `= "<answer>"` and compiles it
 			// (`case_search/utils.py::CaseSearchQueryBuilder._get_query`), which stops the search
-			// for any answer unless the key itself joins conditions with `and` or `or`.
+			// for any answer unless the key itself joins conditions with `and` or `or`, or is one
+			// `subcase-count` call the answer gives the count of.
 			if (
 				!projectService &&
 				!exclude &&
@@ -2680,7 +2686,9 @@ function readPrompt(
 						? P.nameOutside
 						: searchKeyJoinsConditions(name)
 							? P.relatedNameConditions
-							: P.relatedNameUnread,
+							: searchKeyCountsRelatedRecords(name)
+								? P.relatedNameCount
+								: P.relatedNameUnread,
 				);
 		}
 	}

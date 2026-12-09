@@ -889,6 +889,7 @@
 		"hq-search/eight-link-date-field-named-by-a-parent-path",
 		"hq-search/field-from-a-mobile-report",
 		"hq-search/field-hint",
+		"hq-search/field-key-counting-related-records",
 		"hq-search/field-key-hq-search-cannot-read",
 		"hq-search/field-key-joining-two-conditions",
 		"hq-search/field-matching-the-owner",

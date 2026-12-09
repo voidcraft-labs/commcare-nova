@@ -9037,6 +9037,13 @@ def _held_new():
                      f"{prompts}/name"),
             accepted("app", search(name="parent/visits > 5 or village"), "schema:CaseSearchProperty.name",
                      f"{prompts}/name"),
+            # A count of related records is a query HQ compiles; another function call on the left is not.
+            accepted("app", search(name='subcase-count("parent", parent/age > 1)'), "schema:CaseSearchProperty.name",
+                     f"{prompts}/name"),
+            refused("app", search(name='subcase-exists("parent", parent/age > 1)'), "schema:CaseSearchProperty.name",
+                    f"{prompts}/name"),
+            refused("app", search(name='subcase-count("parent", parent/age > 1) > 2'), "schema:CaseSearchProperty.name",
+                    f"{prompts}/name"),
             *(accepted("app", search(name=key), "schema:CaseSearchProperty.name", f"{prompts}/name")
               for key in ("parent/dob", "parent/" * 8 + "village", "parent/ name", "(parent)/name", "parent/ns:district",
                           "parent/village[1]", "parent//host/name", "_x", "zone=code")),
@@ -9049,6 +9056,16 @@ def _held_new():
             *(accepted("app", search(name=key), "schema:CaseSearchProperty.name", f"{prompts}/name")
               for key in ("parent//dob", "(parent/village or x)", "parent/dob", "village or x")),
             accepted("app", search(name="parent/visits > 5 or village", exclude=True),
+                     "schema:CaseSearchProperty.name", f"{prompts}/name"),
+        ),
+        "case-search/related-prompt-key-hq-reads-as-a-count-of-related-records": (
+            *(refused("app", search(name=key), "schema:CaseSearchProperty.name", f"{prompts}/name")
+              for key in ('subcase-count("parent", parent/age > 1)', '(subcase-count("host", parent/age > 1))')),
+            *(accepted("app", search(name=key), "schema:CaseSearchProperty.name", f"{prompts}/name")
+              for key in ('subcase-exists("parent", parent/age > 1)', 'subcase-count("parent", parent/age > 1) > 2',
+                          'subcase-count("parent", age > 1)', "parent/visits > 5 or village", "parent//dob",
+                          "parent/dob")),
+            accepted("app", search(name='subcase-count("parent", parent/age > 1)', exclude=True),
                      "schema:CaseSearchProperty.name", f"{prompts}/name"),
         ),
         "case-search/date-range-matching-a-related-case-property": (
