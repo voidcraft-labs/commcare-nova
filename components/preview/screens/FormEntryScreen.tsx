@@ -29,6 +29,7 @@ import {
 import { withNavigationWidth } from "@/lib/preview/engine/previewDevice";
 import type { PreviewScreen } from "@/lib/preview/engine/types";
 import { useCases } from "@/lib/preview/hooks/useCaseDataBinding";
+import { useCaseListRegistrationAdmission } from "@/lib/preview/hooks/useCaseListRegistrationAdmission";
 import { usePreviewMenuSource } from "@/lib/preview/hooks/usePreviewMenuSource";
 import {
 	usePreviewStandingSearchesForEntry,
@@ -71,6 +72,7 @@ import { manualSearch } from "@/lib/session/previewSearchState";
 import { useBuilderSessionApi } from "@/lib/session/provider";
 import type { PreviewCaseChoice } from "@/lib/session/types";
 import { PreviewDataRefusalPanel } from "../shared/PreviewDataRefusal";
+import { CaseListRegistrationRefusal } from "./CaseListRegistrationRefusal";
 import { CaseListScreen } from "./CaseListScreen";
 import { FormScreen } from "./FormScreen";
 import { FORM_PRIMARY_ACTION_CLS } from "./formActionButtonStyles";
@@ -108,6 +110,10 @@ export function FormEntryScreen({
 		target?.formUuid === screen.formUuid &&
 		target.entryChoices !== undefined &&
 		entryWalksChoices(doc, screen.formUuid);
+	const noMatchesAdmission = useCaseListRegistrationAdmission(
+		screen.moduleUuid,
+		screen.formUuid,
+	);
 	if (
 		mode === "preview" &&
 		resumed?.formUuid === screen.formUuid &&
@@ -149,6 +155,17 @@ export function FormEntryScreen({
 			/>
 		);
 	}
+	/* The registration a case list offers only after its search found
+	 * nothing, reached without that empty search, is refused before any
+	 * opening is asked for: there is no Search for the server to sign it
+	 * on, and the refusal says how to reach it. */
+	if (mode === "preview" && noMatchesAdmission.kind === "refused")
+		return (
+			<CaseListRegistrationRefusal
+				reason={noMatchesAdmission.reason}
+				moduleUuid={screen.moduleUuid}
+			/>
+		);
 	if (
 		mode !== "preview" ||
 		!(

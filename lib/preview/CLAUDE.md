@@ -2335,12 +2335,17 @@ wire's `case_list_form`) is admitted or refused by
 reads the module's slot, and both screens ask it. Results renders the **Register** action inside the
 empty notice only while `noMatchesActionAvailable` (completed with zero
 matches); pressing it sets `previewCaseTarget.searchLaunch = { moduleUuid,
-attempt }` and opens the form. `FormScreen` admits the form only for a launch
+attempt }` and opens the form. The form is admitted only for a launch
 naming its own module and the CURRENT completed empty attempt; a direct URL,
 another module's launch, a search still running or failed, matches found, or a
-launch a later search superseded shows the refusal panel ("This form opens
-after a search finds no matches" plus the next step and **Go to Search**),
-and the engine never activates. An admitted launch hands the attempt's answers
+launch a later search superseded shows the refusal panel
+(`components/preview/screens/CaseListRegistrationRefusal.tsx`: "This form
+opens after a search finds no matches" plus the next step and **Go to
+Search**), and the engine never activates. `FormEntryScreen` reads the same
+admission (`hooks/useCaseListRegistrationAdmission.ts`) before it asks for the
+form's signed opening, which this form always needs, so a refused entry shows
+that panel rather than the opening's answer that the Search is no longer
+available, and `FormScreen` reads it again before it runs the form. An admitted launch hands the attempt's answers
 to `useFormEngine → engineController → FormEngine.runtimeOptions.searchAnswers`:
 `xpathInstances.ts::searchInputXPathInstance` synthesizes the
 `search-input:results:inline` instance beside `commcaresession`, and

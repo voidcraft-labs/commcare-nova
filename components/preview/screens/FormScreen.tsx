@@ -97,8 +97,6 @@ import {
 import {
 	caseListActionCreatedDatum,
 	caseListActionReturn,
-	caseListRegistrationAdmission,
-	caseListRegistrationRefusalCopy,
 	formOpensSearchScreen,
 	readFormSearchAnswers,
 	registeredCaseOnDevice,
@@ -182,6 +180,7 @@ import {
 } from "@/lib/preview/hooks/caseDataInvalidation";
 import { showFrameFirstMenu } from "@/lib/preview/hooks/showFrameFirstMenu";
 import { useCaseData, useCases } from "@/lib/preview/hooks/useCaseDataBinding";
+import { useCaseListRegistrationAdmission } from "@/lib/preview/hooks/useCaseListRegistrationAdmission";
 import { useEngineEntry } from "@/lib/preview/hooks/useEngineEntry";
 import { useFormEngine } from "@/lib/preview/hooks/useFormEngine";
 import {
@@ -269,6 +268,7 @@ import { SectionPage } from "../form/sections/SectionPage";
 import { SectionStepper } from "../form/sections/SectionPagerControls";
 import { useFormPaging } from "../form/sections/useFormPaging";
 import { useScrolledSection } from "../form/sections/useScrolledSection";
+import { CaseListRegistrationRefusal } from "./CaseListRegistrationRefusal";
 import {
 	FORM_PRIMARY_ACTION_CLS,
 	FORM_QUIET_ACTION_CLS,
@@ -859,32 +859,13 @@ function ReadyFormScreen({
 	 * keyed to a case writes that search afresh, and carries it on
 	 * (`lib/routing/previewSearchHistory.ts`). */
 	const letSubmittedSearchesGo = endPreviewStandingSearches;
-	const searchLaunch =
-		previewCaseTarget?.formUuid === formUuid
-			? previewCaseTarget.searchLaunch
-			: undefined;
-	/* The case list whose Register action opened this entry of this form,
-	 * which decides where it returns (`caseListActionReturn`). The
-	 * launch names the form it opened and ends at any location off its path,
-	 * so this form reached any other way reads none. */
-	const noMatchesAdmission = useMemo(
-		() =>
-			caseListRegistrationAdmission({
-				doc: menuSource.doc,
-				formUuid,
-				moduleUuid,
-				launch: searchLaunch,
-				actionHost: caseListRegistrationLaunch?.hostModuleUuid,
-				searchState,
-			}),
-		[
-			menuSource.doc,
-			formUuid,
-			moduleUuid,
-			searchLaunch,
-			caseListRegistrationLaunch?.hostModuleUuid,
-			searchState,
-		],
+	/* Whether the Register action on an empty search opened this entry
+	 * (`useCaseListRegistrationAdmission`). The launch names the form it
+	 * opened and ends at any location off its path, so this form reached any
+	 * other way is refused. */
+	const noMatchesAdmission = useCaseListRegistrationAdmission(
+		moduleUuid,
+		formUuid,
 	);
 	/* The search context keeps the screen's answers (a date range as its
 	 * two bounds); the engine's search-input instance holds one field per
@@ -3772,36 +3753,13 @@ function ReadyFormScreen({
 	 * arrive through the Register action on an empty search: the device has
 	 * no other door to it (`<menu relevant="false()">`), so neither does
 	 * Preview. Edit mode keeps the authoring surface. */
-	if (mode === "preview" && noMatchesAdmission.kind === "refused") {
-		const copy = caseListRegistrationRefusalCopy(noMatchesAdmission.reason);
+	if (mode === "preview" && noMatchesAdmission.kind === "refused")
 		return (
-			<div className="flex h-full items-center justify-center px-6 py-10">
-				<div
-					role="status"
-					data-no-matches-refusal={noMatchesAdmission.reason}
-					className="flex max-w-md flex-col items-start gap-4 rounded-2xl border border-pv-input-border bg-pv-surface p-6 shadow-sm"
-				>
-					<div className="space-y-2">
-						<h2 className="text-lg font-semibold text-nova-text">
-							{copy.title}
-						</h2>
-						<p className="text-sm leading-relaxed text-nova-text-secondary">
-							{copy.description}
-						</p>
-					</div>
-					<button
-						type="button"
-						onClick={() => {
-							if (moduleUuid !== undefined) navigate.openCaseList(moduleUuid);
-						}}
-						className={FORM_PRIMARY_ACTION_CLS}
-					>
-						Go to Search
-					</button>
-				</div>
-			</div>
+			<CaseListRegistrationRefusal
+				reason={noMatchesAdmission.reason}
+				moduleUuid={moduleUuid}
+			/>
 		);
-	}
 
 	/* A device reaches this form only through its search, so with no
 	 * completed search the engine does not activate and the form offers the
