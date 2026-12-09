@@ -11542,7 +11542,7 @@
 		"id": "menus-and-case-lists/first-menu-registration-return-carrying-a-case-into-another-command",
 		"area": "menus-and-case-lists",
 		"section": "Case selection extras",
-		"item": "the return carries the first menu's case from a registration whose session holds a case under its ID or of its type, or into a command that reads that ID as a different number of cases",
+		"item": "the return carries the first menu's case from a registration whose session holds a case under its ID or of its type",
 		"surfaceKeys": [
 			"schema:AdvancedModule.case_list_form",
 			"schema:CaseListForm",

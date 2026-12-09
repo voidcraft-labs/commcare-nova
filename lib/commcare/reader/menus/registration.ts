@@ -174,8 +174,8 @@ const REGISTRATION = {
 		`${M}/first-menu-registration-return-without-a-compatible-case`,
 		"schema:Module.case_list_form",
 	),
-	/** The return carries a first-menu case the registration's session holds, or one another
-	 *  command reads as a different number of cases. */
+	/** The return carries a first-menu case the registration's session holds, under its ID
+	 *  or of its type, into a host of another type or a command that reads it differently. */
 	carriesFirstMenuCase: refuse(
 		`${M}/first-menu-registration-return-carrying-a-case-into-another-command`,
 		"schema:Module.case_list_form",
