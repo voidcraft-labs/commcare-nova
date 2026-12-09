@@ -23,6 +23,47 @@ def _set_each(authoring, app_id, *values):
         ops.set_json(authoring, app_id, pointer, value)
 
 
+def advanced_menu_following_a_modifier_letter_index_beside_two_household_links(authoring, app_id):
+    """Member visits choosing its member through the household load's index ``ʰparent``, a name HQ's advanced
+    form keeps unchecked (``models/forms.py``, ``CaseIndex.reference_id``), while the app's Household follow-up
+    opens a member under ``parent`` and a second under ``household``: Nova names no one link for the chain."""
+    _set_each(
+        authoring,
+        app_id,
+        ("/modules/1/forms/0/actions/load_update_cases/1/case_index/reference_id", "ʰparent"),
+        (
+            "/modules/0/forms/1/actions/subcases/-",
+            {
+                "case_type": "member",
+                "name_update": {
+                    "question_path": "/data/new_member",
+                    "update_mode": "always",
+                    "doc_type": "ConditionalCaseUpdate",
+                },
+                "repeat_context": "",
+                "relationship": "child",
+                "condition": {
+                    "type": "always",
+                    "question": None,
+                    "answer": None,
+                    "operator": "=",
+                    "doc_type": "FormActionCondition",
+                },
+                "reference_id": "household",
+                "case_properties": {},
+                "close_condition": {
+                    "type": "never",
+                    "question": None,
+                    "answer": None,
+                    "operator": "=",
+                    "doc_type": "FormActionCondition",
+                },
+                "doc_type": "OpenSubCaseAction",
+            },
+        ),
+    )
+
+
 def advanced_menu_with_a_narrowed_case_list_item(authoring, app_id):
     """Member visits offering its case list as a menu item, the list narrowed by a filter."""
     _set_each(
@@ -456,6 +497,14 @@ def explicitly_evaluated_callout(authoring, app_id):
 def callout_with_unspaced_integer_sum(authoring, app_id):
     """The legacy worker mode sends the exact saved calculation spelling."""
     named_callout(authoring, app_id, value="1+2")
+
+
+def callout_without_a_name(authoring, app_id):
+    """Patients' fixed-text lookup with an empty name, as HQ's import keeps it: the Case List page asks for a
+    name (``case_list_lookup.html``, a required input), and HQ's build then writes the lookup with none
+    (``suite_xml/sections/details.py``, ``name=detail.lookup_name or None``)."""
+    fixed_text_callout(authoring, app_id)
+    ops.set_json(authoring, app_id, "/modules/0/case_details/short/lookup_name", "")
 
 
 def callout_with_partly_spaced_integer_sum(authoring, app_id):
@@ -1444,6 +1493,13 @@ def tile_grouped_by_a_child_connection(authoring, app_id):
 def tile_grouped_by_the_first_connection_s_kind(authoring, app_id):
     """Cases grouped by the kind of their first connection, whatever its name."""
     _tile_grouped_by_index(authoring, app_id, "*[1]/@relationship", with_body=True)
+
+
+def tile_grouped_by_a_connection_that_has_a_kind(authoring, app_id):
+    """Cases grouped by their parent connection where it carries a kind, a test on the attribute's presence
+    (``parent[@relationship]``) that HQ's Case List page keeps as typed (``views/modules.py``,
+    ``CaseTileGroupConfig.index_identifier``)."""
+    _tile_grouped_by_index(authoring, app_id, "parent[@relationship]", with_body=True)
 
 
 def tile_heading_above_the_core_integer(authoring, app_id):

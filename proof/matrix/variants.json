@@ -3112,6 +3112,21 @@
 		]
 	},
 	{
+		"id": "hq-advanced/advanced-menu-following-a-modifier-letter-index-beside-two-household-links",
+		"base": "hq-advanced",
+		"entry": "menus-and-case-lists/advanced-module-nova-would-write-as-a-basic-one",
+		"standing": "not-yet",
+		"place": {
+			"kind": "menu",
+			"menu": 1,
+			"name": "Member visits"
+		},
+		"change": {
+			"op": "named",
+			"name": "advanced_menu_following_a_modifier_letter_index_beside_two_household_links"
+		}
+	},
+	{
 		"id": "hq-advanced/advanced-inline-search-with-an-excluded-prompt",
 		"base": "hq-advanced",
 		"entry": "menus-and-case-lists/advanced-inline-search-without-entry-query",
@@ -7347,6 +7362,31 @@
 		]
 	},
 	{
+		"id": "hq-case-lists/calculated-column-counts-each-case-s-saved-values",
+		"base": "hq-case-lists",
+		"entry": "menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression",
+		"standing": "not-yet",
+		"place": {
+			"kind": "case-list",
+			"menu": 0,
+			"name": "Patients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/case_details/short/columns/-",
+			"value": {
+				"doc_type": "DetailColumn",
+				"model": "case",
+				"field": "count(*)",
+				"header": {
+					"en": "Saved values"
+				},
+				"format": "plain",
+				"useXpathExpression": true
+			}
+		}
+	},
+	{
 		"id": "hq-case-lists/calculated-column-counts-against-computed-text",
 		"base": "hq-case-lists",
 		"entry": "menus-and-case-lists/usexpathexpression-field-xpath-lifting-into-valueexpression",
@@ -10729,6 +10769,22 @@
 				"value": "div"
 			}
 		]
+	},
+	{
+		"id": "hq-case-lists/filter-counts-each-case-s-saved-values",
+		"base": "hq-case-lists",
+		"entry": "menus-and-case-lists/detail-filter-value-outside-predicate",
+		"standing": "not-yet",
+		"place": {
+			"kind": "case-list",
+			"menu": 0,
+			"name": "Patients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/case_details/short/filter",
+			"value": "count(*) > 5"
+		}
 	},
 	{
 		"id": "hq-case-lists/filter-divides-by-the-count-of-a-different-case-type",
@@ -14179,6 +14235,21 @@
 		]
 	},
 	{
+		"id": "hq-case-lists/callout-without-a-name",
+		"base": "hq-case-lists",
+		"entry": "menus-and-case-lists/lookup-enabled-lookup-action",
+		"standing": "not-yet",
+		"place": {
+			"kind": "case-list",
+			"menu": 0,
+			"name": "Patients"
+		},
+		"change": {
+			"op": "named",
+			"name": "callout_without_a_name"
+		}
+	},
+	{
 		"id": "hq-case-lists/callout-with-partly-spaced-integer-sum",
 		"base": "hq-case-lists",
 		"entry": "menus-and-case-lists/lookup-extras-global-calculations",
@@ -17251,6 +17322,21 @@
 				}
 			}
 		]
+	},
+	{
+		"id": "hq-case-lists/tile-grouped-by-a-connection-that-has-a-kind",
+		"base": "hq-case-lists",
+		"entry": "menus-and-case-lists/case-tile-group-identifier-outside-an-xml-element-name",
+		"standing": "not-yet",
+		"place": {
+			"kind": "case-list",
+			"menu": 1,
+			"name": "Follow-ups"
+		},
+		"change": {
+			"op": "named",
+			"name": "tile_grouped_by_a_connection_that_has_a_kind"
+		}
 	},
 	{
 		"id": "hq-case-lists/tile-grouped-by-an-index-relationship",
@@ -27524,6 +27610,24 @@
 				"value": "m"
 			}
 		]
+	},
+	{
+		"id": "hq-expressions/finished-after-a-time-finer-than-a-millisecond",
+		"base": "hq-expressions",
+		"entry": "expressions-and-data/a-form-expression-outside-what-nova-types",
+		"standing": "not-yet",
+		"place": {
+			"kind": "question",
+			"menu": 0,
+			"form": 0,
+			"menuName": "Checks",
+			"formName": "Survey",
+			"path": "language"
+		},
+		"change": {
+			"op": "named",
+			"name": "finished_after_a_time_finer_than_a_millisecond"
+		}
 	},
 	{
 		"id": "hq-expressions/text-with-literal-prefix-greater-than-text",

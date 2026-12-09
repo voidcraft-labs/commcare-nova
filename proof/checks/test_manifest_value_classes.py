@@ -9664,6 +9664,12 @@ def _held_new():
                 "schema:CaseTileGroupConfig.index_identifier",
                 f"{short}/case_tile_group/index_identifier",
             ),
+            refused(
+                "app",
+                tile("parent[@relationship]"),
+                "schema:CaseTileGroupConfig.index_identifier",
+                f"{short}/case_tile_group/index_identifier",
+            ),
             accepted(
                 "app", tile("parent[current()/index/* = 'test']"),
                 "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
@@ -10368,6 +10374,7 @@ def _case_list_lookup_shapes():
         ),
         "menus-and-case-lists/lookup-enabled-lookup-action": (
             use(refused, "lookup_action", lookup_action=""),
+            use(refused, "lookup_action", lookup_name=""),
             use(accepted, "lookup_action", lookup_extras=dynamic),
             use(accepted, "lookup_action", lookup_extras=[{"key": "mode", "value": "1+ 2"}]),
             use(accepted, "lookup_action", lookup_extras=[{"key": "mode", "value": "1+2"}]),
