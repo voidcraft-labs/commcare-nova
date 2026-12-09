@@ -4,10 +4,10 @@
  * A form opens on the Search the worker ran only where the saved app is the
  * document that Search ran on (`submissionSearchFrames.ts`). Here the worker
  * searches, finds nothing and opens the registration the menu offers, and
- * the author saves an edit to the app from another tab. The open form's
- * opening is asked for again on the edited app, its Search is no evidence
- * for it, and the form says so with Search again in place of Reopen form,
- * since reopening would name the same Search. Search again opens the menu's
+ * the author saves an edit to the app from another tab. Clear form starts a
+ * fresh entry, whose opening is asked for on the edited app: its Search is no
+ * evidence for it, and the form says so with Search again in place of Reopen
+ * form, since reopening would name the same Search. Search again opens the menu's
  * Search screen (`menuProjection.ts::previewSearchAgainReturn`: the form's
  * own menu, the list it returns to), and the Search the worker runs there
  * opens the form again, which then submits on it.
@@ -41,8 +41,10 @@ test("a form whose Search an edit retired searches again and opens on the new Se
 		name: register.actionLabel,
 		exact: true,
 	});
+	// The running question is "Question 1. Name", marked required where the
+	// case's name comes from it; the form's own title input is "Form name".
 	const formName = main.getByRole("textbox", {
-		name: new RegExp(`${register.nameFieldLabel}$`),
+		name: new RegExp(`^Question 1\\. ${register.nameFieldLabel}\\b`),
 	});
 	const searchAgain = main.getByRole("button", {
 		name: "Search again",
@@ -60,7 +62,8 @@ test("a form whose Search an edit retired searches again and opens on the new Se
 		await expect(formName).toHaveValue(unmatchedName, { timeout: 20_000 });
 	});
 
-	await test.step("an edit saved from another tab leaves the form's Search behind", async () => {
+	await test.step("after an edit saved from another tab, a fresh entry finds its Search behind", async () => {
+		const edited = `${register.formName} today`;
 		const peer = await page.context().newPage();
 		const peerGuard = await attachErrorGuard(peer, baseURL);
 		try {
@@ -72,7 +75,7 @@ test("a form whose Search an edit retired searches again and opens on the new Se
 					response.request().method() === "PUT" &&
 					new URL(response.url()).pathname === `/api/apps/${fixture.appId}`,
 			);
-			await title.fill(`${register.formName} today`);
+			await title.fill(edited);
 			await title.press("Enter");
 			expect((await saved).ok()).toBe(true);
 			await closePageWithUnload(peer);
@@ -80,7 +83,12 @@ test("a form whose Search an edit retired searches again and opens on the new Se
 		} finally {
 			await closePageWithUnload(peer);
 		}
-		// The running form asks for its opening again on the edited app.
+		// The running form folds the edit in and keeps the entry it opened.
+		await expect(
+			main.getByRole("textbox", { name: "Form name", exact: true }),
+		).toHaveValue(edited, { timeout: 20_000 });
+		await expect(formName).toHaveValue(unmatchedName);
+		await main.getByRole("button", { name: "Clear form", exact: true }).click();
 		await expect(
 			main.getByText(
 				"The Search that supplied this form is no longer available. You can run Search again and reopen the form.",
