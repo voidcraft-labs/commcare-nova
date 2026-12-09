@@ -357,7 +357,8 @@ describe("a change of the chosen case after a create that may name it as another
 	// own declaration in the catalog
 	// (`caseOperationMutations.ts::caseOperationCatalogMutations`), and the
 	// whole gate admits it. A type that declares it a number refuses a text
-	// answer, as it does without a retype (`FIELD_KIND_PROPERTY_TYPE_MISMATCH`).
+	// answer in the retyping block itself, as it does without a retype
+	// (`FIELD_KIND_PROPERTY_TYPE_MISMATCH`); see the same-block note below.
 	function retyped(declared: Parameters<typeof app>[1]) {
 		const base = app([own], declared);
 		const retyping = later({
@@ -511,6 +512,74 @@ describe("a change of a case that may hold several types, beyond the met types",
 		},
 	);
 
+	// A reading learns the other type's number from the answer the type
+	// change saves there, and names the later update not yet held.
+	it("names the later update after a conditional type change not yet where the other type declares the property a number", async () => {
+		const counted = later({
+			retype: "visit",
+			retypeCondition: eq(answer, literal("retype")),
+			writes: [{ property: "outcome", value: term(formField(COUNT)) }],
+		});
+		const doc = app([own, counted, after], { data_type: "int" });
+		expect(findings(doc)).toEqual([]);
+		expect(unlike(doc)).toContain(AFTER);
+		expect(await notYet(doc)).toEqual([UNLIKE]);
+	});
+
+	// A create whose type a condition chooses, then an update of the case it
+	// makes: the update reaches either type.
+	const chosenCreate = {
+		uuid: CREATE,
+		id: "mk",
+		action: "create",
+		caseType: "patient",
+		name: answer,
+		target: { kind: "new" },
+		typeChoice: { condition: eq(answer, literal("visit")), otherwise: "visit" },
+	} as CaseOperation;
+	const afterCreate = {
+		...after,
+		target: { kind: "op", opUuid: CREATE },
+	} as CaseOperation;
+
+	it.each([
+		["declares the property nowhere", null, [AFTER]],
+		["declares it as text", {}, []],
+		["declares it as a number", { data_type: "int" }, [AFTER]],
+	] as const)(
+		"holds an update of a create whose type a condition chooses, where the other type %s",
+		(_, declared, named) => {
+			const doc = app([own, chosenCreate, afterCreate], declared);
+			expect(met(doc).get(AFTER)).toBeUndefined();
+			expect(types(doc, AFTER)).toEqual(["patient", "visit"]);
+			expect(findings(doc)).toEqual([]);
+			expect(unlike(doc)).toEqual(named);
+		},
+	);
+
+	// A menu whose list offers a second type: the chosen case may be either.
+	function severalSessionTypes(declared: Parameters<typeof app>[1]) {
+		return produce(app([own, after], declared), (draft) => {
+			const config = draft.modules[MODULE].caseListConfig;
+			if (config === undefined) throw new Error("The menu has no case list.");
+			config.additionalCaseTypes = ["visit"];
+		});
+	}
+
+	it.each([
+		["declares the property nowhere", null, [AFTER]],
+		["declares it as text", {}, []],
+		["declares it as a number", { data_type: "int" }, [AFTER]],
+	] as const)(
+		"holds an update of the chosen case of a menu that offers two types, where the other type %s",
+		(_, declared, named) => {
+			const doc = severalSessionTypes(declared);
+			expect(types(doc, AFTER)).toEqual(["patient", "visit"]);
+			expect(findings(doc)).toEqual([]);
+			expect(unlike(doc)).toEqual(named);
+		},
+	);
+
 	it("refuses a later update after a conditional type change where the other type declares the property as a date", () => {
 		const doc = app([own, conditional, after], { data_type: "date" });
 		expect(findings(doc)).toEqual([
@@ -528,11 +597,16 @@ describe("a change of a case that may hold several types, beyond the met types",
 		expect(unlike(doc)).toEqual([]);
 	});
 
-	// A write in the same block as a type change that may give a type
-	// declaring the property a number is typed by that type: the operation's
-	// own expression check refuses a text answer there, as the field's own rule
-	// does for the conditional spelling (`FIELD_KIND_PROPERTY_TYPE_MISMATCH`,
-	// above). The several-type mode reaches only a later change.
+	// Today's gate: a write in the same block as a type change that may give
+	// a type declaring the property a number is typed by that type, so the
+	// operation's own expression check refuses a text answer, as the field's
+	// own rule does for the conditional spelling
+	// (`FIELD_KIND_PROPERTY_TYPE_MISMATCH`, above), while a later change of a
+	// case a conditional type change may have retyped is held (the describe
+	// above). Both leave the case under either type with the text as written.
+	// Whether the 2026-12-08 retype ruling holds a write in the retyping
+	// block itself is not decided; these two tests record the gate as it is,
+	// not a refusal the ruling asks for.
 	it("refuses a text write whose type change may choose a type that declares the property a number", () => {
 		const doc = app([own, chosen], { data_type: "int" });
 		expect(findings(doc)).toEqual([
