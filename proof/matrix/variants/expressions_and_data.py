@@ -1442,5 +1442,6 @@ def link_reads_the_counts_beside_an_opening_value_named_for_them(authoring, app_
     ops.set_json(authoring, app_id, f"{short}/lookup_enabled", True)
     ops.set_json(authoring, app_id, f"{short}/lookup_action", "org.nova.proof.CASE_LOOKUP")
     ops.set_json(authoring, app_id, f"{short}/lookup_name", "Find a member")
+    ops.set_json(authoring, app_id, f"{short}/lookup_extras", [{"key": "mode", "value": "'members'"}])
     ops.set_json(authoring, app_id, f"{short}/lookup_responses", [{"key": "first"}])
     _link_beside_an_opening_value_named_fingerprintquery(authoring, app_id)
