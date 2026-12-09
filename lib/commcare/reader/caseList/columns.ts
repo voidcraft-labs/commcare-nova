@@ -726,6 +726,8 @@ export interface ColumnExpressionSource {
 	readonly key: string;
 	/** The column's own read claims the node (`PendingExpression.readerClaimed`). */
 	readonly readerClaimed?: true;
+	/** The text expands the property name the node holds (`PendingExpression.expandsAPropertyName`). */
+	readonly expandsAPropertyName?: true;
 }
 
 /** `Omit` over each arm of a union. */
@@ -1794,7 +1796,10 @@ function readGeneralCalculation(
 					mode: { target: "hq-json", interpolation: "none" },
 					place: column.place,
 					key: "schema:DetailColumn.field",
-					...(!calculated && { readerClaimed: true as const }),
+					...(!calculated && {
+						readerClaimed: true as const,
+						expandsAPropertyName: true as const,
+					}),
 				},
 			}
 		: undefined;
