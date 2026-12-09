@@ -991,6 +991,13 @@ type among those destinations when the condition can be false. For an
 undeclared result, the operation supplies the writable text properties without
 adding a catalog entry or a schema row. HQ keeps the formula in the
 Save to Case block’s type calculation and leaves its editor type label empty.
+A create brought in with a label beside a calculation that gives another type
+(another quoted type, or any expression) keeps that label as
+`placement.editorCaseType`: HQ's form builder reads the calculation in place
+of the label (`Vellum/src/saveToCase.js::parseBindElement`), neither runtime
+reads it, and the emitter writes it back as saved. A label with no type
+calculation beside it is still refused, since a device then submits the type
+the form's data holds while the form builder's next save writes the label's.
 HQ receives the submitted type text. Core trims boundary code units when it
 writes the device row, and Preview uses that spelling in its device receipt
 and restored case instance.
@@ -1353,11 +1360,23 @@ form still see the full answer. The native proof opens the same app after
 publishing and checks both a changed day and a day already on the case in
 `proof/editors/test_datetime_external_id.py`.
 
-An Advanced open can name a new case from the calendar day of a Date and
-time answer. The action keeps the original question path, including in a
-section or its own repeat. The same answer keeps its full date and time
-for other questions and calculations. If the builder chooses the Date and
-time split for Web Apps, the action reads the joined value at the same path.
+An Advanced open, a Basic registration and a Basic child case can name the
+case they create from the calendar day of a Date and time answer, or of a
+Hidden Value whose calculation returns a day. HQ's build copies the question
+into the create block's untyped `case_name`
+(`xform.py::XFormCaseBlock.add_create_block`), where Core keeps the day alone
+(`Recalculate.wrapData`). The action keeps the original question path,
+including in a section or the child's own repeat, and HQ's build requires an
+answer to that question, so Nova's form and Preview require one too
+(`caseScalarTextGuard.ts::caseCreateNameFields`). The question takes no
+trimmed sibling. The same answer keeps its full date and time for other
+questions and calculations. A Basic create holds this name only as a held
+placement (`basicCaseSlots.ts::basicCreatedNameCalendarDay`); a create Nova
+places anew keeps the name its Save to Case block computes. If the builder
+chooses the Date and time split for Web Apps, the action reads the joined
+value at the same path. `proof/editors/test_created_case_day_name.py` walks
+each Basic placement through HQ's build, Core and HQ's case processing, before
+and after a Nova publish.
 
 A numeric case property can contain text from an earlier type or a restored case.
 A direct copy keeps the selected leaf's lexical value. For a conditional calculation

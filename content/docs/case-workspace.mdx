@@ -55,9 +55,22 @@ show the person chosen for this visit.
 
 When an imported Search field sends a stored key such as `external-id`, Nova
 keeps that exact key. The key can differ from the name of a standard case
-property. **Send this answer** makes the answer available to Search under the
-field’s name. With it off, calculations on the Search screen can still read
-that answer.
+property. A key such as `@status`, `@case_type`, `@owner_id` or `@case_id`
+matches the record’s own status, type, owner or ID, as CommCare HQ’s search
+index stores them, and Preview matches them the same way. **Send this answer**
+makes the answer available to Search under the field’s name. With it off,
+calculations on the Search screen can still read that answer.
+
+Some Search field names stop the app in CommCare itself, so Nova lets you know
+which field to rename in CommCare HQ before you bring the app in:
+
+- A name with `=`, a `#` with no backslash before it, a line break, or a space
+  at its end. CommCare HQ saves the field’s label under a key built from the
+  name, and CommCare can’t find that label, so the Search screen doesn’t open.
+- A name with `/` that CommCare HQ can’t read as a property of a related
+  record, such as `parent//village`. Any answer to that field stops the search
+  with an error. A **Date Range** field with that name still searches, unless it
+  also offers a search for blank values.
 
 ## Start Search with cases the worker already has
 
@@ -130,6 +143,12 @@ selection order. Check how many results exist before using
 `case-list-lookup-counts(1)` or a later position. A position identifies the
 result's place among the results received. A guarded calculation can use its
 fallback when there is no result, including when Web Apps opens the form.
+
+A form's opening values and the conditions and values of its links read the
+same counts as its questions. For example, a link can open another form only
+when `count(case-list-lookup-counts()) > 0`. A case list, a display condition
+and an opening value in a form that keeps one named `fingerprintquery` can't
+read the counts yet.
 
 Values sent to a lookup can include fixed text, worker details and calculations.
 Android sends calculated results as text. Devices using the legacy reporting-domain
@@ -1344,6 +1363,8 @@ This order uses advanced case search in your CommCare HQ project space. If your 
 
 A Search filter can calculate the result order, an additional record type to request, or the name of a property that holds a related record ID. The calculation runs when the worker searches, so the result can depend on their answers. An extra record type can supply data to the form even when the menu does not offer that type for selection. The order of the records returned by HQ can differ from the order displayed by the results list.
 
+An app you bring in from CommCare HQ can name the related record property with fixed text that isn't one of your properties, such as `name`, `date-opened` or a blank. Nova keeps that text as the filter's value and sends it as saved. CommCare HQ follows only an ID a match saved under exactly that name, so the search adds no related record for the record's own name or a blank, and Preview does the same. A search can name the related record property once. When two search filters both name it, CommCare HQ refuses the search, so keep one of them in CommCare HQ before you bring the app in.
+
 Choose **Saved index key** to order by the name HQ stores in its Search index. For example, a saved property called `status` can have different values from **Case status (open or closed)**. When every match lacks a key, the next term decides the order. HQ keeps the case location on the device and leaves it out of this index.
 
 In a built-in Search, choose **Numbers, dates, then text** to compare one property in that sequence, with missing values last. Each time this comparison appears it replaces every earlier ordering term, including earlier terms in the same filter. Later terms and the separate results order break ties.
@@ -1373,6 +1394,8 @@ property from the matching result. It uses the values returned by that
 Search, even if a case changes before the worker opens Details.
 
 When the column is reached through Search on every route, choose **Use only after Search** to keep one calculation. **Add calculation outside Search** makes a value available for an ordinary case opening too.
+
+In a menu whose forms read the search, the list shows only what Search found. A calculated column there that reads only the Search answers is kept as a calculation used only after Search, whether you write it in the builder or ask for it in chat. It shows the same value either way. You can still sort that column, draw it on a tile, or list the menu's cases as their own menu item. Nova then keeps it as an ordinary calculation, and keeps it as a calculation used only after Search again once you take that away. A calculation that also reads the cases Search returned works only after Search, so it can't be sorted, drawn on a tile, or shown beside a case list menu item.
 
 Use **Related records** in Search's settings to include the related hierarchy or the records used by Details. **Record ID to follow** includes the case whose ID a matched record holds in a property that Search can read. Related records can supply case details without appearing as selectable matches.
 
@@ -1514,6 +1537,13 @@ reads. Nova keeps the exact names when you bring the app in, including names
 on a linked case. CommCare HQ's form editor can show a property-name error on
 the question's first mapping and still save the mapping. You can edit the
 mapping in HQ's Case Management settings.
+
+Some names don't work in Web Apps or on older supported Android versions. Web
+Apps can't save a form that writes a property name with letters outside ASCII,
+and older supported Android versions can't read letters such as Georgian ones.
+When an app saves to such a name, loads a property whose name neither can
+read, or links cases with a name only Web Apps reads, Nova asks you to rename
+it in CommCare HQ before it brings the app in.
 
 CommCare HQ's Data Dictionary can list property names up to 255 characters.
 Forms can save to property names above that limit. HQ accepts property names

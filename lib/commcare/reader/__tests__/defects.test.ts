@@ -159,6 +159,10 @@ describe("each line is its template, from closed slots", () => {
 				`claim defectsTest.held at ${key} would record xform:model/bind@calculate under ${HELD}, which does not name that key. Record the claim under the entry that reads that key, or with no key where its entry names none of the node's keys.`,
 			],
 			[
+				readerDefect.generatedStringUnworded(place, MARKER),
+				`CommCare HQ holds an override of a generated string under another-pattern, at ${key}, and no output of Nova's reading owns it. Register the output's wording where its emitter writes the string (\`lib/commcare/generatedWording.ts\`), under the role its row of \`lib/commcare/generatedStringProducers.ts\` names, or check what the reading made of the menu or form the key names.`,
+			],
+			[
 				readerDefect.emissionThrew(place, MARKER),
 				`Nova read part of an app from CommCare HQ and its own writer could not write that part back, at ${key}: another-emitter threw. The reader built something Nova's documents never hold; check what the stages before it made of this place.`,
 			],
@@ -213,8 +217,14 @@ describe("each line is its template, from closed slots", () => {
 		);
 	});
 
-	it("names thirteen codes", () => {
-		expect(READER_DEFECT_CODES).toHaveLength(13);
+	it("names a generated string's pattern only from the producer table", () => {
+		expect(
+			readerDefect.generatedStringUnworded(appPlace(), "modules.m#"),
+		).toContain("under modules.m#, at app,");
+	});
+
+	it("names fourteen codes", () => {
+		expect(READER_DEFECT_CODES).toHaveLength(14);
 	});
 });
 

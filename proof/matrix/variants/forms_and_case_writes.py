@@ -79,14 +79,15 @@ def _question(question_id, label, control, data_type, items=(), attributes=""):
     )
 
 
-def _repeat(repeat_id, label, child, child_label):
-    """A repeat group at the form's root holding one text question, as the form builder writes one."""
+def _repeat(repeat_id, label, child, child_label, child_type="xsd:string"):
+    """A repeat group at the form's root holding one question, text unless ``child_type`` names another, as the form
+    builder writes one."""
     return _appended(
         node=f'\t\t\t\t\t<{repeat_id} jr:template="">\n\t\t\t\t\t\t<{child} />\n\t\t\t\t\t</{repeat_id}>\n',
         bind=(
             f'\t\t\t<bind vellum:nodeset="#form/{repeat_id}" nodeset="/data/{repeat_id}" />\n'
             f'\t\t\t<bind vellum:nodeset="#form/{repeat_id}/{child}" nodeset="/data/{repeat_id}/{child}"'
-            ' type="xsd:string" />\n'
+            f' type="{child_type}" />\n'
         ),
         text=_text(f"{repeat_id}-label", label) + _text(f"{repeat_id}/{child}-label", child_label),
         control=(
@@ -247,6 +248,80 @@ def write_through_typed_user_index(authoring, app_id):
         authoring, app_id, "/modules/1/forms/0/actions/update_case/update/user~1status_note",
         _update("/data/status_note"),
     )
+
+
+def write_through_a_user_index_to_the_worker_record(authoring, app_id):
+    """A member opened under the worker's own record by ``user`` (an advanced open action indexing the usercase
+    load, ``case_config_ui.js::addFormAction`` with ``auto_select`` mode ``usercase``), so the app types the
+    member's ``user`` link as ``commcare-user``; the member follow-up saves ``user/status_note``."""
+    from corehq.apps.app_manager.xform_builder import XFormBuilder
+
+    from proof.matrix.bases.hq_advanced import new_advanced_module
+
+    def registration(name):
+        form = XFormBuilder(name)
+        form.new_question("member_name", "Member name", "string")
+        return form.tostring(xml_declaration=True).decode("utf-8")
+
+    new_advanced_module(authoring, app_id, "Register my members")
+    ops.upload_form_source(authoring, app_id, 2, 0, registration, "worker-user-index-registration")
+    ops.set_json(authoring, app_id, "/modules/2/case_type", "member")
+    ops.set_json(authoring, app_id, "/modules/2/forms/0/actions/load_update_cases", [
+        {**_worker_load(), "case_properties": {}},
+    ])
+    ops.set_json(authoring, app_id, "/modules/2/forms/0/actions/open_cases", [
+        _open("open_member_0", "member", "/data/member_name",
+              [{**_index(_WORKER_TAG), "reference_id": "user"}]),
+    ])
+    ops.set_json(
+        authoring, app_id, "/modules/1/forms/0/actions/update_case/update/user~1status_note",
+        _update("/data/status_note"),
+    )
+
+
+def first_load_writes_through_a_user_link_to_the_worker_record(authoring, app_id):
+    """``hq-advanced``'s households opened under the worker's own record by ``user`` (an advanced open action
+    indexing the usercase load, ``case_config_ui.js::addFormAction`` with ``auto_select`` mode ``usercase``), so the
+    app types the household's ``user`` link as ``commcare-user``; the member visit's first load, the household,
+    saves ``user/last_member_visit``."""
+    from corehq.apps.app_manager.xform_builder import XFormBuilder
+
+    from proof.matrix.bases.hq_advanced import new_advanced_module
+
+    def registration(name):
+        form = XFormBuilder(name)
+        form.new_question("household_name", "Household name", "string")
+        return form.tostring(xml_declaration=True).decode("utf-8")
+
+    new_advanced_module(authoring, app_id, "Register my households")
+    ops.upload_form_source(authoring, app_id, 3, 0, registration, "worker-user-index-household-registration")
+    ops.set_json(authoring, app_id, "/modules/3/case_type", "household")
+    ops.set_json(authoring, app_id, "/modules/3/forms/0/actions/load_update_cases", [
+        {**_worker_load(), "case_properties": {}},
+    ])
+    ops.set_json(authoring, app_id, "/modules/3/forms/0/actions/open_cases", [
+        _open("open_household_0", "household", "/data/household_name",
+              [{**_index(_WORKER_TAG), "reference_id": "user"}]),
+    ])
+    ops.set_json(
+        authoring, app_id,
+        "/modules/1/forms/0/actions/load_update_cases/0/case_properties/user~1last_member_visit",
+        _update("/data/visited_on"),
+    )
+
+
+def update_through_an_unfixed_host_from_a_photo(authoring, app_id):
+    """``hq-case-management``'s member follow-up form given an image question ``photo``, whose answer the form saves
+    through ``host``, a link no form of the app types, to ``host/photo``."""
+    _change(
+        authoring,
+        app_id,
+        "photo-through-host-question",
+        *_question("photo", "Photo", "upload", "binary", attributes=' mediatype="image/*"'),
+        menu=1,
+        form=0,
+    )
+    ops.set_json(authoring, app_id, "/modules/1/forms/0/actions/update_case/update/host~1photo", _update("/data/photo"))
 
 
 def write_through_typed_parent_user_index(authoring, app_id):
@@ -817,6 +892,50 @@ def datetime_answer_saved_through_parent_as_a_day(authoring, app_id):
     )
 
 
+def registration_named_by_a_date_and_time(authoring, app_id):
+    """``hq-case-management``'s registration form asking its head of household as a date and time, so the household
+    it opens is named by that answer's calendar day: HQ's build copies the question into the create block's untyped
+    ``case_name`` (``xform.py::XFormCaseBlock.add_create_block``)."""
+    _change(
+        authoring, app_id, "registration-clock-name",
+        ('nodeset="/data/head_name" type="xsd:string"', 'nodeset="/data/head_name" type="xsd:dateTime"', 1),
+        menu=0, form=0,
+    )
+
+
+def registration_child_named_by_a_date_and_time(authoring, app_id):
+    """``hq-case-management``'s registration form asking its first member as a date and time, so the member it opens
+    under the household is named by that answer's calendar day."""
+    _change(
+        authoring, app_id, "registration-child-clock-name",
+        ('nodeset="/data/first_member" type="xsd:string"', 'nodeset="/data/first_member" type="xsd:dateTime"', 1),
+        menu=0, form=0,
+    )
+
+
+def visit_members_named_by_their_dates(authoring, app_id):
+    """``hq-case-management``'s household follow-up given a repeat ``visits`` asking ``seen_at`` as a date and time,
+    and a member opened under the household for each visit, named by its answer's calendar day."""
+    _change(
+        authoring, app_id, "visit-clock-repeat",
+        *_repeat("visits", "Visits", "seen_at", "When was the visit?", "xsd:dateTime"),
+        menu=0, form=2,
+    )
+    ops.set_json(authoring, app_id, "/modules/0/forms/2/actions/subcases", [
+        {
+            "case_type": "member", "name_update": _update("/data/new_member"), "reference_id": None,
+            "repeat_context": "", "relationship": "child", "condition": _condition("always"),
+            "close_condition": _condition("if", "/data/member_left", "yes"), "case_properties": {},
+            "doc_type": "OpenSubCaseAction",
+        },
+        {
+            "case_type": "member", "name_update": _update("/data/visits/seen_at"), "reference_id": None,
+            "repeat_context": "/data/visits", "relationship": "child", "condition": _condition("always"),
+            "close_condition": _condition("never"), "case_properties": {}, "doc_type": "OpenSubCaseAction",
+        },
+    ])
+
+
 def photo_link_saved_to_the_case(authoring, app_id):
     """``hq-case-management``'s member follow-up form given an image question ``photo`` and the node Nova writes beside
     it for the photo's address on CommCare HQ (the form's attachment, by its instance id and the file's name), which
@@ -928,6 +1047,13 @@ def conditional_open_with_web_only_index(authoring, app_id):
         authoring, app_id, f"{_VISIT_OPENS}/0/open_condition",
         _condition("if", "/data/visit_outcome", "new"),
     )
+
+
+def never_open_with_web_only_index(authoring, app_id):
+    """An open that never runs still puts its one-worker index in the instance and a bind on it
+    (``xform.py::XFormCaseBlock.add_index_ref``), outside the active writer rows."""
+    open_visitor_with_web_only_index(authoring, app_id)
+    ops.set_json(authoring, app_id, f"{_VISIT_OPENS}/0/open_condition", _condition("never"))
 
 
 def open_in_repeat_with_web_only_index(authoring, app_id):

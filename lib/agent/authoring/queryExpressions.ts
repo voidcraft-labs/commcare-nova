@@ -400,7 +400,8 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 	 *  for, read at the function table's arity: whether it stands where it
 	 *  is written is the checker's verdict, from the same cells every other
 	 *  surface offers (`functionOffers.ts`). An argument the function reads
-	 *  as yes or no is a condition. */
+	 *  as yes or no is a condition where one is written, and otherwise the
+	 *  value whose truth Core reads. */
 	function tableCall(name: string, args: readonly Node[], condition = false) {
 		if (QUERY_FUNCTIONS.has(name)) return undefined;
 		const row = functionRow(name);
@@ -414,7 +415,7 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 			args: args.map((argument, index) =>
 				row.booleanCoercion?.includes(index) ||
 				(name === "cond" && index % 2 === 0 && index < args.length - 1)
-					? testOperand(argument)
+					? nodeTest(argument)
 					: branch(argument),
 			),
 		};
@@ -862,11 +863,14 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 		}
 		if (name === "cond") {
 			arity(name, args);
+			// Core reads each test as yes or no, so a test is a condition where
+			// one is written and otherwise the value whose truth Core reads, as
+			// the printer writes a stored test (`printQueryExpression.ts`).
 			return {
 				kind: "call",
 				fn: name,
 				args: args.map((arg, i) =>
-					i % 2 === 1 || i === args.length - 1 ? value(arg) : predicate(arg),
+					i % 2 === 1 || i === args.length - 1 ? branch(arg) : nodeTest(arg),
 				),
 			};
 		}
@@ -969,7 +973,14 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 				args: [(caseNodeTest ? nodeTest : value)(args[0])],
 			};
 		}
-		if (caseNodeTest && CASE_DATUM_NUMERIC_CALLS.has(name)) {
+		// `number(...)` is the typed number a value holds (`double`), which the
+		// printer spells so in every position; the held native call is
+		// `numeric(...)` above.
+		if (
+			caseNodeTest &&
+			name !== "number" &&
+			CASE_DATUM_NUMERIC_CALLS.has(name)
+		) {
 			arity(name, args);
 			return { kind: "call", fn: name, args: args.map(nodeTest) };
 		}
@@ -1032,23 +1043,6 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 				items: args.map(value),
 				...(name !== "list" && {
 					nativeJson: name === "search-terms" ? "array" : "scalar",
-				}),
-			};
-		}
-		if (name === "cond") {
-			arity(name, args);
-			return {
-				kind: "call",
-				fn: name,
-				args: args.map((argument, index) => {
-					if (index % 2 === 1 || index === args.length - 1)
-						return branch(argument);
-					try {
-						return value(argument);
-					} catch (error) {
-						if (!(error instanceof AuthoringInputError)) throw error;
-						return predicate(argument);
-					}
 				}),
 			};
 		}

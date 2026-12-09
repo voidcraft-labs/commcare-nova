@@ -83,6 +83,13 @@ export interface ReaderInput {
 	>;
 	/** HQ only writes custom profile properties for builds in an enabled space. */
 	readonly sourceSearchIndexingAvailable?: boolean;
+	/** What Nova already holds about the app's Search indexing key that no export carries: that
+	 *  its last publish here left `cc-index-case-search-results` unwritten and HQ held none
+	 *  after it, with the Search result mode of the document it published
+	 *  (`searchResultMode.ts::knownUnwrittenSearchIndexingOf`). A source that still holds no key
+	 *  reads as that mode. Absent where Nova wrote the key, and for an app Nova has never
+	 *  published there. */
+	readonly knownUnwrittenSearchIndexing?: ReaderUnwrittenSearchIndexing;
 	/** Discovery before fetching source project settings. No declaration is inferred from observing a read. */
 	readonly observeFactory?: (
 		kind: ConditionalFactory,
@@ -174,6 +181,12 @@ export interface ReaderInput {
 	 *  the app names it, since the code is the language's identity on CommCare HQ; any other code
 	 *  is read by `languageIdentityForHqCode`. Absent for an app Nova has never held. */
 	readonly knownLanguageCodes?: ReaderKnownLanguageCodes;
+}
+
+/** The Search result mode of the document Nova last published to an app, where that publish
+ *  left HQ's indexing key unwritten. */
+export interface ReaderUnwrittenSearchIndexing {
+	readonly searchResultMode: BlueprintDoc["appSettings"]["searchResultMode"];
 }
 
 /** The language each CommCare HQ code of an app Nova holds names, by the code. */

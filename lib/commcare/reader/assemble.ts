@@ -77,6 +77,7 @@ import {
 	ownRecordValue,
 	recordFromEntries,
 } from "@/lib/domain/records";
+import { canonicalSearchAnswerColumn } from "@/lib/domain/searchResultDetail";
 import {
 	designerScreenOrder,
 	submissionLayout,
@@ -89,7 +90,12 @@ import {
 	type TranslationUnit,
 	translationRoleRequiresNonblank,
 } from "@/lib/domain/translationUnits";
-import type { Finding, HqPlace } from "@/lib/publish/hqFindings";
+import {
+	circumstanceFinding,
+	type Finding,
+	type HqPlace,
+} from "@/lib/publish/hqFindings";
+import { generatedAppStringPattern } from "../appStringKeys";
 import { emissionPlan, syntheticModuleUuid } from "../emissionPlan";
 import { expandAppShell } from "../expander";
 import {
@@ -134,10 +140,12 @@ import {
 } from "./caseList/order";
 import { withReadTexts } from "./caseList/readTexts";
 import { tileColumnsShownNowhereAsRead } from "./caseList/tile";
+import { advancedParentLinksAsRead } from "./caseManagement/advancedActions";
 import { catalogAsRead } from "./caseManagement/catalog";
 import { caseManagementOperationsAsRead } from "./caseManagement/operationOrder";
 import {
 	keyedCreatesRead,
+	selectedCaseRowLayoutsAsRead,
 	updateBesideBareOwnAsOwnArm,
 } from "./caseManagement/saveToCase";
 import { account, defineClaims, derived, refuse, take } from "./claims";
@@ -447,6 +455,32 @@ export const READER_CANONICAL_CHOICES: readonly ReaderCanonicalChoice[] = [
 				for (const field of automatic)
 					delete (draft.fields[field.uuid] as { answerType?: unknown })
 						.answerType;
+			});
+		},
+	},
+	{
+		/** A calculated column over the Search's answers alone on a menu whose forms read
+		 *  its Search: its ordinary calculation and its search-only result calculation print
+		 *  one wire there, and the reading holds the one an edit stores
+		 *  (`canonicalSearchAnswerColumn`): search-only where it can run, ordinary where a
+		 *  sort, a tile or a case list menu item keeps it from running. */
+		id: "search-answer-column-shape",
+		kind: "one-wire",
+		apply: (doc) => {
+			const held = Object.values(doc.modules).flatMap((module) =>
+				(module.caseListConfig?.columns ?? []).flatMap((column, index) => {
+					const canonical = canonicalSearchAnswerColumn(module, column);
+					return canonical === undefined
+						? []
+						: [{ module: module.uuid, index, canonical }];
+				}),
+			);
+			if (held.length === 0) return doc;
+			return withCandidate(doc, (draft) => {
+				for (const { module, index, canonical } of held) {
+					const config = draft.modules[module]?.caseListConfig;
+					if (config) config.columns[index] = structuredClone(canonical);
+				}
 			});
 		},
 	},
@@ -1447,6 +1481,24 @@ export const READER_CANONICAL_CHOICES: readonly ReaderCanonicalChoice[] = [
 		},
 	},
 	{
+		/** A several-case form whose selected-case row holds no layout, and the form holding the
+		 *  layout the emitter prints for it: one export, and the reader keeps the layout of every
+		 *  row it reads, so it returns the form holding it
+		 *  (`caseManagement/saveToCase.ts::selectedCaseRowLayoutsAsRead`). */
+		id: "selected-case-row-layouts-are-held",
+		kind: "one-wire",
+		apply: selectedCaseRowLayoutsAsRead,
+	},
+	{
+		/** An advanced menu choosing its case under a parent menu's, holding no link, and the menu
+		 *  holding the link its forms' loads name, the one index the app's writers give the pair:
+		 *  one export, and the reader keeps the link an advanced menu's forms name, so it returns
+		 *  the menu holding it (`caseManagement/advancedActions.ts::advancedParentLinksAsRead`). */
+		id: "advanced-parent-links-are-held",
+		kind: "one-wire",
+		apply: advancedParentLinksAsRead,
+	},
+	{
 		/** A menu's or a form's purpose note, and none: purpose notes are outside the wire
 		 *  inventory, so the reader returns none. */
 		id: "purpose-notes-are-absent",
@@ -2015,9 +2067,28 @@ function decideGeneratedKeys(
 	const movedLocales = new Set<string>();
 	const accountedImages = new Set<HeldTranslationKey>();
 	for (const { held, target } of left) {
-		if (typeof held.value !== "string" || !readWhole(ctx, held.key, target))
+		if (typeof held.value !== "string")
+			throw new Error(
+				`The reader was given a value of the translation key ${held.key} that is no text. The app source parse admits only text there (\`lib/commcare/hq/appSource.ts::isStringBagByLanguage\`), so check the caller that built the reader's input.`,
+			);
+		if (!readWhole(ctx, held.key, target)) {
+			verdicts.set(`${held.language}\u0000${held.key}`, {
+				kind: "unworded",
+				pattern: generatedAppStringPattern(held.key) ?? "",
+			});
 			continue;
-		if (accountCaseImageOverride(ctx, held, imageLocales.get(held.key))) {
+		}
+		const imageLocale = imageLocales.get(held.key);
+		if (imageLocale !== undefined && held.value.includes("\u0000")) {
+			// A screen reads this image, and Postgres text holds no NUL, so Nova has no
+			// spelling of its address yet.
+			held.json.refuse(held.key, CLAIMS.generatedAnythingElse, {
+				name: held.key,
+			});
+			accountedImages.add(held);
+			continue;
+		}
+		if (accountCaseImageOverride(ctx, held, imageLocale)) {
 			accountedImages.add(held);
 			continue;
 		}
@@ -2088,9 +2159,11 @@ function decideGeneratedKeys(
 				});
 			continue;
 		}
-		const verdict = verdicts.get(`${held.language}\u0000${held.key}`) ?? {
-			kind: "not-yet",
-		};
+		const verdict = verdicts.get(`${held.language}\u0000${held.key}`);
+		if (verdict === undefined)
+			throw new Error(
+				`The reader left the generated translation key ${held.key} without a verdict. Every key that reaches the classifier gets one; check \`decideGeneratedKeys\` for a path that skips it.`,
+			);
 		const tag = languages.tagOf.get(held.language);
 		const wordingUnit =
 			verdict.kind === "wording" ? units.get(verdict.unit) : undefined;
@@ -2176,7 +2249,25 @@ function decideGeneratedKeys(
 			);
 			continue;
 		}
-		// A value whose rest after a carriage return defines another app string never reaches here:
+		if (verdict.kind === "unworded") {
+			// Nova's build writes no generated string without its wording
+			// (`generatedStringProducers.ts`), so this is the reader's to fix: the key stands
+			// under the defect's one finding.
+			const place = held.json.place;
+			const name = "schema:Application.translations";
+			ctx.accounting.defect(
+				place,
+				name,
+				readerDefect.generatedStringUnworded(place, verdict.pattern),
+			);
+			ctx.accounting.cover(
+				{ json: held.json, key: held.key },
+				circumstanceFinding("unrecognized", place, { name }),
+			);
+			continue;
+		}
+		// A file key whose override shows a different file than the app's own map. A value whose
+		// rest after a carriage return defines another app string never reaches here:
 		// `appShell.ts::readTranslations` refuses it at its key, whatever the key names.
 		held.json.refuse(held.key, CLAIMS.generatedAnythingElse, {
 			name: held.key,

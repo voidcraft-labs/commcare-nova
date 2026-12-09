@@ -198,11 +198,46 @@ type CaseEffectLayoutNode =
 			readonly children: readonly CaseEffectLayoutNode[];
 	  };
 
+/** Whether `formUuid` loads the cases its menu selects, several at once. */
+function formSelectsSeveralCases(doc: BlueprintDoc, formUuid: Uuid): boolean {
+	const form = doc.forms[formUuid];
+	const module = moduleUuidOfForm(doc, formUuid);
+	return (
+		form !== undefined &&
+		CASE_LOADING_FORM_TYPES.has(form.type) &&
+		module !== undefined &&
+		caseSelectionCardinality(doc.modules[module]) === "multiple"
+	);
+}
+
+/** Whether the form itself holds where its case blocks stand: a Case change
+ *  field or a kept group position (`Form.caseChangeGroups`). A layout
+ *  `caseEffectLayout` derives without either is the form's default one. */
+export function formHoldsCaseEffectLayout(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+): boolean {
+	if ((doc.forms[formUuid]?.caseChangeGroups ?? []).length > 0) return true;
+	const { parents } = submissionLayout(formUuid, doc.fields, doc.fieldOrder);
+	return [...parents.keys()].some(
+		(uuid) => doc.fields[uuid]?.kind === "case_change",
+	);
+}
+
 /** The case blocks' order in the authored submission template. The root's
  * generated ordinary group leads; a repeat's group comes after its children.
  * A live submission expands a repeat node in concrete row order. The caller
  * supplies an appended root sequence only where the wire plan proves Case
- * Management adds it after the authored content. */
+ * Management adds it after the authored content.
+ *
+ * A form that holds no layout of its own has none (`undefined`: its blocks
+ * run in operation order), except a form that selects several cases and
+ * holds an operation that runs per selected case. Its selected-cases group
+ * at the form root stands after all of the form's content, every repeat's
+ * blocks included (`lib/commcare/xform/caseOps.ts::buildCaseOperations`
+ * appends it to `/data`), and a device applies a submission's blocks in
+ * document order (commcare-core `DataModelPullParser.java::parseBlock`), so
+ * operation order would run that group before the repeats' blocks. */
 export function caseEffectLayout(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
@@ -228,11 +263,13 @@ export function caseEffectLayout(
 		const field = doc.fields[uuid];
 		if (field?.kind === "case_change") positions.set(field.operationUuid, uuid);
 	}
+	const selectsSeveral = formSelectsSeveralCases(doc, formUuid);
 	if (
 		positions.size === 0 &&
 		groupPositions.length === 0 &&
 		!appendedRoot?.length &&
-		!includeGeneratedOnly
+		!includeGeneratedOnly &&
+		!(selectsSeveral && operations.some(caseOperationRunsPerSelectedCase))
 	)
 		return undefined;
 
@@ -242,13 +279,6 @@ export function caseEffectLayout(
 		Uuid,
 		Map<Uuid | "end" | undefined, Map<string, CaseOperation[]>>
 	>();
-	const module = moduleUuidOfForm(doc, formUuid);
-	const form = doc.forms[formUuid];
-	const selectsSeveral =
-		form !== undefined &&
-		CASE_LOADING_FORM_TYPES.has(form.type) &&
-		module !== undefined &&
-		caseSelectionCardinality(doc.modules[module]) === "multiple";
 	const groupsByParent = new Map<Uuid, (typeof groupPositions)[number][]>();
 	for (const group of groupPositions) {
 		const parent = group.parent ?? formUuid;

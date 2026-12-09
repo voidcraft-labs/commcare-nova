@@ -927,6 +927,22 @@
 		]
 	},
 	{
+		"id": "hq-advanced/first-load-writes-through-a-user-link-to-the-worker-record",
+		"base": "hq-advanced",
+		"entry": "forms-and-case-writes/answer-through-the-selected-records-user-link",
+		"change": {
+			"op": "named",
+			"name": "first_load_writes_through_a_user_link_to_the_worker_record"
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [1, 0] }],
+				"pointer": "/caseOperations/1/writes/1/fromLinkedRecord",
+				"value": true
+			}
+		]
+	},
+	{
 		"id": "hq-advanced/first-load-writes-through-worker-index",
 		"base": "hq-advanced",
 		"entry": "forms-and-case-writes/answer-through-the-selected-records-user-link",
@@ -2948,6 +2964,20 @@
 		"change": { "op": "named", "name": "open_visitor_with_web_only_index" }
 	},
 	{
+		"id": "hq-advanced/never-open-index-named-with-a-web-only-letter",
+		"base": "hq-advanced",
+		"entry": "forms-and-case-writes/index-identifier-outside-an-xml-element-name",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "form",
+			"menu": 1,
+			"form": 0,
+			"menuName": "Member visits",
+			"name": "Untitled Form"
+		},
+		"change": { "op": "named", "name": "never_open_with_web_only_index" }
+	},
+	{
 		"id": "hq-advanced/open-repeat-index-named-with-a-web-only-letter",
 		"base": "hq-advanced",
 		"entry": "forms-and-case-writes/repeat-open-index-unavailable-on-either-worker",
@@ -4345,6 +4375,105 @@
 				}
 			]
 		}
+	},
+	{
+		"id": "hq-advanced/opening-value-reads-the-companion-lookup-counts",
+		"base": "hq-advanced",
+		"entry": "expressions-and-data/companion-lookup-counts",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/1/forms/0/arbitrary_datums",
+			"value": [
+				{
+					"doc_type": "ArbitraryDatum",
+					"datum_id": "lookup_results",
+					"datum_function": "count(instance('commcaresession')/session/data/fingerprintquery)"
+				}
+			]
+		},
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [1, 0]
+					}
+				],
+				"pointer": "/computedDatums/0/value/via",
+				"value": {
+					"kind": "case-list-lookup-counts"
+				}
+			}
+		]
+	},
+	{
+		"id": "hq-advanced/opening-value-reads-the-companion-lookup-counts-by-another-path",
+		"base": "hq-advanced",
+		"entry": "expressions-and-data/session-data-fingerprintquery",
+		"standing": "not-yet",
+		"place": {
+			"kind": "form",
+			"menu": 1,
+			"form": 0,
+			"menuName": "Member visits",
+			"name": "Untitled Form"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/1/forms/0/arbitrary_datums",
+			"value": [
+				{
+					"doc_type": "ArbitraryDatum",
+					"datum_id": "lookup_results",
+					"datum_function": "count(instance('commcaresession')/session/data[1]/fingerprintquery)"
+				}
+			]
+		}
+	},
+	{
+		"id": "hq-advanced/link-reads-the-counts-beside-an-opening-value-named-for-them",
+		"base": "hq-advanced",
+		"entry": "expressions-and-data/companion-lookup-values",
+		"change": {
+			"op": "named",
+			"name": "link_reads_the_counts_beside_an_opening_value_named_for_them"
+		},
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [1, 0]
+					}
+				],
+				"pointer": "/formLinks/0/condition/left/via",
+				"value": {
+					"kind": "case-list-lookup-counts",
+					"includesOpeningValue": true
+				}
+			}
+		]
+	},
+	{
+		"id": "hq-advanced/link-reads-the-opening-value-named-for-the-companion-slot",
+		"base": "hq-advanced",
+		"entry": "expressions-and-data/fingerprintquery-as-an-opening-value",
+		"change": {
+			"op": "named",
+			"name": "link_reads_the_opening_value_named_for_the_companion_slot"
+		},
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [1, 0]
+					}
+				],
+				"pointer": "/formLinks/0/condition/left/via/term/datum/kind",
+				"value": "entry-value"
+			}
+		]
 	},
 	{
 		"id": "hq-advanced/product-details",
@@ -8293,6 +8422,22 @@
 		}
 	},
 	{
+		"id": "hq-case-lists/case-list-filter-reads-the-companion-lookup-counts",
+		"base": "hq-case-lists",
+		"entry": "expressions-and-data/session-data-fingerprintquery",
+		"standing": "not-yet",
+		"place": {
+			"kind": "case-list",
+			"menu": 0,
+			"name": "Patients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/case_details/short/filter",
+			"value": "count(instance('commcaresession')/session/data/fingerprintquery) >= 0"
+		}
+	},
+	{
 		"id": "hq-case-lists/case-list-deep-link-on-display-only-menu",
 		"base": "hq-case-lists",
 		"entry": "menus-and-case-lists/case-list-session-endpoint-id-on-a-put-in-root-module",
@@ -11448,6 +11593,17 @@
 			"name": "detail_selection_switches_unset"
 		},
 		"holds": []
+	},
+	{
+		"id": "hq-case-lists/generated-case-image-override-holding-a-nul",
+		"base": "hq-case-lists",
+		"entry": "application-and-settings/translations-generated-key-anything-else",
+		"standing": "not-yet",
+		"place": { "kind": "app" },
+		"change": {
+			"op": "named",
+			"name": "case_list_image_override_holding_a_nul"
+		}
 	},
 	{
 		"id": "hq-case-lists/generated-case-image-override",
@@ -20696,6 +20852,89 @@
 		]
 	},
 	{
+		"id": "hq-case-management/registration-named-by-a-date-and-time",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/a-datetime-question-s-day-as-the-case-name",
+		"change": {
+			"op": "named",
+			"name": "registration_named_by_a_date_and_time"
+		},
+		"holds": [
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["head_name"]],
+				"pointer": "/kind",
+				"value": "datetime"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/placement/slot",
+				"value": "own"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/name/kind",
+				"value": "format-date"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/name/pattern",
+				"value": "%Y-%m-%d"
+			}
+		]
+	},
+	{
+		"id": "hq-case-management/registration-child-named-by-a-date-and-time",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/a-datetime-question-s-day-as-the-case-name",
+		"change": {
+			"op": "named",
+			"name": "registration_child_named_by_a_date_and_time"
+		},
+		"holds": [
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["first_member"]],
+				"pointer": "/kind",
+				"value": "datetime"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/1/placement/slot",
+				"value": "subcase"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/1/name/kind",
+				"value": "format-date"
+			}
+		]
+	},
+	{
+		"id": "hq-case-management/visit-members-named-by-their-dates",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/a-datetime-question-s-day-as-the-case-name",
+		"change": {
+			"op": "named",
+			"name": "visit_members_named_by_their_dates"
+		},
+		"holds": [
+			{
+				"key": ["field", { "$xmlns": [0, 2] }, ["visits", "seen_at"]],
+				"pointer": "/kind",
+				"value": "datetime"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 2] }],
+				"pointer": "/caseOperations/3/placement/slot",
+				"value": "subcase-row"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 2] }],
+				"pointer": "/caseOperations/3/name/kind",
+				"value": "format-date"
+			}
+		]
+	},
+	{
 		"id": "hq-case-management/datetime-saved-straight-as-the-case-owner",
 		"base": "hq-case-management",
 		"entry": "forms-and-case-writes/basic-case-owner-written-from-a-datetime-answer",
@@ -20710,6 +20949,28 @@
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/0/forms/3/actions/update_case/update/owner_id",
+			"value": {
+				"question_path": "/data/seen_at",
+				"update_mode": "always",
+				"doc_type": "ConditionalCaseUpdate"
+			}
+		}
+	},
+	{
+		"id": "hq-case-management/datetime-saved-straight-as-the-case-location",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/a-date-and-time-saved-straight-in-no-shape-nova-keeps",
+		"standing": "not-yet",
+		"place": {
+			"kind": "form",
+			"menu": 0,
+			"form": 3,
+			"menuName": "Households",
+			"name": "Followup"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/forms/3/actions/update_case/update/location_id",
 			"value": {
 				"question_path": "/data/seen_at",
 				"update_mode": "always",
@@ -23085,12 +23346,22 @@
 			},
 			{
 				"key": ["form", { "$xmlns": [1, 0] }],
-				"pointer": "/caseOperations/1/action",
+				"pointer": "/caseOperations/0/writes/0/property",
+				"value": "notes"
+			},
+			{
+				"key": ["form", { "$xmlns": [1, 0] }],
+				"pointer": "/caseOperations/1/placement/tag",
+				"value": "load_household0"
+			},
+			{
+				"key": ["form", { "$xmlns": [1, 0] }],
+				"pointer": "/caseOperations/2/action",
 				"value": "close"
 			},
 			{
 				"key": ["form", { "$xmlns": [1, 0] }],
-				"pointer": "/caseOperations/1/writes/0/property",
+				"pointer": "/caseOperations/2/writes/0/property",
 				"value": "notes"
 			}
 		]
@@ -23394,6 +23665,23 @@
 		}
 	},
 	{
+		"id": "hq-case-management/update-through-an-unfixed-host-from-a-photo",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/update-from-an-upload-question-attachment-mode",
+		"standing": "never",
+		"place": {
+			"kind": "form",
+			"menu": 1,
+			"form": 0,
+			"menuName": "Members",
+			"name": "Followup Form"
+		},
+		"change": {
+			"op": "named",
+			"name": "update_through_an_unfixed_host_from_a_photo"
+		}
+	},
+	{
 		"id": "hq-case-management/update-from-no-question",
 		"base": "hq-case-management",
 		"entry": "forms-and-case-writes/update-path-naming-no-question-in-the-form-in-an-active-action",
@@ -23431,6 +23719,87 @@
 				"update_mode": "always",
 				"doc_type": "ConditionalCaseUpdate"
 			}
+		}
+	},
+	{
+		"id": "hq-case-management/update-key-with-a-letter-older-android-cannot-read",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/update-key-holding-a-non-ascii-core-name-character",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "form",
+			"menu": 1,
+			"form": 0,
+			"menuName": "Members",
+			"name": "Followup Form"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/1/forms/0/actions/update_case/update/aა",
+			"value": {
+				"question_path": "/data/status_note",
+				"update_mode": "always",
+				"doc_type": "ConditionalCaseUpdate"
+			}
+		}
+	},
+	{
+		"id": "hq-case-management/preload-of-a-property-no-worker-reads",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/update-key-holding-a-non-ascii-core-name-character",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "question",
+			"menu": 1,
+			"form": 0,
+			"menuName": "Members",
+			"formName": "Followup Form",
+			"path": "status_note"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/1/forms/0/actions/case_preload",
+			"value": {
+				"preload": { "/data/status_note": "n名字" },
+				"doc_type": "PreloadAction",
+				"condition": {
+					"type": "always",
+					"question": null,
+					"answer": null,
+					"operator": "=",
+					"doc_type": "FormActionCondition"
+				}
+			}
+		}
+	},
+	{
+		"id": "hq-case-management/form-condition-reading-a-property-nova-s-names-leave-out",
+		"base": "hq-case-management",
+		"entry": "expressions-and-data/case-property-read-by-a-name-outside-nova-s-property-names",
+		"standing": "not-yet",
+		"place": {
+			"kind": "form",
+			"menu": 1,
+			"form": 0,
+			"menuName": "Members",
+			"name": "Followup Form"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/1/forms/0/form_filter",
+			"value": "count(instance('casedb')/casedb/case[@case_type = 'member'][Ωprobe = 'x']) > 0"
+		}
+	},
+	{
+		"id": "hq-case-lists/filter-reading-a-property-nova-s-names-leave-out",
+		"base": "hq-case-lists",
+		"entry": "expressions-and-data/case-property-read-by-a-name-outside-nova-s-property-names",
+		"standing": "not-yet",
+		"place": { "kind": "case-list", "menu": 0, "name": "Patients" },
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/case_details/short/filter",
+			"value": "Ωprobe = 'x'"
 		}
 	},
 	{
@@ -23786,6 +24155,22 @@
 				"key": ["form", { "$xmlns": [1, 0] }],
 				"pointer": "/caseOperations/0/writes/1/via",
 				"value": [{ "identifier": "user", "throughCaseType": "household" }]
+			}
+		]
+	},
+	{
+		"id": "hq-case-management/write-through-a-user-index-to-the-worker-record",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/answer-through-the-selected-records-user-link",
+		"change": {
+			"op": "named",
+			"name": "write_through_a_user_index_to_the_worker_record"
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [1, 0] }],
+				"pointer": "/caseOperations/0/writes/1/fromLinkedRecord",
+				"value": true
 			}
 		]
 	},
@@ -25335,7 +25720,7 @@
 					["language"]
 				],
 				"pointer": "/calculate/kind",
-				"value": "multi-select-contains"
+				"value": "call"
 			},
 			{
 				"key": [
@@ -25345,13 +25730,36 @@
 					},
 					["language"]
 				],
-				"pointer": "/calculate/values",
-				"value": [
+				"pointer": "/calculate/fn",
+				"value": "is-selected"
+			},
+			{
+				"key": [
+					"field",
 					{
+						"$xmlns": [0, 0]
+					},
+					["language"]
+				],
+				"pointer": "/calculate/args/0/term/kind",
+				"value": "field"
+			},
+			{
+				"key": [
+					"field",
+					{
+						"$xmlns": [0, 0]
+					},
+					["language"]
+				],
+				"pointer": "/calculate/args/1",
+				"value": {
+					"kind": "term",
+					"term": {
 						"kind": "literal",
 						"value": "a"
 					}
-				]
+				}
 			},
 			{
 				"key": [
@@ -25361,8 +25769,8 @@
 					},
 					["language"]
 				],
-				"pointer": "/calculate/quantifier",
-				"value": "any"
+				"pointer": "/calculate/args/2",
+				"value": null
 			}
 		]
 	},
@@ -29179,6 +29587,77 @@
 		]
 	},
 	{
+		"id": "hq-media/translation-overrides-a-menu-icon-with-a-pruned-map-key",
+		"base": "hq-media",
+		"entry": "application-and-settings/translations-generated-navigation-unresolved-icon-address",
+		"change": {
+			"op": "named",
+			"name": "menu_icon_override_naming_a_pruned_map_key"
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/mediaByLanguage/eng/iconAddressOverride",
+				"value": "commcare/image/data/animal_name.png"
+			}
+		]
+	},
+	{
+		"id": "hq-media/translation-overrides-a-menu-icon-with-an-empty-first-line",
+		"base": "hq-media",
+		"entry": "application-and-settings/translations-generated-navigation-unresolved-icon-address",
+		"change": {
+			"op": "named",
+			"name": "menu_icon_override_with_an_empty_first_line"
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/mediaByLanguage/eng/iconAddressOverride",
+				"value": "\rjr://file/commcare/image/module0_en.png"
+			}
+		]
+	},
+	{
+		"id": "hq-media/translation-names-a-menu-icon-holding-a-nul",
+		"base": "hq-media",
+		"entry": "application-and-settings/translations-generated-navigation-file-not-packaged",
+		"standing": "not-yet",
+		"place": { "kind": "app" },
+		"change": {
+			"op": "set-json",
+			"pointer": "/translations",
+			"value": {
+				"en": {
+					"modules.m0.icon": "jr://file/commcare/image/data/animal\u0000name.png"
+				}
+			}
+		}
+	},
+	{
+		"id": "hq-media/translation-names-a-menu-icon-that-is-no-web-address",
+		"base": "hq-media",
+		"entry": "application-and-settings/translations-generated-navigation-file-not-packaged",
+		"standing": "not-yet",
+		"place": {
+			"kind": "app"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/translations",
+			"value": {
+				"en": {
+					"modules.m0.icon": "https://"
+				}
+			}
+		}
+	},
+	{
 		"id": "hq-media/translation-overrides-a-form-recording-with-an-unmapped-local-path",
 		"base": "hq-media",
 		"entry": "application-and-settings/translations-generated-navigation-local-address-without-file",
@@ -32966,6 +33445,55 @@
 			"pointer": "/modules/2/lazy_load_case_list_fields",
 			"value": true
 		}
+	},
+	{
+		"id": "hq-menus/link-reads-the-companion-lookup-counts",
+		"base": "hq-menus",
+		"entry": "expressions-and-data/companion-lookup-counts",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/1/forms/0/form_links/0/xpath",
+			"value": "count(instance('commcaresession')/session/data/fingerprintquery) > 0"
+		},
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [1, 0]
+					}
+				],
+				"pointer": "/formLinks/0/condition/left/via",
+				"value": {
+					"kind": "case-list-lookup-counts"
+				}
+			}
+		]
+	},
+	{
+		"id": "hq-menus/link-reads-the-companion-lookup-counts-by-position",
+		"base": "hq-menus",
+		"entry": "expressions-and-data/companion-lookup-counts",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/1/forms/0/form_links/0/xpath",
+			"value": "instance('commcaresession')/session/data/fingerprintquery[1] > 0"
+		},
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [1, 0]
+					}
+				],
+				"pointer": "/formLinks/0/condition/left",
+				"value": {
+					"kind": "case-list-lookup-counts",
+					"position": 1
+				}
+			}
+		]
 	},
 	{
 		"id": "hq-menus/link-datum-named-otherwise",
@@ -42169,6 +42697,132 @@
 		}
 	},
 	{
+		"id": "hq-questions/save-to-case-update-with-an-empty-case-id",
+		"base": "hq-questions",
+		"entry": "questions/a-savetocase-change-a-device-refuses-a-blank-case-id-or-a-link-of-its-case-to-itself",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "question",
+			"menu": 0,
+			"form": 0,
+			"menuName": "Questions",
+			"formName": "Survey",
+			"path": "save_visit"
+		},
+		"change": {
+			"op": "named",
+			"name": "save_to_case_update_with_an_empty_case_id"
+		}
+	},
+	{
+		"id": "hq-questions/save-to-case-with-no-case-action",
+		"base": "hq-questions",
+		"entry": "questions/a-savetocase-change-a-device-refuses-a-blank-case-id-or-a-link-of-its-case-to-itself",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "question",
+			"menu": 0,
+			"form": 0,
+			"menuName": "Questions",
+			"formName": "Survey",
+			"path": "save_visit"
+		},
+		"change": {
+			"op": "named",
+			"name": "save_to_case_with_no_case_action"
+		}
+	},
+	{
+		"id": "hq-questions/save-to-case-with-an-empty-date-modified",
+		"base": "hq-questions",
+		"entry": "questions/a-savetocase-change-a-device-refuses-a-blank-case-id-or-a-link-of-its-case-to-itself",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "question",
+			"menu": 0,
+			"form": 0,
+			"menuName": "Questions",
+			"formName": "Survey",
+			"path": "save_visit"
+		},
+		"change": {
+			"op": "named",
+			"name": "save_to_case_with_an_empty_date_modified"
+		}
+	},
+	{
+		"id": "hq-questions/save-to-case-create-without-a-name",
+		"base": "hq-questions",
+		"entry": "questions/a-savetocase-create-with-no-case-type-or-no-case-name",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "question",
+			"menu": 0,
+			"form": 0,
+			"menuName": "Questions",
+			"formName": "Survey",
+			"path": "save_visit"
+		},
+		"change": {
+			"op": "named",
+			"name": "save_to_case_create_without_a_name"
+		}
+	},
+	{
+		"id": "hq-questions/save-to-case-create-without-a-type",
+		"base": "hq-questions",
+		"entry": "questions/a-savetocase-create-with-no-case-type-or-no-case-name",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "question",
+			"menu": 0,
+			"form": 0,
+			"menuName": "Questions",
+			"formName": "Survey",
+			"path": "save_visit"
+		},
+		"change": {
+			"op": "named",
+			"name": "save_to_case_create_without_a_type"
+		}
+	},
+	{
+		"id": "hq-questions/save-to-case-create-without-an-owner-or-user",
+		"base": "hq-questions",
+		"entry": "questions/a-savetocase-change-a-device-refuses-a-blank-case-id-or-a-link-of-its-case-to-itself",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "question",
+			"menu": 0,
+			"form": 0,
+			"menuName": "Questions",
+			"formName": "Survey",
+			"path": "save_visit"
+		},
+		"change": {
+			"op": "named",
+			"name": "save_to_case_create_without_an_owner_or_user"
+		}
+	},
+	{
+		"id": "hq-questions/save-to-case-create-with-another-element",
+		"base": "hq-questions",
+		"entry": "questions/a-savetocase-change-a-device-refuses-a-blank-case-id-or-a-link-of-its-case-to-itself",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "question",
+			"menu": 0,
+			"form": 0,
+			"menuName": "Questions",
+			"formName": "Survey",
+			"path": "save_visit"
+		},
+		"change": {
+			"op": "named",
+			"name": "save_to_case_create_with_another_element"
+		}
+	},
+	{
 		"id": "hq-questions/save-to-case-live-id",
 		"base": "hq-questions",
 		"entry": "questions/create-case-id-live-calculate-outside-a-repeat",
@@ -42402,6 +43056,63 @@
 				],
 				"pointer": "/caseOperations/0/writes/0/property",
 				"value": "head"
+			}
+		]
+	},
+	{
+		"id": "hq-questions/save-to-case-later-owner-on-a-repeat-create",
+		"base": "hq-questions",
+		"entry": "questions/savetocase-guarded-owner-after-fresh-create",
+		"change": {
+			"op": "named",
+			"name": "save_to_case_later_owner_on_a_repeat_create"
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/ownerAfterCreate/condition/kind",
+				"value": "gt"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/ownerAfterCreate/value/term/kind",
+				"value": "field"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/ownerAfterCreate/nativeUpdate",
+				"value": { "position": 0, "raw": true }
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/target",
+				"value": { "kind": "new" }
+			}
+		]
+	},
+	{
+		"id": "hq-questions/save-to-case-later-owner-on-a-keyed-create",
+		"base": "hq-questions",
+		"entry": "questions/savetocase-guarded-owner-after-fresh-create",
+		"change": {
+			"op": "named",
+			"name": "save_to_case_later_owner_on_a_keyed_create"
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/ownerAfterCreate/condition/kind",
+				"value": "gt"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/ownerAfterCreate/value/term/kind",
+				"value": "field"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/ownerAfterCreate/nativeUpdate",
+				"value": { "position": 0, "raw": true }
 			}
 		]
 	},
@@ -42776,6 +43487,128 @@
 				}
 			}
 		]
+	},
+	{
+		"id": "hq-questions/save-to-case-type-expression-beside-label",
+		"base": "hq-questions",
+		"entry": "questions/savetocase-calculated-create-type",
+		"change": {
+			"op": "named",
+			"name": "save_to_case_type_expression_beside_label"
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/caseType",
+				"value": "household"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/typeCalculation/kind",
+				"value": "concat"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/placement/editorCaseType",
+				"value": "household"
+			}
+		]
+	},
+	{
+		"id": "hq-questions/save-to-case-type-choice-beside-label",
+		"base": "hq-questions",
+		"entry": "questions/savetocase-create-case-type-literal-case-name-owner-id-uuid-case",
+		"change": {
+			"op": "named",
+			"name": "save_to_case_type_choice_beside_label"
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/typeChoice/reapplyPrimaryAtEnd",
+				"value": true
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/placement/editorCaseType",
+				"value": "household"
+			}
+		]
+	},
+	{
+		"id": "hq-questions/save-to-case-type-beside-another-label",
+		"base": "hq-questions",
+		"entry": "questions/savetocase-create-case-type-literal-case-name-owner-id-uuid-case",
+		"change": {
+			"op": "named",
+			"name": "save_to_case_type_beside_another_label"
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/caseType",
+				"value": "household"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/placement/editorCaseType",
+				"value": "visit"
+			}
+		]
+	},
+	{
+		"id": "hq-questions/save-to-case-label-without-type",
+		"base": "hq-questions",
+		"entry": "questions/savetocase-case-type-given-as-an-xpath",
+		"standing": "not-yet",
+		"place": {
+			"kind": "question",
+			"menu": 0,
+			"form": 0,
+			"menuName": "Questions",
+			"formName": "Survey",
+			"path": "nova_operations/make_household"
+		},
+		"change": {
+			"op": "named",
+			"name": "save_to_case_label_without_type"
+		}
+	},
+	{
+		"id": "hq-questions/save-to-case-label-beside-unparsed-type",
+		"base": "hq-questions",
+		"entry": "questions/savetocase-case-type-given-as-an-xpath",
+		"standing": "not-yet",
+		"place": {
+			"kind": "question",
+			"menu": 0,
+			"form": 0,
+			"menuName": "Questions",
+			"formName": "Survey",
+			"path": "nova_operations/make_household"
+		},
+		"change": {
+			"op": "named",
+			"name": "save_to_case_label_beside_unparsed_type"
+		}
+	},
+	{
+		"id": "hq-questions/save-to-case-refused-type-choice",
+		"base": "hq-questions",
+		"entry": "questions/savetocase-case-type-given-as-an-xpath",
+		"standing": "not-yet",
+		"place": {
+			"kind": "question",
+			"menu": 0,
+			"form": 0,
+			"menuName": "Questions",
+			"formName": "Survey",
+			"path": "nova_operations/make_household"
+		},
+		"change": {
+			"op": "named",
+			"name": "save_to_case_refused_type_choice"
+		}
 	},
 	{
 		"id": "hq-questions/save-to-case-type-outside-grammar",
@@ -44491,6 +45324,86 @@
 		]
 	},
 	{
+		"id": "hq-search/barcode-appearance-on-a-date-field",
+		"base": "hq-search",
+		"entry": "case-search/appearance-barcode-scan-beside-an-input-type",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties/3",
+			"value": {
+				"name": "dob",
+				"label": {
+					"en": "Born on"
+				},
+				"hint": {},
+				"exclude": true,
+				"input_": "date",
+				"hidden": false,
+				"allow_blank_value": false,
+				"required": {
+					"test": null,
+					"text": {},
+					"doc_type": "Assertion"
+				},
+				"validations": [],
+				"itemset": {
+					"doc_type": "Itemset"
+				},
+				"is_group": false,
+				"doc_type": "CaseSearchProperty",
+				"appearance": "barcode_scan"
+			}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/3/type",
+				"value": "date"
+			}
+		]
+	},
+	{
+		"id": "hq-search/field-key-counting-related-records",
+		"base": "hq-search",
+		"entry": "case-search/related-prompt-key-hq-reads-as-a-count-of-related-records",
+		"standing": "not-yet",
+		"place": {
+			"kind": "search",
+			"menu": 0,
+			"name": "Clients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties/1",
+			"value": {
+				"name": "subcase-count(\"parent\", parent/age > 1)",
+				"label": {
+					"en": "Visits"
+				},
+				"hint": {},
+				"hidden": false,
+				"allow_blank_value": false,
+				"exclude": false,
+				"required": {
+					"test": null,
+					"text": {},
+					"doc_type": "Assertion"
+				},
+				"validations": [],
+				"itemset": {
+					"doc_type": "Itemset"
+				},
+				"is_group": false,
+				"doc_type": "CaseSearchProperty"
+			}
+		}
+	},
+	{
 		"id": "hq-search/address-field",
 		"base": "hq-search",
 		"entry": "case-search/address-picker-on-a-search-screen",
@@ -44553,6 +45466,87 @@
 				"appearance": "address"
 			}
 		}
+	},
+	{
+		"id": "hq-search/address-picker-named-with-a-dot",
+		"base": "hq-search",
+		"entry": "case-search/address-picker-name-web-apps-cannot-select",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "search",
+			"menu": 0,
+			"name": "Clients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties/1",
+			"value": {
+				"doc_type": "CaseSearchProperty",
+				"name": "home.address",
+				"label": { "en": "Home address" },
+				"appearance": "address"
+			}
+		}
+	},
+	{
+		"id": "hq-search/address-appearance-on-a-district-choice",
+		"base": "hq-search",
+		"entry": "case-search/appearance-address-beside-an-input-hq-s-build-writes-over-it",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties/5/appearance",
+			"value": "address"
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/5/type",
+				"value": "select"
+			}
+		]
+	},
+	{
+		"id": "hq-search/received-value-on-an-address-picker",
+		"base": "hq-search",
+		"entry": "case-search/receiver-expression-hq-s-build-never-writes",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties/1",
+			"value": {
+				"doc_type": "CaseSearchProperty",
+				"name": "village",
+				"label": { "en": "Village" },
+				"appearance": "address",
+				"receiver_expression": "office-city"
+			}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/1/kind",
+				"value": "address"
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/1/addressReceiver",
+				"value": null
+			}
+		]
 	},
 	{
 		"id": "hq-search/address-picker-with-stored-default",
@@ -48781,6 +49775,150 @@
 			"pointer": "/modules/0/search_config/properties/1",
 			"value": {
 				"name": "include_closed",
+				"label": {
+					"en": "Village"
+				},
+				"hint": {},
+				"hidden": false,
+				"allow_blank_value": false,
+				"exclude": false,
+				"required": {
+					"test": null,
+					"text": {},
+					"doc_type": "Assertion"
+				},
+				"validations": [],
+				"itemset": {
+					"doc_type": "Itemset"
+				},
+				"is_group": false,
+				"doc_type": "CaseSearchProperty"
+			}
+		}
+	},
+	{
+		"id": "hq-search/field-name-holding-an-equals-sign",
+		"base": "hq-search",
+		"entry": "case-search/prompt-key-outside-nova-s-name-grammar",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "search",
+			"menu": 0,
+			"name": "Clients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties/1",
+			"value": {
+				"name": "zone=code",
+				"label": {
+					"en": "Village"
+				},
+				"hint": {},
+				"hidden": false,
+				"allow_blank_value": false,
+				"exclude": false,
+				"required": {
+					"test": null,
+					"text": {},
+					"doc_type": "Assertion"
+				},
+				"validations": [],
+				"itemset": {
+					"doc_type": "Itemset"
+				},
+				"is_group": false,
+				"doc_type": "CaseSearchProperty"
+			}
+		}
+	},
+	{
+		"id": "hq-search/field-name-ending-in-a-space",
+		"base": "hq-search",
+		"entry": "case-search/prompt-key-outside-nova-s-name-grammar",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "search",
+			"menu": 0,
+			"name": "Clients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties/1",
+			"value": {
+				"name": "zone ",
+				"label": {
+					"en": "Village"
+				},
+				"hint": {},
+				"hidden": false,
+				"allow_blank_value": false,
+				"exclude": false,
+				"required": {
+					"test": null,
+					"text": {},
+					"doc_type": "Assertion"
+				},
+				"validations": [],
+				"itemset": {
+					"doc_type": "Itemset"
+				},
+				"is_group": false,
+				"doc_type": "CaseSearchProperty"
+			}
+		}
+	},
+	{
+		"id": "hq-search/field-key-hq-search-cannot-read",
+		"base": "hq-search",
+		"entry": "case-search/related-prompt-key-hq-s-search-cannot-read",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "search",
+			"menu": 0,
+			"name": "Clients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties/1",
+			"value": {
+				"name": "parent//village",
+				"label": {
+					"en": "Village"
+				},
+				"hint": {},
+				"hidden": false,
+				"allow_blank_value": false,
+				"exclude": false,
+				"required": {
+					"test": null,
+					"text": {},
+					"doc_type": "Assertion"
+				},
+				"validations": [],
+				"itemset": {
+					"doc_type": "Itemset"
+				},
+				"is_group": false,
+				"doc_type": "CaseSearchProperty"
+			}
+		}
+	},
+	{
+		"id": "hq-search/field-key-joining-two-conditions",
+		"base": "hq-search",
+		"entry": "case-search/related-prompt-key-hq-reads-as-several-conditions",
+		"standing": "not-yet",
+		"place": {
+			"kind": "search",
+			"menu": 0,
+			"name": "Clients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties/1",
+			"value": {
+				"name": "parent/visits > 5 or village",
 				"label": {
 					"en": "Village"
 				},
@@ -54994,13 +56132,7 @@
 	{
 		"id": "hq-search/value-received-on-a-barcode-field",
 		"base": "hq-search",
-		"entry": "case-search/receiver-expression-on-a-prompt-whose-editor-appearance-is",
-		"standing": "fix-in-hq",
-		"place": {
-			"kind": "search",
-			"menu": 0,
-			"name": "Clients"
-		},
+		"entry": "case-search/receiver-expression-hq-s-build-never-writes",
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/0/search_config/properties/2",
@@ -55027,6 +56159,44 @@
 				"doc_type": "CaseSearchProperty",
 				"receiver_expression": "home-address"
 			}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/2/type",
+				"value": "barcode"
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/2/addressReceiver",
+				"value": null
+			}
+		]
+	},
+	{
+		"id": "hq-search/value-received-on-a-date-field",
+		"base": "hq-search",
+		"entry": "case-search/receiver-expression-on-a-prompt-whose-editor-appearance-is",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "search",
+			"menu": 0,
+			"name": "Clients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties/3/receiver_expression",
+			"value": "home-address"
 		}
 	},
 	{
@@ -55765,6 +56935,201 @@
 		]
 	},
 	{
+		"id": "hq-search/related-record-id-request-under-another-spelling",
+		"base": "hq-search",
+		"entry": "case-search/default-properties-entry-keyed-commcare-sort-x-commcare-custom",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/1/search_config/default_properties/-",
+			"value": {
+				"property": "x_commcare_custom_related_case_property",
+				"doc_type": "DefaultCaseSearchProperty",
+				"defaultValue": "'date-opened'"
+			}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 1
+					}
+				],
+				"pointer": "/caseListConfig/searchFilters/0/target/kind",
+				"value": "related-id-property"
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 1
+					}
+				],
+				"pointer": "/caseListConfig/searchFilters/0/value",
+				"value": {
+					"kind": "term",
+					"term": {
+						"kind": "literal",
+						"value": "date-opened"
+					}
+				}
+			}
+		]
+	},
+	{
+		"id": "hq-search/related-record-id-request-naming-the-record-name",
+		"base": "hq-search",
+		"entry": "case-search/default-properties-entry-keyed-commcare-sort-x-commcare-custom",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/1/search_config/default_properties/-",
+			"value": {
+				"property": "x_commcare_custom_related_case_property",
+				"doc_type": "DefaultCaseSearchProperty",
+				"defaultValue": "'name'"
+			}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 1
+					}
+				],
+				"pointer": "/caseListConfig/searchFilters/0/value",
+				"value": {
+					"kind": "term",
+					"term": {
+						"kind": "literal",
+						"value": "name"
+					}
+				}
+			}
+		]
+	},
+	{
+		"id": "hq-search/related-record-id-request-left-blank",
+		"base": "hq-search",
+		"entry": "case-search/default-properties-entry-keyed-commcare-sort-x-commcare-custom",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/1/search_config/default_properties/-",
+			"value": {
+				"property": "x_commcare_custom_related_case_property",
+				"doc_type": "DefaultCaseSearchProperty",
+				"defaultValue": "''"
+			}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 1
+					}
+				],
+				"pointer": "/caseListConfig/searchFilters/0/value",
+				"value": {
+					"kind": "term",
+					"term": {
+						"kind": "literal",
+						"value": ""
+					}
+				}
+			}
+		]
+	},
+	{
+		"id": "hq-search/default-filter-sorting-by-a-number",
+		"base": "hq-search",
+		"entry": "case-search/default-properties-entry-keyed-commcare-sort-x-commcare-custom",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/1/search_config/default_properties/-",
+			"value": {
+				"property": "commcare_sort",
+				"doc_type": "DefaultCaseSearchProperty",
+				"defaultValue": "5"
+			}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 1
+					}
+				],
+				"pointer": "/caseListConfig/searchFilters/0/target/kind",
+				"value": "result-order"
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 1
+					}
+				],
+				"pointer": "/caseListConfig/searchFilters/0/value",
+				"value": {
+					"kind": "term",
+					"term": {
+						"kind": "literal",
+						"value": 5
+					}
+				}
+			}
+		]
+	},
+	{
+		"id": "hq-search/related-hierarchy-request-with-any-text",
+		"base": "hq-search",
+		"entry": "case-search/default-related-record-inclusion",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/1/search_config/default_properties/-",
+			"value": {
+				"property": "x_commcare_include_all_related_cases",
+				"doc_type": "DefaultCaseSearchProperty",
+				"defaultValue": "'maybe'"
+			}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 1
+					}
+				],
+				"pointer": "/caseListConfig/searchFilters/0/value",
+				"value": {
+					"kind": "term",
+					"term": {
+						"kind": "literal",
+						"value": "maybe"
+					}
+				}
+			}
+		]
+	},
+	{
+		"id": "hq-search/related-record-id-request-in-two-filters",
+		"base": "hq-search",
+		"entry": "case-search/x-commcare-custom-related-case-property-in-two-default-filters",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "search",
+			"menu": 1,
+			"name": "Active clients"
+		},
+		"change": {
+			"op": "named",
+			"name": "related_record_id_in_two_filters"
+		}
+	},
+	{
 		"id": "hq-search/related-record-id-request",
 		"base": "hq-search",
 		"entry": "case-search/default-related-record-id-property",
@@ -55789,5 +57154,110 @@
 				"value": "standing"
 			}
 		]
+	},
+	{
+		"id": "hq-search/translation-overrides-a-submit-notification-label",
+		"base": "hq-search",
+		"entry": "application-and-settings/translations-generated-key-with-no-effect",
+		"change": {
+			"op": "set-json",
+			"pointer": "/translations",
+			"value": {
+				"en": {
+					"forms.m0f0.submit_notification_label": "Your visit was saved"
+				}
+			}
+		},
+		"holds": []
+	},
+	{
+		"id": "hq-search/translation-overrides-the-search-again-label",
+		"base": "hq-search",
+		"entry": "application-and-settings/translations-generated-key-with-no-effect",
+		"change": {
+			"op": "set-json",
+			"pointer": "/translations",
+			"value": {
+				"en": {
+					"case_search.m0.again": "Look again"
+				}
+			}
+		},
+		"holds": []
+	},
+	{
+		"id": "hq-search/translation-overrides-the-search-command",
+		"base": "hq-search",
+		"entry": "application-and-settings/translations-generated-key-with-no-effect",
+		"change": {
+			"op": "set-json",
+			"pointer": "/translations",
+			"value": {
+				"en": {
+					"search_command.m0": "Search clients"
+				}
+			}
+		},
+		"holds": []
+	},
+	{
+		"id": "hq-search/translation-overrides-a-case-list-title-key",
+		"base": "hq-search",
+		"entry": "application-and-settings/translations-generated-key-with-no-effect",
+		"change": {
+			"op": "set-json",
+			"pointer": "/translations",
+			"value": {
+				"en": {
+					"m0.case_short.title": "Clients on file"
+				}
+			}
+		},
+		"holds": []
+	},
+	{
+		"id": "hq-search/translation-overrides-the-referral-strings",
+		"base": "hq-search",
+		"entry": "application-and-settings/translations-generated-key-with-no-effect",
+		"change": {
+			"op": "set-json",
+			"pointer": "/translations",
+			"value": {
+				"en": {
+					"cchq.referral": "Referral"
+				}
+			}
+		},
+		"holds": []
+	},
+	{
+		"id": "hq-search/translation-overrides-a-referral-list",
+		"base": "hq-search",
+		"entry": "application-and-settings/translations-generated-key-with-no-effect",
+		"change": {
+			"op": "set-json",
+			"pointer": "/translations",
+			"value": {
+				"en": {
+					"referral_lists.m0": "Referrals"
+				}
+			}
+		},
+		"holds": []
+	},
+	{
+		"id": "hq-search/translation-overrides-the-report-menu",
+		"base": "hq-search",
+		"entry": "application-and-settings/translations-generated-key-with-no-effect",
+		"change": {
+			"op": "set-json",
+			"pointer": "/translations",
+			"value": {
+				"en": {
+					"cchq.report_menu": "Reports"
+				}
+			}
+		},
+		"holds": []
 	}
 ]

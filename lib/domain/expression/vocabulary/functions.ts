@@ -62,6 +62,17 @@ export interface FunctionSpec {
 	/** The call returns one of its `passThrough` arguments as its value, so it
 	 * types as those arguments agree, as an `if` expression's branches do. */
 	returnsBranch?: true;
+	/**
+	 * Argument positions Core reads as text and nothing else: it unpacks the
+	 * argument and fails unless it holds a `String` (`instanceof String`, a
+	 * `(String)` cast, or `FunctionUtils.java::getSequence`'s cast of a value
+	 * that is no node-set or sequence), so a number, a yes or no or a date
+	 * there fails for every input. The gate holds such a value, as CommCare
+	 * does; each evaluator fails the run as Core fails it, and the builder's
+	 * function card, the authoring guide and the function reference say so
+	 * (`functionAvailability.ts::textArgumentSentence`).
+	 */
+	textArguments?: readonly number[];
 	/** Core returns an integral Double, which `Recalculate.java::wrapData`
 	 * stores as `IntegerData`, so the call types `int`. */
 	integral?: true;
@@ -432,17 +443,19 @@ export const FUNCTION_ROWS = {
 		bool(2, 2, ["string", "string"]),
 		armed("selection", ["multi-select-contains"]),
 	),
+	// XPathSelectedFunc: each argument must unpack to a String.
 	"is-selected": row(
-		bool(2, 2, ["string", "string"]),
+		{ ...bool(2, 2, ["string", "string"]), textArguments: [0, 1] },
 		called("selection", dialect, caseStore("selection"), searchScalar),
 	),
 	// XPathCountSelectedFunc: Double.valueOf(splitOnSpaces(s).length).
 	"count-selected": row(
-		{ ...num(1, 1, ["string"]), integral: true },
+		{ ...num(1, 1, ["string"]), integral: true, textArguments: [0] },
 		called("selection", dialect, caseStore("selection"), searchScalar),
 	),
+	// XPathSelectedAtFunc casts its first argument to String.
 	"selected-at": row(
-		str(2, 2, ["string", "number"]),
+		{ ...str(2, 2, ["string", "number"]), textArguments: [0] },
 		called("selection", dialect, caseStore("utf16"), searchScalar),
 	),
 
@@ -545,13 +558,17 @@ export const FUNCTION_ROWS = {
 	}),
 
 	// ── Geo ───────────────────────────────────────────────────────────
-	distance: row(num(2, 2, ["string", "string"]), called("geo")),
+	// Each geo function casts both arguments to String.
+	distance: row(
+		{ ...num(2, 2, ["string", "string"]), textArguments: [0, 1] },
+		called("geo"),
+	),
 	"closest-point-on-polygon": row(
-		str(2, 2, ["string", "string"]),
+		{ ...str(2, 2, ["string", "string"]), textArguments: [0, 1] },
 		called("geo"),
 	),
 	"is-point-inside-polygon": row(
-		bool(2, 2, ["string", "string"]),
+		{ ...bool(2, 2, ["string", "string"]), textArguments: [0, 1] },
 		called("geo"),
 	),
 
@@ -571,6 +588,7 @@ export const FUNCTION_ROWS = {
 			maxArgs: 1,
 			returnType: "sequence",
 			manyArguments: onlyWith(1, 0),
+			textArguments: [0],
 		},
 		called("sequence", dialect, caseStore("sequence")),
 	),
@@ -578,7 +596,7 @@ export const FUNCTION_ROWS = {
 	// a zero-based integral Double when found, the empty string otherwise, so
 	// it is not integral.
 	"index-of": row(
-		{ ...any(2, 2), manyArguments: onlyWith(2, 0) },
+		{ ...any(2, 2), manyArguments: onlyWith(2, 0), textArguments: [0] },
 		called("sequence", dialect, caseStore("sequence")),
 	),
 

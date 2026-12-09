@@ -81,6 +81,7 @@ import {
 import { uniqueSlug } from "./idSlug";
 import { moduleParent, projectedModulePreorder } from "./moduleHierarchy";
 import type { AdvancedIneligibility } from "./placements";
+import { isDeeplySettled } from "./settled";
 import {
 	isReservedCaseOperationWrite,
 	isWritableStandardCaseProperty,
@@ -125,7 +126,7 @@ export function advancedLoadChain(
 	const known = forms.get(formUuid);
 	if (known !== undefined) return known;
 	const chain = computeChain(doc, formUuid);
-	forms.set(formUuid, chain);
+	if (isDeeplySettled(doc)) forms.set(formUuid, chain);
 	return chain;
 }
 
@@ -984,7 +985,7 @@ export function carriedCreates(
 	let forms = carried.get(doc);
 	if (forms === undefined) {
 		forms = new Map();
-		carried.set(doc, forms);
+		if (isDeeplySettled(doc)) carried.set(doc, forms);
 	}
 	const known = forms.get(formUuid);
 	if (known !== undefined) return known;
@@ -1152,7 +1153,7 @@ export function advancedKindTriggers(
 	const known = modules.get(moduleUuid);
 	if (known !== undefined) return known;
 	const found = computeKindTriggers(doc, moduleUuid);
-	modules.set(moduleUuid, found);
+	if (isDeeplySettled(doc)) modules.set(moduleUuid, found);
 	return found;
 }
 
@@ -1215,7 +1216,7 @@ export function menuEmittedAdvanced(
 		advancedKindBlockers(doc, moduleUuid).length === 0 &&
 		(doc.modules[moduleUuid]?.heldKind === "advanced" ||
 			advancedKindTriggers(doc, moduleUuid).length > 0);
-	modules.set(moduleUuid, advanced);
+	if (isDeeplySettled(doc)) modules.set(moduleUuid, advanced);
 	return advanced;
 }
 
@@ -1317,7 +1318,7 @@ function entryActionPlan(doc: BlueprintDoc, formUuid: Uuid): EntryActionPlan {
 	let forms = actions.get(doc);
 	if (forms === undefined) {
 		forms = new Map();
-		actions.set(doc, forms);
+		if (isDeeplySettled(doc)) actions.set(doc, forms);
 	}
 	const known = forms.get(formUuid);
 	if (known !== undefined) return known;
@@ -1445,7 +1446,7 @@ export function advancedLoadTags(
 	let forms = tagsByDoc.get(doc);
 	if (forms === undefined) {
 		forms = new Map();
-		tagsByDoc.set(doc, forms);
+		if (isDeeplySettled(doc)) tagsByDoc.set(doc, forms);
 	}
 	const known = forms.get(formUuid);
 	if (known !== undefined) return known;

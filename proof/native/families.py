@@ -74,6 +74,9 @@ ZONED_CLASSES = {
     # The date-and-time split's join holds the instant the question held for a
     # wall clock, in a gap and a repeated hour too, as a device reads it.
     "DatetimeSplitRuntimeTest": DEVICE_ZONES,
+    # The function vectors' golden: a zone with no daylight saving and one with it, where a date and time at the
+    # change reads another day number.
+    "FunctionVectorRuntimeTest": (ZONES[0], ZONES[1]),
     "InstantOrderingRuntimeTest": ZONES,
     # A phone writes a date and time as CommCare HQ stores it, UTC, whatever the
     # device's zone: Core prints %Z in it and fixes its epoch at class load.
@@ -115,6 +118,12 @@ FAMILIES = {
         _script("expression", "emit-expression-evidence.ts"),
         _script("form-link", "emit-form-link-evidence.ts"),
         _script("function", "emit-function-evidence.ts"),
+        # The function vectors Core's answers are recorded for (FunctionVectorRuntimeTest), the golden Preview and
+        # the case store are held to.
+        _script("function-vectors", "emit-function-vectors.ts"),
+        # One local archive whose streamed lookup rows put its suite past 16 MiB, which
+        # proof/native/test_large_device_lookup.py installs in Core.
+        _script("large-device-lookup", "emit-large-device-lookup.ts"),
         _script("localization", "emit-localization-evidence.ts"),
         _script("location", "emit-location-evidence.ts"),
         _script("lookup", "emit-lookup-evidence.ts"),
@@ -166,6 +175,8 @@ CORE_CLASSES = {
     "CoreDateParityRuntimeTest": "expression",
     "CsqlCompositionRuntimeTest": "csql",
     "CsqlFunctionRuntimeTest": "function",
+    # Every Core function's vectors, answered by Core and held to the committed golden in each zone it names.
+    "FunctionVectorRuntimeTest": "function-vectors",
     "CsqlQuoteRuntimeTest": "quote",
     "DatetimeSplitRuntimeTest": "expression",
     "EndpointRuntimeTest": "endpoint",

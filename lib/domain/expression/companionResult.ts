@@ -20,13 +20,16 @@ type Observed =
 	| typeof missingValue
 	| typeof possiblyMissing;
 
-/** A case list lookup sees previous results before its own choice is made. */
+/** Where the ordered counts can be read: on the entry's frame (a form, its
+ * opening values and its links, `SlotProfile.caseListLookupCounts`), and in
+ * a case list lookup, which sees previous results before its own choice is
+ * made. */
 export function companionResultSequenceInScope({
 	profile,
 	slot,
 }: ExpressionContext) {
 	return (
-		profile.caseListSearchText ||
+		profile.caseListLookupCounts ||
 		slot.slot === "device_lookup_extra_value" ||
 		slot.slot === "device_lookup_result_key"
 	);

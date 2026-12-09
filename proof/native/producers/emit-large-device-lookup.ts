@@ -1,4 +1,5 @@
 import { createWriteStream } from "node:fs";
+import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import {
@@ -137,9 +138,12 @@ async function writeArchive(path: string) {
 	await pipeline(archive, createWriteStream(path));
 }
 
-const path = process.argv[2];
-if (!path) throw new Error("Pass the output archive path.");
-writeArchive(path).catch((error: unknown) => {
-	console.error(error);
-	process.exitCode = 1;
-});
+// The native family's directory (proof/native/families.py), which holds the one archive.
+const directory = process.argv[2];
+if (!directory) throw new Error("Pass the family's output directory.");
+writeArchive(join(directory, "large-device-lookup.ccz")).catch(
+	(error: unknown) => {
+		console.error(error);
+		process.exitCode = 1;
+	},
+);

@@ -7,7 +7,9 @@ its session and message storage, the page's ``lang`` cookie), resolved through
 HQ's URLconf, and answered by the view that URL names, decorators and all; a
 template response is rendered with HQ's context processors. After each
 request the bootstrap version HQ keeps per thread is cleared, as HQ's
-``ThreadLocalCleanupMiddleware`` clears it after every request.
+``ThreadLocalCleanupMiddleware`` clears it after every request, and it is
+cleared before each one too, since HQ's code a check calls in the same thread
+outside a request can leave one set that HQ's server never would.
 
 Two paths under HQ's static URL are what a deployment's static build serves,
 and are answered from it:
@@ -427,6 +429,10 @@ class HQAnswers:
         exchange.url_name = match.url_name
         exchange.view = f"{match.func.__module__}.{match.func.__qualname__}"
         request = self._request(asked, parts)
+        # HQ's server answers each request on a thread its middleware cleared
+        # after the last one; a check that called HQ's code in this thread
+        # outside a request may have left a version set.
+        clear_bootstrap_version()
         try:
             response = match.func(request, *match.args, **match.kwargs)
             if hasattr(response, "render") and not getattr(response, "is_rendered", True):

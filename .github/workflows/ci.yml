@@ -322,15 +322,21 @@ jobs:
   test:
     # Every test runs once, in isolated workers. Shared database templates avoid
     # reinstalling extensions and replaying migrations for each behavior test.
-    name: Test shard ${{ matrix.shard }}/8
+    name: Test shard ${{ matrix.shard }}/${{ strategy.job-total }}
     runs-on: ubuntu-latest
     # The deadline covers npm and Docker setup, Vitest, and the timing upload.
-    # The largest measured Search shard took over eleven minutes in Vitest.
     timeout-minutes: 15
     strategy:
       fail-fast: false
+      # The shard list below is the one statement of the shard count: the job
+      # name and Vitest's --shard read it back as strategy.job-total. Vitest
+      # orders files by a SHA-1 of their path and gives each shard an equal
+      # number of them, never weighing their time, so each count has its own
+      # slowest shard. Over the timings the shards upload (test-timings-*),
+      # ten shards had the lowest slowest shard of any count from eight to
+      # twelve, about nine minutes of Vitest where eight had over eleven.
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - uses: actions/checkout@v7
       # The released-reader PostgreSQL witness builds from this one immutable
@@ -366,7 +372,7 @@ jobs:
       # container itself.
       - uses: ./.github/actions/pull-test-image
       - name: Test suite
-        run: npm test -- --shard=${{ matrix.shard }}/8
+        run: npm test -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
       - name: Upload test timings
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
@@ -746,8 +752,11 @@ jobs:
     # (proof/ci), and its workers run each block's groups. A shard that
     # starts after every block is claimed ends before it restores, fetches or
     # waits for anything (the pulls it started are stopped with the job). Its
-    # job fails only when the shard itself cannot run; whether the proofs
-    # hold is the gate's.
+    # job fails when the shard itself cannot run, and, once its output is
+    # uploaded, when an item it ran failed or a group it claimed was not run,
+    # so a shard's own status tells the truth; whether the proofs hold as a
+    # whole is the gate's ("Proofs"), which reads every shard's output
+    # whatever each shard's result.
     name: Proof ${{ matrix.shard }}/${{ matrix.total }}
     needs: proof-plan
     # Whenever the plan gave a matrix. Without a condition of its own a job is
@@ -869,6 +878,7 @@ jobs:
             fi
           done
       - name: Proof lane
+        id: lane
         if: ${{ steps.left.outputs.left == 'true' }}
         env:
           PROOF_CORPUS: ${{ runner.temp }}/corpus
@@ -889,8 +899,11 @@ jobs:
             "${claim[@]}" \
             --wait-for "node proof/ci/wait.mjs --queue proof-queue-$ATTEMPT.json --corpus proof-corpus-$ATTEMPT.tar.zst --failed proof-emission-failed-$ATTEMPT"
           code=$?
-          # 0: every item passed; 1: an item failed, which the gate reports
-          # with every other shard's. Anything else is the shard's own failure.
+          # 0: every item passed; 1: an item failed or a claimed group was not
+          # run, which the last step reports once the output is uploaded, and
+          # the gate with every other shard's. Anything else is the shard's own
+          # failure, which ends the step here.
+          echo "status=$code" >> "$GITHUB_OUTPUT"
           case $code in 0|1) exit 0 ;; *) exit $code ;; esac
       # run.mjs seals the output as the run ends; sealed again here in case it ended before it could, so the upload
       # (which follows a link to its target) meets plain files and directories only.
@@ -906,6 +919,21 @@ jobs:
           path: ${{ runner.temp }}/proof-out/
           if-no-files-found: error
           retention-days: 14
+      # After the upload, so the gate still reads this shard's output: the shard ends red when an item it ran failed
+      # or a group it claimed was not run (the lane's exit 1), naming each failed item its run recorded (serve.json).
+      - name: Every item this shard ran passed
+        if: ${{ !cancelled() && steps.lane.outputs.status == '1' }}
+        run: |
+          record="$RUNNER_TEMP/proof-out/serve.json"
+          failed="$(jq -r '.failing // [] | length' "$record" 2>/dev/null || echo 0)"
+          if [ "$failed" != 0 ]; then
+            echo "This shard's $failed failed items:"
+            jq -r '.failing[]' "$record"
+            echo "::error::$failed items this shard ran failed; they are listed above, and the Proofs job lists every failing item of the run."
+          else
+            echo "::error::A group this shard claimed was not run; the Proof lane step's summary names it, and the Proofs job lists every block that did not run."
+          fi
+          exit 1
 
   proof-lane-sample:
     # A dispatch that names a sample size also runs the lane the nightly
@@ -937,15 +965,15 @@ jobs:
     needs: [proof-plan, proof]
     if: ${{ always() }}
     steps:
-      - name: Every proof shard ran
+      - name: Every proof shard passed
         env:
           RESULT: ${{ needs.proof.result }}
         run: |
           if [ "$RESULT" != "success" ]; then
-            echo "::error::Proof shards finished with result '$RESULT': a shard could not run its blocks. Open the failing shard job; the verdict below still lists every block that ran."
+            echo "::error::Proof shards finished with result '$RESULT': an item a shard ran failed, or a shard could not run its blocks. The verdict below lists every failing item and every block that did not run, and each failing shard job names its own."
             exit 1
           fi
-          echo "Every proof shard ran."
+          echo "Every proof shard ran and every item it ran passed."
       - uses: actions/checkout@v7
         if: ${{ !cancelled() && needs.proof-plan.result == 'success' }}
         with:

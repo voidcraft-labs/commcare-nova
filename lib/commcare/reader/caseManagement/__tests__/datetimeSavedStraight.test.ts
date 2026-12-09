@@ -40,6 +40,7 @@ import {
 } from "@/lib/doc/diffDocsToMutations";
 import { planFieldCaseWrite } from "@/lib/doc/fieldCaseWriteMutations";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
+import { applyMutations } from "@/lib/doc/mutations";
 import type {
 	BlueprintDoc,
 	CaseOperationWrite,
@@ -896,6 +897,58 @@ describe("a date-and-time question saved straight to a case", () => {
 		operation.placement = plan?.placement;
 		expect(update(exportedBody(doc).modules)).not.toHaveProperty("seen_on");
 		expect(planDatetimeSplit(doc, source)).toMatchObject({ ok: true });
+	});
+
+	it("reads the day a split question's join saves in Save to Case as it was written", async () => {
+		// The split keeps the write's calendar day over the Hidden Value it
+		// leaves, bound `xsd:dateTime`, and the export names it bare in the
+		// row's untyped leaf, where Core keeps its day. Reading that leaf back
+		// gives the same day write, not the Hidden Value's moment.
+		const doc = visits("text");
+		const formUuid = doc.formOrder[doc.moduleOrder[0]][0];
+		const question = doc.fieldOrder[formUuid][0];
+		const operation = doc.forms[formUuid].caseOperations?.[0];
+		const write = operation?.writes?.[0];
+		if (!operation || !write) throw new Error("The form saves seen_on.");
+		write.value = dateCoerce(term(formField(question)));
+		operation.placement = planPlacements(doc, formUuid).placements.get(
+			operation.uuid,
+		)?.placement;
+		expect(operation.placement?.kind).toBe("save-to-case");
+		const plan = planDatetimeSplit(doc, question);
+		if (!plan.ok) throw new Error(plan.message);
+		const split = produce(doc, (draft) => {
+			applyMutations(draft, plan.mutations);
+		});
+		expect(split.fields[question]).toMatchObject({
+			kind: "hidden",
+			answerType: "datetime",
+		});
+		const body = exportedBody(split);
+		const outcome = await read(body);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		const again = outcome.draft.doc;
+		const joined = Object.values(again.fields).find(({ id }) => id === "seen");
+		expect(joined).toMatchObject({ kind: "hidden", answerType: "datetime" });
+		if (joined === undefined) throw new Error("The join keeps its id.");
+		const writes = Object.values(again.forms).flatMap((form) =>
+			(form.caseOperations ?? []).flatMap((one) => one.writes ?? []),
+		);
+		expect(writes).toContainEqual({
+			property: "seen_on",
+			value: dateCoerce(term(formField(joined.uuid))),
+		});
+		// The row's leaf names the join bare in both exports.
+		const leaf = (xml: string) =>
+			xml
+				.split("<bind ")
+				.filter((bind) => bind.includes('/update/seen_on"'))
+				.map((bind) => bind.slice(0, bind.indexOf(">")));
+		expect(leaf(source(body))).toEqual([
+			expect.stringContaining('calculate="/data/seen"'),
+		]);
+		expect(leaf(source(exportedBody(again)))).toEqual(leaf(source(body)));
 	});
 
 	it("keeps its own external ID calendar day and only offers Android", async () => {

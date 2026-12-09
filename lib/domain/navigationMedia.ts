@@ -73,11 +73,15 @@ export function isMountedNavigationAddress(address: string): boolean {
 }
 
 /** A saved App Strings icon keeps its original spelling. The first physical
- * line supplies the address when the locale file is loaded. */
+ * line supplies the address when the locale file is loaded. A first line
+ * holding nothing defines no string in that language, whether or not it
+ * holds spaces, so the language reads the default table's icon, which is
+ * none where HQ's default table keeps this same value. */
 export function isRetainedNavigationIconAddress(address: string): boolean {
 	if (address.includes("\u0000")) return false;
 	const first = address.split("\r", 1)[0];
 	return (
+		(first === "" && address.length > 0) ||
 		isNavigationIconAddress(first) ||
 		isRelativeNavigationIconAddress(first) ||
 		isUnmappedNavigationRecording(first) ||

@@ -1166,6 +1166,21 @@ test("rewrites complete and intermediate UTF-16 strings in calculated case colum
 		[call("translate", text("😀🚂😀"), text("😀"), text("🚂")), "🚂🚂🚂"],
 		[call("count-selected", text(" a  b  ")), "3"],
 		[call("count-selected", text("    ")), "0"],
+		// index-of gives '' where it finds nothing: text, which Core counts.
+		[call("count-selected", call("index-of", text("b a"), text("none"))), "0"],
+		// A selection between a number and text is Core's text of the value
+		// it chose, never a cast of the text to a number.
+		[
+			{
+				kind: "coalesce",
+				values: [
+					{ kind: "arith", op: "div", left: num(0), right: num(0) },
+					text("b"),
+				],
+			},
+			"b",
+		],
+		[{ kind: "coalesce", values: [num(-0.5), text("b")] }, "-0.5"],
 		[call("selected-at", text(" a  b  "), num(0)), ""],
 		[call("selected-at", text(" a  b  "), num(2.9)), "b"],
 		[call("is-selected", text("A B"), text("\tB\n")), "true"],
@@ -1300,6 +1315,26 @@ test("rewrites complete and intermediate UTF-16 strings in calculated case colum
 		call("checksum", text("Verhoeff"), text("236")),
 		call("checksum", text("verhoeff"), text("𝟚36")),
 		call("checksum", text("verhoeff"), num(66671496237)),
+		// index-of finds a number here, which Core's count-selected fails on.
+		call("count-selected", call("index-of", text("b a"), text("a"))),
+		// A number, a yes or no or a date where Core reads text fails every
+		// row, as Core fails it (`XPathCountSelectedFunc.java::evalBody`,
+		// `XPathSelectedFunc.java::multiSelected`,
+		// `FunctionUtils.java::getSequence`).
+		call("count-selected", num(5)),
+		call("count-selected", {
+			kind: "arith",
+			op: "div",
+			left: num(0),
+			right: num(0),
+		}),
+		call("count-selected", call("boolean", text("a"))),
+		call("count-selected", { kind: "today" }),
+		call("is-selected", text("1 2"), num(1)),
+		call("is-selected", num(12), text("12")),
+		call("selected-at", num(5), num(0)),
+		call("index-of", num(5), text("5")),
+		call("join", text(" "), call("distinct-values", num(5))),
 	]) {
 		await expectCaseCalculationFailure(invalid, ctx, "22023");
 	}
@@ -1313,6 +1348,42 @@ test("rewrites complete and intermediate UTF-16 strings in calculated case colum
 		ctx,
 		"22012",
 	);
+});
+
+// Core divides binary64 values (`XPathArithExpr.java::evalRaw`): a nonzero
+// by zero is an infinity, and zero by zero or any remainder by zero is NaN,
+// which SQL carries as null. Postgres raises "division by zero" instead, so
+// a reading that divides without the guard fails the whole query.
+test("divides by zero as Core does in every reading", async ({ db }) => {
+	await seed(db);
+	const num = (value: number) => term(literal(value));
+	const examples = [
+		[arith("div", num(1), num(0)), "Infinity"],
+		[arith("div", num(-1), num(0)), "-Infinity"],
+		[arith("div", num(0), num(0)), null],
+		[arith("mod", num(5), num(0)), null],
+		[arith("mod", num(0), num(0)), null],
+		[arith("mod", num(7), num(3)), "1"],
+		[arith("quotient", num(7), num(0)), "Infinity"],
+		[arith("quotient", num(-7), num(0)), "-Infinity"],
+		[arith("quotient", num(0), num(0)), null],
+		[arith("quotient", num(7), num(2)), "3"],
+	] satisfies [Expression, string | null][];
+	for (const reading of ["casedb", "results", "search"] as const) {
+		const ctx = context(db, "UTC", reading);
+		const result = await db
+			.selectNoFrom(
+				examples.map(([expression], index) =>
+					sql<string>`(${compileExpression(expression, ctx)})::text`.as(
+						`value_${index}`,
+					),
+				),
+			)
+			.executeTakeFirstOrThrow();
+		expect(Object.values(result), reading).toEqual(
+			examples.map(([, expected]) => expected),
+		);
+	}
 });
 
 test("calculated case columns keep Core numeric results in lists and Search Details", async ({

@@ -1030,27 +1030,42 @@ def test_a_feature_is_hqs_setting_or_the_one_its_template_writes_for_every_app(m
 def test_a_collection_of_hqs_objects_holding_a_member_that_is_no_object_is_undecided(manifest):
     """HQ's wrap keeps a null among a list of its objects (jsonobject's ``JsonArray`` wraps it as the class at its
     defaults while the stored list keeps the null), and Nova's reader holds such a collection where a class takes it
-    whole or leaves it unclaimed where a stage reads its members (``jsonCursor.ts::objectMembers``). The check reads
-    neither, so the list's use is undecided, resting on every entry naming its key, and every object in it is still
-    read. The plausible failure is the old reading, which held the list as an allowing entry names it, a parity
-    difference wherever the reader left it unclaimed."""
+    whole or leaves it unclaimed where a stage reads its members (``jsonCursor.ts::objectMembers``). Where no class
+    the check reads refuses the member, the check reads neither, so the list's use is undecided, resting on every
+    entry naming its key, and every object in it is still read. Where a value class's reader refuses the null
+    (``menus-and-case-lists/null-entry-in-case-columns``: HQ's Case List editor cannot read the column and its build
+    raises TypeError, so Nova's reader refuses it, ``caseList/details.ts``), the use stands refused by that entry
+    alone, and the objects beside it are still read. The plausible failures are the old reading, which held the list
+    as an allowing entry names it, a parity difference wherever the reader left it unclaimed, and a refusal the
+    member's null hides, which would leave undecided a list the reader refuses."""
     column = {"doc_type": "DetailColumn", "field": "name", "header": {"en": "Name"}}
+    sort = {"doc_type": "SortElement", "field": "name", "type": "string", "direction": "ascending"}
 
-    def columns_use(columns):
+    def detail_use(key, members):
         found = manifest_usage.Uses()
         app = {"doc_type": "Application", "modules": [{"doc_type": "Module", "case_details": {"short": {}}}]}
-        app["modules"][0]["case_details"]["short"]["columns"] = columns
+        app["modules"][0]["case_details"]["short"][key] = members
         manifest_usage.app_json_uses(app, manifest, "app.json", found)
-        (use,) = [one for one in found.uses if one.where == "/modules/0/case_details/short/columns"]
-        fields = [one.where for one in found.uses if one.key == "schema:DetailColumn.field"]
+        (use,) = [one for one in found.uses if one.where == f"/modules/0/case_details/short/{key}"]
+        fields = [one.where for one in found.uses if one.key in ("schema:DetailColumn.field", "schema:SortElement.field")]
         return use, fields
 
-    use, fields = columns_use([column, None])
+    # No class refuses a null sort element: undecided, resting on every entry naming the key.
+    use, fields = detail_use("sort_elements", [sort, None])
     standing, entries = manifest_usage.standing(manifest, use)
-    assert (use.key, standing) == ("schema:Detail.columns", manifest_usage.UNDECIDED)
-    assert {entry.id for entry in entries} == {entry.id for entry in manifest.entries["schema:Detail.columns"]}
+    assert (use.key, standing) == ("schema:Detail.sort_elements", manifest_usage.UNDECIDED)
+    assert {entry.id for entry in entries} == {entry.id for entry in manifest.entries["schema:Detail.sort_elements"]}
+    assert fields == ["/modules/0/case_details/short/sort_elements/0/field"]
+    use, _ = detail_use("sort_elements", [sort])
+    assert manifest_usage.standing(manifest, use)[0] == manifest_usage.HELD
+
+    # A null column is refused by its own class, and the column beside it is still read.
+    use, fields = detail_use("columns", [column, None])
+    standing, entries = manifest_usage.standing(manifest, use)
+    assert (use.key, standing) == ("schema:Detail.columns", manifest_usage.REFUSED)
+    assert [entry.id for entry in entries] == ["menus-and-case-lists/null-entry-in-case-columns"]
     assert fields == ["/modules/0/case_details/short/columns/0/field"]
-    use, _ = columns_use([column])
+    use, _ = detail_use("columns", [column])
     assert manifest_usage.standing(manifest, use)[0] == manifest_usage.HELD
 
 
@@ -1611,6 +1626,61 @@ def test_an_app_json_slot_uses_the_schemes_it_reads_and_the_shorthand_hq_finds_i
         (f"{module}/search_config/default_properties/0/defaultValue", "instance-scheme:search-input"),
         (f"{module}/search_config/properties/0/itemset/instance_id", "instance-scheme:item-list"),
     ]
+
+
+def _sort(calculation, field=""):
+    return {"doc_type": "SortElement", "field": field, "sort_calculation": calculation, "type": "int"}
+
+
+REPLACED_SORT_APP = {
+    "doc_type": "Application",
+    "langs": ["en"],
+    "modules": [
+        {
+            "doc_type": "Module",
+            "unique_id": "m",
+            "case_type": "patient",
+            "forms": [],
+            "case_details": {
+                "doc_type": "DetailPair",
+                "short": {
+                    "doc_type": "Detail",
+                    "columns": [],
+                    "sort_elements": [
+                        _sort("visits + 1"),
+                        _sort("visits * 2", field="visits"),
+                        _sort("visits + 1"),
+                        _sort("visits - 1", field="visits"),
+                        # A calculation that spells another element's field is keyed apart from it.
+                        _sort("visits"),
+                    ],
+                },
+            },
+        }
+    ],
+}
+
+
+def test_a_sort_element_a_later_one_replaces_uses_nothing_in_its_calculation(hq, manifest, core_runner):
+    """Contract: HQ's build writes a detail's sort elements through ``util.py::get_sort_and_sort_only_columns``,
+    which keys them by ``field`` and, in a map of its own, by ``sort_calculation`` where the field is blank, a later
+    element replacing an earlier one under its key, so the calculation of an element a later one replaces is no
+    XPath the suite holds and uses nothing, while the element that replaces it uses its calculation's grammar. The
+    plausible failure: the lane reads the replaced element's calculation as uses the reader, which reads it as the
+    replaced element it is (``menus-and-case-lists/sort-elements-sharing-a-join-text``), never claims."""
+    found = _read(
+        core_runner,
+        manifest,
+        lambda found: manifest_usage.app_json_uses(REPLACED_SORT_APP, manifest, "app.json", found),
+        apps=[REPLACED_SORT_APP],
+    )
+    sorts = "/modules/0/case_details/short/sort_elements"
+    places = {
+        use.where.removeprefix(f"{sorts}/").removesuffix("/sort_calculation")
+        for use in found.uses
+        if use.key.startswith("xpath-") and use.where.startswith(sorts)
+    }
+    assert places == {"2", "3", "4"}
 
 
 def _shorthand_module(fixture_select, form_filter):

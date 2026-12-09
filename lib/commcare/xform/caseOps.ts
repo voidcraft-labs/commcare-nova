@@ -263,6 +263,17 @@ export interface SelectedCaseOperationScope {
 	/** The root model-iteration placement exposes the established row count. */
 	readonly currentIndex?: FormPath;
 	readonly instance: string;
+	/** The name of the selected-cases group, and the field it stands in:
+	 *  none at the form's root (`Form.caseChangeGroups`' `group` and
+	 *  `parent`). */
+	readonly container: string;
+	readonly parentField?: Uuid;
+	/** The groups of the row in the order they are printed, each with the
+	 *  names of its children in the order they are printed. */
+	readonly rowGroups: readonly {
+		readonly group: string;
+		readonly children: readonly string[];
+	}[];
 }
 
 export interface CaseOperationsEmission {
@@ -1645,14 +1656,18 @@ export function buildCaseOperations(
 							nodeset: typePath.toWire(),
 							calculate:
 								// Group recognizable calculated forms so the reader
-								// keeps their typed expression. Vellum itself opens a
-								// raw quoted literal in its named-case-type control.
+								// keeps their typed expression and HQ's form builder
+								// keeps them in its expression mode: it opens a raw
+								// quoted literal in its named-case-type control. A
+								// fixed type the builder saved with a blank label is
+								// a `caseType` with its `editorCaseType`, not this.
+								(createType?.k === "str" ||
 								(createType?.k === "call" &&
-								((createType.fn === "concat" &&
-									createType.args.every(({ k }) => k === "str")) ||
-									(createType.fn === "if" &&
-										createType.args[1]?.k === "str" &&
-										createType.args[2]?.k === "str"))
+									((createType.fn === "concat" &&
+										createType.args.every(({ k }) => k === "str")) ||
+										(createType.fn === "if" &&
+											createType.args[1]?.k === "str" &&
+											createType.args[2]?.k === "str")))
 									? w.paren(createType)
 									: createType) ??
 								(typeChoice !== undefined
@@ -2331,13 +2346,17 @@ export function buildCaseOperations(
 		// block. HQ's form builder keeps a create's condition as its Open Case
 		// Condition and no condition on an update's or close's block, and a
 		// guard that ran while its operation did not would fail the submission.
+		// The block's type label: blank where the create calculates its type, and
+		// a label the block was saved with where its type comes from elsewhere
+		// (the case it changes, or a create's own calculation, which HQ's form
+		// builder reads in place of the label).
+		const editorCaseType =
+			operation.placement?.kind === "save-to-case"
+				? operation.placement.editorCaseType
+				: undefined;
 		const caseBlock = saveToCaseBlock(
 			site.name,
-			computedType
-				? ""
-				: operation.placement?.kind === "save-to-case"
-					? (operation.placement.editorCaseType ?? caseType)
-					: caseType,
+			editorCaseType ?? (computedType ? "" : caseType),
 			caseChildren,
 		);
 		if (site.authoredPath !== undefined) {
@@ -2985,6 +3004,21 @@ export function buildCaseOperations(
 	for (const group of subcaseGroups.values()) appendGroupAt(group, true);
 
 	const selectionSites: SelectedCaseOperationScope[] = [];
+	// The field a generated group stands in, by the path its children take,
+	// as `groupPositions` names it.
+	const fieldOfGroupParent = new Map(
+		[...fields].flatMap(([uuid, location]) => {
+			const field = doc.fields[uuid];
+			return field === undefined
+				? []
+				: [
+						[
+							descendFormPathIntoField(field, location.path).toXPath(),
+							uuid,
+						] as const,
+					];
+		}),
+	);
 	for (const scope of selectedScopes.values()) {
 		const held = groupPositions.get(scope.containerPath.toXPath());
 		const mandatoryGroups = [...operationGroups.values()].filter(
@@ -3022,7 +3056,16 @@ export function buildCaseOperations(
 				"Selected-case iteration needs the entry's selected-case instance.",
 			);
 		const names = scope.countPlacement;
+		const parentField = atRoot(scope.authoredParentPath)
+			? undefined
+			: fieldOfGroupParent.get(scope.authoredParentPath.toXPath());
 		selectionSites.push({
+			container: scope.name,
+			...(parentField !== undefined && { parentField }),
+			rowGroups: scopeGroups.map((group) => ({
+				group: group.name,
+				children: group.children.map((child) => child.name),
+			})),
 			parent: scope.authoredParentPath,
 			row: scope.itemPath,
 			id: scope.idPath,

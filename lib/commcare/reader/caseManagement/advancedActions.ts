@@ -30,6 +30,7 @@ import {
 	RESERVED_CASE_OPERATION_TYPES,
 	type TargetedCaseOperation,
 	type Term,
+	USERCASE_CASE_TYPE,
 	type Uuid,
 } from "@/lib/domain";
 import {
@@ -40,6 +41,7 @@ import {
 import {
 	advancedChainIndex,
 	advancedKindBlockers,
+	advancedMenuChainIndex,
 } from "@/lib/domain/advancedModule";
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
 import { advancedCasePropertyNeedsAndroid } from "@/lib/domain/casePropertyName";
@@ -61,7 +63,7 @@ import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
 import { submittedElementNameNeedsAndroid } from "@/lib/domain/submittedAnswerName";
 import type { Finding, HqPlace } from "@/lib/publish/hqFindings";
 import { advancedActionsWithEntry } from "../../advancedEntryValues";
-import type { PlannedLoad } from "../../advancedSelections";
+import { advancedFormLoads, type PlannedLoad } from "../../advancedSelections";
 import { HQ_CASE_TAG_PATTERN } from "../../advancedTags";
 import { planFormCaseWire } from "../../casePlacementPlan";
 import {
@@ -75,6 +77,7 @@ import {
 	hqEntryFacts,
 	loadIdsFromFacts,
 } from "../../hq/entryFacts";
+import { emittedModuleKind } from "../../moduleKind";
 import { planPlacements } from "../../placement";
 import { sharedFormDependencies } from "../../validator/rules/sharedForm";
 import { rethrowWorkStop } from "../../workMeter";
@@ -84,6 +87,7 @@ import {
 	planGeneratedNodes,
 } from "../../xform/generatedNodes";
 import type { Admitted } from "../accounting";
+import { withCandidate } from "../candidate";
 import { type Claim, defineClaims, drop, refuse, take } from "../claims";
 import type { DraftForm, DraftModule, ReadContext } from "../context";
 import { readerDefect } from "../defects";
@@ -1209,19 +1213,24 @@ function readProperties(
 				firstUserIndex &&
 				steps !== undefined &&
 				steps.types[0] === steps.types[1];
+			// A step the app types as the worker's own record (a case's `user`
+			// link to it) names no authorable case type: the restored link names
+			// the record, and the submission applies the worker record's own key
+			// rules to it. A key read from an upload takes the attachment branch,
+			// the upload question's own row, whatever the path.
 			fromLinkedRecord =
 				(slashes.kind === "automatic" ||
 					sameTypeUserLink ||
 					steps === undefined ||
 					mixedUserRoute ||
+					steps.types.slice(1).includes(USERCASE_CASE_TYPE) ||
 					indices.some(
 						(identifier) =>
 							identifier !== "parent" &&
 							identifier !== "host" &&
 							identifier !== "user",
 					)) &&
-				!RESERVED_CASE_OPERATION_TYPES.has(slashes.caseType) &&
-				!namesAttachment(r.form, cursor.peek("question_path"));
+				!RESERVED_CASE_OPERATION_TYPES.has(slashes.caseType);
 			if (fromLinkedRecord) via = route;
 			else if (mixedUserRoute) {
 				refuseKey(ADVANCED_CLAIMS.loadViaElsewhere);
@@ -2691,7 +2700,7 @@ function readOrdinaryAdvancedActions(
 						datetimeSibling: false,
 					}
 				: questionValue(ctx, form, namePath, "name", {
-						advancedOpenName: true,
+						createdName: true,
 					});
 			if (read.kind === "finding") {
 				ctx.accounting.finding(advancedReadClaim(read.claim), form.place, {
@@ -2905,8 +2914,17 @@ function readOrdinaryAdvancedActions(
 							(slot) => slot.slot === "validate",
 						)?.text;
 						const source = form.xform?.binds.get(field.node)?.logic;
+						// The root Text that names the case and sets its one parent
+						// link to the first selected case, as the lane's class reads it
+						// (`manifest_value_classes.py::_open_relationship_from_unrestricted_text`);
+						// any other unrestricted answer is a text-or-choice answer.
 						unrestrictedRootText =
 							field.kind === "text" &&
+							field === name?.field &&
+							identifier === "parent" &&
+							loadIndex === 0 &&
+							indices.length === 1 &&
+							conditionType(openStored) === "always" &&
 							field.node.path.length === 1 &&
 							!source?.constraint?.trim();
 						constrainedRelationship =
@@ -3887,6 +3905,86 @@ export function writeAdvancedChains(ctx: ReadContext): void {
 		for (const form of module.forms)
 			if (outsideTheChain.has(form))
 				dropUnselectedCaseOperations(ctx, module, form);
+}
+
+/**
+ * An advanced menu choosing its case under a parent menu's, holding no link, and the same menu
+ * holding the link its forms' loads name where that is the one index the app's writers give the
+ * pair (`advancedChainIndex`): one export, since the selection follows the held link
+ * (`advancedMenuChainIndex`) and the link is the index it derives. The reader keeps the link
+ * every form of an advanced menu names (`writeAdvancedChains`), so an edit to the app's writers
+ * cannot change the selector of an app made in CommCare HQ, and it returns the menu holding it.
+ *
+ * The link is read off the print of the menu's forms (`advancedFormLoads`: each form's own load
+ * and the index it follows from the load before it), as the reader reads it. Holding it leaves
+ * the relation the menu gives the app's catalog as it was, so the checker reads both members
+ * alike: an emitted advanced menu names the index its loads follow either way, and a held
+ * advanced menu something keeps basic names its link, so the row takes one only where that is
+ * the `parent` it named without one.
+ */
+export function advancedParentLinksAsRead(doc: BlueprintDoc): BlueprintDoc {
+	let next = doc;
+	for (const moduleUuid of doc.moduleOrder) {
+		const module = next.modules[moduleUuid];
+		const parentUuid = module?.parentCaseModuleUuid;
+		if (
+			module === undefined ||
+			parentUuid === undefined ||
+			module.parentCaseLink !== undefined ||
+			module.caseType === undefined
+		)
+			continue;
+		const parentType = next.modules[parentUuid]?.caseType;
+		if (parentType === undefined) continue;
+		let identifier: string | undefined;
+		let agree = true;
+		let emitted = false;
+		try {
+			emitted = emittedModuleKind(next, moduleUuid) === "advanced";
+			if (module.heldKind !== "advanced" && !emitted) continue;
+			for (const formUuid of next.formOrder[moduleUuid] ?? []) {
+				const chain = advancedFormLoads(next, formUuid).filter(
+					(load) => !load.worker,
+				);
+				const own = chain.at(-1);
+				if (own === undefined || chain.length < 2) continue;
+				const named = own.index?.identifier;
+				if (named === undefined || own.index?.tag !== chain.at(-2)?.tag) {
+					agree = false;
+					break;
+				}
+				if (identifier === undefined) identifier = named;
+				else if (identifier !== named) agree = false;
+			}
+		} catch (error) {
+			rethrowWorkStop(error);
+			continue;
+		}
+		if (
+			!agree ||
+			identifier === undefined ||
+			!isAdvancedCaseIndexIdentifier(identifier)
+		)
+			continue;
+		const derived = advancedMenuChainIndex(
+			next,
+			moduleUuid,
+			module.caseType,
+			parentType,
+		);
+		if (derived.kind !== "one" || derived.identifier !== identifier) continue;
+		// The menu's relation names the index its loads follow where it is
+		// emitted advanced, held link or not (`appCaseRelations.ts`
+		// `parentSelectionIndex`); a held advanced menu something keeps basic
+		// names its held link, which here is the `parent` it named before.
+		if (!emitted && identifier !== "parent") continue;
+		const link = { parentUuid, identifier };
+		next = withCandidate(next, (draft) => {
+			const menu = draft.modules[moduleUuid];
+			if (menu !== undefined) menu.parentCaseLink = link;
+		});
+	}
+	return next;
 }
 
 /**

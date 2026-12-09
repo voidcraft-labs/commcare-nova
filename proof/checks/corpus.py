@@ -445,6 +445,23 @@ class Captured:
         return before, after
 
     @property
+    def ownership(self):
+        """The overlay keys this import's body writes (``<name>.ownership.json`` beside it,
+        ``proof/corpus/entryWriter.ts::writeStep``; ``lib/deployment/types.ts::AppOwnership``), which a deployment
+        records for the publish that sent it."""
+        path = self.body_path.with_name(f"{self.body_path.stem}.ownership.json")
+        if not path.is_file():
+            raise CorpusLayoutError(
+                f"{self.body_path.parent} has no {path.name}, the overlay keys the {self.body_path.stem} import's body"
+                " writes, which the corpus writer puts beside every import (proof/corpus/entryWriter.ts::writeStep)."
+            )
+        ownership = _read_json(path)
+        custom = ownership.get("profileCustomProperties") if isinstance(ownership, dict) else None
+        if not isinstance(custom, list) or not all(isinstance(key, str) for key in custom):
+            raise CorpusLayoutError(f"{path} names no profileCustomProperties, a list of profile keys.")
+        return ownership
+
+    @property
     def brought_in(self):
         """What the publish read and took of the changes a person made in HQ before it was sent, or None where it
         was sent with no review of them (``proof/corpus/publish.ts::BringInRecord``, the sidecar's ``broughtIn``):

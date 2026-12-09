@@ -11,10 +11,15 @@ import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { NEW_APP_SETTINGS } from "@/lib/domain";
 import { checkExpression, slotContext } from "@/lib/domain/expression";
 import type { Expression, SlotContextRef } from "@/lib/domain/expression/types";
+import { implicitFormSelectionId } from "@/lib/domain/formEntryCases";
 import { contentRunsOn } from "@/lib/domain/platformUses";
 import { androidDevice } from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
 import { buildEngineInput } from "@/lib/preview/engine/engineInput";
 import { FormEngine } from "@/lib/preview/engine/formEngine";
+import {
+	formLogicFindings,
+	OPENING_VALUE_SHARES_COMPANION_SLOT_MESSAGE,
+} from "../../../validator/formLogicFindings";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { readHqApp } from "../../index";
 import { readExpression } from "../readExpression";
@@ -475,4 +480,329 @@ it("keeps the identity of an opening value read through XPath predicates", () =>
 	expect(
 		projectFormExpression(doc, slot, reading.candidate, "unavailable").text,
 	).toBe("count(opening-value('clinic')[. = 'Clinic A'][1])");
+});
+
+const LINK = testUuid("lookup-count-link");
+const SEEN = testUuid("lookup-count-opening-value");
+const COMPANION_SLOT = testUuid("lookup-count-companion-slot");
+const linkSlot: SlotContextRef = {
+	entity: "form",
+	uuid: FORM,
+	slot: "form_link_condition",
+	member: { linkUuid: LINK },
+};
+const openingSlot: SlotContextRef = {
+	entity: "form",
+	uuid: FORM,
+	slot: "form_entry_value",
+	member: { supplyUuid: SEEN },
+};
+const blank: Expression = {
+	kind: "term",
+	term: { kind: "literal", value: "" },
+};
+const carried = { kind: "selected-case" as const, module: MENU };
+const datumSlot: SlotContextRef = {
+	entity: "form",
+	uuid: FORM,
+	slot: "form_link_datum_xpath",
+	member: { linkUuid: LINK, datum: carried },
+};
+
+/** The follow-up with a link back to itself, the case that link carries
+ * and an opening value, each reading the counts the entry's frame holds. */
+function frameReadingDocument(runsOnlyOnAndroid = true) {
+	const doc = document();
+	if (!runsOnlyOnAndroid) doc.appSettings = NEW_APP_SETTINGS;
+	doc.forms[FORM].formLinks = [
+		{
+			uuid: LINK,
+			condition: blank,
+			target: { type: "this-form" },
+			datums: [{ name: carried, xpath: blank }],
+		},
+	];
+	doc.forms[FORM].computedDatums = [{ uuid: SEEN, key: "seen", value: blank }];
+	const authored = (ref: SlotContextRef, text: string) => {
+		const parsed = parseFormExpressionForSlot(doc, ref, text, new Map());
+		if (!parsed.ok || !parsed.expression)
+			throw new Error(JSON.stringify(parsed));
+		return parsed.expression;
+	};
+	const condition = authored(linkSlot, "count(case-list-lookup-counts()) > 0");
+	const value = authored(
+		openingSlot,
+		"if(count(case-list-lookup-counts()) > 0, case-list-lookup-counts(1), 'none')",
+	);
+	const datum = authored(
+		datumSlot,
+		"if(count(case-list-lookup-counts()) > 0, 'visit-found', 'visit-none')",
+	);
+	doc.forms[FORM].formLinks = [
+		{
+			uuid: LINK,
+			condition,
+			target: { type: "this-form" },
+			datums: [{ name: carried, xpath: datum }],
+		},
+	];
+	doc.forms[FORM].computedDatums = [{ uuid: SEEN, key: "seen", value }];
+	return { doc, condition, value, datum };
+}
+
+it("checks the counts in an opening value and a link, which run on the entry's frame", () => {
+	const { doc, condition, value, datum } = frameReadingDocument();
+	for (const [ref, expression] of [
+		[linkSlot, condition],
+		[datumSlot, datum],
+		[openingSlot, value],
+	] as const) {
+		const context = slotContext(doc, ref, new Map());
+		if (!context) throw new Error(`Missing ${ref.slot}.`);
+		expect(checkExpression(expression, context).errors).toEqual([]);
+	}
+});
+
+it("refuses the counts by the lookup-count gate where no entry frame is evaluated", () => {
+	const { doc } = frameReadingDocument();
+	const counts: Expression = { kind: "case-list-lookup-counts", position: 1 };
+	const places: readonly SlotContextRef[] = [
+		{ entity: "module", uuid: MENU, slot: "case_list_filter" },
+		{ entity: "module", uuid: MENU, slot: "module_display_condition" },
+		{ entity: "form", uuid: FORM, slot: "form_display_condition" },
+		{
+			entity: "form",
+			uuid: FORM,
+			slot: "form_selection_source",
+			member: { supplyUuid: implicitFormSelectionId(FORM, MENU) },
+		},
+	];
+	for (const ref of places) {
+		const context = slotContext(doc, ref, new Map());
+		if (!context) throw new Error(`Missing ${ref.slot}.`);
+		expect({
+			slot: ref.slot,
+			reasons: checkExpression(counts, context).errors.map(
+				(error) => error.reason,
+			),
+		}).toEqual({ slot: ref.slot, reasons: ["case-list-lookup-count-slot"] });
+	}
+	// A record rule refuses `count(...)` of any node list before it reaches
+	// the counts, so the link's own condition names the count rule there; a
+	// later selection reads node lists and reaches the lookup-count gate.
+	const { condition } = frameReadingDocument();
+	const reasons = (ref: SlotContextRef) => {
+		const context = slotContext(doc, ref, new Map());
+		if (!context) throw new Error(`Missing ${ref.slot}.`);
+		return checkExpression(condition, context).errors.map(
+			({ reason, path }) => ({ reason, path }),
+		);
+	};
+	for (const ref of places.slice(0, 3))
+		expect(reasons(ref)).toEqual([{ reason: "count", path: ["left"] }]);
+	expect(reasons(places[3] as SlotContextRef)).toEqual([
+		{
+			reason: "case-list-lookup-count-slot",
+			path: ["left", "count", "via"],
+		},
+	]);
+});
+
+it("keeps Web Apps for a guarded link and refuses it for a read that needs a result", () => {
+	const { doc, condition } = frameReadingDocument(false);
+	const context = slotContext(doc, linkSlot, new Map());
+	if (!context) throw new Error("Missing link condition.");
+	expect(checkExpression(condition, context).errors).toEqual([]);
+	const required = parseFormExpressionForSlot(
+		doc,
+		linkSlot,
+		"case-list-lookup-counts(1) > 0",
+		new Map(),
+	);
+	if (!required.ok || !required.expression)
+		throw new Error(JSON.stringify(required));
+	expect(
+		checkExpression(required.expression, context).errors.map(
+			({ platform }) => platform,
+		),
+	).toEqual([{ feature: "case-list-lookup-count", platform: "web-apps" }]);
+});
+
+it("holds the counts a link, its carried case and an opening value read through an HQ app reading", async () => {
+	const { doc, condition, value, datum } = frameReadingDocument();
+	const body = exportedBody(doc);
+	const json = JSON.stringify(body);
+	expect(json).toContain(
+		"count(instance('commcaresession')/session/data/fingerprintquery) > 0",
+	);
+	const read = readHqApp(
+		await inputFor(body, {
+			appStrings: readingAppStrings(LOOKUP_CONTEXT_UNAVAILABLE),
+		}),
+		{ claims: "full" },
+	);
+	if (read.kind === "account") throw new Error(JSON.stringify(read.findings));
+	const held = Object.values(read.draft.doc.forms).find(
+		(form) => form.computedDatums !== undefined,
+	);
+	expect(held?.formLinks?.[0]?.condition).toEqual(condition);
+	expect(held?.formLinks?.[0]?.datums?.[0]?.xpath).toEqual(datum);
+	expect(held?.computedDatums?.[0]?.value).toEqual(value);
+	expect([...read.claims.records()]).toContainEqual(
+		expect.objectContaining({
+			key: "session-path:session/data/fingerprintquery",
+			entry: "expressions-and-data/companion-lookup-counts",
+			standing: "held",
+		}),
+	);
+	expect([...read.claims.records()]).not.toContainEqual(
+		expect.objectContaining({
+			entry: "expressions-and-data/session-data-fingerprintquery",
+		}),
+	);
+});
+
+it("refuses the counts in an opening value beside one named for the companion slot", () => {
+	const { doc, value } = frameReadingDocument();
+	doc.forms[FORM].computedDatums = [
+		{
+			uuid: COMPANION_SLOT,
+			key: "fingerprintquery",
+			value: { kind: "term", term: { kind: "literal", value: "Clinic A" } },
+		},
+		{ uuid: SEEN, key: "seen", value },
+	];
+	const context = slotContext(doc, openingSlot, new Map());
+	if (!context) throw new Error("Missing opening value.");
+	expect(formLogicFindings(value, context, doc)).toContainEqual(
+		expect.objectContaining({
+			code: "SESSION_DATUM_NOT_SUPPLIED",
+			message: OPENING_VALUE_SHARES_COMPANION_SLOT_MESSAGE,
+		}),
+	);
+	const source = `if(count(${node}) > 0, ${node}[1], 'none')`;
+	expect(
+		readExpression(doc, registration(doc, openingSlot, source), {
+			...readEnv(),
+			computedDatums: new Map([[FORM, new Set(["fingerprintquery", "seen"])]]),
+		}),
+	).not.toMatchObject({
+		kind: "bound",
+		candidate: {
+			kind: "if",
+			cond: { left: { via: { kind: "case-list-lookup-counts" } } },
+		},
+	});
+});
+
+it.each([
+	"session/data[1]/fingerprintquery",
+	"session[1]/data/fingerprintquery",
+	"session/data/fingerprintquery/.",
+])(
+	"refuses a form calculate reading the counts spelled %s as not yet held",
+	async (spelling) => {
+		const odd = guardAttribute.replace(
+			"count(instance(&apos;commcaresession&apos;)/session/data/fingerprintquery)",
+			`count(instance(&apos;commcaresession&apos;)/${spelling})`,
+		);
+		expect(odd).not.toBe(guardAttribute);
+		const body = exportedBody(document(), {
+			xml: (xml) => xml.replace(guardAttribute, odd),
+		});
+		expect(
+			Object.values(body._attachments as Record<string, string>).join(""),
+		).toContain(odd);
+		const read = readHqApp(
+			await inputFor(body, {
+				appStrings: readingAppStrings(LOOKUP_CONTEXT_UNAVAILABLE),
+			}),
+		);
+		expect(read.kind).toBe("account");
+		if (read.kind !== "account") return;
+		expect(read.findings).toEqual([
+			expect.objectContaining({
+				code: "expressions-and-data/session-data-fingerprintquery",
+				standing: "not-yet",
+				place: expect.objectContaining({
+					kind: "question",
+					path: "lookup_count",
+				}),
+			}),
+		]);
+	},
+);
+
+it("refuses an opening value and a link reading the counts by another path as not yet held", async () => {
+	const { doc } = frameReadingDocument();
+	const body = JSON.parse(
+		JSON.stringify(exportedBody(doc)).replaceAll(
+			"session/data/fingerprintquery",
+			"session/data[1]/fingerprintquery",
+		),
+	);
+	const read = readHqApp(
+		await inputFor(body, {
+			appStrings: readingAppStrings(LOOKUP_CONTEXT_UNAVAILABLE),
+		}),
+	);
+	expect(read.kind).toBe("account");
+	if (read.kind !== "account") return;
+	const form = expect.objectContaining({ kind: "form", menu: 0, form: 0 });
+	expect(read.findings).toEqual(
+		expect.arrayContaining(
+			["datum_function", "xpath"].map((name) =>
+				expect.objectContaining({
+					code: "expressions-and-data/session-data-fingerprintquery",
+					standing: "not-yet",
+					place: form,
+					detail: expect.objectContaining({ name }),
+				}),
+			),
+		),
+	);
+});
+
+it("holds a link reading the opening value named for the companion slot and the counts after it", async () => {
+	const { doc, condition, datum } = frameReadingDocument();
+	doc.forms[FORM].computedDatums = [
+		{
+			uuid: COMPANION_SLOT,
+			key: "fingerprintquery",
+			value: { kind: "term", term: { kind: "literal", value: "Clinic A" } },
+		},
+	];
+	const read = readHqApp(
+		await inputFor(exportedBody(doc), {
+			appStrings: readingAppStrings(LOOKUP_CONTEXT_UNAVAILABLE),
+		}),
+		{ claims: "full" },
+	);
+	if (read.kind === "account") throw new Error(JSON.stringify(read.findings));
+	const link = Object.values(read.draft.doc.forms).find(
+		(form) => form.formLinks !== undefined,
+	)?.formLinks?.[0];
+	// Core evaluates the link after the named opening value is computed, so
+	// the slot holds that value first and the counts after it.
+	const mixed = (expression: Expression): Expression =>
+		JSON.parse(
+			JSON.stringify(expression).replaceAll(
+				'{"kind":"case-list-lookup-counts"}',
+				'{"kind":"case-list-lookup-counts","includesOpeningValue":true}',
+			),
+		);
+	expect(link?.condition).toEqual(mixed(condition));
+	expect(link?.datums?.[0]?.xpath).toEqual(mixed(datum));
+	const records = [...read.claims.records()].filter(
+		({ key }) => key === "session-path:session/data/fingerprintquery",
+	);
+	expect(records.length).toBeGreaterThan(0);
+	expect(records).toEqual(
+		records.map(() =>
+			expect.objectContaining({
+				entry: "expressions-and-data/companion-lookup-values",
+				standing: "held",
+			}),
+		),
+	);
 });

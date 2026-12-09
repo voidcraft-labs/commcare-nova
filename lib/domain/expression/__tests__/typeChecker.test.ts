@@ -3724,6 +3724,36 @@ describe("slot facts", () => {
 			),
 		).toContain("arm-unavailable:here");
 	});
+	// CommCare holds these and fails them when they run
+	// (`XPathCountSelectedFunc.java::evalBody`,
+	// `XPathSelectedFunc.java::multiSelected`, `FunctionUtils.java::getSequence`),
+	// so the gate holds them too and every evaluator fails the run as Core does.
+	it("holds a number, a yes or no or a date where CommCare reads text", () => {
+		const call = (
+			fn: Extract<Expression, { kind: "call" }>["fn"],
+			...args: Expression[]
+		): Expression => ({ kind: "call", fn, args });
+		const five = term(literal(5));
+		for (const expression of [
+			call("count-selected", five),
+			call("count-selected", arith("div", term(literal(0)), term(literal(0)))),
+			call("is-selected", term(literal("a b")), five),
+			call("selected-at", five, term(literal(0))),
+			call("index-of", five, term(literal("5"))),
+		]) {
+			const doc = rulesDoc(expression);
+			expect(slotOutcome(doc, columnSlot, expression).errors).toEqual([]);
+		}
+		for (const source of [
+			"count-selected(5)",
+			"count-selected(true())",
+			"count-selected(today())",
+			"is-selected(12, '12')",
+			"selected-at(5, 0)",
+			"index-of(5, '5')",
+		])
+			expect(formErrors(source), source).toEqual([]);
+	});
 	it("admits a choice label read over written choices, and names one over choices that are not written in the form", () => {
 		const read = (field: string): Expression => ({
 			kind: "choice-name",

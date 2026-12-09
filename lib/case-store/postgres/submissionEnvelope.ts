@@ -5607,6 +5607,9 @@ async function resolveOperationProgram(
 				) &&
 				(!workerRecordWriteNameAllowed(write.property) ||
 					(!isScalarColumnWrite(write.property) &&
+						// A linked write learns its key on the record it reached,
+						// as on any other type (`linkedPropertyType`).
+						!(write.fromLinkedRecord && linkedWrite !== undefined) &&
 						!program.caseTypeSchemas
 							.get(USERCASE_CASE_TYPE)
 							?.properties.some(
@@ -7788,10 +7791,18 @@ async function lockLinkedRecord(
 		);
 	const signed = openingLinkedRoute(opening, appId, origin, via);
 	if (signed.reason) return reject(signed.reason);
+	// A link can reach the worker's own record, as CommCare's case block
+	// writes whatever case the restored index names. The route check below
+	// admits only the acting worker's open record (`workerRowAvailable`), and
+	// the write keeps the worker record's key rules. A linked write to a claim
+	// or owner-mapping record stays refused here: Nova does not hold one, as
+	// no native walk has shown what CommCare does with it.
+	const destinationType = normalizeCaseScalarTextValue(
+		signed.destination.case_type,
+	);
 	if (
-		RESERVED_CASE_OPERATION_TYPES.has(
-			normalizeCaseScalarTextValue(signed.destination.case_type),
-		)
+		destinationType !== USERCASE_CASE_TYPE &&
+		RESERVED_CASE_OPERATION_TYPES.has(destinationType)
 	)
 		return reject("case-type-mismatch");
 	const rows = await loadTargetRows(

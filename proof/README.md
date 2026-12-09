@@ -645,7 +645,13 @@ and holds each to the effects as written.
    is the reader's one closed list (`lib/commcare/reader/canon.ts::CANONICALIZATIONS`),
    each row proven there to print the same bytes; the lane keeps no second
    list. Every read back is told the document's own case types and language
-   codes, as production's re-read of an app Nova holds is, and names a file
+   codes, as production's re-read of an app Nova holds is, and the overlay
+   keys the publish of Nova's that left the state wrote
+   (`<import>.ownership.json`, `publish_ownership`; nothing for an A HQ
+   made), as production's re-read is told its baseline's, so a Search
+   indexing key that publish left unwritten, as it does in a project space
+   without `CUSTOM_PROPERTIES` (`minimum`), reads as the document's own
+   Search result mode (`lib/commcare/reader/searchResultMode.ts`). It names a file
    by the asset the document's media give the path it was published at, a
    built-in icon at its content path among them, where two assets of the
    document's media went to one path the first of them, as one Project keeps
@@ -1845,11 +1851,14 @@ reads it. Per document, under its id:
   import and a media upload by how far each moves it. An import that removes
   an unused media mapping can advance the counter twice. A
   control retained before the counter was recorded names none, and only its
-  imports' acknowledgements are held. Beside the first publish's two
-  imports, `create.ownership.json` and `content.ownership.json` hold the
-  overlay keys each body writes (`hqImportApplication`'s `ownership`), which
-  the retained HQ reads copy (`proof/hq-reads/<document>/ownership.json`) and
-  no observation reads. A control retained before the shell create holds
+  imports' acknowledgements are held. Beside each import,
+  `<import>.ownership.json` (`create`, `content`, `republish`, and the edit's
+  `update`) holds the overlay keys its body writes (`hqImportApplication`'s
+  `ownership`, what a deployment's baseline records), which the retained HQ
+  reads copy for the first publish
+  (`proof/hq-reads/<document>/ownership.json`), proof 6 tells its read back of
+  the state that import left (`proof6.py::publish_ownership`, as production's
+  re-read is told its baseline's), and no observation reads. A control retained before the shell create holds
   the legacy layout: no `layout` key, one full `create` that is state A's whole
   app, and `assumedSourceProfile` in place of `assumedSource`. The control
   `targeted-hq-side-state` names that profile with an empty
@@ -6071,6 +6080,7 @@ check keeps its separately scoped unread-declaration exception.
 | `standard-case-reads` | None. | `StandardCaseReadsRuntimeTest`: identity, name, owner, status, external id and dates read from a selected record and a closed parent in native case storage. |
 | `oracle` | None. | `XFormOracleRuntimeTest`, `SuiteOracleRuntimeTest`: Core's verdicts on deliberately corrupted private XML corpora, and detail text evaluation. Not admitted apps. |
 | `predicate` | None. | `PredicateRuntimeTest`: 52 programs built with the unified expression builders, parsed by `conditionSchema`, and emitted through the production suite wire path in the fixture's actual case-list filter context, then evaluated on Core's instance trees. No app admission is claimed. |
+| `function-vectors` | None. | `FunctionVectorRuntimeTest`, zoned in `utc` and `new-york`: every Core function's vectors (`lib/domain/expression/vocabulary/vectors.ts`, written as `vectors.json`: each base call, and each argument replaced by a blank, NaN, two nodes, an empty node-set, text beyond the Basic Multilingual Plane, the Turkish I, a date and time at a daylight saving change, a leap day, a negative half and numeric-looking text) and the bracket's result classes, each parsed by Core's `XPathParseTool` and evaluated over a form instance whose repeats hold its nodes. Core's answers (`core-<zone>.json`: each answer's class and `FunctionUtils.toString` text, a failure's exception class, every character outside printable ASCII escaped so a lone surrogate survives) must equal the committed golden (`core/resources/function-vectors/<zone>.json`) byte for byte; each vector must finish within 20 seconds. Preview's evaluator (`lib/preview/xpath/__tests__/functionVectors.test.ts`) and the case store's compiler (`lib/case-store/sql/__tests__/functionVectors.postgres.test.ts`) are held to the golden, each difference owned by a named lane. A changed vector is recorded by copying the run's `core-<zone>.json` over the golden. |
 | `xpath` | None. | `XPathCarrierCompatibilityTest`: expressions parsed in the fixture's actual `/data/normalized` calculate slot and emitted through the production wire path, evaluated in Core at that same context. Each claimed native function keeps Core's exact dispatch class, and authored arities match Core's parser. Raw `normalize-space()` stays unhandled. |
 
 The XPath producer keeps each native function's authored and canonical
@@ -6187,8 +6197,13 @@ existing jobs:
   they are there when it starts, since the plan waited for them, and where
   the emission failed it finds the failure marker in their place and the
   shard runs the early queue alone. `proof/ci/drained.mjs` ends a shard
-  that starts after every block is claimed. A shard fails only when it cannot
-  run its blocks; whether the proofs hold is the gate's. Its deadline, twice
+  that starts after every block is claimed. A shard fails when it cannot
+  run its blocks, and, after its output is uploaded, when an item it ran
+  failed or a group it claimed was not run (the lane's exit 1): its last step
+  names each failed item its run recorded (`serve.json`'s `failing`). Whether
+  the proofs hold as a whole is the gate's, which reads every shard's output
+  whatever each shard's result, and names every failing item of the run once.
+  Its deadline, twice
   what the plan expects the longest shard to take and never under twenty
   minutes, ends only a stuck shard, which fails the lane ("Timings and what the lane is expected to take").
   Both hosted shard workflows start that clock before checkout. At the work

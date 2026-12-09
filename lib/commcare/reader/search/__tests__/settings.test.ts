@@ -1082,6 +1082,93 @@ describe("a search's default filters", () => {
 			"case-search/an-x-commcare-custom-related-case-property-entry-together-with",
 		]);
 	});
+
+	// HQ looks the literal name up among each match's own saved properties
+	// (`get_case_property(name, dynamic_only=True)`): a record attribute, a
+	// spelling Nova's catalog keeps another way, a name no saved property can
+	// carry and a blank all find no saved ID that Nova's records hold.
+	it.each([
+		["'date-opened'", "date-opened"],
+		["'name'", "name"],
+		["''", ""],
+		["' '", " "],
+		["'a b'", "a b"],
+		["5", 5],
+	] as const)(
+		"keeps the literal related-record property %s as the value the device sends, and publishes it as saved",
+		async (text, value) => {
+			const reading = await keyed(
+				"x_commcare_custom_related_case_property",
+				text,
+				undefined,
+				false,
+			);
+			expect(closedCodes(reading), JSON.stringify(reading.findings)).toEqual(
+				[],
+			);
+			const filters = listOf(reading).searchFilters ?? [];
+			const held = filters.find(
+				(one) => "target" in one && one.target.kind === "related-id-property",
+			);
+			expect(held).toMatchObject({ value: term(literal(value)) });
+			expect(
+				[...reading.ctx.close().claims.records()].some(
+					(one) =>
+						one.entry === sortKey &&
+						/\/default_properties\/\d+\/property$/.test(one.where),
+				),
+			).toBe(true);
+			if (held === undefined) return;
+			const again = await readLists(
+				patients([], { search: {}, list: { searchFilters: [held] } }),
+			);
+			expect(closedCodes(again), JSON.stringify(again.findings)).toEqual([]);
+			expect(
+				again.app.modules[0].search_config.default_properties,
+			).toMatchObject([
+				{
+					property: "x_commcare_custom_related_case_property",
+					defaultValue: text,
+				},
+			]);
+			expect(listOf(again).searchFilters).toMatchObject([
+				{
+					target: { kind: "related-id-property" },
+					value: term(literal(value)),
+				},
+			]);
+		},
+	);
+
+	it.each([
+		["'followup'", "'other'"],
+		["'followup'", "'followup'"],
+		["'date-opened'", "concat('care', '_record')"],
+		[
+			"concat('care', '_record')",
+			"instance('commcaresession')/session/context/username",
+		],
+	])(
+		"refuses the related-record property sent by two default filters, %s and %s",
+		async (first, second) => {
+			const reading = await readLists(doc(), {
+				edit: (app) => {
+					const config = app.modules[0]?.search_config;
+					if (config === undefined) return;
+					config.default_properties = [first, second].map((defaultValue) => ({
+						doc_type: "DefaultCaseSearchProperty",
+						property: "x_commcare_custom_related_case_property",
+						defaultValue,
+					}));
+				},
+			});
+			expect(new Set(closedCodes(reading))).toEqual(
+				new Set([
+					"case-search/x-commcare-custom-related-case-property-in-two-default-filters",
+				]),
+			);
+		},
+	);
 });
 
 it("keeps a Search button condition that counts the worker's restored cases", async () => {

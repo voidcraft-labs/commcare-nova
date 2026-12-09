@@ -1206,3 +1206,158 @@ def test_raw_prompts_and_sorts_use_all_indexed_entries_but_primary_result_uses_h
         assert primary.name == "Zulu"
         assert "name" not in primary.case_json and "case_name" not in primary.case_json
         assert primary.case_json["stops"] == "red blue"
+
+
+def test_hq_follows_a_related_record_property_by_its_saved_name_and_refuses_it_sent_twice(hq):
+    """HQ reads the related record property from the request (``case_search/models.py::CaseSearchRequestConfig``)
+    and follows the ID each match saved under that exact name among its own saved properties
+    (``utils.py::get_expanded_case_results``, ``get_case_property(..., dynamic_only=True)``), only for a nonempty
+    value (``get_and_tag_related_cases``). Two values of the key, which two default filters always send since Core
+    sends a blank value too (``ValueQueryData.getValues``), are refused before any search. The plausible failure:
+    HQ reading the record's own name or ID as a saved property, or taking the first of two values."""
+    import hashlib
+
+    from casexml.apps.case.mock import CaseBlock
+    from corehq.apps.case_search.exceptions import CaseSearchUserError
+    from corehq.apps.case_search.utils import _get_helper, get_expanded_case_results
+    from corehq.apps.hqcase.utils import submit_case_blocks
+
+    from proof.hq import redis as hq_redis
+
+    key = "x_commcare_custom_related_case_property"
+    with hq_check(Configuration(case_search_enabled=True)) as (state, _):
+        with hq_redis.shared(None), state.committing():
+            with state.operation("related record names", hashlib.sha256(b"related record names").digest()):
+                blocks = [
+                    CaseBlock(case_id="supporting", create=True, case_name="supporting", case_type="support_record",
+                              owner_id="worker").as_text(),
+                    # The match's name and saved properties under three spellings all hold the supporting ID.
+                    CaseBlock(case_id="primary", create=True, case_name="supporting", case_type="patient",
+                              owner_id="worker", external_id="supporting",
+                              update={"care_record": "supporting", "date-opened": "supporting"}).as_text(),
+                ]
+                submit_case_blocks(blocks, state.domain, user_id="worker", device_id="proof")
+
+        helper = _get_helper(None, state.domain, ["patient"], None)
+        matches = [helper.wrap_case(hit) for hit in _built_search(state, []).run().hits]
+        assert [case.case_id for case in matches] == ["primary"]
+
+        def followed(*values):
+            config = operations.search_request_config(
+                state, "search-app", [("case_type", "patient"), *((key, value) for value in values)],
+            )
+            name = config.custom_related_case_property
+            return sorted(case.case_id for case in get_expanded_case_results(helper, name, matches)) if name else []
+
+        assert followed("care_record") == ["supporting"]
+        assert followed("date-opened") == ["supporting"]
+        for unsaved in ("name", "external_id", "case_name", "", " ", "5"):
+            assert followed(unsaved) == [], unsaved
+        for pair in (("care_record", "care_record"), ("care_record", ""), ("", "")):
+            with pytest.raises(CaseSearchUserError, match="custom_related_case_property must be a string"):
+                followed(*pair)
+
+
+def test_hq_matches_the_records_own_detail_under_a_bare_at_key(hq):
+    """HQ's search index keeps a record's ID, type, owner and status beside its properties under ``@`` keys
+    (``case_search/const.py::INDEXED_METADATA_BY_KEY``, ``pillows/case_search.py``), and a request key holding no
+    ``/`` is matched as a property (``utils.py::CaseSearchQueryBuilder._get_query``, ``case_property_query``), so a
+    Search field named ``@case_id``, ``@case_type``, ``@owner_id`` or ``@status`` matches that detail of the searched
+    record, which Nova holds as the field's literal key. The plausible failure: HQ keeping no such key beside the
+    properties, so the field would match nothing."""
+    import hashlib
+
+    from casexml.apps.case.mock import CaseBlock
+    from corehq.apps.hqcase.utils import submit_case_blocks
+
+    from proof.hq import redis as hq_redis
+
+    with hq_check(Configuration(case_search_enabled=True)) as (state, _):
+        with hq_redis.shared(None), state.committing():
+            with state.operation("record detail keys", hashlib.sha256(b"record detail keys").digest()):
+                blocks = [
+                    CaseBlock(case_id=case_id, create=True, case_name=case_id, case_type="patient",
+                              owner_id="worker").as_text()
+                    for case_id in ("first", "second")
+                ]
+                submit_case_blocks(blocks, state.domain, user_id="worker", device_id="proof")
+
+        def found(key, value):
+            return sorted(hit["_id"] for hit in _built_search(state, ((key, value),)).run().raw_hits)
+
+        assert found("@case_id", "second") == ["second"]
+        assert found("@case_type", "patient") == ["first", "second"]
+        assert found("@owner_id", "worker") == ["first", "second"]
+        assert found("@status", "open") == ["first", "second"]
+        for key, other in (("@case_id", "unknown"), ("@owner_id", "another-owner"), ("@status", "closed")):
+            assert found(key, other) == [], key
+
+
+@pytest.mark.parametrize(
+    "key", ["parent//village", "/village", "parent/village + 1", "(parent/village or x)", "parent/village < 5",
+            "parent/siteÀ", 'subcase-exists("parent", parent/age > 1)', 'subcase-count("parent", parent/age > 1) > 2'],
+    ids=["descendant-step", "absolute-path", "sum", "grouped-alternative", "ordering", "unlexed-letter",
+         "related-records-exist", "compared-count"],
+)
+def test_hq_refuses_any_answer_to_a_related_key_its_search_cannot_read(hq, key):
+    """HQ compiles ``<key> = "<answer>"`` for a request key holding ``/`` (``utils.py::CaseSearchQueryBuilder._get_query``,
+    ``SearchCriteria.is_ancestor_query``) and, for a key it reads as no related property, raises the error its search
+    view answers with 400 (``filter_dsl.py::build_filter_from_xpath``, ``comparison.py::property_comparison_query``;
+    ``ota/views.py::app_aware_search``), whatever the answer. A Date Range answer alone reaches the range matcher by
+    the literal key (``_get_daterange_query``); a blank beside it compiles ``<key> = ""`` and raises the same way
+    (``_get_case_property_or_missing_query``). The lane's classifier names each such key. The plausible failures: HQ
+    reading the key's last step as a property anyway, or leaving the key out, so the field would search."""
+    from corehq.apps.case_search.exceptions import CaseFilterError
+
+    from proof.checks.manifest_value_classes import (
+        _key_counts_related_records,
+        _key_joins_conditions,
+        _reads_related_request_path,
+    )
+
+    assert not _reads_related_request_path(key) and not _key_joins_conditions(key)
+    assert not _key_counts_related_records(key)
+    ranged = "__range__2025-01-01__2025-01-31"
+    configuration = Configuration(case_search_enabled=True, flags=frozenset({"CASE_SEARCH_RELATED_LOOKUPS"}))
+    with hq_check(configuration) as (state, _):
+        # The controls: a path HQ reads, and the range alone under this key.
+        _built_search(state, (("parent/village", "north"),))
+        _built_search(state, ((key, ranged),))
+        for answers in (("north",), ("North clinic",), ("", ranged)):
+            with pytest.raises(CaseFilterError):
+                _built_search(state, tuple((key, answer) for answer in answers))
+
+
+def test_hq_compiles_a_related_key_joining_conditions_as_a_query_of_its_own(hq):
+    """A key holding ``/`` that joins conditions with ``and`` or ``or`` is the top of the query HQ compiles from
+    ``<key> = "<answer>"``, the answer completing only its last condition, so HQ searches by it rather than raising.
+    Nova keeps this class held-new. The plausible failure: HQ raising for it, which would make it a refusal."""
+    from proof.checks.manifest_value_classes import _key_joins_conditions
+
+    configuration = Configuration(case_search_enabled=True, flags=frozenset({"CASE_SEARCH_RELATED_LOOKUPS"}))
+    with hq_check(configuration) as (state, _):
+        for key in ("parent/visits > 5 or village", "parent/visits < 5 and village"):
+            assert _key_joins_conditions(key)
+            _built_search(state, ((key, "north"),))
+
+
+def test_hq_compiles_a_related_key_counting_related_records_against_its_answer(hq):
+    """A key holding ``/`` that is one ``subcase-count`` call is the left side of the query HQ compiles from
+    ``<key> = "<answer>"`` (``utils.py::CaseSearchQueryBuilder._get_query``), which HQ compiles as a count of related
+    records before any property comparison (``filter_dsl.py::build_filter_from_ast``, ``_is_subcase_count``): a whole
+    number answer searches, and any other answer raises (``subcase_functions.py::_extract_subcase_query_parts``:
+    ``int(case_count)``). Nova keeps this class held-new. The plausible failures: HQ raising for every answer, which
+    would make it a refusal, or searching by any answer."""
+    from corehq.apps.case_search.exceptions import CaseFilterError
+
+    from proof.checks.manifest_value_classes import _key_counts_related_records
+
+    configuration = Configuration(case_search_enabled=True, flags=frozenset({"CASE_SEARCH_RELATED_LOOKUPS"}))
+    with hq_check(configuration) as (state, _):
+        for key in ('subcase-count("parent", parent/age > 1)', '(subcase-count("parent", parent/age > 1))'):
+            assert _key_counts_related_records(key)
+            for count in ("3", "0"):
+                _built_search(state, ((key, count),))
+            for answer in ("north", "2.5"):
+                with pytest.raises(CaseFilterError):
+                    _built_search(state, ((key, answer),))

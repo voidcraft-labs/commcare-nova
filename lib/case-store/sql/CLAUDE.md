@@ -342,6 +342,77 @@ arithmetic retains the coercion contract above.
 
 Typed temporal literals are the one intentional editor-draft exception: an optional date, time, or datetime control commits `""` while unset, and the live Results preview executes that AST immediately. `compileLiteral` must pass temporal strings through `nullif(value, '')` before the cast, so the unset draft becomes typed SQL `NULL` (and therefore no match) instead of a raw Postgres `22007` error. Non-empty malformed values still reach the cast and fail; this is not a general parse-error catch or a widening of valid temporal syntax.
 
+## Core's answers on a device
+
+`__tests__/functionVectors.postgres.test.ts` holds every function the case
+store compiles to CommCare Core's answers to the function vectors
+(`proof/native/core/resources/function-vectors/`), read as a calculated
+column, which a device shows as `string()` of the value. The classes it
+settles:
+
+- A selection (`coalesce`, `if`, `switch`, `cond`) whose values Core holds
+  as a number in one and as text or a yes or no in another compiles through
+  the held-class carrier and reads as Core's text of the value it chose
+  (`compileExpression.ts::choosesBetweenHeldClasses`), so `coalesce(0 div 0,
+  'b')` is `b` and `coalesce(-0.5, 'b')` is `-0.5`, never a cast of `b`.
+- An argument Core reads as text and nothing else (`functions.ts`,
+  `textArguments`: `count-selected`, `is-selected`, `selected-at`,
+  `index-of`, `distinct-values`, the geo functions) fails the row through
+  `nova_device_text_argument` where it holds a number, a yes or no or a
+  date, as Core fails it: whether the class is known before the row
+  (`count-selected(5)`, which the checker holds as CommCare does) or only
+  the row decides it (`index-of` finds a number or gives `''`).
+- `div`, `mod` and `quotient` by zero answer as Core's binary64 division
+  does in every reading (`compileExpression.ts::compileArith`): an
+  infinity for a nonzero dividend, NaN (null in SQL) otherwise, never
+  Postgres's division-by-zero error.
+- `distinct-values` read as one value fails, as `string()` of a sequence
+  fails in Core; its consumers read the sequence itself.
+- `format-date` of text or a number reads it as Core's `toDate` does
+  (`nova_device_date_parts`: its own calendar day, an offset's clock moved
+  into the viewer's zone, milliseconds truncated from the binary64 seconds,
+  a repeated hour at its later reading), and NaN formats as `''`.
+- `date(n)` of a NaN is no day, and a column or sort key of `date(n)` reads
+  as `NaN` there (`compileExpression.ts::deviceDayNumberText`).
+
+A call that fails does so for a row, never for the statement. A device
+evaluates a list's filter, columns and sort keys per case
+(`EntityScreenHelper.java::initEntities`, `NodeEntityFactory.java::getEntity`;
+the nodeset's predicates as it expands), so a list with no cases is empty and a
+list with one fails, even where every argument of the failing call is
+written in the expression (`count-selected(5)`, `selected-at('a b', 5)`).
+Postgres folds a call it can decide before the query runs, a bound parameter
+included, unless the function is `VOLATILE`, so every device function a value
+can make fail is `VOLATILE` and every other one `IMMUTABLE` (the parent
+`CLAUDE.md`, "Device functions that fail run per row"). Volatility does not
+reach a filter condition that reads nothing of the listed case: Postgres runs
+it once before the first row, with every uncorrelated subquery inside it (the
+date parser is read through one), so `compileListFilter` evaluates each such
+top-level conjunct of a casedb list filter inside a subquery over the row,
+and leaves a conjunct that reads the row as it compiles. That subquery tests
+the row's ID: Postgres replaces a derived-table output nothing reads with a
+null, and a subquery that then reads no row runs once, before the first row. A new device function that raises
+on any value an author can write joins `RAISING_DEVICE_FUNCTIONS` through a
+new migration. Two list shapes part from this. A list with faster loading
+(in Web Apps a detail with `lazy_loading`, `EntityScreenHelper.java::initEntities`;
+on Android one with `lazy_loading` or `cache_enabled`,
+`EntityLoaderHelper.kt`) builds its cases through
+`AsyncEntity.java::evaluateField`, which shows `<invalid xpath: …>` in the
+failing cell and sorts by that text, where the case store fails the read. A filter that compares an indexed case
+attribute (`@case_id`, `@case_type`, `@status`, `@owner_id`, `@external_id`,
+`@category`, `@state`, an index) with `=` or `!=`, or tests one with
+`selected`, has the other side evaluated once before any case
+(`StorageBackedTreeRoot.java::collectNativePredicateProfiles`), so there a
+device fails a list with no cases, where the case store shows it empty.
+
+The one value the case store cannot hold as Core does is half a surrogate
+pair: Core's Java strings can end in one (`id-compress`, `join-chunked` and
+`translate` can split a pair), but Postgres text cannot, so
+`nova_device_utf16_text` presents U+FFFD in its place, the character a
+browser draws for a lone surrogate, and the query goes on. The vector test
+applies that presentation to Core's answer (`presentable`) and nowhere
+else.
+
 ## Tenant-scope contract
 
 No dispatch entry point emits the outer-query `(app_id, project_id)` filter — the caller that emits the outer `selectFrom('cases')` owns it (`PostgresCaseStore`). The compiler stack owns only the JOIN-side `project_id` filter inside relation walks. The two halves together make cross-Project reads structurally impossible.

@@ -4,7 +4,11 @@ import {
 	platformSentence,
 	platformSentenceForFieldKind,
 } from "@/lib/domain";
-import { functionAvailabilitySentence } from "@/lib/domain/expression/functionAvailability";
+import {
+	functionAvailabilitySentence,
+	textArgumentPositions,
+	textArgumentSentence,
+} from "@/lib/domain/expression/functionAvailability";
 import {
 	type FunctionName,
 	functionRow,
@@ -118,7 +122,7 @@ In a calculated case list or Details column, detail-language() reads the app's l
 In a calculated case field, case-text('text UUID') reads one of that field's translated pieces of text in the worker's language. Give each piece a stable UUID and keep it when editing the wording or moving the piece.
 In an Android follow-up with one case list on its selection path that can supply a companion result, case-list-lookup-count() reads how many distinct keys the companion returned. No result reads blank. An empty result reads zero.
 
-A form can also read case-list-lookup-counts(), the ordered counts for selections that hold an identification result. Use count(case-list-lookup-counts()) to count those results. Use case-list-lookup-counts(1) to read the first count after checking that a result exists, and use a later position only when enough results exist. A step with no result contributes no entry. An empty result still contributes zero. Positions do not identify the case list that supplied the result. The count of results is zero in Web Apps. A guarded calculation can use its fallback there.
+A form, its opening values and its links can also read case-list-lookup-counts(), the ordered counts for selections that hold an identification result. An opening value can't read them in a form that keeps an opening value named fingerprintquery. Use count(case-list-lookup-counts()) to count those results. Use case-list-lookup-counts(1) to read the first count after checking that a result exists, and use a later position only when enough results exist. A step with no result contributes no entry. An empty result still contributes zero. Positions do not identify the case list that supplied the result. The count of results is zero in Web Apps. A guarded calculation can use its fallback there.
 
 An Android companion lookup's argument and returned-key calculations can read case-list-lookup-counts() from selections the worker already made. Its own response is available to later lists and forms after the worker chooses a case.
 
@@ -201,6 +205,12 @@ Recipient filters apply to recipients resolved as user accounts. A referenced fi
 Nova checks representability before saving. Setup guidance names the remaining steps in HQ; saving an automation in Nova does not install or activate it there.`,
 } as const;
 
+const ARGUMENT_ORDINALS = [
+	"first argument",
+	"second argument",
+	"third argument",
+];
+
 /** The same signatures validate calls, and the admission cells say where
  *  each stored function stands; this guide does not maintain an inventory. */
 export function expressionFunctionReference(name: string): string | undefined {
@@ -212,7 +222,19 @@ export function expressionFunctionReference(name: string): string | undefined {
 		name === "substr" || row === undefined
 			? signature
 			: `${name}(): ${functionArgumentCount(row)}.`;
-	return `${head} ${functionAvailabilitySentence(name as FunctionName)}`;
+	const textArguments = textArgumentSentence(
+		textArgumentPositions(name as FunctionName).map(
+			(position) =>
+				`its ${ARGUMENT_ORDINALS[position] ?? `argument ${position + 1}`}`,
+		),
+	);
+	return [
+		head,
+		functionAvailabilitySentence(name as FunctionName),
+		textArguments,
+	]
+		.filter((part) => part !== undefined)
+		.join(" ");
 }
 
 function expressionFunctionSignature(name: string): string | undefined {

@@ -840,8 +840,8 @@ const DEVICE_DATE_ROUTINES = [
 ] as const;
 
 /** Device functions the case-list compiler calls (weighted checklist,
- * Verhoeff, compressed IDs, JSON properties), with the helpers they call as
- * the invoking runtime role. */
+ * Verhoeff, compressed IDs, JSON properties, an argument read as text), with
+ * the helpers they call as the invoking runtime role. */
 const DEVICE_CASE_FUNCTION_ROUTINES = [
 	{
 		name: "nova_device_weighted_checklist",
@@ -871,6 +871,10 @@ const DEVICE_CASE_FUNCTION_ROUTINES = [
 	{
 		name: "nova_device_json_property",
 		identityArguments: "input bytea, property bytea",
+	},
+	{
+		name: "nova_device_text_argument",
+		identityArguments: "value jsonb, function_name text",
 	},
 ] as const;
 

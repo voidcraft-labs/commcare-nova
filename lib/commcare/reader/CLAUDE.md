@@ -443,7 +443,10 @@ comparison of dates and times each lower by it (`case-catalog-is-as-read` keeps 
 of a property it keeps); and `knownLanguageCodes`
 (`languages.ts::knownLanguageCodesOf`), the language each stored wire code names, read before
 `languageIdentityForHqCode` because a stored code is never re-minted while the minter's spelling
-for an identity can change. A first reading is told neither. A test builds the input through
+for an identity can change; and, where Nova's last publish left HQ's Search indexing key unwritten
+(`searchResultMode.ts::knownUnwrittenSearchIndexingOf` over the baseline's ownership), the Search
+result mode the published document holds, which a source still holding no key reads as. A first
+reading is told none of these. A test builds the input through
 `__tests__/readerInput.ts` and `__tests__/novaExport.ts`, never by hand.
 
 A first reading is told no property's type, so a property no writer types takes the type the
@@ -639,6 +642,31 @@ answered `commcare_sort` prompt after the default. Prompts under
 `x_commcare_endpoint_id` or `x_commcare_data_registry` can change the receiving
 endpoint or index. These sources keep the existing unsupported-order finding.
 
+A literal `x_commcare_custom_related_case_property` default filter is the typed
+related record row when Nova's catalog can hold the name. Any other literal (a
+record attribute such as `name`, a spelling such as `date-opened`, a blank, a
+number) stays the filter's value, as a calculated one does, under the
+literal-value entry: HQ follows only an ID a match saved under exactly that
+name (`utils.py::get_expanded_case_results`, `dynamic_only=True`). A literal
+`commcare_sort` the order rows do not spell is that entry's too. Two default
+filters under the related key are refused whatever their values: Core sends
+every value, a blank one included (`ValueQueryData.getValues`), and HQ refuses
+the key sent twice.
+
+A Search field's name is its request key. A bare name outside Nova's catalog is
+a literal key (`_x`, `date-opened`), and so is a bare `@case_id`, `@case_type`,
+`@owner_id` or `@status`, which HQ's index keeps beside the properties
+(`case_search/const.py::INDEXED_METADATA_BY_KEY`;
+`nativeFilters.ts::isNativeLiteralSearchProperty`). A name outside
+`SEARCH_INPUT_NAME_PATTERN` is refused on any field: HQ's build writes the label
+under a key Core's locale reader cannot find, or stops. An active name holding
+`/` that HQ's search reads as no related property is refused
+(`related-prompt-key-hq-s-search-cannot-read`): HQ compiles `<key> = "<answer>"`
+and raises for any answer. One that joins conditions with `and` or `or`
+(`nativeFilters.ts::searchKeyJoinsConditions`), or is one `subcase-count` call
+(`nativeFilters.ts::searchKeyCountsRelatedRecords`, the answer the count it
+compares with), is held-new: HQ compiles it as a query of its own.
+
 `matchingResolver` answers a key the map holds with its UUID and gives any other key a UUID the
 map holds under no key (`identity.ts::freeEntityUuid`): a map holds a renamed entity's UUID, minted
 from its old key, under its new one, so an entity CommCare HQ later adds under the old key must not
@@ -672,7 +700,7 @@ recorded in `unheldMedia` when its path resolves, with its question, role, langu
 path. Project data checks whether HQ serves the file. If a question’s label also uses it, the
 draft keeps the asset on that label and the first publish discloses its removal from the other slot.
 
-A menu, form, case list item or Register button keeps the image and spoken label shown in each app language. A generated navigation icon or spoken label can select an ordinary file carried in another language. The reader checks the full build at the exact source path before adopting the file. A named installation that excludes its carrier keeps the translated address and shows the native fallback. A generated local address with no file in the full build stays saved as an address, so publishing preserves the unavailable result. A missing menu file uses the installed default strings table. The full app and named installations can choose different fallbacks: preserve strict missing and empty entries and any former language whose file changes the complete app. `use_default_*_for_all` always reads the app's first language. The ordinary carrier can also be an itext image, audio or video on a hint, validation message, group or repeat caption. When a generated locale names that exact address, the reader retains the form attachment with its source language placements. The same site feeds HQ's package and Nova's signed Preview. An unshown attachment with no such dependency keeps its first-publish disclosure. A question, help or choice uses its form's default locale. A target language with no media entry inherits. A key present only outside the default raises Core's `NoLocalizedTextException` and needs repair in HQ.
+A menu, form, case list item or Register button keeps the image and spoken label shown in each app language. A generated navigation icon or spoken label can select an ordinary file carried in another language. The reader checks the full build at the exact source path before adopting the file. A named installation that excludes its carrier keeps the translated address and shows the native fallback. A generated local address with no file in the full build stays saved as an address, so publishing preserves the unavailable result. So does any other path no ordinary carrier or logo requests, mapped or not: HQ's build prunes such a `multimedia_map` key before its media suite reads it (`ApplicationMediaMixin.remove_unused_mappings`), so a worker meets the value as an address (`navMedia.ts::readOverrides`, `proof/hq/test_generated_navigation_media.py`). An icon value whose first line holds nothing before a carriage return defines no string in that language, spaces or none, and is kept as that address. HQ's default table merge reads lines split on line feeds alone, so it keeps such a value whole from the first build language that holds a value Python does not read as blank, and Core then reads no icon from the default table either (`navigationMediaLocale.ts`, `proof/hq/test_generated_navigation_media.py`). A generated navigation value the reading neither packages nor keeps as an address stays under `translations-generated-navigation-file-not-packaged` (`accountNavigationMediaOverride`): one holding a NUL, which Postgres text holds none of; an override on an item whose ordinary map went to the media plan (`readMap`, `ordinaryLeftOut`), since without that ordinary file no language reads the key after a publish; a value that starts `http://` or `https://` but does not parse; an asset no installation carrier Nova models packages; and an address its adopted carrier does not read back. A file key both readings leave, an image map override holding a NUL among them, stays under `translations-generated-key-anything-else`. A missing menu file uses the installed default strings table. The full app and named installations can choose different fallbacks: preserve strict missing and empty entries and any former language whose file changes the complete app. `use_default_*_for_all` always reads the app's first language. The ordinary carrier can also be an itext image, audio or video on a hint, validation message, group or repeat caption. When a generated locale names that exact address, the reader retains the form attachment with its source language placements. The same site feeds HQ's package and Nova's signed Preview. An unshown attachment with no such dependency keeps its first-publish disclosure. A question, help or choice uses its form's default locale. A target language with no media entry inherits. A key present only outside the default raises Core's `NoLocalizedTextException` and needs repair in HQ.
 
 A hidden Register action can still supply an ordinary file to another locale.
 `registration.ts` retains that package dependency with the form identity and
@@ -763,8 +791,18 @@ text HQ's build shows there, the first build language's, wording included, as th
 wording (`assemble.ts::fillShownWordings`). The app name's two strings, `app.display.name` and
 `homescreen.title`, are each a wording unit's too; alike and other than `name` in a language other
 than the source, they are the app name's translation there (`appShell.ts::readTranslations`, and
-the canonical row `app-name-strings-as-read`). A key no unit writes is inert where it is blank,
-names no string of the app or equals the table's string, and is refused otherwise.
+the canonical row `app-name-strings-as-read`). Every generated pattern of HQ's has a row in
+`lib/commcare/generatedStringProducers.ts` naming its producer in `app_strings.py` and where Nova
+holds an override of it: a wording role, a file a media map or an image map writes, a string no
+suite names and no runtime spells (`unread`), a feature the manifest refuses, or the project
+space's own. A key no unit writes is inert where it is blank, only an `unread` or `feature`
+producer spells it, it names no string of the app, or it equals the table's string. A file key
+the navigation and case image readings leave is
+not yet held (`translations-generated-key-anything-else`). Nova's build writes no other generated
+string without its wording (`lib/commcare/__tests__/generatedStringOwners.test.ts` holds it over
+the corpus and the generators), so any other key is the reader's defect
+`generated-string-unworded`, as is a key naming a menu or form that did not read whole with no
+finding there.
 The generated-key reader takes its exact control identity and output role from the string registry.
 Each case and search column registers its own positions while producing its short and long detail.
 A menu or form text badge keeps the editor’s ordinary text in `custom_icons` and registers its own generated badge wording. Commands in menus that list another menu’s forms reference the source form’s `forms.m#f#.badge` locale. Independently stored shared form entries have their own form badge wording. Synthetic empty-Search registration commands cannot carry badges.
@@ -889,6 +927,13 @@ A change that holds one removes its line.
   `expressions-and-data/a-form-expression-outside-what-nova-types`, reason
   `operation-id-outside-case-operation` (`expressions/findings.ts::readsOperationId`). Core reads
   the path, but Nova holds the read of a create's id only in a case operation's slots.
+- **A read of a case property by a name a worker's XPath reads and Nova's property names leave
+  out** (`Ωprobe`, `_x`, `first.name`), in any slot or a case preload: one not-yet finding under
+  `expressions-and-data/case-property-read-by-a-name-outside-nova-s-property-names`, reason
+  `name:case-property` (`expressions/findings.ts::nameGrammarEntry`,
+  `caseManagement/preloads.ts::preloadNameRefusal`), never the slot's own refused row. A name past
+  ASCII that neither pinned lexer table holds is
+  `forms-and-case-writes/update-key-holding-a-non-ascii-core-name-character`.
 - **A carriage return in an app string whose rest defines another app string**: refused under
   `application-and-settings/app-text-holding-a-carriage-return-whose-rest-defines-an-app-string`
   at the text's place, or at its key in `translations` (`heldText.ts::refuseLineEndKey`,
@@ -1096,11 +1141,14 @@ A change that holds one removes its line.
   condition. A condition that can omit the owner receives the dedicated runtime refusal.
   HQ preserves an existing owner and Core assigns the submitting worker when the same
   submission omits the owner field.
-- **A fresh root Save to Case create with a later guarded owner** holds both owner leaves
-  in its one case block. The reader keeps the initial owner on creation and reads the
-  later owner and its condition separately. The generated scalar guard checks the later
-  value only when the condition holds. Aliased creates, worker transfers, and shapes
-  whose guard or scope does not print back keep their dedicated refusal.
+- **A Save to Case create with a later owner** holds both owner leaves in its one case
+  block, on any create: at the root or in each row of a repeat, under a fresh, keyed or
+  expression case id, beside other changes, guarded or a bare answer as HQ's form builder
+  writes it. The reader keeps the initial owner on creation and reads the later owner and
+  its condition as `ownerAfterCreate` with its `nativeUpdate` place. An owner row whose
+  text is blank on every submission (a device clears the owner, HQ's server gives the
+  case to the submitter) is outside Nova's owner values and is claimed under the
+  vocabulary entry, on a create's later owner and an update's owner alike.
 - **An owner update on an existing case** keeps its own condition and its place among
   the other Save to Case leaves, including an explicit raw calculation and an absent
   text guard. A Save to Case condition can run independently for each selected case.
@@ -1135,6 +1183,15 @@ A change that holds one removes its line.
   `caseManagement/index.ts::settleCaseChanges` by the gate's typed `details.reason` otherwise. A
   case id blank on every submission, a session case on a form that chooses none, or a link of a case
   to itself, under `questions/a-savetocase-change-a-device-refuses-a-blank-case-id-or-a-link-of-its-case-to-itself`;
+  the same entry holds a block whose structure Core refuses whenever it is submitted
+  (`saveToCase.ts::deviceRefusedStructure`, before any other reading of the block): a non-create's
+  `case_id` or any block's `date_modified` that no bind calculates, no setvalue sets and the source
+  leaves empty (HQ's form builder saves an empty Case ID or Date Modified, and a question with no
+  case action, this way), and a create with an element other than its type, name and owner, or
+  whose owner is always blank (an `owner_id` with no value, or none beside an always blank
+  `user_id`); a create with no `case_type` or `case_name` element, which HQ's build also refuses
+  once HQ's form builder has saved its form, under its own entry,
+  `questions/a-savetocase-create-with-no-case-type-or-no-case-name`;
   a link to, or a read of, the menu's case on a form whose menu chooses none, under
   `questions/a-savetocase-change-that-reads-the-case-a-menu-chooses-on-a-form-whose-menu-chooses-none`;
   a link name over 255 characters, under `questions/a-savetocase-link-name-longer-than-commcare-hq-stores`;
@@ -1148,6 +1205,21 @@ for visible, unsorted Short columns on the default inline Results instance, wher
 session datum that uses that detail is supplied by the preceding query from the same menu.
 Long, keyed registration returns, other instances and wider result queries stay held. Running
 Preview projects the marked property only from a completed Search result set.
+
+A calculated column over a menu's Search instances reads as a search-only result calculation on
+the Short detail of a menu whose search launches by itself, and on both details of a standalone
+search (`caseList/columns.ts::readColumn`). The Long detail of a menu whose forms read its search
+can open from another route (a registration's return, another menu's tile or form), so there
+only a formula over the answers alone reads as one, the shape an ordinary calculation would
+print identically (`lib/domain/searchResultDetail.ts::readsOnlySearchAnswers`, tested on the
+wire before the formula is parsed); one that reads the results stays held. A column showing that
+one formula on both details joins into one column (`details.ts::sameProposal`). On such a menu
+the reading then settles a column over the answers alone to the shape an edit stores
+(`caseList/index.ts::settleSearchAnswerColumns`, `canonicalSearchAnswerColumn`): search-only
+where it can run, ordinary where a sort, a tile or a case list menu item keeps it from running.
+So a sorted column over the answers reads back ordinary and an unsorted one search-only, and the
+`search-answer-column-shape` canonical choice moves a document holding the other shape to the
+one the reading returns.
 
 The first-publish comparison carries the actual source that a registered change rewrites. A saved-form title uses the same trimmed text Core reads. A dropped default or changed XForm expression uses the reader’s parsed spelling rules. An untranslated slot identifies its field, choice and language. These facts live in the reading and let a second request distinguish another worker-facing change at the same place.
 
@@ -1200,6 +1272,14 @@ the address out of the manual request, and Android leaves the picker and its
 default out before the query manager seeds answers.
 When a text receiver uses a reserved object member as an address part, the
 reader offers a repair because the picker publishes no part under that name.
+An address field whose name, past a leading digit, is no plain CSS
+identifier is refused (`address-picker-name-web-apps-cannot-select`): Web Apps
+selects the picker's place by `#<name>_mapbox`, unescaped. A field whose name
+Nova refuses for its own reason keeps its address appearance under that
+refusal. HQ's build writes `receive` only with no appearance or with a choice
+list, so `receiverUnbuilt` drops any other receiver as INERT before the
+receiver rules run, and an address appearance beside any other `input_` is
+read as that input, which HQ's build writes over it.
 
 The receiver's event list can name several pickers or a namespaced
 subscription. Bind each active event to its picker UUID independently.

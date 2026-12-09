@@ -67,7 +67,9 @@ from dataclasses import dataclass
 from proof.checks import appearance_rows, changes, lookup_parity, manifest_usage, observations, proof6, readerbundle
 from proof.checks.differences import Difference, pointer_token
 from proof.checks.manifest_value_classes import (
+    POSITIVE_VALUE_CLASSES,
     _absolute,
+    _local,
     _basic_accented_update,
     _basic_multi_select_maximum,
     _basic_secondary_android_property,
@@ -119,7 +121,7 @@ from proof.checks.manifest_value_classes import (
     worker_record_save_to_case_shape,
     worker_name_order_in_shared_owner_exclusion,
     worker_name_order_in_text_default,
-    guarded_owner_after_fresh_create,
+    later_owner_on_create,
     guarded_save_to_case_type_choice,
     standalone_result_detail_fixed_text,
     standalone_result_calculation,
@@ -142,7 +144,7 @@ ARTIFACT = "claims@A"
 ALLOWING = frozenset({"HELD", "TARGET-OWNED", "INERT"})
 HQ_BUILD_REASON = "not-hq-buildable"
 DIRECT_PARENT_PROMPT = "case-search/prompt-key-matching-a-direct-parent-property"
-LATER_OWNER_ON_FRESH_CREATE = "questions/savetocase-guarded-owner-after-fresh-create"
+LATER_OWNER_ON_CREATE = "questions/savetocase-guarded-owner-after-fresh-create"
 TYPED_CREATE = "questions/savetocase-create-case-type-literal-case-name-owner-id-uuid-case"
 CALCULATED_CREATE_TYPE = "questions/savetocase-calculated-create-type"
 CHOSEN_CREATE_TYPE_WITH_LABEL = "questions/a-case-type-choice-with-its-original-editor-guard-label"
@@ -708,6 +710,9 @@ UNBOUND_WRITES = {name: f"forms-and-case-writes/answer-through-the-selected-reco
 
 ORDERED_LINK_WRITE = "forms-and-case-writes/answer-through-an-ordered-case-link-path"
 
+# The platform-owned case types no form writes as an authored type (``lib/domain/forms.ts``'s reserved set).
+PLATFORM_RECORD_TYPES = frozenset({"commcare-user", "commcare-case-claim", "user-owner-mapping-case"})
+
 
 def _unbound_write_uses(use, wanted, by_id):
     at = use.at
@@ -730,24 +735,38 @@ def _unbound_write_uses(use, wanted, by_id):
         origin = load.get("case_type")
     else:
         return
-    if not origin or origin in {"commcare-user", "commcare-case-claim", "user-owner-mapping-case"}:
+    if not origin or origin in PLATFORM_RECORD_TYPES:
         return
     edges = _declared_write_links(at.app)
+    xform = at.app.xform(form)
     for key, update in at.value.items():
         *route, prop = key.split("/")
         if (not route or any(not re.fullmatch(r"[A-Za-z][\w-]*", hop) if advanced else hop not in {"parent", "host", "user"} for hop in route)
                 or not prop
                 or not isinstance(update, dict) or not update.get("question_path")):
             continue
+        # HQ's build writes a key read from an ``<upload>`` (by the stored ``ref``) into the reached block's
+        # ``<attachment>`` (``xform.py::XFormCaseBlock.is_attachment``, which ``make_parent_case_block``'s block
+        # shares): the upload question's row, whatever the route.
+        if xform is not None and any(
+            _local(control) == "upload" for control in xform.question_controls(update["question_path"])
+        ):
+            continue
         current = origin
+        reached = []
         for hop in route:
             targets = edges.get((current, hop), ())
             if len(targets) != 1:
                 break
             current, = targets
+            reached.append(current)
         else:
-            if not (advanced and any(hop not in {"parent", "host", "user"} for hop in route)) and ("user" not in route or len(route) == 1 or
-                    (use.key == "schema:UpdateCaseAction.update" and route == ["parent", "user"])):
+            # A route the app types through the worker's own record (a ``user`` link to it) names no authorable
+            # type: it still reaches its destination only by the restored link.
+            if ("commcare-user" not in reached
+                    and not (advanced and any(hop not in {"parent", "host", "user"} for hop in route))
+                    and ("user" not in route or len(route) == 1 or
+                         (use.key == "schema:UpdateCaseAction.update" and route == ["parent", "user"]))):
                 continue
         entry = UNBOUND_WRITES.get(route[0], ORDERED_LINK_WRITE) if len(route) == 1 else ORDERED_LINK_WRITE
         if entry in wanted:
@@ -785,7 +804,7 @@ def _parent_user_write_uses(use, entry):
     types = {origin, parent, terminal}
     if (
         len(types) != 3 or None in types
-        or types.intersection({"commcare-user", "commcare-case-claim", "user-owner-mapping-case"})
+        or types.intersection(PLATFORM_RECORD_TYPES)
     ):
         return
     for name, write in at.value.items():
@@ -1071,7 +1090,7 @@ def _forms_variant_uses(found, held, entries):
         RETYPE_OLD_EDITOR_LABEL, DIRECT_CREATE_EDITOR_LABEL, BASIC_OWN_TEXT_OVERLAP, BASIC_WORKER_TEXT_OVERLAP, LOOKUP_COUNT, BARE_LOOKUP_COUNT, GUARDED_LOOKUP_FALLBACK, ITEMSET_FILTER, ITEMSET_PREDICATE, HELD_AVAILABLE_CASES, QUERIED_CHOICES,
         PARENT_USER_WRITE, FIRST_ADVANCED_PARENT_WRITE, *UNBOUND_WRITES.values(), ORDERED_LINK_WRITE,
         *REGISTRATION_ENTRIES, *RETYPE_ENTRIES,
-        CONDITIONAL_WORKER_UPDATE, REPEATED_WORKER_UPDATE, HELD_REPEATED_WORKER_UPDATE, LATER_OWNER_ON_FRESH_CREATE,
+        CONDITIONAL_WORKER_UPDATE, REPEATED_WORKER_UPDATE, HELD_REPEATED_WORKER_UPDATE, LATER_OWNER_ON_CREATE,
         PASSIVE_LABEL_WRITE, EARLIER_OR_OPEN_PASSIVE_LABEL, GROUPED_PASSIVE_LABEL, REPEATED_PASSIVE_LABEL, OTHER_ADVANCED_LABEL, UNICODE_PRIMARY_ROOT, TYPED_CREATE, CALCULATED_CREATE_TYPE, CHOSEN_CREATE_TYPE_WITH_LABEL, SHARED_WHOLE_NUMBER_KEY, KEYED_REPEAT_BESIDE_ROOT_CLOSE,
         SECONDARY_UNICODE_WRITE, CYRILLIC_WRITE, BASIC_WORKER_WRITE,
     }.intersection(entries)
@@ -1148,9 +1167,9 @@ def _forms_variant_uses(found, held, entries):
                 and guarded_save_to_case_type_choice(use) == "chosen-primary-label"):
             block = manifest_usage.Use("mug:SaveToCase", use.artifact, use.where.rsplit("/", 1)[0], at)
             yield Decided(block, manifest_usage.HELD, (by_id[CHOSEN_CREATE_TYPE_WITH_LABEL],))
-        if (LATER_OWNER_ON_FRESH_CREATE in wanted and use.key == "xform:model/bind@relevant"
-                and guarded_owner_after_fresh_create(use)):
-            yield Decided(use, manifest_usage.HELD, (by_id[LATER_OWNER_ON_FRESH_CREATE],))
+        if (LATER_OWNER_ON_CREATE in wanted and use.key == "xform:model/bind@relevant"
+                and later_owner_on_create(use)):
+            yield Decided(use, manifest_usage.HELD, (by_id[LATER_OWNER_ON_CREATE],))
         if (AUTOMATIC_MULTI in wanted and use.key == "schema:Detail.auto_select"
                 and _automatic_multiple_case_selection(use)):
             yield Decided(use, manifest_usage.HELD, (by_id[AUTOMATIC_MULTI],))
@@ -1321,6 +1340,32 @@ def _empty_search_check_messages(found, held):
             )
 
 
+def _shadowed_positive_uses(found, held, entries):
+    """Each use a row's own positive HELD class proves (``POSITIVE_VALUE_CLASSES``) where an allowing entry also names
+    the use's key, decided under that class. ``manifest_usage.standing`` holds such a use under the allowing entry
+    before it reads a positive class, so the class's use is held alike in the base and the variant, and the row whose
+    change makes the class would be decided by nothing. A class that needs an observation a variant's source does not
+    hold says nothing."""
+    found_entries = _entries_by_id(held)
+    decided = []
+    for entry_id in sorted(set(entries)):
+        entry = found_entries.get(entry_id)
+        reader = held.readers.get(entry_id)
+        if entry is None or reader is None or entry.disposition != "HELD" or entry_id not in POSITIVE_VALUE_CLASSES:
+            continue
+        for use in found.uses:
+            plan = manifest_usage._standing_plan(held, use.key, manifest_usage.is_build(use.artifact))
+            if plan is None or not plan.allowed or all(one is not entry for one, _ in plan.positive):
+                continue
+            try:
+                proven = reader(use, held)
+            except manifest_usage.ObservationMissing:
+                continue
+            if proven is True:
+                decided.append(Decided(use, manifest_usage.HELD, (entry,)))
+    return decided
+
+
 def added_uses(base_source: dict, variant_source: dict, *, entries=(), variant_entry_suites=(),
                lookup_fields=(), base_lookup_fields=()) -> list[Decided]:
     """The uses the lane decides in a variant's source answer that it does not decide alike in its base's: each use
@@ -1332,6 +1377,7 @@ def added_uses(base_source: dict, variant_source: dict, *, entries=(), variant_e
                             keep_expressions=bool({SUPPLY_POINT, LOOKUP_COUNT, BARE_LOOKUP_COUNT, GUARDED_LOOKUP_FALLBACK}.intersection(entries)))
         decided, _ = decided_uses(found, held)
         decided.extend(_forms_variant_uses(found, held, entries))
+        decided.extend(_shadowed_positive_uses(found, held, entries))
         if SEARCH_CHECK_NO_MESSAGE in entries:
             decided.extend(_empty_search_check_messages(found, held))
 
@@ -1628,7 +1674,7 @@ def _projects(decided: Decided, record: Record, held) -> tuple[bool, bool]:
     exact = PARENT_PROMPT_SHAPES.keys() | SEARCH_DETAIL_PROJECTIONS.keys() | {
         BASIC_WORKER_WRITE,
         ADDRESS_SAVED_TEXT, FLAT_CLOSE_MAXIMUM, FLAT_FOLLOWUP_MAXIMUM, ORDINARY_LIST_MAXIMUM,
-        REQUIRED_DATE_RETYPE, RETYPE_DATE_TEXT, UNICODE_PRIMARY_ROOT, TYPED_CREATE, CALCULATED_CREATE_TYPE, CHOSEN_CREATE_TYPE_WITH_LABEL, LATER_OWNER_ON_FRESH_CREATE, SHARED_WHOLE_NUMBER_KEY, KEYED_REPEAT_BESIDE_ROOT_CLOSE,
+        REQUIRED_DATE_RETYPE, RETYPE_DATE_TEXT, UNICODE_PRIMARY_ROOT, TYPED_CREATE, CALCULATED_CREATE_TYPE, CHOSEN_CREATE_TYPE_WITH_LABEL, LATER_OWNER_ON_CREATE, SHARED_WHOLE_NUMBER_KEY, KEYED_REPEAT_BESIDE_ROOT_CLOSE,
         UNMATCHED_ADDRESS_TOPIC, ADDRESS_UNUSED_SUFFIX, ADDRESS_CLEARS_TEXT, SEARCH_INDEX_FALLBACK, TILE_GROUP_CONNECTION_ATTRIBUTE,
         SEARCH_CLOSED_CASE_CHOICES, LATER_RESTORED_SEARCH_VALUE,
     }

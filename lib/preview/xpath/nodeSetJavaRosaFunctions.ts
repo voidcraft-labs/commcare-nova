@@ -151,11 +151,14 @@ function weightedChecklist(
 		flags = args.filter((_, index) => index >= 2 && index % 2 === 0);
 		weights = args.filter((_, index) => index >= 3 && index % 2 === 1);
 	}
+	// Core reads each pair's flag and then its weight, whether or not the
+	// flag holds (`XPathWeightedChecklistFunc.java::checklistWeighted`), so a
+	// weight that is no number fails even beside a false flag.
 	let sum = 0;
 	for (let index = 0; index < flags.length; index += 1) {
-		if (toBoolean(flags[index] ?? "")) {
-			sum += toNumber(weights[index] ?? Number.NaN, epoch);
-		}
+		const flag = toBoolean(flags[index] ?? "");
+		const weight = toNumber(weights[index] ?? Number.NaN, epoch);
+		if (flag) sum += weight;
 	}
 	return sum >= min && sum <= max;
 }

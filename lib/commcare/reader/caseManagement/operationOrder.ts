@@ -8,8 +8,8 @@
 // one source.
 
 import {
-	caseEffectLayout,
 	caseOperationMultiplicityScopes,
+	formHoldsCaseEffectLayout,
 } from "@/lib/doc/caseOperationOrder";
 import {
 	type BlueprintDoc,
@@ -327,8 +327,7 @@ export function caseManagementOperationsAsRead(
 			...managed,
 			...rest,
 		];
-		const retainedOrder =
-			caseEffectLayout(doc, formUuid, operations) !== undefined;
+		const retainedOrder = formHoldsCaseEffectLayout(doc, formUuid);
 		const ordered = retainedOrder
 			? sourceOrder
 			: inWireScopeOrder(sourceOrder, scopeRank);

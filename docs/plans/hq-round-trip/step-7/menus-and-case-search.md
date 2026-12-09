@@ -717,6 +717,8 @@ two kinds of `outside-predicate`, or request placement versus a device filter.
 | `case-search/case-search-endpoint-id` | S5 |
 | `case-search/prompt-named-for-a-case-attribute-hq-matches-itself` | S2 |
 | `case-search/prompt-key-outside-nova-s-name-grammar` | S3 |
+| `case-search/related-prompt-key-hq-reads-as-several-conditions` | S3 |
+| `case-search/related-prompt-key-hq-reads-as-a-count-of-related-records` | S3 |
 | `case-search/appearance-address-geocoder-broadcast-emitted-input-address` | S3 |
 | `case-search/input-checkbox-itemset` | S3 |
 | `case-search/date-prompt-matched-by-hq-s-own-rule` | S2 |

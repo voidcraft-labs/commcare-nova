@@ -141,6 +141,7 @@ import {
 	compileDeviceTextExpression,
 	compileExpression,
 	compileIntervalText,
+	compileListFilter,
 	compilePredicate,
 	compileRecordColumnValue,
 	compileRelationPath,
@@ -1389,7 +1390,7 @@ export class PostgresCaseStore implements CaseStore {
 		}
 
 		if (args.predicate !== undefined) {
-			qb = qb.where(compilePredicate(args.predicate, ctx));
+			qb = qb.where(compileListFilter(args.predicate, ctx));
 		}
 
 		// Materialize the alias allowlist once outside the row loop so
@@ -3673,7 +3674,7 @@ export class PostgresCaseStore implements CaseStore {
 		}
 
 		if (args.predicate !== undefined) {
-			qb = qb.where(compilePredicate(args.predicate, ctx));
+			qb = qb.where(compileListFilter(args.predicate, ctx));
 		}
 		if (args.automationCriteria !== undefined) {
 			const group = args.automationCriteria;

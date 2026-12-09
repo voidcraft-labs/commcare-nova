@@ -501,6 +501,25 @@ def related_record_id_sent_twice(authoring, app_id):
     )
 
 
+def related_record_id_in_two_filters(authoring, app_id):
+    """Name the related record property in two default filters, whose two values HQ's request refuses."""
+    _set_each(
+        authoring,
+        app_id,
+        *(
+            (
+                "/modules/1/search_config/default_properties/-",
+                {
+                    "property": "x_commcare_custom_related_case_property",
+                    "doc_type": "DefaultCaseSearchProperty",
+                    "defaultValue": value,
+                },
+            )
+            for value in ("'care_record'", "''")
+        ),
+    )
+
+
 # Search fields ------------------------------------------------------------------------------------------------------
 
 

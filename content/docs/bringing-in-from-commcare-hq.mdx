@@ -164,6 +164,15 @@ create the case and write its properties together. Nova also keeps an
 authored Save to Case sequence that creates the case before a later block
 updates it.
 
+CommCare HQ's form builder can save a Save to Case question with a required
+field left empty: a Case ID, a Date Modified, or a create's Case Name or Case
+Type, or a create with no Owner ID whose User ID is empty. It can also save one
+with no case action chosen. CommCare stops every submission that includes such
+a question, on Android and in Web Apps. Once the form builder has saved a
+create with no Case Name or Case Type, CommCare HQ also won't build the app.
+The review lists the question as something to change in CommCare HQ. You can
+fill in the field there, or remove the question.
+
 Two more things are listed with where they sit, since Nova would save or find
 something different from what CommCare HQ does today:
 
@@ -284,6 +293,21 @@ Nova keeps an address field’s starting calculation. In Web Apps, an automatic
 Search can use the calculated address when the screen opens. For a manual
 Search, the picker opens blank and the request uses the receiving fields.
 Android skips the address picker.
+
+Web Apps finds an address picker's place by the field's name, so a name that
+starts with a digit or holds a character such as a dot, a space or a colon,
+like `home.address` or `home address`, leaves the field without its picker. Nova
+names that field when you bring the app in. You can rename it in CommCare HQ,
+for example to `home_address`, and check the app again.
+
+CommCare HQ sends a field's address subscription only to a plain text field or
+a field with choices. On a field with another appearance, such as an address
+or barcode field, no device reads it, so the field comes in without it. An
+address appearance beside another input type, such as a date or a choice list,
+comes in as that input, the field workers already see. A barcode appearance
+beside a date, a date range, checkboxes or a choice list comes in the same way:
+Android shows its scanner only on a plain text field, and Web Apps never shows
+one, so workers see the date or the choices.
 
 A Search field can match a related case by its name, ID, type, external ID,
 or an indexed property. Nova keeps the saved search key and follows the

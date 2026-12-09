@@ -32,6 +32,7 @@ import {
 	BASIC_CASE_PROPERTY_NAME_PATTERN,
 } from "./casePropertyName";
 import {
+	caseNameCalendarDayRead,
 	caseWriteCalendarDayRead,
 	caseWriteValueField,
 } from "./caseWriteViews";
@@ -326,6 +327,28 @@ export function basicOwnNameCalendarDay(
 		: undefined;
 }
 
+/**
+ * The question a held Basic create names its case from, where the name is that
+ * question's calendar day: the registration's own case or a child case. HQ's
+ * build copies the named question into the create block's untyped `case_name`
+ * (`xform.py::XFormCaseBlock.add_create_block`), where Core keeps the day of a
+ * date and time (`Recalculate.wrapData`), so the action names the question
+ * itself. A create Nova places anew keeps the name its Save to Case block
+ * computes.
+ */
+export function basicCreatedNameCalendarDay(
+	f: Pick<CaseSlotFacts, "doc" | "form">,
+	operation: CaseOperation,
+): Extract<Expression, { kind: "term" }> | undefined {
+	if (
+		operation.placement?.kind !== "basic" ||
+		(operation.action !== "create" &&
+			(operation.action !== "own" || f.form.type !== "registration"))
+	)
+		return undefined;
+	return caseNameCalendarDayRead(f.doc, operation.name);
+}
+
 /** A saved Basic action can name its question directly to write the calendar day. */
 export function basicOwnPropertyCalendarDay(
 	facts: CaseSlotFacts,
@@ -346,7 +369,11 @@ function slotValues(
 	return [
 		...(operation.name === undefined
 			? []
-			: [(own && basicOwnNameCalendarDay(own, operation)) ?? operation.name]),
+			: [
+					(own && basicOwnNameCalendarDay(own, operation)) ??
+						(facts && basicCreatedNameCalendarDay(facts, operation)) ??
+						operation.name,
+				]),
 		...(operation.rename === undefined ? [] : [operation.rename]),
 		...(operation.owner === undefined ? [] : [operation.owner]),
 		...(operation.writes ?? []).map(
@@ -848,7 +875,9 @@ export function subcaseReasons(
 	const name =
 		operation.name === undefined
 			? undefined
-			: caseWriteValueField(operation.name);
+			: caseWriteValueField(
+					basicCreatedNameCalendarDay(f, operation) ?? operation.name,
+				);
 	if (name !== undefined && f.repeatOf.get(name.field) !== repeat)
 		reasons.push({ reason: "name-repeat" });
 	if (

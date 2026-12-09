@@ -1058,7 +1058,7 @@ const USER_MESSAGE_BY_CODE: Record<
 			case "window-width":
 				return `${formulaSubject(e)} reads the window width, which CommCare sends only while a menu or a list loads, so a form can't rely on it. You can use it in a display condition or a case list instead.`;
 			case "case-list-lookup-count-slot":
-				return "You can read the companion lookup count in a form question.";
+				return "You can read the companion lookup count in a form question, and the ordered lookup counts in a form, its opening values and links, or a case list lookup.";
 			case "case-list-lookup-count-source":
 				return "This form needs to open directly from one case list with a companion lookup before it can read the lookup count.";
 			case "case-list-search-text-slot":

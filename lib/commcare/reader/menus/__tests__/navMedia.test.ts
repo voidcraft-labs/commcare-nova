@@ -1992,6 +1992,182 @@ describe("an override of a generated media key in `translations`", () => {
 		},
 	);
 
+	// HQ's build prunes a `multimedia_map` key no ordinary carrier or logo requests before
+	// its media suite would raise for a key outside `jr://file/`
+	// (`ApplicationMediaMixin.remove_unused_mappings`, `MediaSuiteGenerator.media_resources`;
+	// `proof/hq/test_generated_navigation_media.py`), so the locale names an address with no
+	// installed file, as the same value with no map entry does.
+	it.each([
+		[
+			"media_image",
+			MENU_ICON,
+			"modules.m0.icon",
+			"commcare/image/translated.png",
+			"image",
+			"iconAddressOverride",
+			"translations-generated-navigation-unresolved-icon-address",
+		],
+		[
+			"media_audio",
+			FORM_AUDIO,
+			"modules.m0.audio",
+			"commcare/audio/translated.mp3",
+			"audio",
+			"audioAddressOverride",
+			"translations-generated-navigation-audio-without-local-reference",
+		],
+	] as const)(
+		"keeps a mapped %s path no ordinary carrier requests as the address the release leaves",
+		async (field, ordinary, key, path, mediaKind, slot, entry) => {
+			const outcome = await readWithMedia(
+				app(),
+				(json) => {
+					json.modules[0][field] = { en: ordinary, es: ordinary };
+					overriding(json, { [key]: path });
+				},
+				undefined,
+				{
+					...ASSETS,
+					[path]: {
+						kind: "asset",
+						assetId: testMediaAssetId("pruned"),
+						mediaKind,
+					},
+				},
+			);
+			expect(findings(outcome)).toEqual([]);
+			if (outcome.kind !== "read") throw new Error("The menu did not read.");
+			const doc = outcome.draft.doc;
+			const menu = doc.modules[doc.moduleOrder[0]];
+			expect(menu.mediaByLanguage?.eng?.[slot]).toBe(path);
+			expect(translationEntries(outcome)).toContain(entry);
+			expect(translationEntries(outcome)).not.toContain(
+				"translations-generated-navigation-file-not-packaged",
+			);
+			expect(outcome.claims.handOffs.map((ref) => ref.subject)).not.toContain(
+				path,
+			);
+			const assets = manifestFor(doc);
+			expect(assets.has(testMediaAssetId("pruned"))).toBe(false);
+			expect(expandDoc(doc, { assets }).translations?.en?.[key]).toBe(path);
+		},
+	);
+
+	// HQ's build keeps a carriage return, and HQ's default table and Core both end the locale
+	// line there (`commcare_translations.loads`, `LocalizationUtils.parseLocaleInput`), so a
+	// line holding nothing before it defines no string in the language, with or without spaces:
+	// the language reads the default table's icon.
+	it("keeps an icon locale whose first line is empty as the address it is", async () => {
+		const key = "modules.m0.icon";
+		const raw = `\r${OTHER_ICON}`;
+		const outcome = await readWithMedia(app(), (source) => {
+			source.langs = ["en", "es", "fr"];
+			source.modules[0].media_image = { en: MENU_ICON, es: OTHER_ICON };
+			source.translations = { en: { [key]: raw } };
+		});
+		expect(findings(outcome)).toEqual([]);
+		expect(translationEntries(outcome)).toContain(
+			"translations-generated-navigation-unresolved-icon-address",
+		);
+		if (outcome.kind !== "read") throw Error("The icon locale did not read.");
+		const { doc } = outcome.draft;
+		const menu = doc.modules[doc.moduleOrder[0]];
+		expect(menu.mediaByLanguage?.eng?.iconAddressOverride).toBe(raw);
+		const assets = manifestFor(doc);
+		const emitted = expandDoc(doc, { assets });
+		expect(emitted.translations?.en?.[key]).toBe(raw);
+		const parts = compileCczParts(emitted, doc.appName, doc, {
+			assets,
+			runtimeTarget: {
+				server: "production",
+				domain: "locale-proof",
+				appId: doc.appId,
+			},
+		});
+		const read = (table: ReadonlyMap<string, string>) =>
+			readLocaleFileAsCore(
+				localeFileText(table, parts.retainedMediaAddressLocales),
+			).get(key);
+		expect(read(parts.tables.en)).toBeUndefined();
+		// HQ's default table keeps the first build language's value whole, so
+		// Core reads no icon there either (proof/hq/test_generated_navigation_media.py).
+		expect(read(parts.tables.default)).toBeUndefined();
+	});
+
+	// Postgres text holds no NUL, so neither reading keeps an address that holds one.
+	it("leaves a navigation or case image override holding a NUL not yet held", async () => {
+		const menu = await readWithMedia(app(), (json) => {
+			json.modules[0].media_image = { en: MENU_ICON, es: MENU_ICON };
+			overriding(json, {
+				"modules.m0.icon": "jr://file/commcare/image/a\u0000b.png",
+			});
+		});
+		expect(findings(menu)).toEqual([
+			"application-and-settings/translations-generated-navigation-file-not-packaged",
+		]);
+		const image = await readWithMedia(caseListApp(), (json) => {
+			const details = json.modules[1].case_details as Record<
+				string,
+				Record<string, unknown>
+			>;
+			details.short.columns = [
+				{
+					model: "case",
+					field: "name",
+					format: "enum-image",
+					header: { en: "Status", es: "Estado" },
+					enum: [
+						{ key: "Registered", value: { en: MENU_ICON, es: MENU_ICON } },
+					],
+				},
+			];
+			json.translations = {
+				en: {
+					"m1.case_short.case_name_1.enum.kRegistered":
+						"jr://file/commcare/image/a\u0000b.png",
+				},
+			};
+		});
+		expect(findings(image)).toEqual([
+			"application-and-settings/translations-generated-key-anything-else",
+		]);
+	});
+
+	it("refuses an override that stood on an ordinary file the media plan leaves out", async () => {
+		const unreadable = "jr://file/commcare/image/unreadable.png";
+		const outcome = await readWithMedia(
+			app(),
+			(json) => {
+				json.modules[0].media_image = { en: MENU_ICON, es: unreadable };
+				(json.modules[0].forms[0] as Record<string, unknown>).media_image = {
+					en: OTHER_ICON,
+				};
+				overriding(json, { "modules.m0.icon": OTHER_ICON });
+			},
+			undefined,
+			{ ...ASSETS, [unreadable]: { kind: "unreadable" } },
+		);
+		expect(findings(outcome)).toEqual([
+			"application-and-settings/translations-generated-navigation-file-not-packaged",
+		]);
+	});
+
+	// A value that starts as a web address but does not parse is neither an
+	// address the reading keeps nor a file it packages: it stays not yet held
+	// under the same entry as a NUL and a left-out ordinary file.
+	it.each(["https://", "http://a b"])(
+		"leaves an icon override %j that is no address and no packaged file not yet held",
+		async (value) => {
+			const outcome = await readWithMedia(app(), (json) => {
+				json.modules[0].media_image = { en: MENU_ICON, es: MENU_ICON };
+				overriding(json, { "modules.m0.icon": value });
+			});
+			expect(findings(outcome)).toEqual([
+				"application-and-settings/translations-generated-navigation-file-not-packaged",
+			]);
+		},
+	);
+
 	it.each([
 		"not-an-installation-file",
 		"./lookup.mp3",
@@ -3003,9 +3179,13 @@ describe("an override of a generated media key in `translations`", () => {
 		},
 	);
 
-	it.each([" ", " \r", " \rworker note"])(
-		"uses the next nonblank icon in the default locale (%j)",
-		async (raw) => {
+	it.each([
+		[" ", true],
+		[" \r", true],
+		[" \rworker note", false],
+	] as const)(
+		"uses the next nonblank icon in the default locale only for a value HQ reads as blank (%j)",
+		async (raw, blank) => {
 			const key = "modules.m0.icon";
 			const result = await readWithMedia(app(), (source) => {
 				source.langs = ["en", "es", "fr"];
@@ -3031,11 +3211,16 @@ describe("an override of a generated media key in `translations`", () => {
 				readLocaleFileAsCore(
 					localeFileText(table, parts.retainedMediaAddressLocales),
 				).get(key);
-			expect(read(parts.tables.default)).toBe(read(parts.tables.es));
+			// HQ writes a value Python reads as blank as one non-breaking space and
+			// its default merge passes over it; any other value it keeps whole,
+			// and Core reads nothing from a first line that holds only spaces.
+			expect(read(parts.tables.default)).toBe(
+				blank ? read(parts.tables.es) : undefined,
+			);
 			expect(
 				previewNavigationMedia(doc, "fra", undefined, "android").projected(menu)
 					.icon,
-			).toBe(testMediaAssetId("other-icon"));
+			).toBe(blank ? testMediaAssetId("other-icon") : undefined);
 		},
 	);
 

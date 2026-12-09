@@ -327,3 +327,90 @@ def test_basic_case_management_saves_a_parent_user_path_and_keeps_its_empty_bloc
                     rejected = run_form(admission["app"], form, scenario, answer)
                     assert rejected["end"] == "submission-refused", (scenario, answer, rejected.get("refusal"))
                     assert form_step(rejected)["processing"]["class"] == "org.javarosa.xml.util.InvalidStructureException"
+
+
+def test_basic_case_management_writes_through_a_user_index_to_the_worker_record(hq, core_runner, tmp_path):
+    """A case linked to the worker's own record by ``user``: HQ's build writes ``user/p`` into a block whose
+    ``@case_id`` is the loaded case's ``index/user`` (``xform.py::XForm._add_case_updates``,
+    ``get_case_parent_id_xpath``), with no case type. Core updates whichever case the restored index names
+    (``CaseXmlParser.updateCase``), the worker's ``commcare-user`` record as any other, and refuses the form when
+    that record is not on the device ("Unable to update or close case"). HQ's server applies the block to the
+    record (no case type is special to ``process_case_blocks``)."""
+    from corehq.apps.app_manager.models import ConditionalCaseUpdate, DetailColumn
+
+    worker = "worker-record"
+
+    def case_blocks(scenario):
+        link = "" if scenario == "missing-link" else (
+            f'<index><user case_type="commcare-user">{worker}</user></index>'
+        )
+        return [
+            _case(ORIGIN, _create("person", "Person") + link),
+            *([] if scenario == "record-not-on-device" else [
+                _case(worker, _create("commcare-user", "Worker") +
+                      "<update><hq_user_id>u-1</hq_user_id><linked_note>before</linked_note></update>"),
+            ]),
+        ]
+
+    def run_form(app, form, scenario):
+        restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
+        for block in case_blocks(scenario):
+            restore.append(etree.fromstring(block.encode()))
+        table = load_answer_table()
+        table["novaKinds"]["index-note"] = ["A visit"]
+        trace = core_runner.session(
+            app, restore=etree.tostring(restore), answer_table=table,
+            question_kinds={"/data/note": "index-note"},
+        )
+        run, = (run for run in trace["runs"]
+                if (step := form_step(run)) and step.get("xmlns") == form.xmlns)
+        return run
+
+    with hq_check(CONFIGURATION) as (state, record):
+        app_id = publish_hq_app(state, TWO_LANGUAGE_APP)
+        app = operations.held_app(state, app_id)
+        module = app.modules[0]
+        form = module.forms[0]
+        module.case_type = "person"
+        for detail in (module.case_details.short, module.case_details.long):
+            detail.columns = [DetailColumn(header={"en": "Name"}, model="case", field="name", format="plain")]
+        form.requires = "case"
+        form.actions.open_case.name_update = ConditionalCaseUpdate()
+        form.actions.update_case.condition.type = "always"
+        form.actions.update_case.update = {
+            "user/linked_note": ConditionalCaseUpdate(question_path="/data/note", update_mode="always"),
+        }
+        app.save()
+        _patched(state, app_id, form.unique_id, _source(form.xmlns), "write through the user index to a worker record")
+        built = compare.build(state, app_id, record)
+        assert not built.errors, built.errors
+        with admitted(core_runner, arrange(built.files, tmp_path)) as admission:
+            assert admission["admitted"], admission["problems"]
+            accepted = run_form(admission["app"], form, "complete")
+            assert accepted["end"] == "submitted", accepted.get("refusal")
+            submission, _ = unmarked_submission(accepted)
+            reached = etree.fromstring(submission).find(f"{{*}}parents/{{*}}user/{{{CASE}}}case")
+            assert reached is not None and reached.get("case_id") == worker
+            snapshot = etree.fromstring(form_step(accepted)["caseDb"].encode())
+            assert snapshot.findtext(f"case[@case_id='{worker}']/linked_note") == "A visit"
+            assert snapshot.findtext(f"case[@case_id='{ORIGIN}']/linked_note") is None
+
+            initial = operations.process_case_blocks(state, _submission(*case_blocks("complete")))
+            assert initial.refusal is None, initial.refusal
+            processed = operations.process_case_blocks(
+                state, submission, cases=[item.case for item in initial.touched.values()],
+            )
+            assert processed.refusal is None, processed.refusal
+            assert processed.touched[worker].case.type == "commcare-user"
+            assert processed.touched[worker].case.case_json["linked_note"] == "A visit"
+            assert processed.touched[worker].case.case_json["hq_user_id"] == "u-1"
+            write_evidence("linked-form-to-the-worker-record", {
+                "submittedId": reached.get("case_id"),
+                "actualType": processed.touched[worker].case.type,
+                "saved": processed.touched[worker].case.case_json,
+            })
+
+            for scenario in ("missing-link", "record-not-on-device"):
+                rejected = run_form(admission["app"], form, scenario)
+                assert rejected["end"] == "submission-refused", (scenario, rejected.get("refusal"))
+                assert form_step(rejected)["processing"]["class"] == "org.javarosa.xml.util.InvalidStructureException"

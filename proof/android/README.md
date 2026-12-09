@@ -39,6 +39,12 @@ includes period, accented Latin, Greek, Georgian and Roman numeral controls.
 Robolectric runs the same CommCare code on a newer host JVM. Both receipts
 matter when the letter tables differ.
 
+`nativeCasePropertyNames=true` with `emulator=false` runs
+`CasePropertyNameDeviceTest` on Android API 23, with its own receipt
+(`case-property-name-device.sh`): a case update's bind and a preload's casedb
+read naming `status_note`, `aΩprobe`, `aაprobe` and `a名字`, and whether the
+installed parser opens the form that holds each.
+
 ## What it reads
 
 One request is one JVM and one device (`client.py`, `src/.../Runner.java`).

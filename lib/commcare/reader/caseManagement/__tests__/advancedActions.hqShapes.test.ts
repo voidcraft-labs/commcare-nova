@@ -29,12 +29,15 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { formCaseSelections } from "@/lib/domain/advancedEntryDatums";
+import { caseCreateNameFields } from "@/lib/domain/caseScalarTextGuard";
 import {
 	formField,
 	literal,
 	term,
 	unowned,
 } from "@/lib/domain/expression/builders";
+import { buildEngineInput } from "@/lib/preview/engine/engineInput";
+import { FormEngine } from "@/lib/preview/engine/formEngine";
 import {
 	advancedFixture,
 	chosen,
@@ -50,6 +53,7 @@ import { planFormCaseWire } from "../../../casePlacementPlan";
 import { expandDoc } from "../../../expander";
 import { planPlacements } from "../../../placement";
 import { targetWireIdentity } from "../../../wireIdentity";
+import { buildXForm } from "../../../xform/builder";
 import { namingFromHqPages } from "../../__tests__/hqPageNames";
 import { matchingResolver } from "../../identity";
 import {
@@ -315,6 +319,37 @@ it("keeps a Date and time registration name in Advanced Case Management", async 
 	expect(emitted.actions.open_cases[0]?.name_update.question_path).toBe(
 		"/data/name",
 	);
+	// HQ's build requires an answer to the question an open action names its
+	// case from (`xform.py::XFormCaseBlock.add_create_block`, which
+	// `_create_casexml_advanced` calls), a day's too, so Nova's export and
+	// Preview require it as well; a Hidden Value takes no `required`.
+	const nameField = Object.values(adopted.fields).find(
+		(field) =>
+			field.id === "name" && adopted.fieldParent[field.uuid] === form.uuid,
+	)?.uuid;
+	if (nameField === undefined) throw new Error("No name question");
+	expect(caseCreateNameFields(adopted, form.uuid).has(nameField)).toBe(true);
+	const menu = Object.keys(adopted.formOrder).find((uuid) =>
+		adopted.formOrder[uuid as Uuid]?.includes(form.uuid),
+	);
+	const moduleCaseType =
+		menu === undefined ? undefined : adopted.modules[menu as Uuid]?.caseType;
+	const nameBind = (doc: BlueprintDoc) =>
+		buildXForm(doc, form.uuid, {
+			xmlns: "urn:advanced-day-name",
+			moduleCaseType,
+		}).match(/<bind\b[^>]*\bnodeset="\/data\/name"[^>]*>/)?.[0];
+	expect(nameBind(adopted)).toContain('required="true()"');
+	const input = buildEngineInput(adopted, form.uuid, null);
+	if (!input) throw new Error("Expected Preview to open the registration");
+	const engine = new FormEngine(input);
+	expect(engine.getState("/data/name").required).toBe(true);
+	expect(engine.validateAll()).toBe(false);
+	const hidden = produce(adopted, (draft) => {
+		draft.fields[nameField] = { uuid: nameField, id: "name", kind: "hidden" };
+	});
+	expect(nameBind(hidden)).toBeDefined();
+	expect(nameBind(hidden)).not.toContain("required=");
 	const declaration = reading.whole.draft.declaration;
 	if (declaration.kind !== "choices")
 		throw new Error("Expected platform choices");
@@ -821,6 +856,56 @@ describe("an advanced form's loads and open actions", () => {
 		},
 	);
 
+	it.each([
+		["აprobe", true],
+		["Ωprobe", false],
+	] as const)(
+		"refuses the never-run open's connection %s only where no worker reads it",
+		async (identifier, refused) => {
+			// HQ's build writes the index element and its bind whatever the open
+			// condition (`xform.py::XFormCaseBlock.add_index_ref`): Web Apps saves the
+			// instance as ASCII and Android API 23 cannot lex a Georgian letter.
+			const { doc } = memberFollowup();
+			const reading = await readCases(doc, {
+				edit: (app) => {
+					const actions = actionsOf(app);
+					const parent = actions.load_update_cases[0] as { case_tag: string };
+					actions.open_cases = [
+						{
+							doc_type: "AdvancedOpenCaseAction",
+							case_tag: "open_new_member",
+							case_type: "member",
+							name_update: { question_path: "/data/age" },
+							repeat_context: "",
+							open_condition: { type: "never" },
+							close_condition: { type: "never" },
+							case_indices: [
+								{
+									doc_type: "CaseIndex",
+									tag: parent.case_tag,
+									reference_id: identifier,
+									relationship: "child",
+								},
+							],
+						},
+					];
+				},
+			});
+			const entry = `${F}/index-identifier-outside-an-xml-element-name`;
+			if (!refused) {
+				expect(findingCodes(reading)).not.toContain(entry);
+				return;
+			}
+			expect(reading.findings).toContainEqual(
+				expect.objectContaining({
+					code: entry,
+					standing: "fix-in-hq",
+					detail: { name: identifier },
+				}),
+			);
+		},
+	);
+
 	it.each([undefined, "web-apps", "android"] as const)(
 		"refuses writing the Web-lexical Georgian connection with platform %s",
 		async (runsOnlyOn) => {
@@ -1308,6 +1393,25 @@ describe("an advanced form's loads and open actions", () => {
 					expect(reading.findings[0]?.detail?.name, key).toBe(key);
 				}
 			});
+
+		// HQ's build writes the reached case's block with the same attachment
+		// test (`make_parent_case_block` → `add_case_updates`), so a key through
+		// a link from an upload is the upload question's write too. The first
+		// load is chosen under no other, so its page admits a `/` key.
+		const firstLoad = (app: MenuAppJson) =>
+			actionsOf(app).load_update_cases[0] as Record<string, unknown>;
+		it.each(["host/size", "user/parent/size"])(
+			"reads a first load's `%s` from an upload question as the upload question's write",
+			async (key) => {
+				const reading = await fromPhoto(
+					withPhoto(memberFollowup()),
+					key,
+					firstLoad,
+				);
+				expect(reading.outcome.defects).toEqual([]);
+				expect(codesOf(reading)).toEqual([UPLOAD]);
+			},
+		);
 
 		it("reads the worker's load whose one write is from an upload question as that write's finding alone, never as a load writing nothing", async () => {
 			const { doc, formUuid } = memberFollowup([

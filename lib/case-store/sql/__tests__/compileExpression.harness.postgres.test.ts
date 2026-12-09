@@ -711,8 +711,14 @@ describe("compileExpression — round-trip — row-backed branch arithmetic", ()
 				expect(selected.type).toBe("numeric");
 				expect(Number(selected.value)).toBe(type === "int" ? 14 : 15);
 
+				// The selected branch divides by zero as Core does
+				// (`XPathArithExpr.java::evalRaw`): an infinity, and NaN (null in
+				// SQL) for zero by zero, where an unselected branch would give the
+				// fallback.
 				fields.set(duration, "0");
-				await expectError("22012");
+				expect(await read()).toEqual({ value: "Infinity", type: "numeric" });
+				fields.set(volume, "0");
+				expect(await read()).toEqual({ value: null, type: "numeric" });
 				fields.set(volume, "");
 				fields.set(duration, "");
 				await expectError("22P02");

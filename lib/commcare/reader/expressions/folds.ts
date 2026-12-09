@@ -1552,6 +1552,10 @@ const lookupCounts: Fold = {
 		const form = context.form;
 		const includesOpeningValue =
 			form !== undefined && hasCompanionOpeningValue(env.doc, form.formUuid);
+		// Another opening value sees the shared slot only once Core has computed
+		// the opening value named for it, so no one sequence describes it.
+		if (includesOpeningValue && context.slot.slot === "form_entry_value")
+			return undefined;
 		// An opening value on its own is an ordinary named value.
 		if (
 			includesOpeningValue &&

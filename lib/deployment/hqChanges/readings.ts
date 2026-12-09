@@ -32,6 +32,7 @@ import {
 	knownFormOpenings,
 	knownLanguageCodesOf,
 	knownPositionedCaseOperationIdsOf,
+	knownUnwrittenSearchIndexingOf,
 	type ReadDraft,
 	type ReaderInput,
 	type ReaderMediaIndex,
@@ -138,6 +139,9 @@ export interface HqChangeReadingsInput {
 	readonly target: { readonly origin: string; readonly domain: string };
 	/** The baseline's normalized source (`AppBaseline.source`), verified by `readAppBaseline`. */
 	readonly baselineSource: unknown;
+	/** The profile custom properties the baseline's publish wrote or removed
+	 *  (`AppBaseline.ownership.profileCustomProperties`). */
+	readonly baselineCustomProperties: readonly string[];
 	/** CommCare HQ's app now, as a bring-in's bracketed read gives it. */
 	readonly now: {
 		readonly source: HqAppSource;
@@ -414,6 +418,14 @@ export function* makeHqChangeReadingsSteps(
 	for (const { wirePrefix, localPrefix } of target.caseKeyWires ?? [])
 		if (!confirmed.has(wirePrefix)) confirmed.set(wirePrefix, localPrefix);
 
+	/* Both readings are told what the baseline's publish left of the Search
+	 * indexing key, so a key Nova never wrote reads on neither side as a
+	 * mode CommCare HQ chose. */
+	const unwrittenSearchIndexing = knownUnwrittenSearchIndexingOf(
+		reference.doc,
+		input.baselineCustomProperties,
+		baseSource,
+	);
 	const shared = {
 		knownOpenings: knownFormOpenings(reference.doc, baseSource),
 		knownKeyedCaseOrigins: confirmed,
@@ -454,6 +466,9 @@ export function* makeHqChangeReadingsSteps(
 		knownParentPathSearchNames: knownParentPathSearchNamesOf(reference.doc),
 		knownLanguageCodes: knownLanguageCodesOf(reference.doc),
 		knownProjectSearchNames: reference.doc.appSettings.projectSearches,
+		...(unwrittenSearchIndexing !== undefined && {
+			knownUnwrittenSearchIndexing: unwrittenSearchIndexing,
+		}),
 		...(input.saveOnlyEditedApplied !== undefined && {
 			saveOnlyEditedApplied: input.saveOnlyEditedApplied,
 		}),

@@ -1880,13 +1880,20 @@ export const SEARCH_ADDRESS_PARTS = [
 	"country_short",
 ] as const;
 
-/** Web Apps looks up the picker by an unescaped CSS ID with a suffix. */
+/** Web Apps finds the picker's place by `#<name>_mapbox`, unescaped (`query.js::initMapboxWidget`,
+ * `utils.js::renderMapboxInput`): the selector names that place only where `<name>_mapbox` is a plain
+ * CSS identifier. */
+export function isSearchAddressPickerSelectable(name: string): boolean {
+	return /^(?:--|-[A-Za-z_\u0080-\u{10FFFF}]|[A-Za-z_\u0080-\u{10FFFF}])[A-Za-z0-9_\u0080-\u{10FFFF}-]*$/u.test(
+		`${name}_mapbox`,
+	);
+}
+
+/** A Search field name Web Apps can attach an address picker to. */
 export function isSearchAddressFieldName(name: string): boolean {
 	return (
 		SEARCH_INPUT_NAME_PATTERN.test(name) &&
-		/^(?:--|-[A-Za-z_\u0080-\u{10FFFF}]|[A-Za-z_\u0080-\u{10FFFF}])[A-Za-z0-9_\u0080-\u{10FFFF}-]*$/u.test(
-			`${name}_mapbox`,
-		)
+		isSearchAddressPickerSelectable(name)
 	);
 }
 

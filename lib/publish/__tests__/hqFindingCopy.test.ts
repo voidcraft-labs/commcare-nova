@@ -422,7 +422,41 @@ describe("findingLine", () => {
 		).toBe(fixInHqSentence("repeats", "breaks-when-run"));
 	});
 
-	it("names the saved key and points to the app's declaration of a direct user link", () => {
+	// A Save to Case question saved with a required field left empty: one a
+	// device refuses and HQ builds reads as one that doesn't work when the app
+	// runs, and a create with no Case Type or Case Name, which HQ's build also
+	// refuses once its form builder has saved the form, reads its own sentence.
+	it("reads a Save to Case question a device refuses apart from a create HQ won't build", () => {
+		const finding = (code: string): ManifestFinding => {
+			const entry = manifest.inventory.find((one) => one.id === code);
+			if (entry === undefined) throw new Error(`No entry ${code}.`);
+			return {
+				code,
+				standing: "fix-in-hq",
+				cause: fixCauseOf(entry) ?? undefined,
+				subject: "save-to-case",
+				place: questionPlace,
+				detail: {},
+			};
+		};
+		const device = finding(
+			"questions/a-savetocase-change-a-device-refuses-a-blank-case-id-or-a-link-of-its-case-to-itself",
+		);
+		expect(device.cause).toBe("breaks-when-run");
+		expect(findingLine(device).sentence).toBe(
+			fixInHqSentence("save-to-case", "breaks-when-run"),
+		);
+		const create = finding(
+			"questions/a-savetocase-create-with-no-case-type-or-no-case-name",
+		);
+		expect(create.cause).toBe("either");
+		expect(findingLine(create).sentence).toBe(
+			FIX_IN_HQ_ENTRY_SENTENCES[create.code],
+		);
+		expect(findingLine(create).sentence).toMatch(/Case Type or Case Name/);
+	});
+
+	it("names the saved key and the platform-owned record its user link starts at or reaches", () => {
 		expect(
 			findingLine({
 				code: "forms-and-case-writes/update-key-whose-index-segments-include-user-each-parent-host-or",
@@ -438,7 +472,7 @@ describe("findingLine", () => {
 				detail: { name: "user/status_note" },
 			}),
 		).toEqual({
-			sentence: expect.stringContaining("one ordinary destination case type"),
+			sentence: expect.stringContaining("case claims or case ownership"),
 			named: "user/status_note",
 		});
 	});

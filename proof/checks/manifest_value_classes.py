@@ -2685,6 +2685,17 @@ def _generated_media_locale_address(value):
             .replace("\\#", "#").replace("\\n", "\n"))
 
 
+def _requested_by_an_ordinary_carrier(at, path):
+    """Whether the full build keeps a mapped path: an ordinary carrier or a logo requests it.
+    HQ's build prunes every other key (`ApplicationMediaMixin.remove_unused_mappings`)."""
+    raw = at.app.doc
+    ordinary = json.dumps({key: value for key, value in raw.items()
+                           if key not in ("translations", "multimedia_map", "_attachments")})
+    return path in ordinary or any(
+        path in etree.tostring(form.root, encoding="unicode") for form in at.app.forms.values()
+    )
+
+
 def _generated_navigation_address(use, locale_role, media_role, accepts, *, allow_mapped=False):
     at = _json(use)
     if at is None or at.key != "translations" or not isinstance(at.value, dict):
@@ -2718,7 +2729,10 @@ def _generated_navigation_address(use, locale_role, media_role, accepts, *, allo
             address = _generated_media_locale_address(value)
             if address is None or not accepts(address):
                 continue
-            if not allow_mapped and {address, value} & (document.get("multimedia_map") or {}).keys():
+            mapped = (document.get("multimedia_map") or {}).keys()
+            if not allow_mapped and any(
+                path in mapped and _requested_by_an_ordinary_carrier(at, path) for path in {address, value}
+            ):
                 continue
             ordinary = carrier.get(media_role)
             shared = carrier.get(f"use_default_{'image' if locale_role == 'icon' else 'audio'}_for_all")
@@ -5851,6 +5865,51 @@ def request_config_key_runtime_value(use, manifest):
     return None if unsure else False
 
 
+def _one_literal_token(ref):
+    """The one STR or NUM token an expression is, read with Core's lexer; None for any other expression."""
+    found = xpath_tokens(ref) if isinstance(ref, str) else None
+    return found[0] if found and len(found) == 1 and found[0].kind in ("STR", "NUM") else None
+
+
+def _literal_order_no_order_row_spells(ref, refs):
+    """A literal order the order rows leave to the device: a number, or a literal beside a calculated order, whose
+    reset or comparison only the calculated value settles when the worker runs the Search
+    (``search/index.ts::readDefaultFilters``)."""
+    token = _one_literal_token(ref)
+    if token is None:
+        return False
+    return token.kind == "NUM" or any(_one_literal_token(other) is None for other in refs)
+
+
+def request_config_key_literal_value(use, manifest):
+    """``case-search/default-properties-entry-keyed-commcare-sort-x-commcare-custom``: a literal ``commcare_sort``
+    default filter that no order row spells, held as the value the device sends. Outside a project search or a
+    registry (whose request Nova's reader does not read here). A literal related record property Nova's catalog
+    cannot name is in the class too; its name rule is Nova's catalog, which this check does not read (None)."""
+    at, config = _search(use)
+    if config is None:
+        element = _suite_search_child(use, "data", "key") if use.key == "csql-key:commcare_sort" else None
+        if element is None or element.get("key") != "commcare_sort":
+            return None
+        query = element.getparent()
+        if any(child.get("key") in ("x_commcare_endpoint_id", "x_commcare_data_registry") for child in query):
+            return False
+        refs = [child.get("ref") for child in query if _local(child) == "data" and child.get("key") == "commcare_sort"]
+        return _literal_order_no_order_row_spells(element.get("ref"), refs)
+    if config.get("case_search_endpoint_id") or config.get("data_registry"):
+        return False
+    defaults = [each for each in config.get("default_properties") or [] if isinstance(each, dict)]
+    refs = [each.get("defaultValue") for each in defaults if each.get("property") == "commcare_sort"]
+    unsure = False
+    for entry in _default_entries(at, config):
+        if entry.get("property") == "commcare_sort":
+            if _literal_order_no_order_row_spells(entry.get("defaultValue"), refs):
+                return True
+        elif entry.get("property") == "x_commcare_custom_related_case_property":
+            unsure = unsure or _one_literal_token(entry.get("defaultValue")) is not None
+    return None if unsure else False
+
+
 def related_case_property_twice(use, manifest):
     """``case-search/an-x-commcare-custom-related-case-property-entry-together-with``: an
     ``x_commcare_custom_related_case_property`` default filter beside ``custom_related_case_property``. A use
@@ -5865,12 +5924,33 @@ def related_case_property_twice(use, manifest):
     return keyed and bool(config.get("custom_related_case_property"))
 
 
+def related_case_property_in_two_filters(use, manifest):
+    """``case-search/x-commcare-custom-related-case-property-in-two-default-filters``: two or more default filters
+    keyed ``x_commcare_custom_related_case_property`` on a search without ``custom_related_case_property`` (beside
+    that setting the key is ``related_case_property_twice``'s). Core sends every default filter's value, a blank one
+    too (``ValueQueryData.getValues``), so HQ receives the key twice whatever the values. A use inside a default
+    filter is in the class only where that filter is one keyed so (``_default_entries``), as Nova's reader refuses
+    each such filter (``search/index.ts::keyFinding``)."""
+    at, config = _search(use)
+    if config is None:
+        return None
+    if config.get("custom_related_case_property"):
+        return False
+    keyed = [
+        each for each in config.get("default_properties") or []
+        if isinstance(each, dict) and each.get("property") == "x_commcare_custom_related_case_property"
+    ]
+    return len(keyed) > 1 and any(
+        each.get("property") == "x_commcare_custom_related_case_property" for each in _default_entries(at, config)
+    )
+
+
 def related_case_device_only_property(use, manifest):
     """HQ follows a case ID from case_json, which omits the case's location column."""
     at, config = _search(use)
     if config is None:
         return None
-    if related_case_property_twice(use, manifest):
+    if related_case_property_twice(use, manifest) or related_case_property_in_two_filters(use, manifest):
         return False
     if use.key == "schema:CaseSearch.custom_related_case_property":
         value = config.get("custom_related_case_property")
@@ -6698,6 +6778,11 @@ def required_condition_counts_restored_cases(use, manifest):
     return contains_count(expression)
 
 
+ADDRESS_PICKER_SELECTOR = re.compile(
+    "(?:--|-[A-Za-z_\u0080-\U0010ffff]|[A-Za-z_\u0080-\U0010ffff])[A-Za-z0-9_\u0080-\U0010ffff-]*"
+)
+
+
 def address_picker_name_begins_with_a_digit(use, manifest):
     """The unescaped CSS ID cannot mount the Web Apps address widget."""
     at = _json(use)
@@ -6706,6 +6791,24 @@ def address_picker_name_begins_with_a_digit(use, manifest):
         return False
     name = prompt.get("name")
     return (isinstance(name, str) and bool(re.match(r"[0-9]", name))
+            and not prompt.get("is_group")
+            and prompt.get("input_") in (None, "", "address")
+            and not (prompt.get("required") or {}).get("test")
+            and not prompt.get("validations"))
+
+
+def address_picker_name_web_apps_cannot_select(use, manifest):
+    """Web Apps finds the address picker's place by ``#<name>_mapbox``, unescaped
+    (``query.js::initMapboxWidget``, ``utils.js::renderMapboxInput``), which names that place only where
+    ``<name>_mapbox`` is a plain CSS identifier (``lib/domain/modules.ts::isSearchAddressPickerSelectable``); a
+    leading digit is ``address_picker_name_begins_with_a_digit``'s."""
+    at = _json(use)
+    prompt = at.nearest("CaseSearchProperty") if at is not None else None
+    if prompt is None or at.key != "appearance" or at.value != "address":
+        return False
+    name = prompt.get("name")
+    return (isinstance(name, str) and not re.match(r"[0-9]", name)
+            and not ADDRESS_PICKER_SELECTOR.fullmatch(f"{name}_mapbox")
             and not prompt.get("is_group")
             and prompt.get("input_") in (None, "", "address")
             and not (prompt.get("required") or {}).get("test")
@@ -6851,16 +6954,29 @@ def editor_appearance(prompt):
 # ``receiver_expression`` only for appearance ``fixture`` or none).
 RECEIVER_REFUSED_APPEARANCES = frozenset({"barcode_scan", "address", "date", "daterange", "checkbox"})
 
+def receiver_unbuilt(prompt):
+    """HQ's build writes ``receive`` only for a prompt with no appearance or with a choice list
+    (``remote_requests.py::build_query_prompts``: ``if not prop.appearance or prop.itemset.nodeset``), so beside a
+    stored appearance and no choice list the ``receiver_expression`` reaches no runtime: the INERT
+    ``case-search/receiver-expression-hq-s-build-never-writes``."""
+    appearance = prompt.get("appearance")
+    itemset = prompt.get("itemset")
+    nodeset = itemset.get("nodeset") if isinstance(itemset, dict) else None
+    return isinstance(appearance, str) and appearance != "" and not (isinstance(nodeset, str) and nodeset)
+
+
 receiver_on_another_appearance = _prompt_reader(
     lambda prompt: (
         prompt.get("receiver_expression") not in (None, "")
         and editor_appearance(prompt) in RECEIVER_REFUSED_APPEARANCES
+        and not receiver_unbuilt(prompt)
     )
 )
 receiver_on_another_appearance.__doc__ = """``case-search/receiver-expression-on-a-prompt-whose-editor-…``: a
-``receiver_expression`` holding text on a prompt whose appearance in HQ's Case List page is neither a plain text
-field nor a lookup or Mobile UCR selection (``editor_appearance``); a blank one is no value, and on any other prompt
-the expression is ``case-search/receiver-expression``'s."""
+``receiver_expression`` holding text, which HQ's build writes, on a prompt whose appearance in HQ's Case List page is
+neither a plain text field nor a lookup or Mobile UCR selection (``editor_appearance``); a blank one is no value, one
+HQ's build never writes is INERT (``receiver_unbuilt``), and on any other prompt the expression is
+``case-search/receiver-expression``'s."""
 
 ADDRESS_TOPIC_PART = r"[A-Za-z0-9_-􏿿]+"
 ADDRESS_TOPIC = re.compile(rf"{ADDRESS_TOPIC_PART}(?:\|\|{ADDRESS_TOPIC_PART})*")
@@ -9907,7 +10023,11 @@ def _reached_without_a_query(entry, storage):
     begins that frame and the entry's own session fills it, and a stack's ``<create>`` begins a frame of its own
     steps (``CommCareSession.processStackOp``, ``createFrame``), so either holds a query only where the entry's
     session or the frame's steps before the command hold one. A ``<push>`` adds its steps to the frame the session
-    is in (``performPush``): a case list's action, HQ's Register action after an empty search among them
+    is in (``performPush``). A deep link's ``<endpoint>`` runs its stack on a session it starts empty (Formplayer's
+    ``MenuController.navigateToEndpoint`` builds a new menu session, ``MenuSessionRunnerService.
+    advanceSessionWithEndpoint`` runs the operations; Android's ``AndroidSessionWrapper.executeEndpointStack``), so
+    its ``<push>`` holds a query exactly where its steps before the command do, as a ``<create>``'s. Elsewhere, a
+    case list's action, HQ's Register action after an empty search among them
     (``suite_xml/sections/details.py::get_case_list_form_action``, a ``PushFrame``), pushes onto the frame of the
     entry or search whose datum shows that list, which holds its query where that one's session does; a push
     anywhere else is not read here. A menu held off the menu (``_puts_off_the_menu``) offers its commands to no
@@ -9937,7 +10057,7 @@ def _reached_without_a_query(entry, storage):
             if None in names:
                 verdicts.add(None)
             continue
-        if _local(frame) == "create":
+        if _local(frame) == "create" or any(_local(at) == "endpoint" for at in frame.iterancestors()):
             queried = False
             for step in _children(frame):
                 if _local(step) == "command" and _command_literal(step) == command:
@@ -12231,8 +12351,48 @@ def fingerprintquery_as_opening_value(use, manifest):
     )
 
 
+def _entry_frame_session_read(use):
+    """Whether a use sits in a session expression Core evaluates on a form entry's frame, beside the form's own
+    logic: an opening value (an advanced form's ``arbitrary_datums`` function, a suite entry's computed
+    ``<datum function>``, ``CommCareSession.setComputedDatum``) or a form link (its ``xpath`` and its datums'
+    ``xpath``, a suite stack operation's ``if`` and its ``<datum value>``, ``CommCareSession.finishExecuteAndPop``).
+    Core builds the session instance of each from that frame (``SessionInstanceBuilder.addUserQueryData``). A form
+    whose entry also computes an opening value named ``fingerprintquery`` is outside: that value joins the companion
+    slot only once Core computes it."""
+    at = use.at
+    if isinstance(at, JsonAt):
+        form = at.nearest(*FORMS)
+        if form is None or any(
+            isinstance(datum, dict) and datum.get("datum_id") == "fingerprintquery"
+            for datum in form.get("arbitrary_datums") or ()
+        ):
+            return False
+        if at.key == "datum_function":
+            return at.nearest("ArbitraryDatum") is not None
+        return at.key == "xpath" and at.nearest("FormLink") is not None
+    if not isinstance(at, XmlAt) or at.attribute is None or isinstance(at.document, Form):
+        return False
+    element = at.element
+    entry = next((each for each in element.iterancestors() if _local(each) == "entry"), None)
+    if entry is None or any(
+        key == "fingerprintquery" and datum.get("function") is not None for key, datum in _session_ids(entry)
+    ):
+        return False
+    parent = element.getparent()
+    if _local(element) == "datum" and at.attribute == "function":
+        return parent is not None and _local(parent) == "session"
+    operation = element if _local(element) in ("create", "push") else parent
+    if operation is None or _local(operation) not in ("create", "push"):
+        return False
+    stack = operation.getparent()
+    return (stack is not None and _local(stack) == "stack" and stack.getparent() is entry
+            and ((element is operation and at.attribute == "if")
+                 or (_local(element) == "datum" and at.attribute == "value")))
+
+
 def ordered_lookup_counts(use, manifest):
-    """Count the returned nodes or read a position under a proven count guard."""
+    """Count the returned nodes or read a position under a proven count guard, in a form or in a session expression
+    its entry evaluates on the same frame (``_entry_frame_session_read``)."""
     document, text = _expression_at(use)
     if text is None:
         return None
@@ -12240,11 +12400,17 @@ def ordered_lookup_counts(use, manifest):
     if tree is None:
         return None
     if not isinstance(document, Form):
-        return False
+        return _entry_frame_session_read(use) and _guarded_lookup_reads(tree)
     if (_opens_with_value_and_companion(document) is True
             or fingerprintquery_as_opening_value(use, manifest) is True
             or guarded_lookup_count_in_one_frame(use, manifest) is True):
         return False
+    return _guarded_lookup_reads(tree)
+
+
+def _guarded_lookup_reads(tree):
+    """Whether every read of the companion counts in ``tree`` counts them, or reads a position under a count guard
+    that proves it present, and ``tree`` reads them at all."""
     path = expression_tree("instance('commcaresession')/session/data/fingerprintquery")
     cardinality = ["call", "count", [path]]
 
@@ -13549,6 +13715,10 @@ def itemset_undeclared_unscanned_source(use, manifest):
         return False
     if form.app_form is None:
         return name not in scanned_instance_names(etree.tostring(form.root, encoding="unicode"))
+    if form.readings is None:
+        # An app form's scan is HQ's build pipeline as the observation ran it, which a reading with no observation
+        # (a variant's parity, ``parity.source_uses`` without readings) does not hold: the class's to say.
+        return None
     # Observe every installed language profile, whose itext can supply an
     # instance used elsewhere even when the choice expression does not.
     _ = form.scanned_instance_ids
@@ -14086,12 +14256,24 @@ def save_to_case_conditionally_replaces_text_with_date(use):
     return writer is not None and bool(writer.get("relevant"))
 
 
+def _create_label_given_way(block):
+    """A create's saved ``vellum:case_type`` that its calculation, which is no
+    quoted type, gives way to: blank, or any label in the case type grammar.
+    HQ's form builder reads such a calculation in place of the label and
+    clears it (``Vellum/src/saveToCase.js::parseBindElement``), and neither
+    runtime reads it, so Nova keeps the label as saved; a label outside the
+    grammar is the grammar class's."""
+    label = block.get(f"{{{VELLUM}}}case_type")
+    return label == "" or (label is not None and len(label) <= 255
+                           and MENU_PAGE_CASE_TYPE.fullmatch(label) is not None)
+
+
 def save_to_case_calculated_create_type(use):
     """The editor saves a computed type in the create's bound case_type leaf."""
     form, block = _form_element(use)
     if form is None or block not in form.paths or block.get(f"{{{VELLUM}}}role") != "SaveToCase":
         return False
-    if block.get(f"{{{VELLUM}}}case_type") != "":
+    if not _create_label_given_way(block):
         return False
     bind = form.bind(f"{form.paths[block]}/case/create/case_type")
     if bind is None or not bind.get("calculate"):
@@ -14497,7 +14679,7 @@ def save_to_case_calculates_create_type(use):
     """A Save to Case create's working type is calculated independently of its editor label."""
     form, block = _form_element(use)
     if (form is None or block not in form.paths or block.get(f"{{{VELLUM}}}role") != "SaveToCase"
-            or block.get(f"{{{VELLUM}}}case_type") != ""):
+            or not _create_label_given_way(block)):
         return False
     path = f"{form.paths[block]}/case/create/case_type"
     bind = form.bind(path)
@@ -14522,7 +14704,7 @@ def guarded_save_to_case_type_choice(use):
     block = case.getparent()
     if (create.tag != f"{{{CASE}}}create" or case.tag != f"{{{CASE}}}case"
             or block.get(f"{{{VELLUM}}}role") != "SaveToCase"
-            or block.get(f"{{{VELLUM}}}case_type") != "" or form.in_repeat(form.paths[block])):
+            or not _create_label_given_way(block) or form.in_repeat(form.paths[block])):
         return None
     calculation = expression_tree(bind.get("calculate") or "")
     if not calculation or calculation[:2] != ["call", "if"] or len(calculation[2]) != 3:
@@ -14573,88 +14755,121 @@ def guarded_save_to_case_type_choice(use):
     return None
 
 
-def guarded_owner_after_fresh_create(use):
-    """Both ordered owner leaves of the standalone fresh block, with its distinct text checks."""
-    form, bind, node = _bind(use)
-    if form is None or bind is None or node is None or isinstance(node, tuple):
-        return False
-    update = node.getparent()
-    if node.tag != f"{{{CASE}}}owner_id" or update is None or update.tag != f"{{{CASE}}}update":
-        return False
-    condition = bind.get("relevant")
-    if not condition or not bind.get("calculate"):
-        return False
-    case = update.getparent()
-    holder = case.getparent()
-    wrapper = holder.getparent()
-    if (
-        wrapper is None or wrapper.getparent() is not form.data_root or _local(wrapper) != "nova_operations"
-        or holder.get(f"{{{VELLUM}}}role") != "SaveToCase"
-        or holder.get(f"{{{VELLUM}}}case_type") in (None, "", USER_CASE_TYPE)
-        or [_local(action) for action in case] != ["create", "update"]
-        or update.find(f"{{{CASE}}}case_type") is not None
-        or form.in_repeat(form.paths[holder])
-    ):
-        return False
-    block_path = form.paths[holder]
-    initial = form.bind(f"{block_path}/case/create/owner_id")
-    if initial is None or not initial.get("calculate") or initial.get("relevant"):
-        return False
-    id_path = f"{block_path}/case/@case_id"
-    allocated = [step for step in form.model.findall(f"{{{XFORMS}}}setvalue") if step.get("ref") == id_path]
-    if form.bind(id_path) is not None or len(allocated) != 1:
-        return False
-    if allocated[0].get("event") != "xforms-ready" or expression_tree(allocated[0].get("value") or "") != ["call", "uuid", []]:
-        return False
+# Java's ``String.trim()``: the code units Core removes from each end of a case's owner (``CaseXmlParser.updateCase``).
+JAVA_TRIMMED = "".join(chr(unit) for unit in range(0x21))
+
+
+def _blank_owner_text(calculate):
+    """Whether an owner row's calculation is text that is blank once trimmed, on every submission: a quoted
+    literal, bare or in Nova's own trim (``replace(<literal>, <pattern>, '')``)."""
+    tree = expression_tree(calculate or "")
+    if tree is not None and tree[0] == "call" and tree[1] == "replace" and tree[2]:
+        tree = tree[2][0]
+    return tree is not None and tree[0] == "text" and tree[1].strip(JAVA_TRIMMED) == ""
+
+
+def _anchored(tree, context):
+    """An expression tree with each location path from the document's root, the context node or ``current()``
+    replaced by ``["node", <the node path it names from context>]`` (``_resolved``), so that expressions of two
+    binds compare by the nodes they read; a path ``_resolved`` cannot follow is kept as it is."""
+    if not isinstance(tree, list):
+        return tree
+    if tree[:1] == ["path"] and tree[1] in ("absolute", "relative", "call:current") and not tree[3]:
+        resolved = _resolved("/" if tree[1] == "absolute" else context, tree[4])
+        if resolved is not None:
+            return ["node", resolved]
+    return [_anchored(part, context) for part in tree]
+
+
+def _replaced(tree, hole, value):
+    """``tree`` with each subtree equal to ``hole`` replaced by ``value``."""
+    if tree == hole:
+        return value
+    if not isinstance(tree, list):
+        return tree
+    return [_replaced(part, hole, value) for part in tree]
+
+
+def _later_owner_guard_holds(form, holder, bind):
+    """Whether Nova's text guard beside a create with a later owner, where the block's parent holds one
+    (``nova_guard_<name>_text``, as the allocator names it), is one Nova's emitter writes for it
+    (``caseOps.ts``: the guard's case id is the create's only where each text the guard checks is 1 to 255
+    characters): ``if(<checks>, current()/../../../<name>/case/@case_id, '')``, whose checks are the create's
+    name and, where the create holds one, its own owner, led by the later owner's under its condition,
+    ``(not(<condition>) or <the later owner is 1 to 255 characters>)``, where Nova checks it (the reader's
+    ``laterOwnerGuardIsHeld``) and with no such check where the row is the form builder's own answer. Any other
+    guard is no print of the create, which the reader files as a block outside Nova's shape. True where no
+    guard stands beside the block."""
     name = _local(holder)
-    guard_id = f"{form.paths[wrapper]}/nova_guard_{name}_text/case/@case_id"
-    guard = form.bind(guard_id)
+    allocated = re.compile(rf"nova_guard_{re.escape(name)}_text(?:_[1-9][0-9]*)?")
+    parent = holder.getparent()
+    guard = next(
+        (sibling for sibling in _children(parent) if sibling is not holder and allocated.fullmatch(_local(sibling))),
+        None,
+    )
     if guard is None:
+        return True
+    if guard not in form.paths:
+        return False
+    guard_id = f"{form.paths[guard]}/case/@case_id"
+    target = form.bind(guard_id)
+    actual = expression_tree((target.get("calculate") or "") if target is not None else "")
+    if actual is None:
         return False
     sibling = f"current()/../../../{name}/case"
 
     def text_bound(path):
         return f"string-length({path}) > 0 and string-length({path}) <= 255"
 
-    bounds = f"{text_bound(sibling + '/create/case_name')} and {text_bound(sibling + '/create/owner_id')}"
-    if next(iter(update), None) is node:
-        bounds = f"(not({condition}) or {text_bound(sibling + '/update/owner_id')}) and {bounds}"
-    elif len(update) > 1 and update[-1] is node:
-        # The same root answer is already checked by the trimmed create name.
-        answer = bind.get("calculate")
-        match = re.fullmatch(r"/[A-Za-z_][A-Za-z0-9_]*/[A-Za-z_][A-Za-z0-9_]*", answer)
-        name = form.bind(f"{block_path}/case/create/case_name")
-        trim = f"replace({answer}, '^[\\x00-\\x20]+|[\\x00-\\x20]+$', '')"
-        if (match is None or form.node(answer) is None or name is None
-                or expression_tree(name.get("calculate") or "") != expression_tree(trim)):
-            return False
-    else:
+    create = holder.find(f"{{{CASE}}}case/{{{CASE}}}create")
+    checks = [text_bound(f"{sibling}/create/case_name")]
+    if create is not None and create.find(f"{{{CASE}}}owner_id") is not None:
+        checks.append(text_bound(f"{sibling}/create/owner_id"))
+    hole = "/nova_later_owner_condition"
+    unchecked = expression_tree(f"if({' and '.join(checks)}, {sibling}/@case_id, '')")
+    checked = expression_tree(
+        f"if((not({hole}) or {text_bound(sibling + '/update/owner_id')}) and {' and '.join(checks)},"
+        f" {sibling}/@case_id, '')"
+    )
+    condition = expression_tree(bind.get("relevant") or "")
+    if unchecked is None or checked is None or condition is None:
         return False
-    expected = f"if({bounds}, {sibling}/@case_id, '')"
-    expected_tree = expression_tree(expected)
-    return expected_tree is not None and expression_tree(guard.get("calculate") or "") == expected_tree
+    # The emitter prints the row's condition again at the guard's case id, so each expression is compared by
+    # the nodes it reads from its own bind's node.
+    anchored = _anchored(actual, guard_id)
+    relocated = _replaced(
+        _anchored(checked, guard_id),
+        ["node", hole],
+        _anchored(condition, f"{form.paths[holder]}/case/update/owner_id"),
+    )
+    return anchored in (_anchored(unchecked, guard_id), relocated)
 
 
-def conditioned_unsupported_update_owner(use, manifest):
-    """An owner update outside the proved guarded create, or a worker transfer."""
+def later_owner_on_create(use):
+    """``questions/savetocase-guarded-owner-after-fresh-create``: the condition on a later owner, the
+    ``update/owner_id`` row of a Save to Case block that also creates its case, whatever the create's case id,
+    scope or neighbours. HQ's form builder keeps the row as a create property beside the create's own owner
+    (``saveToCase.js::parseBindElement``, ``getBindList``), and the block applies its create, then its update.
+    An owner that is blank text on every submission is outside Nova's owner values, an entry of its own; a
+    block beside a text guard Nova did not write for it is outside Nova's block shape
+    (``_later_owner_guard_holds``)."""
     form, bind, node = _bind(use)
-    if form is None:
-        return None
-    if bind is None or node is None or isinstance(node, tuple) or not bind.get("relevant"):
+    if form is None or bind is None or node is None or isinstance(node, tuple):
         return False
     update = node.getparent()
     if node.tag != f"{{{CASE}}}owner_id" or update is None or update.tag != f"{{{CASE}}}update":
+        return False
+    if not bind.get("relevant") or not bind.get("calculate"):
         return False
     case = update.getparent()
     holder = case.getparent() if case is not None else None
     return (
         holder is not None
         and holder.get(f"{{{VELLUM}}}role") == "SaveToCase"
-        and (
-            holder.get(f"{{{VELLUM}}}case_type") == USER_CASE_TYPE
-            or case.find(f"{{{CASE}}}create") is not None
-            and not guarded_owner_after_fresh_create(use)
-        )
+        and holder.get(f"{{{VELLUM}}}case_type") != USER_CASE_TYPE
+        and case.find(f"{{{CASE}}}create") is not None
+        and not _blank_owner_text(bind.get("calculate"))
+        and _later_owner_guard_holds(form, holder, bind)
     )
 
 
@@ -16076,14 +16291,57 @@ def basic_worker_android_unicode_key(use, manifest):
     )
 
 
+def _in_worker_name_table(name, table):
+    """Whether every unit of ``name`` is in one pinned worker's name table (``portableName.ts::isPortableName``
+    past the first unit, which an HQ property name keeps ASCII)."""
+    return all(
+        any(low <= ord(char) <= high
+            for intervals in (table["initial"], table["continuationOnly"])
+            for low, high in zip(intervals[::2], intervals[1::2]))
+        for char in name
+    )
+
+
+def _unreadable_preloaded_names(at):
+    """The non-ASCII property names a form's preloads read that Formplayer's lexer, whose table holds Android's
+    API 23 one, does not read (``preloads.ts::preloadNameRefusal``): a Basic ``case_preload`` of a form that
+    requires a case and an Advanced load's ``preload``, each a property HQ's validator admits, whose last step
+    (less the one trailing newline HQ's grammar takes) HQ's build reads by name in the preload's XPath
+    (``xform.py::XForm.add_case_preloads``). Empty for a use other than a form's ``actions``."""
+    if at.key != "actions" or at.scope[-1][0] not in FORMS or not isinstance(at.value, dict):
+        return []
+    form = at.owner
+    maps = []
+    if form.get("doc_type") != "AdvancedForm" and _requires(form) == "case":
+        maps.append(_held(at.value.get("case_preload"), "preload"))
+    for load in at.value.get("load_update_cases") or ():
+        maps.append(_held(load, "preload"))
+    web, _ = _worker_name_ranges()
+    found = []
+    for preload in maps:
+        for value in (preload or {}).values() if isinstance(preload, dict) else ():
+            if not isinstance(value, str) or HQ_PROPERTY_PATH.fullmatch(value) is None:
+                continue
+            name = value.removesuffix("\n").split("/")[-1]
+            if name in HQ_CASE_RESERVED_WORDS or name.isascii():
+                continue
+            if not _in_worker_name_table(name, web):
+                found.append(name)
+    return found
+
+
 def non_ascii_core_name_key(use, manifest):
-    """Non-ASCII XML names outside the witnessed basic runtime refusal."""
+    """A non-ASCII XML name no worker can use where it stands: a written key Android's API 23 lexer cannot read
+    (Web Apps saves no non-ASCII case element), outside the two witnessed Basic own-case refusals, or a preloaded
+    name neither lexer reads."""
     at = _json(use)
     written = _written_properties(at) if at is not None else None
-    return None if written is None else any(
+    if written is None:
+        return None
+    _, android = _worker_name_ranges()
+    return bool(_unreadable_preloaded_names(at)) or any(
         _non_ascii_core_name(property_name)
-        and not _advanced_android_unicode_property(slot, key, property_name)
-        and not (slot in ("own", "child", "worker") and _android_unicode_property(property_name))
+        and not _in_worker_name_table(property_name, android)
         and not _basic_update_has_unaddressable_letter(slot, key, property_name)
         and not _basic_accented_update(at, slot, key, property_name, roman_numeral=True)
         for slot, key, property_name in written
@@ -16226,21 +16484,93 @@ def three_parent_links_text_prompt_key(use, manifest):
 
 
 def prompt_key_outside_nova_s_name_grammar(use, manifest):
-    """A locale key outside the wire grammar, or an active related key HQ cannot parse as a comparison."""
+    """A key HQ's build writes as a translation key Core's locale reader cannot find, or that stops the build: on the
+    app JSON's field name, and on a suite ``prompt``'s ``key``, under which Nova's own archive writes the label's
+    ``search_property.m<n>.<key>`` string Core reads the same way."""
+    at = _xml(use, "runtime")
+    if at is not None and _local(at.element) == "prompt":
+        name = at.element.get("key")
+    else:
+        prompt = _prompt_slot(use, "name")
+        if prompt is None:
+            return None
+        name = prompt.get("name")
+    if not isinstance(name, str):
+        return None
+    if "'" in name or name in PROMPT_REQUEST_KEYS:
+        return False
+    return not _search_input_name(name)
+
+
+def _unread_related_prompt_key(use, manifest):
+    """An active key holding ``/`` that HQ does not read as one related property, the key or False; None off a name."""
     prompt = _prompt_slot(use, "name")
     if prompt is None:
         return None
     name = prompt.get("name")
     if not isinstance(name, str):
         return None
-    if "'" in name or name in PROMPT_REQUEST_KEYS:
+    if "'" in name or name in PROMPT_REQUEST_KEYS or not _search_input_name(name) or "/" not in name:
         return False
-    if not _search_input_name(name):
-        return True
     config = _json(use).nearest("CaseSearch") or {}
     if prompt.get("exclude") is True or name in ATTRIBUTE_PROMPT_NAMES or config.get("case_search_endpoint_id"):
         return False
-    return "/" in name and not (related_date_range_prompt_key(use, manifest) or _reads_related_request_path(name))
+    if related_date_range_prompt_key(use, manifest) or _reads_related_request_path(name):
+        return False
+    return name
+
+
+@cache
+def _key_joins_conditions(name):
+    """HQ compiles ``<key> = "<answer>"`` (``CaseSearchQueryBuilder._get_query``): an ``and`` or ``or`` in the key
+    is the top of that query, which the answer completes only in its last condition."""
+    from eulxml.xpath import parse
+    from eulxml.xpath.ast import BinaryExpression
+
+    try:
+        query = parse(f'{name} = "proof"')
+    except (TypeError, RuntimeError) as rejected:
+        if isinstance(rejected, RuntimeError):
+            parse("thisisdumb")  # reset the parser after a syntax error, as HQ does
+        return False
+    return isinstance(query, BinaryExpression) and query.op in ("and", "or")
+
+
+@cache
+def _key_counts_related_records(name):
+    """HQ compiles ``<key> = "<answer>"`` (``CaseSearchQueryBuilder._get_query``): where the key is one
+    ``subcase-count`` call, that call is the comparison's left side, which ``filter_dsl.py::build_filter_from_ast``
+    compiles as a count of related records (``_is_subcase_count``) before any property comparison, the answer the
+    count (``subcase_functions.py::_extract_subcase_query_parts``: ``int(case_count)``)."""
+    from eulxml.xpath import parse
+    from eulxml.xpath.ast import BinaryExpression, FunctionCall
+
+    try:
+        query = parse(f'{name} = "proof"')
+    except (TypeError, RuntimeError) as rejected:
+        if isinstance(rejected, RuntimeError):
+            parse("thisisdumb")  # reset the parser after a syntax error, as HQ does
+        return False
+    return (isinstance(query, BinaryExpression) and query.op == "=" and isinstance(query.left, FunctionCall)
+            and query.left.name == "subcase-count")
+
+
+def related_prompt_key_hq_s_search_cannot_read(use, manifest):
+    """HQ raises compiling ``<key> = "<answer>"`` for any answer (``filter_dsl.py::build_filter_from_xpath``)."""
+    key = _unread_related_prompt_key(use, manifest)
+    return key if key is None else (
+        bool(key) and not _key_joins_conditions(key) and not _key_counts_related_records(key)
+    )
+
+
+def related_prompt_key_hq_reads_as_several_conditions(use, manifest):
+    key = _unread_related_prompt_key(use, manifest)
+    return key if key is None else bool(key) and _key_joins_conditions(key)
+
+
+def related_prompt_key_hq_reads_as_a_count_of_related_records(use, manifest):
+    key = _unread_related_prompt_key(use, manifest)
+    return key if key is None else bool(key) and _key_counts_related_records(key)
 
 
 def prompt_key_containing_an_apostrophe(use, manifest):
@@ -17706,7 +18036,6 @@ VALUE_CLASSES = {
     "questions/itemset-introduces-an-unbound-repeat": itemset_changes_repeat_ancestry,
     "questions/itemset-position-called-on-a-number": itemset_position_of_number,
     "questions/savetocase-owner-condition-on-an-aliased-create": conditioned_aliased_create_owner,
-    "questions/savetocase-update-owner-condition": conditioned_unsupported_update_owner,
     "questions/savetocase-link-name-changes-actions-on-save": index_name_adds_action,
     "questions/savetocase-reaches-registration-case-before-managed-create": save_to_case_before_managed_registration,
     "questions/savetocase-link-bind-lost-on-save": index_period_loses_bind,
@@ -17898,6 +18227,7 @@ VALUE_CLASSES = {
     "case-search/default-order-with-an-unmapped-comparison": default_order_unmapped_comparison,
     "case-search/a-related-record-property-only-devices-hold": related_case_device_only_property,
     "case-search/an-x-commcare-custom-related-case-property-entry-together-with": related_case_property_twice,
+    "case-search/x-commcare-custom-related-case-property-in-two-default-filters": related_case_property_in_two_filters,
     "case-search/default-properties-entry-keyed-x-commcare-data-registry": data_registry_key,
     "case-search/data-registry-data-registry-workflow-additional-registry-cases": registry_named,
     "case-search/default-properties-entry-keyed-x-commcare-endpoint-id": endpoint_id_key,
@@ -17910,6 +18240,7 @@ VALUE_CLASSES = {
     "case-search/a-default-filter-and-a-search-property-sharing-one-name": shared_by_filter_and_prompt,
     "case-search/legacy-address-input-without-address-appearance": legacy_address_input_without_appearance,
     "case-search/address-picker-name-begins-with-a-digit": address_picker_name_begins_with_a_digit,
+    "case-search/address-picker-name-web-apps-cannot-select": address_picker_name_web_apps_cannot_select,
     "case-search/appearance-address-with-required-or-validations": address_with_required_or_validations,
     "case-search/hidden-together-with-required-or-validations": hidden_with_required_or_validations,
     "case-search/additional-record-type-without-menu": additional_record_type_without_menu,
@@ -18094,6 +18425,11 @@ VALUE_CLASSES = {
     "forms-and-case-writes/index-identifier-outside-an-xml-element-name": index_identifier_outside_an_xml_name,
     "forms-and-case-writes/index-identifier-unaddressable-in-worker-xpath": index_identifier_unaddressable_in_worker_xpath,
     "case-search/prompt-key-outside-nova-s-name-grammar": prompt_key_outside_nova_s_name_grammar,
+    "case-search/related-prompt-key-hq-s-search-cannot-read": related_prompt_key_hq_s_search_cannot_read,
+    "case-search/related-prompt-key-hq-reads-as-several-conditions": related_prompt_key_hq_reads_as_several_conditions,
+    "case-search/related-prompt-key-hq-reads-as-a-count-of-related-records": (
+        related_prompt_key_hq_reads_as_a_count_of_related_records
+    ),
     "case-search/prompt-key-containing-an-apostrophe": prompt_key_containing_an_apostrophe,
     "questions/data-root-name-that-workers-cannot-address": unaddressable_answer_root,
     "questions/answer-root-that-the-form-designer-reads-as-its-own-element": designer_reserved_answer_root,
@@ -18186,6 +18522,7 @@ POSITIVE_VALUE_CLASSES = {
     "forms-and-case-writes/basic-update-key-with-an-accented-latin-name": basic_accented_editor_mapping,
     "forms-and-case-writes/basic-update-key-with-a-cyrillic-letter": basic_cyrillic_editor_mapping,
     "case-search/a-commcare-sort-x-commcare-custom-related-case-property-or-case": request_config_key_runtime_value,
+    "case-search/default-properties-entry-keyed-commcare-sort-x-commcare-custom": request_config_key_literal_value,
     "case-search/address-picker-receiver-on-a-search-screen": address_receiver_retains_suffix,
     "case-search/address-receiver-shared-with-a-choice-field": address_receiver_shared_with_choice,
     "case-search/address-receiver-combined-event-subscriptions": address_receiver_combined_events,

@@ -726,6 +726,8 @@ export interface ColumnExpressionSource {
 	readonly key: string;
 	/** The column's own read claims the node (`PendingExpression.readerClaimed`). */
 	readonly readerClaimed?: true;
+	/** The text expands the property name the node holds (`PendingExpression.expandsAPropertyName`). */
+	readonly expandsAPropertyName?: true;
 }
 
 /** `Omit` over each arm of a union. */
@@ -1794,7 +1796,10 @@ function readGeneralCalculation(
 					mode: { target: "hq-json", interpolation: "none" },
 					place: column.place,
 					key: "schema:DetailColumn.field",
-					...(!calculated && { readerClaimed: true as const }),
+					...(!calculated && {
+						readerClaimed: true as const,
+						expandsAPropertyName: true as const,
+					}),
 				},
 			}
 		: undefined;
@@ -2050,8 +2055,16 @@ function readColumn(
 		const result = readSearchResultFormula(field.text, {
 			roster: "results",
 			inputInstance: options.calculatedSearchInputInstance,
-			searchOnly:
-				options.standaloneResultCalculation === true || screen === "short",
+			// A standalone search's results detail and the list of a menu whose forms read its
+			// search show only what it found. The Details of such a menu can also open from
+			// another route (a registration's return, another menu's tile or form), so there a
+			// formula is search-only only where an ordinary calculation could hold it too: one
+			// over the answers alone, never the results (`readsOnlySearchAnswers`, on the wire).
+			// Which of the two shapes the document holds the canonical choice settles
+			// (`canonicalSearchAnswerColumn`).
+			searchOnly: true,
+			answersOnly:
+				options.standaloneResultCalculation !== true && screen === "long",
 		});
 		if (result) {
 			const mapped =

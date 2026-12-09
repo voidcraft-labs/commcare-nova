@@ -1,4 +1,6 @@
-import type { PersistableDoc } from "./blueprint";
+import { menuEmittedAdvanced } from "./advancedEntryDatums";
+import { advancedMenuChainIndex } from "./advancedModule";
+import type { BlueprintDoc, PersistableDoc } from "./blueprint";
 import {
 	type CaseRelation,
 	CaseRelationCatalog,
@@ -41,6 +43,28 @@ export function caseChoiceRelations(
 		chosen.set(choice.uuid, choice.caseType);
 	}
 	return result;
+}
+
+/** The index a menu's parent selection follows from its case to the parent
+ * menu's. An advanced menu's loads follow the one its print names
+ * (`advancedEntryDatums.ts::advancedLoadChain`); any other menu names its
+ * held link, or `parent`. */
+function parentSelectionIndex(
+	doc: BlueprintDoc,
+	moduleUuid: Uuid,
+	childType: string,
+	parentType: string,
+): string {
+	if (menuEmittedAdvanced(doc, moduleUuid)) {
+		const index = advancedMenuChainIndex(
+			doc,
+			moduleUuid,
+			childType,
+			parentType,
+		);
+		if (index.kind === "one") return index.identifier;
+	}
+	return doc.modules[moduleUuid]?.parentCaseLink?.identifier ?? "parent";
 }
 
 /** Each observation names both ends of an index. A qualifier after an
@@ -90,7 +114,12 @@ export function carrierCaseRelations(
 			edges.push({
 				origin: module.caseType,
 				edge: {
-					identifier: module.parentCaseLink?.identifier ?? "parent",
+					identifier: parentSelectionIndex(
+						doc as BlueprintDoc,
+						uuid,
+						module.caseType,
+						parent,
+					),
 					targetType: parent,
 					...(module.heldKind !== "advanced" && {
 						relationship: "child" as const,

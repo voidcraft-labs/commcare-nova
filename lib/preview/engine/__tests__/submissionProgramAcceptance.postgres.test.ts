@@ -4841,6 +4841,112 @@ describe("engine → builder → executor acceptance", () => {
 		expect(ids.size).toBe(4);
 	});
 
+	it("names a held registration and its child from the calendar days of their date and time answers", async () => {
+		const { doc, formUuid } = ordinaryAuthorityDoc();
+		const operations = doc.forms[formUuid].caseOperations ?? [];
+		const own = operations.find((operation) => operation.action === "own");
+		const visit = operations.find(
+			(operation) =>
+				operation.action === "create" && operation.caseType === "visit",
+		);
+		if (own?.action !== "own" || visit?.action !== "create")
+			throw new Error("Expected the registration's own case and its visit");
+		// HQ names each case from a date and time question, which the reader
+		// holds as its calendar day on the held basic action.
+		const dayOf = (id: string): Expression => {
+			const field = Object.values(doc.fields).find((one) => one.id === id);
+			if (field === undefined) throw new Error(`No ${id} question`);
+			doc.fields[field.uuid] = { ...field, kind: "datetime" } as typeof field;
+			return formatDate(dateCoerce(term(formField(field.uuid))), "%Y-%m-%d");
+		};
+		// Web Apps has no date and time entry, so the app runs only on Android.
+		doc.appSettings = { ...doc.appSettings, runsOnlyOn: "android" };
+		own.name = dayOf("patient_name");
+		own.placement = { kind: "basic", slot: "own" };
+		visit.name = dayOf("visit_name");
+		visit.placement = { kind: "basic", slot: "subcase", index: 0 };
+		const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+		if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+		const placements = planPlacements(doc, formUuid).placements;
+		expect(placements.get(own.uuid)?.placement).toMatchObject({
+			kind: "basic",
+			slot: "own",
+		});
+		expect(placements.get(visit.uuid)?.placement).toMatchObject({
+			kind: "basic",
+			slot: "subcase",
+		});
+		const store = makeStore();
+		const schemas = buildCaseTypeMap(doc);
+		for (const caseType of doc.caseTypes ?? [])
+			await store.applySchemaChange({
+				appId: APP_ID,
+				caseType: caseType.name,
+				caseTypeSchemas: schemas,
+			});
+		const input = buildEngineInput(doc, formUuid, null);
+		if (!input) throw new Error("Expected the registration form");
+		const device = androidDevice();
+		const engine = new FormEngine(
+			input,
+			"patient",
+			undefined,
+			IDENTITY,
+			null,
+			null,
+			{ device },
+		);
+		engine.setValue("/data/age", "37");
+		engine.setValue("/data/visit_notes", "Checkup");
+		// CommCare requires the question each created case is named from.
+		expect(engine.validateAll()).toBe(false);
+		expect(engine.getState("/data/patient_name").required).toBe(true);
+		expect(engine.getState("/data/visit_name").required).toBe(true);
+		engine.setValue("/data/patient_name", "2025-04-06T06:24:47.125Z");
+		engine.setValue("/data/visit_name", "2025-04-07T06:24:47.125Z");
+		expect(engine.validateAll()).toBe(true);
+		const mutation = engine.computeSubmissionMutation({ entryKey: ENTRY_KEY });
+		const projection = validateCaptureSubmissionProjection(mutation);
+		const built = buildCaseOperationProgramFromDoc({
+			device,
+			blueprint: doc,
+			mutation,
+			projection,
+			identity: IDENTITY,
+			viewerTimeZone: "America/Los_Angeles",
+		});
+		const envelope = submissionEnvelopeArgs(mutation, APP_ID, {
+			...built,
+			submissionReceipt: {
+				...buildSubmissionReceiptIdentity({
+					appId: APP_ID,
+					identity: IDENTITY,
+					mutation,
+					projection,
+				}),
+				expectedAppMutationSeq: 0,
+				blueprintDigest: "0".repeat(64),
+			},
+		});
+		await store.applySubmission(envelope);
+		const [patient] = await store.query({
+			reading: SEARCH_READING,
+			appId: APP_ID,
+			caseType: "patient",
+		});
+		const [child] = await store.query({
+			reading: SEARCH_READING,
+			appId: APP_ID,
+			caseType: "visit",
+		});
+		// The worker's local calendar day, as Core's untyped create leaf keeps it.
+		expect(patient?.case_name).toBe("2025-04-05");
+		expect(child).toMatchObject({
+			case_name: "2025-04-06",
+			parent_case_id: patient?.case_id,
+		});
+	});
+
 	it.each([
 		["child", "explicit", "text"],
 		["extension", "explicit", "text"],

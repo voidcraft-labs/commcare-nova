@@ -200,12 +200,16 @@ export function readSearchFilterTarget(
 	return { kind: "property", property, ...path };
 }
 
-/** A bare native request key that matches stored case data outside Nova's typed catalog. */
+/** A bare native request key that matches stored case data outside Nova's typed catalog:
+ * a property key Nova's catalog cannot name, or one of the record's own details HQ's
+ * search index keeps beside its properties under an `@` key (`@case_id`, `@case_type`,
+ * `@owner_id`, `@status`; `case_search/const.py::INDEXED_METADATA_BY_KEY`), which HQ
+ * matches as it matches a property (`utils.py::CaseSearchQueryBuilder._get_query`). */
 export function isNativeLiteralSearchProperty(key: string): boolean {
-	return (
-		isLiteralSearchIndexPropertyName(key) &&
-		readSearchFilterTarget(key)?.kind === "property"
-	);
+	const target = readSearchFilterTarget(key);
+	return target?.kind === "attribute"
+		? target.ancestors === undefined
+		: isLiteralSearchIndexPropertyName(key) && target?.kind === "property";
 }
 
 /** A Search field can send an indexed name on the record reached by a
@@ -213,6 +217,32 @@ export function isNativeLiteralSearchProperty(key: string): boolean {
 export function isNativeRelatedSearchParameter(key: string): boolean {
 	const target = readSearchFilterTarget(key);
 	return !!target && "ancestors" in target && !!target.ancestors;
+}
+
+/** A related key HQ places before `= "<answer>"` and compiles as more than one condition
+ * (`case_search/utils.py::CaseSearchQueryBuilder._get_query`): the key itself joins
+ * conditions with `and` or `or`, and the answer completes only the last. */
+export function searchKeyJoinsConditions(key: string): boolean {
+	const parsed = readFormSyntax(key, "hq-search");
+	return (
+		parsed.ok &&
+		parsed.node?.kind === "binary" &&
+		(parsed.node.op === "and" || parsed.node.op === "or")
+	);
+}
+
+/** A related key HQ places before `= "<answer>"` and compiles as a count of related records
+ * (`case_search/utils.py::CaseSearchQueryBuilder._get_query`): the key is one `subcase-count`
+ * call, so the comparison's left side is that call, which HQ compiles before any property
+ * comparison (`filter_dsl.py::build_filter_from_ast`, `_is_subcase_count`), and the answer is
+ * the count it compares with (`xpath_functions/subcase_functions.py::_extract_subcase_query_parts`:
+ * `int(case_count)`). */
+export function searchKeyCountsRelatedRecords(key: string): boolean {
+	const parsed = readFormSyntax(key, "hq-search");
+	if (!parsed.ok || !parsed.node) return false;
+	let node = parsed.node;
+	while (node.kind === "group") node = node.value;
+	return node.kind === "call" && node.name === "subcase-count";
 }
 
 /** HQ reads a range using the complete request key, without parsing its path. */

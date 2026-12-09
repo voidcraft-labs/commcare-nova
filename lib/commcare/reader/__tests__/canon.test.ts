@@ -47,6 +47,7 @@ import {
 import { caseListActionRolesFixture } from "@/lib/commcare/__tests__/caseListActionRolesFixture";
 import { caseOperationFixture } from "@/lib/commcare/__tests__/caseOperationFixture";
 import { manifestFor } from "@/lib/commcare/__tests__/compilerEvidence";
+import { extensionCaseFixture } from "@/lib/commcare/__tests__/extensionCaseFixture";
 import { localizationWireFixture } from "@/lib/commcare/__tests__/localizationWireFixture";
 import { TEST_RUNTIME_TARGET } from "@/lib/commcare/__tests__/runtimeTargetFixture";
 import { tileFixture } from "@/lib/commcare/__tests__/tileFixture";
@@ -56,9 +57,15 @@ import {
 	servedExport,
 } from "@/lib/deployment/reading/__tests__/novaReading";
 import { readBackDifferences } from "@/lib/deployment/reading/readBack";
-import { toPersistableDoc } from "@/lib/doc/fieldParent";
+import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
+import {
+	hydratePersistedBlueprint,
+	toPersistableDoc,
+} from "@/lib/doc/fieldParent";
+import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
 	type BlueprintDoc,
+	blueprintDocSchema,
 	type CaseOperation,
 	type CasePropertyDataType,
 	type Column,
@@ -109,6 +116,7 @@ import { EMPTY_PROSE_TEMPLATE } from "@/lib/domain/prose";
 import { searchRuntimeValidationMessage } from "@/lib/domain/searchRuntimeValidationMessages";
 import type { CorpusDocument } from "@/proof/corpus/documents";
 import { producerDocuments } from "@/proof/corpus/producers";
+import { inlineSearchReads } from "@/proof/targeted/documents/inlineSearchReads";
 import { compileCcz } from "../../compiler";
 import { expandDoc } from "../../expander";
 import type { AssetManifest } from "../../multimedia/assetWirePath";
@@ -447,6 +455,37 @@ function namedReadTranslated(): BlueprintDoc {
 				},
 			},
 		} as never;
+	});
+}
+
+/** The inline Search document (`inlineSearchReads`), a menu whose forms read
+ *  its Search, with its column over the Search's name answer written as an
+ *  ordinary calculation, as no edit stores it, sorted or not. */
+function searchAnswerColumn({
+	sorted = false,
+}: {
+	readonly sorted?: boolean;
+} = {}): BlueprintDoc {
+	const doc = hydratePersistedBlueprint(
+		blueprintDocSchema.parse(inlineSearchReads().doc),
+	);
+	return withCandidate(doc, (draft) => {
+		const config = draft.modules[draft.moduleOrder[0] as Uuid]?.caseListConfig;
+		if (config === undefined)
+			throw new Error("The inline Search document lost its list.");
+		const answer = config.searchInputs[0]?.uuid;
+		const index = config.columns.findIndex(
+			(one) => one.kind === "calculated" && one.searchResultCalculation,
+		);
+		const column = config.columns[index];
+		if (answer === undefined || column === undefined)
+			throw new Error("The inline Search document lost its answer column.");
+		config.columns[index] = calculatedColumn(
+			column.uuid,
+			column.header,
+			term(input(answer)),
+			sorted ? { sort: columnSort("asc", 0) } : {},
+		);
 	});
 }
 
@@ -1481,6 +1520,16 @@ const PAIRS: readonly Pair[] = [
 			]),
 	},
 	{
+		id: "search-answer-column-shape",
+		name: "an unsorted column over an inline Search's answer held as its ordinary calculation",
+		other: () => inlineSearchAnswerColumn(false),
+	},
+	{
+		id: "search-answer-column-shape",
+		name: "a sorted column over an inline Search's answer held as its search-only calculation",
+		other: () => inlineSearchAnswerColumn(true),
+	},
+	{
 		id: "dormant-tile-cells",
 		name: "tile cells on a list that is no tile",
 		other: () => tileCells(false),
@@ -2239,6 +2288,23 @@ const PAIRS: readonly Pair[] = [
 			});
 		},
 	},
+	{
+		id: "search-answer-column-shape",
+		name: "a column over an inline Search's answer written as an ordinary calculation",
+		other: () => searchAnswerColumn(),
+	},
+	{
+		id: "selected-case-row-layouts-are-held",
+		name: "a several-case form whose selected-case row holds no layout",
+		afterEarlierRows: true,
+		other: () => extensionCaseFixture("multiple"),
+	},
+	{
+		id: "advanced-parent-links-are-held",
+		name: "an advanced menu under its parent's menu that holds no link",
+		afterEarlierRows: true,
+		other: () => advancedFixture({ formType: "followup", menu: "members" }).doc,
+	},
 ];
 
 /** The rows another test prints both members of, by that test's file. */
@@ -2279,6 +2345,12 @@ describe("each canonicalization's pair", () => {
 			() => hiddenColumnHeadedApart(true),
 		],
 		["a translated label reading a worker field by name", namedReadTranslated],
+		// An order rule runs on every read of the list, before any Search, so
+		// the search-only calculation cannot hold it.
+		[
+			"a sorted column over an inline Search's answer",
+			() => searchAnswerColumn({ sorted: true }),
+		],
 	];
 	for (const [name, build] of kept)
 		it(`keeps the export of ${name} through every row`, () => {
@@ -2290,6 +2362,39 @@ describe("each canonicalization's pair", () => {
 				current = next;
 			}
 		});
+
+	// The near miss of `search-answer-column-shape`: an order
+	// rule runs on every read of the list, before any Search, so a sorted
+	// column over the answers is a document only as its ordinary calculation,
+	// and the row leaves it so.
+	it("leaves a sorted column over an inline Search's answer as its ordinary calculation", () => {
+		const sorted = searchAnswerColumn({ sorted: true });
+		const verdict = (doc: BlueprintDoc) => {
+			const one = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+			return one.ok ? [] : one.findings.map(({ code }) => code);
+		};
+		expect(verdict(sorted)).toEqual([]);
+		expect(stored(row("search-answer-column-shape").apply(sorted))).toEqual(
+			stored(sorted),
+		);
+		const searchOnly = withCandidate(sorted, (draft) => {
+			const config =
+				draft.modules[draft.moduleOrder[0] as Uuid]?.caseListConfig;
+			const column = config?.columns.find(
+				(one) => one.kind === "calculated" && one.sort !== undefined,
+			);
+			if (column?.kind !== "calculated")
+				throw new Error("The inline Search document lost its sorted column.");
+			column.searchResultCalculation = {
+				expression: column.expression,
+				searchOnly: true,
+			};
+			column.expression = term(literal(""));
+		});
+		expect(verdict(searchOnly)).toContain(
+			"CASE_LIST_CALCULATED_COLUMN_TYPE_ERROR",
+		);
+	});
 
 	it("keeps the exact worker case key in the source and its current translation", () => {
 		const doc = namedReadTranslated();
@@ -2352,6 +2457,26 @@ describe("each canonicalization's pair", () => {
 			expect(stored(chosen.apply(returned))).toEqual(stored(returned));
 		});
 });
+
+/** The inline Search document with its column over the Search's answer in the shape its menu
+ *  does not store: ordinary where it is unsorted, search-only where it is sorted. */
+function inlineSearchAnswerColumn(sorted: boolean): BlueprintDoc {
+	return withCandidate(hydrated(inlineSearchReads()), (draft) => {
+		const config = draft.modules[draft.moduleOrder[0] as Uuid]?.caseListConfig;
+		const index =
+			config?.columns.findIndex(
+				(one) => one.kind === "calculated" && one.searchResultCalculation,
+			) ?? -1;
+		const column = config?.columns[index];
+		if (column?.kind !== "calculated" || !column.searchResultCalculation)
+			throw new Error("The inline Search document lost its answer column.");
+		if (sorted) column.sort = { direction: "asc", priority: 0 };
+		else {
+			column.expression = column.searchResultCalculation.expression;
+			delete column.searchResultCalculation;
+		}
+	});
+}
 
 /** The patient list's three catalogued properties, typed, so the gate admits each list. */
 function catalogued(doc: BlueprintDoc): BlueprintDoc {

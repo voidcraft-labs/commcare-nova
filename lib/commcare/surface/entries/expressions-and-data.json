@@ -230,11 +230,11 @@
 		"id": "expressions-and-data/companion-lookup-counts",
 		"area": "expressions-and-data",
 		"section": "Secondary instances",
-		"item": "The ordered Android lookup counts from an entry’s selection steps",
+		"item": "The ordered Android lookup counts from an entry’s selection steps, read by its form, its opening values and its links",
 		"surfaceKeys": ["session-path:session/data/fingerprintquery"],
 		"valueClass": "ordered-lookup-counts",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: present counts in the order the Android entry frame holds them. A step without a result contributes no node. A lookup with zero keys contributes a zero.",
+		"dispositionCell": "**HELD**: present counts in the order the Android entry frame holds them, in the form's logic, its opening values and its links. A step without a result contributes no node. A lookup with zero keys contributes a zero.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -350,7 +350,7 @@
 		"item": "session `data/fingerprintquery`",
 		"surfaceKeys": ["session-path:session/data/fingerprintquery"],
 		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: unguarded reads and frames without one identifiable lookup supplier",
+		"dispositionCell": "**HELD-NEW**: a read in a case list, a later selection or a display condition; an opening value beside one named for the companion slot; and, in any place, a read spelled any other way than the plain `session/data/fingerprintquery` path with a position or filter only on its last step",
 		"valueClass": "count-outside-a-guarded-single-supplier",
 		"subject": "case-list-callout",
 		"owner": "case-list-and-detail",
@@ -3588,6 +3588,34 @@
 			},
 			"android": {
 				"reading": "runs"
+			}
+		},
+		"emission": {
+			"cell": "—",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "expressions-and-data/case-property-read-by-a-name-outside-nova-s-property-names",
+		"area": "expressions-and-data",
+		"section": "XPath functions and structure",
+		"item": "a read of a case property whose name a worker's XPath reads and Nova's property names leave out (one starting with a letter past ASCII or an underscore, or holding a period), in any expression a form, menu, case list, badge or repeat count holds, or in a case preload",
+		"surfaceKeys": [],
+		"noSurfaceKey": "a relation between a read and the names Nova's case property grammar holds, which no surface item states",
+		"disposition": "HELD-NEW",
+		"dispositionCell": "**HELD-NEW**: Nova's case property names do not hold the name yet. Nothing in CommCare HQ needs changing: Core's lexer reads the name (`Lexer.java::isAlpha`)",
+		"subject": "case-property-names",
+		"owner": "xform",
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS (a name the oldest supported Android's name table holds)",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "runs",
+				"note": "Android API 23 cannot parse a read of a name outside its name table, such as one holding a Georgian letter (`proof/android/lookup_names/runtimes.json`)."
 			}
 		},
 		"emission": {

@@ -232,6 +232,12 @@ export function compileExpression(
 			eb.lit(false),
 		) as AliasableExpression<unknown>;
 	}
+	if (
+		ctx.reading !== "search" &&
+		!canReturnNumericCaseText(expr, ctx) &&
+		choosesBetweenHeldClasses(expr, ctx)
+	)
+		return caseScalarText(expr, ctx);
 	if (expr.kind === "call" && expr.fn === "cond")
 		return compileCond(expr.args, ctx);
 	switch (expr.kind) {
@@ -584,10 +590,10 @@ export function compileExpression(
 				ctx.reading !== "search" &&
 				CASE_SELECTION_CALLS.has(expr.fn)
 			) {
-				const first = compileCaseUtf16Value(expr.args[0], ctx);
+				const first = compileCaseTextArgument(expr.fn, expr.args[0], ctx);
 				if (expr.fn === "count-selected")
 					return sql<number>`cardinality(public.nova_device_selection(${first}))`;
-				const trimmed = sql`public.nova_device_utf16_java_trim(${compileCaseUtf16Value(expr.args[1], ctx)})`;
+				const trimmed = sql`public.nova_device_utf16_java_trim(${compileCaseTextArgument(expr.fn, expr.args[1], ctx)})`;
 				return sql<boolean>`public.nova_device_utf16_index(${JAVA_SPACE} || ${first} || ${JAVA_SPACE}, ${JAVA_SPACE} || ${trimmed} || ${JAVA_SPACE}) >= 0`;
 			}
 			if (expr.kind === "call" && expr.fn === "string-length") {
@@ -625,6 +631,19 @@ export function compileExpression(
 				ctx.caseDatumPosition !== undefined
 			)
 				return eb.cast<number>(ctx.caseDatumPosition, "float8");
+			if (
+				expr.kind === "call" &&
+				expr.fn === "distinct-values" &&
+				ctx.reading !== "search"
+			) {
+				// A sequence read as one value: a device shows a column as
+				// `string(...)` of it (`Text.java::ensureCacheIsParsed`), and
+				// `FunctionUtils.java::toString` fails on a sequence, whatever it
+				// holds. A consumer of the sequence (`join`, `index-of`) reads it
+				// through `compileCaseSequence` and never reaches here.
+				const sequence = compileCaseSequence(expr, ctx);
+				return sql<string>`public.nova_device_text_argument(to_jsonb((${sequence})::text[]), 'string')`;
+			}
 			const repeat = formPositionField(expr)?.uuid;
 			const position =
 				repeat === undefined
@@ -671,6 +690,63 @@ export function compileExpression(
 			);
 		}
 	}
+}
+
+/** The values a selection (`coalesce`, `if`, `switch`, `cond`) can return. */
+function selectedValues(expr: DomainExpression): readonly DomainExpression[] {
+	switch (expr.kind) {
+		case "coalesce":
+			return expr.values;
+		case "if":
+			return [expr.then, expr.else];
+		case "switch":
+			return [...expr.cases.map((branch) => branch.then), expr.fallback];
+		case "call":
+			return expr.fn === "cond"
+				? selectedValues(conditionalBranches(expr.args))
+				: [];
+		default:
+			return [];
+	}
+}
+
+/**
+ * A selection whose values Core holds as a number in one and as text or a
+ * yes or no in another: `coalesce(0 div 0, 'b')`, which form logic, a case
+ * change's text write and a list's row test admit. Core returns the chosen
+ * value as it is (`XpathCoalesceFunc.java::evalBody`, `XPathIfFunc`), so the
+ * row's value is text in one row and a number in the next; Postgres can give
+ * a column one type only, and would cast `'b'` to a number. The selection
+ * compiles through the held-class carrier (`compileCaseScalar`) and reads as
+ * Core's `FunctionUtils.java::toString` of the value it chose. A date stays
+ * with the temporal branch rules (`temporalBranchPromotions`).
+ */
+function choosesBetweenHeldClasses(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+): boolean {
+	const values = selectedValues(expr);
+	if (values.length === 0) return false;
+	const classes = new Set<string>();
+	const query = recordQueryContextFor(ctx);
+	for (const value of values) {
+		if (
+			value.kind === "term" &&
+			value.term.kind === "literal" &&
+			value.term.value === null
+		)
+			continue;
+		const held = heldTypeOf(value, query);
+		const scalar =
+			held === undefined || held === "sequence"
+				? undefined
+				: typeof held === "object"
+					? held.nodes
+					: held;
+		if (scalar === undefined || scalar === "date") return false;
+		classes.add(scalar);
+	}
+	return classes.has("number") && classes.size > 1;
 }
 
 /** Core holds a case leaf as text even when authors use the property
@@ -1148,7 +1224,7 @@ function compileCaseSequence(
 	if (source.kind === "call" && source.fn === "distinct-values") {
 		const sequence =
 			compileCaseSequence(source.args[0], ctx) ??
-			sql`public.nova_device_selection(${compileCaseUtf16Value(source.args[0], ctx)})`;
+			sql`public.nova_device_selection(${compileCaseTextArgument("distinct-values", source.args[0], ctx)})`;
 		return sql`array(
 			select token from unnest(${sequence}) with ordinality as tokens(token, position)
 			group by token order by min(position)
@@ -1194,7 +1270,7 @@ function compileCaseIndexOf(
 	const [source, item] = args;
 	const sequence =
 		compileCaseSequence(source, ctx, true) ??
-		sql`public.nova_device_selection(${compileCaseUtf16Value(source, ctx)})`;
+		sql`public.nova_device_selection(${compileCaseTextArgument("index-of", source, ctx)})`;
 	const key = compileCaseUtf16Value(item, ctx);
 	return sql`coalesce((
 		select jsonb_build_array((position - 1)::float8)
@@ -1332,7 +1408,10 @@ function compileCaseUtf16Rewrite(
 	ctx: ExpressionCompileContext,
 ) {
 	const [first, second, third] = args;
-	const input = compileCaseUtf16Value(first, ctx);
+	const input =
+		operation === "selected-at"
+			? compileCaseTextArgument(operation, first, ctx)
+			: compileCaseUtf16Value(first, ctx);
 	const selection = sql`public.nova_device_selection(${input})`;
 	if (operation === "selected-at")
 		return sql`public.nova_device_select_at(${selection}, ${javaIntOperand(second, ctx)})`;
@@ -1372,6 +1451,30 @@ function compileCaseUtf16Value(
 	ctx: ExpressionCompileContext,
 ) {
 	return sql`coalesce(${compileCaseUtf16(expr, ctx)}, ''::bytea)`;
+}
+
+/**
+ * An argument Core reads as text and nothing else (`functions.ts`,
+ * `textArguments`). A node holds text, and text is itself; any other value
+ * reads through its held class, and fails the row where it is a number, a
+ * yes or no or a date, as Core fails it
+ * (`XPathCountSelectedFunc.java::evalBody`,
+ * `XPathSelectedFunc.java::multiSelected`, `FunctionUtils.java::getSequence`).
+ * That holds whether the class is known before the row (`count-selected(5)`)
+ * or only the row decides it (`index-of`, which finds a number or gives
+ * `''`): the checker admits both, as CommCare does.
+ */
+function compileCaseTextArgument(
+	fn: string,
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+) {
+	const held = heldTypeOf(expr, recordQueryContextFor(ctx));
+	if (held === "string" || typeof held === "object")
+		return compileCaseUtf16Value(expr, ctx);
+	// A date carries as a number here, so it fails as Core's `Date` does.
+	const text = sql`public.nova_device_text_argument(${compileCaseNodeTestValue(expr, ctx, "whole")}, ${fn}::text)`;
+	return sql`coalesce(public.nova_device_utf16(${text}), ''::bytea)`;
 }
 
 /** Core's offsets are zero-based UTF-16 boundaries. A GUID's unobserved
@@ -1458,6 +1561,8 @@ export function compileReadingText(
 		return query.select(value.as("result_value"));
 	}
 	if (canReturnNumericCaseText(expr, ctx)) return caseScalarText(expr, ctx);
+	const dayNumber = deviceDayNumberText(expr, ctx);
+	if (dayNumber !== undefined) return dayNumber;
 	if (ctx.deviceCaseCalculation && isNumericOperand(expr, ctx))
 		return caseScalarText(expr, ctx);
 	if (
@@ -1492,9 +1597,42 @@ export function compileRecordColumnValue(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
+	const dayNumber = deviceDayNumberText(expr, ctx);
+	if (dayNumber !== undefined) return dayNumber;
 	return canReturnNumericCaseText(expr, ctx)
 		? caseScalarText(expr, ctx)
 		: compileExpression(expr, ctx);
+}
+
+/**
+ * `date(n)` of a number, read whole on a device, as the text Core's
+ * `string()` gives it: the day as `FunctionUtils.java::toString` prints a
+ * `Date` (`DateUtils.formatDate(d, FORMAT_ISO8601)`, `yyyy-MM-dd`), and
+ * `NaN` where `n` is NaN, because `FunctionUtils.java::toDate` returns the
+ * NaN itself. A `date` column can hold no NaN, so the value is text in every
+ * row; Preview shows the day as it shows any calculated date
+ * (`columnDisplay.ts::projectCalculatedValue`).
+ */
+function deviceDayNumberText(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> | undefined {
+	if (
+		ctx.reading === "search" ||
+		expr.kind !== "date-coerce" ||
+		usesCaseDateText(expr.value, ctx) ||
+		!isNumericOperand(expr.value, ctx)
+	)
+		return undefined;
+	const number = sql.ref("day_number.n");
+	const day = compileCoreDayNumber(
+		number,
+		ctx.reading,
+		ctx.bindings.viewerTimeZone,
+	);
+	return sql<string>`(select case when n::numeric = 'NaN'::numeric then 'NaN'
+		else to_char(${day}, 'YYYY-MM-DD') end
+		from (select (${compileExpression(expr.value, ctx)}) as n offset 0) as day_number)`;
 }
 
 /**
@@ -2130,10 +2268,13 @@ function compileArith(
 	const leftExpr = compileCast(left, "numeric", ctx);
 	const rightExpr = compileCast(right, "numeric", ctx);
 	const opToken = ARITH_OP_TO_SQL[op];
-	if (ctx.reading === "casedb" && (op === "div" || op === "mod")) {
-		// PostgreSQL raises on a zero divisor. Core represents a nonzero
-		// divided by zero as infinity, and zero divided by zero or a
-		// remainder by zero as NaN. Null carries unordered NaN in SQL.
+	if (op === "div" || op === "mod" || op === "quotient") {
+		// PostgreSQL raises on a zero divisor in every reading. Core divides
+		// binary64 values (`XPathArithExpr.java::evalRaw`): a nonzero divided
+		// by zero is an infinity, and zero divided by zero or a remainder by
+		// zero is NaN. `quotient` prints as `left div right` where the divisor
+		// is zero (`fromExpression.ts`), so it answers the same there. Null
+		// carries unordered NaN in SQL.
 		const result = eb(
 			leftExpr,
 			opToken,
@@ -2141,13 +2282,13 @@ function compileArith(
 		);
 		const number = sql`nullif(${result}, 'NaN'::numeric)`;
 		if (op === "mod") return number;
-		return sql`case when ${rightExpr} = 0 then
+		const divided = sql`case when ${rightExpr} = 0 then
 			case when ${leftExpr} > 0 then 'Infinity'::numeric
 				when ${leftExpr} < 0 then '-Infinity'::numeric end
 			else ${number} end`;
+		return op === "quotient" ? sql`trunc(${divided})` : divided;
 	}
 	const result = eb.parens(eb(leftExpr, opToken, rightExpr));
-	if (op === "quotient") return eb.fn("trunc", [result]);
 	if (
 		ctx.reading === "casedb" &&
 		(readsRestoredCaseCount(left) || readsRestoredCaseCount(right))
@@ -3112,9 +3253,24 @@ function compileDateFormattingInstant(
 	if (date.kind === "call" && date.fn === "cond")
 		return compileCond(date.args, ctx, compileDateFormattingInstant);
 	const zone = resolveViewerTimeZone(ctx.bindings.viewerTimeZone);
-	return date.kind === "date-coerce" && usesCaseDateText(date.value, ctx)
-		? javaWallInstant(zone, compileCaseCopyDate(date.value, ctx, true))
-		: compilePinnedInstant(compileExpression(date, ctx), zone);
+	if (date.kind === "date-coerce" && usesCaseDateText(date.value, ctx))
+		return javaWallInstant(zone, compileCaseCopyDate(date.value, ctx, true));
+	// A text or a number reaches Core's `format-date` as itself, which
+	// `FunctionUtils.java::toDate` reads: text through
+	// `DateUtils.java::parseDateTime` (its own calendar day, an offset's clock
+	// moved into the device's zone, milliseconds truncated from the binary64
+	// seconds) and then `getDate` at that wall clock (a repeated hour at its
+	// later reading), a number as that many days after 1970, and NaN as no
+	// date, which formats as `''` (`XPathFormatDateFunc.java::dateStr`). A
+	// system date and a typed date property keep their stored instant.
+	const held = heldTypeOf(date, recordQueryContextFor(ctx));
+	const scalar = typeof held === "object" ? held.nodes : held;
+	if (
+		ctx.reading !== "search" &&
+		(usesCaseDateText(date, ctx) || scalar === "number")
+	)
+		return javaWallInstant(zone, compileCaseCopyDate(date, ctx, true));
+	return compilePinnedInstant(compileExpression(date, ctx), zone);
 }
 
 function compileFormatDate(
