@@ -1304,6 +1304,18 @@ SEARCH_INDEX_FALLBACK = "case-search/default-filter-resets-order-with-index-fall
 SEARCH_CHECK_NO_MESSAGE = "case-search/a-required-or-validation-test-with-no-message-in-any-language"
 
 
+def _without_leading_true(test):
+    """A check's test without the ``true()`` conjuncts ahead of the rest: Core evaluates ``true() and G`` as ``G``
+    (commcare-core ``XPathBoolExpr.evalRaw``: a true left side gives the right side's value), and Nova's reader holds
+    such a rule ahead of its guard as no rule (``lib/commcare/reader/search/settings.ts::identityRule``)."""
+    if test is None or test[0] != "AND":
+        return test
+    items = list(test[1])
+    while len(items) > 1 and items[0] == ("call", "true", ()):
+        items.pop(0)
+    return items[0] if len(items) == 1 else ("AND", tuple(items))
+
+
 def _empty_search_check_messages(found, held):
     """Decide a deliberately empty message map even though there is no text value to extract."""
     from proof.checks.xpath_tree import tree
@@ -1321,7 +1333,7 @@ def _empty_search_check_messages(found, held):
             or not isinstance(use.at.value, str)
         ):
             continue
-        test = tree(use.at.value)
+        test = _without_leading_true(tree(use.at.value))
         regex_answer = changes.regex_search_answer(test)
         search = use.at.nearest("CaseSearch")
         declared_fields = {

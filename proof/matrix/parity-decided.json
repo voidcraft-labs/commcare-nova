@@ -1001,6 +1001,8 @@
 		"hq-search/owner-exclusion-orders-two-session-values",
 		"hq-search/owner-exclusion-twice",
 		"hq-search/owner-exclusion-using-a-less-than-device-id-comparison",
+		"hq-search/quote-guard-after-a-grouped-true-with-no-message",
+		"hq-search/quote-guard-after-true-with-no-message",
 		"hq-search/quote-guard-only-with-no-message",
 		"hq-search/received-value-on-an-address-picker",
 		"hq-search/registration-after-an-empty-search-back-to-the-list",
