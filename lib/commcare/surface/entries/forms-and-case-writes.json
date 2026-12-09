@@ -3539,21 +3539,22 @@
 			"xform:model/instance//*"
 		],
 		"valueClass": "worker-record-key-no-worker-property",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: A worker case update needs a case property key. Transaction keys such as case type and status do not belong to a generic property update.",
+		"disposition": "HELD-NEW",
+		"dispositionCell": "**HELD-NEW**: a write of the worker's record whose key HQ's build writes and no Nova write of that record names (`usercase.ts::workerRecordWriteNameAllowed`): a Save to Case `commcare-user` block's `case_type` row, its `name` row, and its rows under the case's reserved words other than its name, owner, opening day, `status` and `last_modified` (`closed`, `user_id`, `case_id`, `date_modified` and the rest), and any key of a `usercase_update` or of a load of the record that the same rule leaves out and no other name class takes. CommCare runs each as it does on any other case: HQ's build checks no block's keys (`helpers/validators.py::IndexedFormBaseValidator.check_case_properties`), Core retypes the record on `case_type` and keeps every other key as a property of that name (`CaseXmlParser.updateCase`, `Case.setProperty`), and HQ's server retypes it, renames it on `name` and keeps the rest outside `RESTRICTED_PROPERTIES` in its properties (`update_strategy.py::SqlCaseUpdateStrategy._apply_update_action`). Nova holds the same keys on other cases (`standardCaseProperties.ts::isSavedFormCustomCaseProperty`) and not yet on the worker's record",
 		"subject": "worker-record",
-		"reasons": [
-			{
-				"kind": "unrepresentable-identity",
-				"named": "A worker case update needs a case property key. Transaction keys such as case type and status do not belong to a generic property update."
-			}
-		],
+		"owner": "forms-and-case-management",
 		"platforms": {
-			"kind": "none",
-			"cell": "—"
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "runs"
+			}
 		},
 		"emission": {
-			"cell": "—",
+			"cell": "the block's row or the action's key, as written",
 			"markers": []
 		},
 		"gates": []

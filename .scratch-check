@@ -15,3 +15,4 @@ lib/commcare/reader/search/__tests__
 lib/commcare/reader/caseManagement/__tests__/advancedActions.hqShapes.test.ts
 lib/publish/__tests__/hqFindingCopy.test.ts lib/commcare/surface/__tests__/inventory.test.ts
 lib/commcare/reader/menus/__tests__/registration.test.ts lib/commcare/reader/menus/__tests__/refusedWithWhatBelongs.test.ts lib/commcare/validator/rules/__tests__/formsInMenuAbove.test.ts lib/commcare/validator/rules/case-search/__tests__/caseListRegistration.test.ts
+proof/ci/__tests__/manifestReaders.test.ts lib/commcare/reader/caseManagement/__tests__/workerRecordKeys.test.ts

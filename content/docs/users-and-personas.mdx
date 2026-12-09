@@ -249,6 +249,12 @@ the destination with it; nothing in the form needs editing. You can add a
 condition under **When this runs** on the form's worker record change. The
 worker's record is updated only when the submitted answers meet that condition.
 
+An app brought in from CommCare HQ can save to the worker's own record under a
+name CommCare keeps for a case's own details, such as `closed`, `user_id` or
+`case_type`. CommCare saves it as it would on any other case, and changes the
+record's case type for `case_type`. Nova can't hold such a save yet, so it
+lists the save under **Nova can't hold this yet** when you bring the app in.
+
 Once the app is published to a project space, Nova can make a CommCare mobile
 worker for each persona. Open **Publish**, find that project space, and use the
 **Workers** list: tick the personas you want, adjust the username Nova suggests,
