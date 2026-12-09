@@ -13,7 +13,9 @@ The changes of holding rows put in a use Nova holds where no base holds one: on 
 ``language``'s calculation; on ``hq-case-lists`` a display condition on Patients' ``visit_note`` or ``notes``, one of
 them beside the list made to choose several patients; on ``hq-search`` one on ``visit_summary`` of the Visits menu's
 Followup Form, which its inline search opens, or a column of that menu's list, each beside a Search field the change
-gives the menu where it reads one.
+gives the menu where it reads one; on ``hq-advanced`` a Hidden Value of Member visits' advanced form reading
+``session/data/fingerprintquery``, beside companion lookups on its selection steps' case lists, a computed value of
+that name, or both.
 """
 
 from __future__ import annotations
@@ -191,6 +193,92 @@ def fingerprint_query_two_result_guard(authoring, app_id):
     read = f"{SESSION}/data/fingerprintquery"
     _language(authoring, app_id, f"if(count({read}) = 2, 'No lookup result', string({read}[2]))",
               "fingerprint-query-two-result-guard")
+
+
+def _companion_lookup(authoring, app_id, menu, name):
+    """The case list of the menu at ``menu`` given an Android companion lookup, as HQ's Case List page saves one:
+    switched on, with its action, its name, and the arguments and response names of
+    ``proof/editors/test_case_list_lookup_page.py::LOOKUP``."""
+    for pointer, value in (
+        (f"/modules/{menu}/case_details/short/lookup_enabled", True),
+        (f"/modules/{menu}/case_details/short/lookup_action", "org.example.SCAN"),
+        (f"/modules/{menu}/case_details/short/lookup_name", name),
+        (f"/modules/{menu}/case_details/short/lookup_extras", [
+            {"key": "visit_mode", "value": "'followup'"},
+            {"key": "visit_limit", "value": "1 + 2"},
+        ]),
+        (f"/modules/{menu}/case_details/short/lookup_responses", [{"key": "first"}, {"key": "second"}]),
+    ):
+        ops.set_json(authoring, app_id, pointer, value)
+
+
+def _member_visit_values(authoring, app_id, values, what):
+    """``hq-advanced``: Member visits' advanced form given a Hidden Value of each ``(name, calculation)`` of
+    ``values`` after ``notes``, the session instance declared as the form builder declares it."""
+    from lxml import etree
+
+    def edit(root, _held):
+        _declare(root, "commcaresession", "jr://instance/session")
+        data, = root.xpath("//*[local-name()='model']/*[local-name()='instance'][not(@id)]/*")
+        after = _bind(root, "/data/notes")
+        for name, calculation in values:
+            data.append(etree.Element(f"{{{etree.QName(data).namespace}}}{name}"))
+            bind = etree.Element(f"{{{XFORMS}}}bind")
+            bind.set("nodeset", f"/data/{name}")
+            bind.set("calculate", calculation)
+            after.addnext(bind)
+            after = bind
+        return None
+
+    ops.set_form_source(authoring, app_id, 1, 0, edit, what=what)
+
+
+def _member_visit_opening_value(authoring, app_id):
+    """``hq-advanced``: Member visits' advanced form opened with the computed value ``fingerprintquery``."""
+    ops.set_json(authoring, app_id, "/modules/1/forms/0/arbitrary_datums", [
+        {"doc_type": "ArbitraryDatum", "datum_id": "fingerprintquery", "datum_function": "'Clinic A'"},
+    ])
+
+
+# The calculations HQ saves and Android runs in
+# ``proof/android/test_case_list_lookup.py::test_computed_datum_precedes_companion_count_of_the_same_name``: every
+# value the slot holds, and the opening value found by a filter.
+_OPENING_VALUE_READS = (
+    ("observed", f"concat(count({SESSION}/data/fingerprintquery), ':', string({SESSION}/data/fingerprintquery[1]),"
+                 f" ':', string({SESSION}/data/fingerprintquery[2]))"),
+    ("chosen_opening", f"count({SESSION}/data/fingerprintquery[. = 'Clinic A'][1])"),
+)
+
+
+def member_visit_reads_both_companion_counts(authoring, app_id):
+    """Both selection steps of Member visits' advanced form (a household, then a member) with a companion lookup, and
+    the form reading the ordered counts the two give, each position under a count guard, as
+    ``proof/android/test_case_list_lookup.py::test_parent_and_child_companions_supply_an_ordered_sequence_of_counts``
+    saves it in HQ and runs it on Android."""
+    read = f"{SESSION}/data/fingerprintquery"
+    _companion_lookup(authoring, app_id, 0, "Find a household")
+    _companion_lookup(authoring, app_id, 1, "Find a member")
+    _member_visit_values(authoring, app_id, [(
+        "lookup_report",
+        f"concat(count({read}), ':', if(count({read}) >= 1, string({read}[1]), '-'),"
+        f" ':', if(count({read}) >= 2, string({read}[2]), '-'))",
+    )], "member-visit-reads-both-companion-counts")
+
+
+def member_visit_reads_its_opening_value(authoring, app_id):
+    """Member visits' advanced form opened with a computed value named ``fingerprintquery``, which no companion
+    lookup shares, and reading it by position and by a filter."""
+    _member_visit_opening_value(authoring, app_id)
+    _member_visit_values(authoring, app_id, _OPENING_VALUE_READS, "member-visit-reads-its-opening-value")
+
+
+def member_visit_reads_its_opening_value_beside_companion_results(authoring, app_id):
+    """The same opening value and reads, the household step's case list given a companion lookup whose results follow
+    the opening value in the one slot."""
+    _companion_lookup(authoring, app_id, 0, "Find a household")
+    _member_visit_opening_value(authoring, app_id)
+    _member_visit_values(authoring, app_id, _OPENING_VALUE_READS,
+                         "member-visit-reads-its-opening-value-beside-companion-results")
 
 
 def window_width_in_form_logic(authoring, app_id):
@@ -467,6 +555,62 @@ def standalone_search_detail_with_hidden_text_default(authoring, app_id):
 def standalone_search_detail_with_multiple_choices(authoring, app_id):
     _optional_search_detail(authoring, app_id, "district")
     ops.set_json(authoring, app_id, "/modules/0/search_config/properties/5/input_", "select")
+
+
+def standalone_search_detail_with_fixed_text(authoring, app_id):
+    """A long-only field guarding the roster, with fixed text for a Search result and for an ordinary case."""
+    ops.set_json(authoring, app_id, "/cloudcare_enabled", True)
+    ops.set_json(
+        authoring,
+        app_id,
+        "/modules/0/case_details/long/columns/-",
+        _calculated_column(
+            "Found by",
+            "if(count(current()/../../results) > 0, 'Search result', 'Unsearched case')",
+        ),
+    )
+
+
+def standalone_search_result_calculation_of_two_answers(authoring, app_id):
+    """A long-only field combining a Search result's name with two submitted answers, and the name alone for an
+    ordinary case, as ``proof/webapps/test_search.py`` saves it in HQ's Case List page and runs it in Web Apps
+    (``test_search_result_calculation_combines_the_row_with_two_submitted_fields``)."""
+    village = "instance('search-input:results')/input/field[@name = 'village']"
+    district = "instance('search-input:results')/input/field[@name = 'district']"
+    result = (
+        f"concat(./case_name, ': ', string({village}), ': ', "
+        f"if(count({district}) > 0, string({district}), 'any district'))"
+    )
+    ops.set_json(authoring, app_id, "/cloudcare_enabled", True)
+    ops.set_json(authoring, app_id, "/modules/0/search_config/properties/5/input_", "select")
+    ops.set_json(
+        authoring,
+        app_id,
+        "/modules/0/case_details/long/columns/-",
+        _calculated_column(
+            "Search inputs",
+            f"if(count(current()/../../results) > 0, {result}, concat('Local: ', ./case_name))",
+        ),
+    )
+
+
+def standalone_search_result_calculation_search_only(authoring, app_id):
+    """The same combination of a Search result's name with two submitted answers, the district's absence included,
+    as an unguarded long-only field and as the list's calculated column, so each shows only on Search results, as
+    ``proof/webapps/test_search.py::test_search_result_calculation_combines_the_row_with_two_submitted_fields``
+    (``search-only-detail``) saves it in HQ's Case List page and runs it in Web Apps."""
+    village = "instance('search-input:results')/input/field[@name = 'village']"
+    district = "instance('search-input:results')/input/field[@name = 'district']"
+    result = (
+        f"concat(./case_name, ': ', string({village}), ': ', "
+        f"if(count({district}) > 0, string({district}), 'any district'))"
+    )
+    ops.set_json(authoring, app_id, "/cloudcare_enabled", True)
+    ops.set_json(authoring, app_id, "/modules/0/search_config/properties/5/input_", "select")
+    ops.set_json(
+        authoring, app_id, "/modules/0/case_details/long/columns/-", _calculated_column("Search inputs", result),
+    )
+    ops.set_json(authoring, app_id, "/modules/0/case_details/short/columns/1/field", result)
 
 
 # Expressions --------------------------------------------------------------------------------------------------------

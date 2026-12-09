@@ -4982,16 +4982,20 @@
 		"area": "case-search",
 		"section": "Case search",
 		"subsection": "Search prompts",
-		"item": "A Search group key that cannot identify the heading for its fields",
+		"item": "A Search heading or field grouping CommCare HQ cannot build, or a heading its Case Search editor cannot keep",
 		"surfaceKeys": ["schema:CaseSearchProperty.group_key"],
 		"valueClass": "search-group-layout-unreadable",
 		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: the group or its members cannot be recovered as one ordered section.",
+		"dispositionCell": "**REFUSED**: not HQ-buildable for a heading with no key (`validators.py`, \"invalid grouping from ungrouped search property\"), a heading or field key holding a character XML 1.0 cannot carry (lxml, \"All strings must be XML compatible\"), and a heading name whose wording line HQ's build cannot read back (`commcare_translations.py::loads`, an unescaped `#` or a line break leaving a piece with no `=`); not HQ-editable for a heading with no name, which the Case Search editor deletes on its next save (`case_claim.js::_getProperties`) or, for a null name, cannot open",
 		"subject": "search-fields",
 		"reasons": [
 			{
-				"kind": "untypeable",
-				"named": "the group or its members cannot be recovered as one ordered section"
+				"kind": "not-hq-buildable",
+				"named": "HQ's build stops on a heading with no key, a heading or field key XML cannot carry, and a heading name whose wording line it cannot read back"
+			},
+			{
+				"kind": "not-hq-editable",
+				"named": "the Case Search editor deletes a heading with no name on its next save, and cannot open a heading whose name is null"
 			}
 		],
 		"platforms": {
@@ -5005,28 +5009,61 @@
 		"gates": []
 	},
 	{
+		"id": "case-search/search-heading-name-or-key-outside-nova-s-grammar",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "A Search heading name or a heading or field key CommCare HQ builds and keeps outside the wording and membership grammar Nova holds",
+		"surfaceKeys": [
+			"schema:CaseSearchProperty.name",
+			"schema:CaseSearchProperty.group_key"
+		],
+		"valueClass": "search-heading-name-or-key-outside-grammar",
+		"disposition": "HELD-NEW",
+		"dispositionCell": "**HELD-NEW**: a heading name holding `=`, a carriage return, a control character, a `#` after an `=`, or space at either end, and a heading or field key holding a line break or a carriage return. HQ's build writes the heading's wording under a key Core reads as another (`LocalizationUtils.parseAndAdd`), so Formplayer cannot open the Web Apps search unless another saved wording supplies the heading's key. A field's own key holding a line break or a carriage return names no heading, and Web Apps shows no search whose field's heading it cannot find, as for `field-key-without-a-search-heading` (`proof/webapps/test_search_group_language_fallback.py`, `field-key-with-line-break`). Android shows the fields in order.",
+		"subject": "search-fields",
+		"owner": "case-search",
+		"platforms": {
+			"kind": "each",
+			"cell": "UNAVAILABLE / RUNS",
+			"webApps": {
+				"reading": "unavailable",
+				"note": "opens only where another saved wording supplies the heading's key"
+			},
+			"android": {
+				"reading": "runs"
+			}
+		},
+		"emission": {
+			"cell": "saved heading name and keys",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "case-search/search-group-heading-unreadable",
 		"area": "case-search",
 		"section": "Case search",
 		"subsection": "Search prompts",
-		"item": "A Search heading whose stored label cannot be read",
+		"item": "A Search heading whose saved wording is a number, a list or an object",
 		"surfaceKeys": ["schema:CaseSearchProperty.label"],
 		"valueClass": "search-group-heading-unreadable",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: the heading has no representable localizable label.",
+		"disposition": "HELD-NEW",
+		"dispositionCell": "**HELD-NEW**: HQ's build writes Python's text of the value (`xforms_extras.py::_trans`, `str`), so Web Apps shows `5` or `['Ward']` as the heading; Android shows the fields in order. Nova's reader parses `5` and `5.0` alike, so it cannot yet tell which text HQ writes. HQ's import refuses wording that is no map.",
 		"subject": "search-fields",
-		"reasons": [
-			{
-				"kind": "untypeable",
-				"named": "the heading has no representable localizable label"
-			}
-		],
+		"owner": "case-search",
 		"platforms": {
-			"kind": "none",
-			"cell": "—"
+			"kind": "each",
+			"cell": "RUNS / IGNORED",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "ignored"
+			}
 		},
 		"emission": {
-			"cell": "—",
+			"cell": "heading wording as Python's text of the saved value",
 			"markers": []
 		},
 		"gates": []

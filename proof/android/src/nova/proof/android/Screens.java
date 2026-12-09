@@ -392,10 +392,11 @@ final class Screens {
                         + " cannot say where it leads.");
             }
             if (target.equals(MenuActivity.class.getName())) {
-                if (forms == 0 && depth < choices.size()) {
+                if (depth < choices.size()) {
                     String choice = choices.get(depth++);
                     // A menu this walk's own start already read: only what is chosen there, and whether the
-                    // menu still offers it.
+                    // menu still offers it. A choice left when a form ends is made on the menu home starts
+                    // after it, in the same session, as a worker goes on from there.
                     if (!Menus.choose(started, step, shadow, choice)) {
                         break;
                     }

@@ -1662,3 +1662,96 @@ def test_advanced_worker_selection_keeps_the_case_name_and_owner_facets(
         result = operations.apply_upload(state, nova_shaped_upload(application, application["name"], app_id=app_id))
         assert result.status == 200 and result.response["success"], result
         verify("reopened", label)
+
+
+@pytest.mark.reader("formplayer")
+@pytest.mark.parametrize(("key", "value"), [
+    ("case_type", "retyped_worker"),
+    ("name", "Renamed worker"),
+    ("closed", "true"),
+], ids=["case-type", "name", "closed"])
+def test_a_worker_record_save_to_case_row_under_a_reserved_key_and_the_next_user_sync(
+    hq, editor_driver, formplayer_runner, key, value,
+):
+    """A Save to Case block on the worker's ``commcare-user`` record writing ``case_type``, ``name`` or ``closed``
+    (``a-write-of-the-worker-s-record-to-a-key-no-worker-property-takes``): HQ builds it, Web Apps sends it (Core
+    applies it, ``CaseXmlParser.updateCase``), HQ's receiver keeps it
+    (``update_strategy.py::SqlCaseUpdateStrategy._apply_update_action``), and then the worker is saved, as any
+    change to a mobile worker saves them: ``sync_usercase.py::_get_sync_usercase_helper`` looks the record up by
+    the worker's ID and the type ``commcare-user`` (``get_case_by_external_id``) and makes a new record where it
+    finds none. The record HQ serves the worker afterwards (``CommCareUser.get_usercase_id``) is observed."""
+    from dataclasses import replace
+
+    from corehq.apps.callcenter.sync_usercase import sync_usercases
+    from corehq.form_processor.models import CommCareCase
+
+    from proof.formplayer import apps, hq as worker_hq
+    from proof.formplayer.walk import questions, screen_kind
+    from proof.matrix.bases import _pages
+    from proof.observe import casedata
+
+    config = Configuration(privileges={"VELLUM_SAVE_TO_CASE", "USERCASE", "CLOUDCARE"})
+    base = replace(CASE_MANAGEMENT, configuration=config, declaration=None)
+    with hq_check(config) as (state, _):
+        author, app_id = _new_worker_survey(state, editor_driver, base)
+        _pages.turn_web_apps_on(author, app_id)
+        form = operations.held_app(state, app_id).modules[0].forms[0]
+        source = _form_source(form.xmlns).replace(
+            "<update><visits/></update>", f"<update><visits/><{key}/></update>", 1,
+        ).replace(
+            "</model>", f'<bind nodeset="{PATH}/update/{key}" calculate="&apos;{value}&apos;"/></model>', 1,
+        )
+        _patched(state, app_id, form.unique_id, source, f"write the worker record's {key} in Save to Case")
+        title = operations.held_app(state, app_id).modules[0].forms[0].name["en"]
+        database = casedata.database_of_restore(TEMPLATE_RESTORE.read_bytes())
+        with worker_hq.serve(
+            state, None, app_id, runner=formplayer_runner, database=database, label=f"worker-{key}",
+        ) as served:
+            record_id = served.usercase_id
+            assert record_id
+            # What HQ keeps of the run is read inside it: the run's fork puts the unit back once it ends.
+            with served.run(key):
+                web = apps.web(formplayer_runner, served)
+                screen = web.navigate(["0"])
+                for _ in range(3):
+                    if screen_kind(screen) == "form":
+                        break
+                    assert screen_kind(screen) == "commands", screen
+                    choices = list(map(str, screen["selections"]))
+                    ordinal, = [i for i, command in enumerate(screen["commands"]) if command["displayText"] == title]
+                    screen = web.navigate([*choices, str(ordinal)])
+                assert screen_kind(screen) == "form", screen
+                offered = {q["binding"]: q for q in questions(screen["tree"])}
+                start = len(served.hq.submissions)
+                result = web.submit(screen["session_id"], {offered["/data/decision"]["ix"]: "save"})
+                assert result["status"] == "success", result
+                [submitted] = served.hq.submissions[start:]
+                [block] = etree.fromstring(submitted.instance).iter(f"{{{CASE}}}case")
+                assert block.get("case_id") == record_id
+                assert block.findtext(f"{{{CASE}}}update/{{{CASE}}}{key}") == value
+
+                def worker_record(case_id):
+                    case = CommCareCase.objects.get_case(case_id, served.domain)
+                    return {"caseId": case.case_id, "type": case.type, "name": case.name, "closed": case.closed,
+                            "externalId": case.external_id, "properties": dict(case.case_json)}
+
+                received = worker_record(record_id)
+                with served.unit.committing(), served.operation(f"sync-worker-after-{key}", b"case-write"):
+                    sync_usercases(served.worker, served.domain, sync_call_center=False)
+                kept = worker_record(record_id)
+                found = CommCareCase.objects.get_case_by_external_id(served.domain, served.worker.get_id, "commcare-user")
+                served_record = served.worker.get_usercase_id()
+                record = {"key": key, "received": received, "afterSync": kept,
+                          "lookedUp": None if found is None else worker_record(found.case_id), "served": served_record}
+                write_evidence(f"worker-record-{key}-and-user-sync", record)
+                assert received["properties"]["visits"] == "updated", record
+                if key == "case_type":
+                    # HQ retypes the record, the sync finds no commcare-user record for the worker and makes a second
+                    # one, and HQ serves the worker that new, empty record.
+                    assert received["type"] == value and kept["type"] == value and not kept["closed"], record
+                    assert found is not None and found.case_id != record_id, record
+                    assert served_record == found.case_id and "visits" not in found.case_json, record
+                else:
+                    # The record keeps its type, so the sync finds it again and HQ serves the same record.
+                    assert received["type"] == kept["type"] == "commcare-user" and not kept["closed"], record
+                    assert found is not None and found.case_id == record_id == served_record, record

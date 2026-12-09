@@ -1069,6 +1069,20 @@ def registration_under_a_first_menu_with_different_case_types(authoring, app_id)
     _second_case_type_on_another_command(authoring, app_id)
 
 
+def registration_of_another_type_under_a_first_menu(authoring, app_id):
+    """Follow-ups under the households' first menu following patients, its Register opening a patient from a
+    registration whose session holds no household, the households' own Register cleared, as HQ's validator
+    asks of a host whose type the form does not register."""
+    registration_under_a_display_only_menu_sharing_its_case(authoring, app_id)
+    _set_each(
+        authoring,
+        app_id,
+        ("/modules/1/case_list_form/form_id", None),
+        ("/modules/0/case_type", "patient"),
+        ("/modules/2/case_type", "patient"),
+    )
+
+
 
 def search_only_column_in_a_tile(authoring, app_id):
     """Follow-ups' list laid out as a tile, its search-only village column given a cell."""
@@ -1416,7 +1430,49 @@ def tile_grouped_by_an_index_relationship(authoring, app_id):
     _tile_grouped_by_index(authoring, app_id, "parent/@relationship", with_body=True)
 
 
-def _tile_grouped_by_index(authoring, app_id, identifier, *, with_body):
+def tile_grouped_by_the_current_case_s_name(authoring, app_id):
+    """The parent connection groups a case only where the case's own name is Ada, as HQ's Case List page saves a
+    connection test on the case's fields (``proof/webapps/test_tiles.py``, the case-property selector)."""
+    _tile_grouped_by_index(authoring, app_id, "parent[../../case_name = 'Ada']", with_body=True)
+
+
+def tile_grouped_by_a_child_connection(authoring, app_id):
+    """The parent connection groups a case only where it is a child connection."""
+    _tile_grouped_by_index(authoring, app_id, "parent[@relationship = 'child']", with_body=True)
+
+
+def tile_grouped_by_the_first_connection_s_kind(authoring, app_id):
+    """Cases grouped by the kind of their first connection, whatever its name."""
+    _tile_grouped_by_index(authoring, app_id, "*[1]/@relationship", with_body=True)
+
+
+def tile_heading_above_the_core_integer(authoring, app_id):
+    """A grouped tile whose heading counts one row more than Core's signed integer holds."""
+    _tile_grouped_by_index(authoring, app_id, "parent", with_body=True, header_rows=2_147_483_648)
+
+
+def tile_heading_below_the_core_integer(authoring, app_id):
+    """A grouped tile whose heading counts one row less than Core's signed integer holds."""
+    _tile_grouped_by_index(authoring, app_id, "parent", with_body=True, header_rows=-2_147_483_649)
+
+
+def tile_heading_at_the_core_integer_maximum(authoring, app_id):
+    """A grouped tile whose heading counts the most rows Core's signed integer holds."""
+    _tile_grouped_by_index(authoring, app_id, "parent", with_body=True, header_rows=2_147_483_647)
+
+
+def detail_selection_switches_unset(authoring, app_id):
+    """Patients' list with both selection switches unset, as HQ's Case List page saves them when its request
+    names neither (``views/modules.py::_update_short_details``)."""
+    _set_each(
+        authoring,
+        app_id,
+        ("/modules/0/case_details/short/multi_select", None),
+        ("/modules/0/case_details/short/auto_select", None),
+    )
+
+
+def _tile_grouped_by_index(authoring, app_id, identifier, *, with_body, header_rows=None):
     header = {
         "model": "case",
         "field": "name",
@@ -1455,7 +1511,11 @@ def _tile_grouped_by_index(authoring, app_id, identifier, *, with_body):
         ),
         (
             "/modules/1/case_details/short/case_tile_group",
-            {"doc_type": "CaseTileGroupConfig", "header_rows": 1 if with_body else 2, "index_identifier": identifier},
+            {
+                "doc_type": "CaseTileGroupConfig",
+                "header_rows": header_rows if header_rows is not None else 1 if with_body else 2,
+                "index_identifier": identifier,
+            },
         ),
     )
 

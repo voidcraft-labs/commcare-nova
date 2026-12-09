@@ -700,6 +700,14 @@ you edit the wording. Web Apps groups the fields by their saved heading.
 An imported Search screen whose fields refer to a missing heading can
 still run on Android. Assign the fields to a heading to use it in Web Apps.
 
+When you bring an app in, Nova names a Search heading CommCare HQ can't
+build or keep: a heading with no name or no key, a name with a `#` sign or
+a line break, or a key with a character XML can't hold. You can fix the
+heading in CommCare HQ and bring the app in again. Nova can't hold two
+other kinds of heading yet: a name or key HQ saves in a way Web Apps can't
+find, such as one with an `=` sign or a space at the end, and wording saved
+as a number or a list, which Web Apps shows as written.
+
 HQ can also reuse one wording entry for a field label and another field’s
 hint or error message. The later Search row supplies the text workers see.
 Each field keeps its own answer and validation rule.
@@ -1299,7 +1307,11 @@ offers choices from other menus. People can reach the button through a
 form that asks them to choose a case first or through the case list's own menu
 item. A menu that lists another menu's forms uses that menu's case type.
 When a menu shows its forms in the menu above, people can still open Register
-from a tiled case list. If several saved Register settings use the same form
+from a tiled case list. When you bring an app in from CommCare HQ, Nova names a
+list under such a menu whose Register form returns through that menu's case
+when the form has none to give, because CommCare stops with an error once the
+form is sent. A return that would carry a case of another kind or number of
+cases on to another form is one Nova can't hold yet. If several saved Register settings use the same form
 and return to the same menu, CommCare applies them in app menu order. A later
 setting can determine where the worker lands, even when its button is hidden.
 In Nova's tools, use `register_from_case_list` on the menu.

@@ -33,6 +33,7 @@ DOCUMENTS = (
     "hq-case-lists",
     "hq-case-management",
     "hq-empty-search",
+    "hq-menus",
     "hq-project-database-search",
     "hq-project-search",
     "hq-shared-table-journey",

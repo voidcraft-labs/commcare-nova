@@ -130,6 +130,32 @@ export function draftFormAtSource(
 /** What the accounting's close gives. */
 export type ClosedAccounting = ReturnType<Accounting["close"]>;
 
+/** A Search heading the reading holds, with the row CommCare HQ saved it as: what the assembly
+ *  stage claims a key without wording at, once the document's wording is known. */
+export interface SearchHeadingRead {
+	readonly moduleUuid: Uuid;
+	/** The heading's saved key, which Formplayer looks its wording up by. */
+	readonly key: string;
+	readonly row: JsonCursor;
+	readonly place: HqPlace;
+}
+
+/** A Search field's held check, with the row CommCare HQ saved it as: what the assembly stage
+ *  claims a Name check that lets both quote marks through at. */
+export interface SearchCheckRead {
+	readonly moduleUuid: Uuid;
+	readonly inputUuid: Uuid;
+	readonly check: JsonCursor;
+	readonly place: HqPlace;
+}
+
+/** A held Search choice list whose label is a translation key, with the itemset CommCare HQ
+ *  saved: what the assembly stage claims the label's class at, beside the label's expression. */
+export interface SearchTranslationLabelRead {
+	readonly itemset: JsonCursor;
+	readonly place: HqPlace;
+}
+
 export interface ReadContext {
 	readonly input: ReaderInput;
 	readonly accounting: Accounting;
@@ -147,6 +173,12 @@ export interface ReadContext {
 	doc: BlueprintDoc | undefined;
 	/** Facts stages append for `ReadFacts`, the hand-offs among them. */
 	readonly facts: MutableReadFacts;
+	/** Every Search heading the search stage held, in reading order. */
+	readonly searchHeadings: SearchHeadingRead[];
+	/** Every Search field check the search stage registered, in reading order. */
+	readonly searchChecks: SearchCheckRead[];
+	/** Every held Search choice label that is a translation key, in reading order. */
+	readonly searchTranslationLabels: SearchTranslationLabelRead[];
 	/** Whether any slot reads the `locations` instance; set by the expression stage. */
 	readsLocations: boolean;
 	/** The draft the assembly stage gives where no finding stands. */
@@ -222,6 +254,9 @@ export function createReadContext(
 		identities: claimsUnder(input.resolver),
 		doc: undefined,
 		facts: emptyFacts(input),
+		searchHeadings: [],
+		searchChecks: [],
+		searchTranslationLabels: [],
 		readsLocations: false,
 		assembled: undefined,
 		get draftRevision() {

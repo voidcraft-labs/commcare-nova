@@ -4950,6 +4950,33 @@ def _search_and_menus():
                 "schema:CaseSearchProperty.group_key",
                 f"{config}/properties/1/group_key",
             ),
+            refused(
+                "app",
+                search(_search_module(properties=[
+                    _prompt("ward#older", is_group=True, group_key="g", label={"en": "Group"}),
+                    _prompt("region", group_key="g"),
+                ])),
+                "schema:CaseSearchProperty.group_key",
+                f"{prompts}/group_key",
+            ),
+            accepted(
+                "app",
+                search(_search_module(properties=[
+                    _prompt("ward=older#", is_group=True, group_key="g", label={"en": "Group"}),
+                    _prompt("region", group_key="g"),
+                ])),
+                "schema:CaseSearchProperty.group_key",
+                f"{prompts}/group_key",
+            ),
+            accepted(
+                "app",
+                search(_search_module(properties=[
+                    _prompt("g", is_group=True, group_key="g", label={"en": "Group"}),
+                    _prompt("region", group_key="ward\nolder"),
+                ])),
+                "schema:CaseSearchProperty.group_key",
+                f"{config}/properties/1/group_key",
+            ),
             accepted(
                 "app",
                 search(_search_module(properties=[
@@ -4958,6 +4985,44 @@ def _search_and_menus():
                 ])),
                 "schema:CaseSearchProperty.group_key",
                 f"{config}/properties/1/group_key",
+            ),
+            accepted(
+                "app",
+                search(_search_module(properties=[
+                    _prompt("g", is_group=True, group_key="g", label={"en": "Group"}),
+                    _prompt("region", group_key="g"),
+                ])),
+                "schema:CaseSearchProperty.group_key",
+                f"{config}/properties/1/group_key",
+            ),
+        ),
+        "case-search/search-heading-name-or-key-outside-nova-s-grammar": (
+            refused(
+                "app",
+                search(_search_module(properties=[
+                    _prompt("ward=older", is_group=True, group_key="g", label={"en": "Group"}),
+                    _prompt("region", group_key="g"),
+                ])),
+                "schema:CaseSearchProperty.name",
+                f"{prompts}/name",
+            ),
+            refused(
+                "app",
+                search(_search_module(properties=[
+                    _prompt("g", is_group=True, group_key="g", label={"en": "Group"}),
+                    _prompt("region", group_key="ward\nolder"),
+                ])),
+                "schema:CaseSearchProperty.group_key",
+                f"{config}/properties/1/group_key",
+            ),
+            accepted(
+                "app",
+                search(_search_module(properties=[
+                    _prompt("ward#older", is_group=True, group_key="g", label={"en": "Group"}),
+                    _prompt("region", group_key="g"),
+                ])),
+                "schema:CaseSearchProperty.name",
+                f"{prompts}/name",
             ),
             accepted(
                 "app",
@@ -8057,7 +8122,7 @@ def _data_binds_and_itext():
         ),
         "forms-and-case-writes/a-write-of-the-worker-s-record-to-a-key-no-worker-property-takes": (
             accepted("form", worker_block, node, f"{worker_row}external_id[1]"),
-            refused("form", worker_block, node, f"{worker_row}case_type[1]"),  # the sync writes the case's type
+            accepted("form", worker_block, node, f"{worker_row}case_type[1]"),  # the retype's own class
             # HQ's server and Core keep the status leaf as a value of the case (eab3f92a).
             accepted("form", worker_block, node, f"{worker_row}status[1]"),
             accepted("form", worker_block, node, f"{worker_row}date_opened[1]"),  # Core's opening day (03a16f7e)
@@ -8082,6 +8147,12 @@ def _data_binds_and_itext():
             accepted("app", worker_update("status"), "schema:UpdateCaseAction.update", usercase_map),  # the bar's
             accepted("app", worker_load("user_type"), "schema:LoadUpdateAction.case_properties", load_map),
             accepted("app", worker_load("team"), "schema:LoadUpdateAction.case_properties", load_map),
+        ),
+        "questions/a-savetocase-retype-of-the-worker-s-record": (
+            refused("form", worker_block, node, f"{worker_row}case_type[1]"),  # the next user sync makes a second
+            accepted("form", worker_block, node, f"{worker_row}name[1]"),
+            accepted("form", worker_block, node, f"{worker_row}external_id[1]"),
+            accepted("form", worker_block, node, patient_row),  # another case's block
         ),
         "questions/savetocase-update-key-nova-reserves-for-a-case-s-own-facts": (
             refused("form", reserved, node, f"{update_row}status[1]"),
@@ -9113,6 +9184,8 @@ def _held_new():
             refused("app", basic_worker_update("notaЖ"), update_map, updates.replace("update_case", "usercase_update")),
             accepted("app", basic_worker_update("note"), update_map,
                      updates.replace("update_case", "usercase_update"), standing=manifest_usage.HELD),
+            # Not Android's: the oldest supported Android reads no Roman numeral letter and Web Apps saves no
+            # non-ASCII element, so the key is the refused non-ASCII row's.
             accepted("app", basic_worker_update("aⅣ"), update_map,
                      updates.replace("update_case", "usercase_update"), standing=manifest_usage.REFUSED),
         ),
@@ -9242,6 +9315,11 @@ def _held_new():
             accepted("app", search(name="zone\\#code"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
             accepted("app", search(name=" zone"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
             accepted("app", search(name="zone\tcode"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
+            # A heading's name is the heading classes': Android shows the fields under it.
+            accepted("app", _app([_search_module(properties=[
+                _prompt("ward=older", is_group=True, group_key="g", label={"en": "Group"}),
+                _prompt("region", group_key="g"),
+            ])]), "schema:CaseSearchProperty.name", f"{prompts}/name"),
             # A related key HQ's search cannot read is another class's.
             accepted("app", search(name="parent//dob"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
             accepted("app", search(name="parent/dob"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
@@ -9695,6 +9773,7 @@ def _listed_forms_and_first_menu():
         "post_form_workflow": "case_list",
     }
     registration = _module([{**_form_json("none", open_case={"condition": ALWAYS}), "unique_id": "reg"}], unique_id="r")
+    follow_up_register = _module([{**_form_json(), "unique_id": "reg"}], unique_id="r", case_type="visit")
     return {
         "menus-and-case-lists/mirror-form-deep-links-on-a-menu-listing-survey-forms": (
             refused(
@@ -9837,34 +9916,6 @@ def _listed_forms_and_first_menu():
                 "/modules/0/forms/0/function_datum_endpoints",
             ),
         ),
-        "forms-and-case-writes/first-menu-selection-used-for-different-records": (
-            # A singular household destination consumes the retained case id.
-            # A collection at that slot has a different selection contract.
-            refused(
-                "app",
-                first_menu({**review, "case_type": "household", "case_details": {"short": {"multi_select": True}}}, household),
-                "schema:Form.session_endpoint_id",
-                "/modules/1/forms/0/session_endpoint_id",
-            ),
-            accepted(
-                "app",
-                first_menu({**review, "case_type": "household"}, household),
-                "schema:Form.session_endpoint_id",
-                "/modules/1/forms/0/session_endpoint_id",
-            ),
-            accepted(
-                "app",
-                first_menu(review, household),
-                "schema:Form.session_endpoint_id",
-                "/modules/1/forms/0/session_endpoint_id",
-            ),
-            accepted(
-                "app",
-                first_menu(review),
-                "schema:Form.session_endpoint_id",
-                "/modules/1/forms/0/session_endpoint_id",
-            ),
-        ),
         "menus-and-case-lists/first-menu-registration-return-without-a-compatible-case": (
             refused(
                 "app",
@@ -9881,6 +9932,22 @@ def _listed_forms_and_first_menu():
             accepted(
                 "app",
                 first_menu({**review, "case_list_form": register}, registration),
+                "schema:CaseListForm.form_id",
+                "/modules/1/case_list_form/form_id",
+            ),
+            refused(
+                "app",
+                first_menu(
+                    {**review, "case_type": "household", "case_list_form": {**register, "post_form_workflow": "default"}},
+                    registration,
+                    household,
+                ),
+                "schema:CaseListForm.form_id",
+                "/modules/1/case_list_form/form_id",
+            ),
+            accepted(
+                "app",
+                first_menu({**review, "case_type": "household", "case_list_form": register}, follow_up_register, household),
                 "schema:CaseListForm.form_id",
                 "/modules/1/case_list_form/form_id",
             ),

@@ -730,7 +730,34 @@ def test_grouped_search_uses_plain_ordered_fields_on_android(android_documents, 
         assert "Case details" not in platform["display"]
 
 
-@pytest.mark.parametrize("layout", ["field-under-a-different-heading", "group-key-with-no-heading", "heading-name-differs", "headings-only"])
+ANDROID_HEADING_SHAPES = {
+    "heading-name-with-equals": lambda rows: rows[0].update(name="ward=older"),
+    "heading-name-with-trailing-space": lambda rows: rows[0].update(name="ward "),
+    "heading-name-with-control-character": lambda rows: rows[0].update(name="ward\u0001"),
+    "heading-name-blank": lambda rows: rows[0].update(name=""),
+    "heading-label-number": lambda rows: rows[0].update(label={"en": 5}),
+    "heading-label-list": lambda rows: rows[0].update(label={"en": ["Ward"]}),
+    "field-key-with-line-break": lambda rows: rows[1].update(group_key="ward\nolder"),
+    "field-key-with-carriage-return": lambda rows: rows[1].update(group_key="ward\rolder"),
+}
+
+
+def _rekey_heading(rows, key):
+    old = rows[0]["group_key"]
+    rows[0].update(name=key, group_key=key)
+    for row in rows[1:]:
+        if row.get("group_key") == old and not row.get("is_group"):
+            row["group_key"] = key
+
+
+ANDROID_HEADING_SHAPES["heading-key-and-name-with-equals"] = lambda rows: _rekey_heading(rows, "ward=older")
+ANDROID_HEADING_SHAPES["heading-key-and-name-with-trailing-space"] = lambda rows: _rekey_heading(rows, "ward ")
+
+
+@pytest.mark.parametrize("layout", [
+    "field-under-a-different-heading", "group-key-with-no-heading", "heading-name-differs", "headings-only",
+    *ANDROID_HEADING_SHAPES,
+])
 def test_android_reads_search_prompts_with_saved_heading_keys(android_documents, hq, android_walk_evidence, layout):
     from proof.android import observe
     from proof.formplayer import hq as formplayer_hq
@@ -754,6 +781,8 @@ def test_android_reads_search_prompts_with_saved_heading_keys(android_documents,
             rows[1]["group_key"] = "older_unlabeled_group"
         elif layout == "heading-name-differs":
             rows[0]["name"] = "label_key_only"
+        elif layout in ANDROID_HEADING_SHAPES:
+            ANDROID_HEADING_SHAPES[layout](rows)
         else:
             rows = [row for row in rows if row.get("is_group")]
         ops.set_json(author, app_id, "/modules/0/search_config/properties", rows)

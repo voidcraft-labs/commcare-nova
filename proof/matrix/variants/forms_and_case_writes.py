@@ -568,6 +568,57 @@ def _load_writes_a_label(authoring, app_id, appearance):
     ops.set_json(authoring, app_id, f"{_VISIT_LOADS}/1/case_properties/seen", _update("/data/seen_label"))
 
 
+def earlier_load_writes_a_label(authoring, app_id):
+    """The chosen member's passive label also saved to ``label_copy`` on the household chosen before it, as
+    Advanced Case Management keeps it (``proof/editors/test_advanced_label_write.py``, ``earlier-load``)."""
+    load_writes_a_label(authoring, app_id)
+    ops.set_json(authoring, app_id, f"{_VISIT_LOADS}/0/case_properties/label_copy", _update("/data/seen_label"))
+
+
+def grouped_label_writes_the_member(authoring, app_id):
+    """A passive label in a group, added in HQ's form builder, saved to the chosen member's ``seen``
+    (``test_advanced_label_write.py::test_vellum_grouped_label_reaches_advanced_case_update``)."""
+    ops.builder_save(authoring, app_id, 1, 0, edit={"way": "add-questions", "questions": [
+        {"type": "Group", "id": "visit_details", "label": "Visit details"},
+        {"type": "Trigger", "id": "seen_label", "label": "Reviewed visit details", "parent": "#form/visit_details"},
+    ]})
+    ops.set_json(authoring, app_id, f"{_VISIT_LOADS}/1/case_properties/seen", _update("/data/visit_details/seen_label"))
+
+
+def opening_repeat_label_writes_each_row(authoring, app_id):
+    """A member opened for each row of a counted repeat, named by the row's answer, whose passive label in the row
+    the member saves to ``label_copy``
+    (``test_advanced_label_write.py::test_advanced_editor_writes_a_label_from_each_repeat_row``)."""
+    ops.builder_save(authoring, app_id, 1, 0, edit={"way": "add-questions", "questions": [
+        {"type": "Int", "id": "visit_count", "label": "How many visits?", "properties": {"defaultValue": "2"}},
+        {"type": "Repeat", "id": "visits", "label": "Visits", "properties": {"repeat_count": "#form/visit_count"}},
+        {"type": "Text", "id": "identifier", "label": "Visit name", "parent": "#form/visits"},
+        {"type": "Trigger", "id": "rechecked", "label": "Reviewed this visit", "parent": "#form/visits"},
+    ]})
+    opened = _open("open_member2", "member", "/data/visits/identifier", [_index("load_household0")], "/data/visits")
+    opened["case_properties"] = {"label_copy": _update("/data/visits/rechecked")}
+    ops.set_json(authoring, app_id, _VISIT_OPENS, [opened])
+
+
+def independent_load_writes_through_its_parent(authoring, app_id):
+    """The member chosen on its own, before another member, saves an answer to its parent household: HQ follows
+    the links from that member, whatever is chosen after it
+    (``test_advanced_label_write.py::test_advanced_later_load_writes_through_the_selected_records_ordered_links``,
+    ``middle-parent``)."""
+    from corehq.apps.app_manager.models import CaseIndex, ConditionalCaseUpdate, LoadUpdateAction
+
+    def through_parent(app):
+        menu = app.get_module(1)
+        loads = menu.get_form(0).actions.load_update_cases
+        loads[1].case_index = CaseIndex()
+        loads[1].case_properties["parent/last_visit"] = ConditionalCaseUpdate(
+            question_path="/data/notes", update_mode="always",
+        )
+        loads.append(LoadUpdateAction(case_type="member", case_tag="load_member2", details_module=menu.unique_id))
+
+    _pages.change_app_model(authoring, app_id, "independent-load-writes-through-its-parent", through_parent)
+
+
 def load_preload_read_later(authoring, app_id):
     """``hq-advanced``'s member visit form's ``notes`` given a Default Value reading ``age_seen``, which the member's
     load fills."""
@@ -806,6 +857,20 @@ def hidden_clock_saved_as_a_day(authoring, app_id):
     """The Member Followup keeps a timestamp and writes its day directly to the member."""
     _change(
         authoring, app_id, "hidden-day", *_hidden("recorded_at", "now()", "xsd:dateTime"),
+        menu=1, form=0,
+    )
+    ops.set_json(
+        authoring, app_id, "/modules/1/forms/0/actions/update_case/update/visit_day",
+        _update("/data/recorded_at"),
+    )
+
+
+def hidden_clock_converting_unreadable_text(authoring, app_id):
+    """The Member Followup's typed Hidden Value converts text that is no date, which HQ's form builder keeps and
+    Core stops on (``proof/editors/test_hidden_datetime_day.py::test_hq_keeps_a_calculation_core_refuses``), and
+    writes its day to the member."""
+    _change(
+        authoring, app_id, "hidden-unreadable-day", *_hidden("recorded_at", "date('soon')", "xsd:dateTime"),
         menu=1, form=0,
     )
     ops.set_json(

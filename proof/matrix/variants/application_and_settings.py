@@ -200,6 +200,86 @@ def menu_audio_override_with_a_nonfile_value(authoring, app_id):
     ops.set_json(authoring, app_id, "/translations", {"en": {"modules.m0.audio": "not-an-installation-file"}})
 
 
+def _app_strings_media_address(authoring, app_id, key, address):
+    """``address`` saved for ``key`` on the App Strings page, as HQ's build then writes it into English."""
+    from proof.checks.compare.app_strings import parse_app_strings
+    from proof.hq import operations
+    from proof.matrix.bases import _pages
+
+    _pages.save_ui_translations(authoring, app_id, {"en": {key: address}})
+    app = operations.held_app(authoring.state, app_id)
+    assert app.translations["en"][key] == address
+    assert parse_app_strings(app.create_app_strings("en"))[key] == address
+    return app
+
+
+def menu_icon_named_by_a_bare_word(authoring, app_id):
+    """The menu's icon string names no file, mount or network address, so no worker loads an image."""
+    app = _app_strings_media_address(authoring, app_id, "modules.m0.icon", "not-an-installation-file")
+    assert "not-an-installation-file" not in app.multimedia_map
+
+
+def menu_icon_at_a_server_path(authoring, app_id):
+    """The menu's icon string is a path on a server, which neither Web Apps' media map nor Android resolves."""
+    app = _app_strings_media_address(authoring, app_id, "modules.m0.icon", "/hq/multimedia/file/missing.png")
+    assert "/hq/multimedia/file/missing.png" not in app.multimedia_map
+
+
+def menu_icon_under_an_unknown_mount(authoring, app_id):
+    """The menu's icon string names a reference root Core does not mount."""
+    app = _app_strings_media_address(authoring, app_id, "modules.m0.icon", "jr://unmapped/icon.png")
+    assert "jr://unmapped/icon.png" not in app.multimedia_map
+
+
+def menu_recording_without_relative_context(authoring, app_id):
+    """The menu's spoken label string is a relative path, which Android has no menu context to resolve."""
+    app = _app_strings_media_address(authoring, app_id, "modules.m0.audio", "./recording.mp3")
+    assert app.modules[0].media_audio["en"] in app.multimedia_map
+
+
+def form_recording_without_relative_context(authoring, app_id):
+    """The first form's spoken label string is a relative path, which Android has no menu context to resolve."""
+    app = _app_strings_media_address(authoring, app_id, "forms.m0f0.audio", "./visit.mp3")
+    assert app.modules[0].forms[0].media_audio["en"] in app.multimedia_map
+
+
+def menu_icon_through_the_android_media_mount(authoring, app_id):
+    """The menu's icon string names Android's media mount (``jr://media/site/menu.png``), and the first form's
+    ordinary icon installs the file that mount reaches (``commcare/media/site/menu.png``)."""
+    from proof.hq import operations
+    from proof.matrix.bases import _pages
+
+    installed = "jr://file/commcare/media/site/menu.png"
+    held = operations.held_app(authoring.state, app_id)
+    item = held.multimedia_map[held.modules[0].forms[0].media_image["en"]].to_json()
+    ops.set_json(authoring, app_id, "/multimedia_map/jr:~1~1file~1commcare~1media~1site~1menu.png", item)
+    _pages.save_form_media(authoring, app_id, 0, 0, image=installed)
+    app = _app_strings_media_address(authoring, app_id, "modules.m0.icon", "jr://media/site/menu.png")
+    assert app.modules[0].forms[0].media_image["en"] == installed
+    assert installed in app.all_media_paths()
+
+
+def menu_recording_with_a_mixed_case_file_prefix(authoring, app_id):
+    """The menu's spoken label string spells the first form's installed recording with ``JR://FILE/``, which
+    Android's file factory accepts and HQ's media map does not name."""
+    _menu_recording_alias_of_the_form_recording(authoring, app_id, "JR://FILE/commcare/audio/")
+
+
+def menu_recording_with_an_internal_relative_segment(authoring, app_id):
+    """The menu's spoken label string reaches the first form's installed recording through a ``./`` segment."""
+    _menu_recording_alias_of_the_form_recording(authoring, app_id, "jr://file/commcare/audio/./")
+
+
+def _menu_recording_alias_of_the_form_recording(authoring, app_id, prefix):
+    from proof.hq import operations
+
+    ordinary = operations.held_app(authoring.state, app_id).modules[0].forms[0].media_audio["en"]
+    assert ordinary.startswith("jr://file/commcare/audio/")
+    address = prefix + ordinary.removeprefix("jr://file/commcare/audio/")
+    app = _app_strings_media_address(authoring, app_id, "modules.m0.audio", address)
+    assert address not in app.multimedia_map and ordinary in app.all_media_paths()
+
+
 def translation_overrides_a_detail_tab_title(authoring, app_id):
     """The Case Detail editor changes the tab's ordinary header independently of the generated override."""
     import json

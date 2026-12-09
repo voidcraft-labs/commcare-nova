@@ -252,7 +252,13 @@ Four rules hold everywhere here:
   recorded at its `property`, and the class its Search field's presence test chooses it in at
   its value (`search/rows.ts::claimRowUses`); the CSQL a row uses is each text Core's
   `xpathStrings` gives the row (`expressions/csqlRead.ts::sentTexts`), a key in every class those
-  texts give it (`accounting.ts::claimEntryClass`). A text holding a hashtag, which Core's lexer
+  texts give it (`accounting.ts::claimEntryClass`). Three Search classes are claimed the same way
+  by the assembly, once the expression stage has claimed the key and the settle has chosen each
+  field: a choice label that is a translation key, a Name check that lets both quote marks reach
+  HQ's quoted Name query, and a heading whose saved key no field, heading or app string words
+  (`assemble.ts::claimSearchTranslationLabels`, `claimNameChecksAdmittingBothQuotes`,
+  `claimSearchHeadingsWithoutWording`, from the rows `ReadContext` records); a check that calls
+  `current()` itself is its own class at the expression stage. A text holding a hashtag, which Core's lexer
   refuses, is used for its hashtags alone (`expressions/surfaceUses.ts::xpathUses`). The slots
   HQ's build reads through `xpath.py::interpolate_xpath` are a menu's and a form's display
   condition, the case list's filter, a detail tab's filter over a case type's children (a tab
@@ -1274,7 +1280,7 @@ A version-two menu listing another menu’s forms resolves its source menu throu
 
 ### Menus reached through a selected case on Home
 
-Form links, deep links and Register can carry a case before the first menu command. The reader resolves the finished menu and form structure through the wire frame projector. It accounts the original feature on the physical field that supplied the route. A first menu that would let one datum name different records has a separate, placed refusal. Changing the menu structure or the destination in HQ allows the person to retry the read.
+Form links, deep links and Register can carry a case before the first menu command. The reader resolves the finished menu and form structure through the wire frame projector. It accounts the original feature on the physical field that supplied the route. A first menu that would let one datum name a different number of records has a separate, placed finding. It reads as not yet held, never as refused: CommCare runs the carry (Web Apps asks again, Android keeps the choice), and only Nova does not play it yet. Changing the menu structure or the destination in HQ allows the person to retry the read.
 
 A module's or form's first badge comes from its `custom_icons` list. Its
 nonempty XPath takes precedence over its localized text. A case-list item

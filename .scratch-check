@@ -10,6 +10,25 @@
 lib/commcare/reader/caseManagement/__tests__/saveToCase.keys.test.ts lib/doc/__tests__/identifierVerdicts.test.ts components/builder/case-operations/__tests__/seeds.test.ts components/builder/case-operations/__tests__/caseOperationValidByConstruction.test.ts lib/domain/__tests__/standardCaseProperties.test.ts
 lib/commcare/reader/caseList/__tests__/order.hqShapes.test.ts lib/commcare/surface/__tests__/manifest.test.ts lib/commcare/surface/__tests__/inventory.test.ts lib/commcare/surface/__tests__/standing.test.ts proof/ci/__tests__/manifestReaders.test.ts proof/ci/__tests__/firstPublishChanges.test.ts lib/deployment/reading/__tests__/readBack.test.ts
 lib/commcare/reader/__tests__/generatedWording.test.ts lib/commcare/reader/search/__tests__/settings.test.ts lib/commcare/reader/__tests__/canon.test.ts lib/commcare/reader/__tests__/identityMap.test.ts
+lib/commcare/surface/__tests__ proof/ci/__tests__ lib/publish/__tests__/hqFindingCopy.test.ts
+lib/commcare/reader/expressions/__tests__/findings.test.ts lib/commcare/reader/expressions/__tests__/propertyNameReads.test.ts lib/commcare/reader/search/__tests__/promptRefusals.test.ts lib/commcare/reader/caseManagement/__tests__/workerRecordKeys.test.ts lib/commcare/reader/menus/__tests__/registration.test.ts
+lib/commcare/surface/__tests__/gates.test.ts
+lib/commcare/surface/__tests__/manifest.test.ts
+lib/commcare/surface/__tests__/entryCoverage.test.ts
+lib/commcare/reader/expressions/__tests__/findings.test.ts
+lib/commcare/reader/expressions/__tests__/caseListLookupCount.test.ts
+lib/commcare/reader/expressions/__tests__/bareFingerprintQuery.test.ts
+lib/commcare/reader/expressions/__tests__/surfaceUses.test.ts
+lib/commcare/reader/expressions/__tests__/stageClaims.test.ts
+lib/commcare/reader/__tests__/claimsBindManifest.test.ts
+lib/commcare/reader/__tests__/claimsCounted.test.ts
+lib/commcare/surface/__tests__/platformFeatures.test.ts lib/commcare/reader/__tests__/provisional.test.ts lib/commcare/reader/__tests__/bases.retained.test.ts
+lib/domain/__tests__/platformUses.test.ts lib/commcare/validator/__tests__/platformAvailability.test.ts lib/commcare/__tests__/platformQuestionPages.test.ts lib/commcare/suite/case-search/__tests__/searchWireShape.test.ts
+lib/commcare/reader/search/__tests__
+lib/commcare/reader/caseManagement/__tests__/advancedActions.hqShapes.test.ts
+lib/publish/__tests__/hqFindingCopy.test.ts lib/commcare/surface/__tests__/inventory.test.ts
+lib/commcare/reader/menus/__tests__/registration.test.ts lib/commcare/reader/menus/__tests__/refusedWithWhatBelongs.test.ts lib/commcare/validator/rules/__tests__/formsInMenuAbove.test.ts lib/commcare/validator/rules/case-search/__tests__/caseListRegistration.test.ts
+proof/ci/__tests__/manifestReaders.test.ts lib/commcare/reader/caseManagement/__tests__/workerRecordKeys.test.ts
 lib/commcare/reader/__tests__/canon.test.ts lib/commcare/reader/__tests__/onePass.test.ts lib/commcare/validator/__tests__/gate.test.ts lib/doc/__tests__/searchAnswerColumns.test.ts lib/commcare/reader/__tests__/targetedReadBack.test.ts
 --project unit lib/doc/__tests__/searchAnswerColumns.test.ts lib/doc/__tests__/referenceIndexBatch.property.test.ts lib/doc/__tests__/diffReplay.property.test.ts lib/doc/__tests__/columnSnapshotBatchMutations.test.ts lib/doc/__tests__/commitVerdicts.test.ts
 lib/commcare/reader/expressions/__tests__/resultsInListColumn.test.ts lib/commcare/reader/caseList/__tests__
@@ -102,7 +121,6 @@ lib/commcare/reader/__tests__/bases.retained.test.ts
 lib/deployment/hqChanges/__tests__/deploymentFoldSchema.postgres.test.ts scripts/__tests__/searchResultsAdoption.postgres.test.ts scripts/__tests__/threadStorageCutover.postgres.test.ts
 lib/deployment/hqChanges/__tests__/reference.postgres.test.ts
 scripts/infra/__tests__/containerArtifacts.test.ts lib/db/__tests__/runHolderWriteGuard.test.ts scripts/__tests__/connectActivityConversion.test.ts
-lib/commcare/reader/search/__tests__
 lib/commcare/reader/caseList/__tests__
 lib/commcare/reader/__tests__/targetedReadBack.test.ts proof/corpus/__tests__/hqAuthored.test.ts
 --project unit lib/codemirror lib/agent/tools lib/docs
@@ -143,12 +161,9 @@ lib/commcare/reader/caseManagement/__tests__/ownCaseBeside.test.ts
 lib/commcare/reader/caseManagement/__tests__/caseReferences.test.ts
 lib/commcare/reader/caseManagement/__tests__/operationReadBack.test.ts
 lib/commcare/reader/xform/__tests__/generated.test.ts
-lib/commcare/surface/__tests__/manifest.test.ts
 lib/commcare/surface/__tests__/inventory.test.ts
-lib/commcare/surface/__tests__/entryCoverage.test.ts
 proof/ci/__tests__/manifestReaders.test.ts
 lib/publish/__tests__/hqFindingCopy.test.ts
-lib/commcare/reader/__tests__/claimsBindManifest.test.ts
 lib/commcare/__tests__/searchEmission.test.ts
 lib/domain/__tests__/modules.test.ts
 lib/commcare/validator/rules/case-list/__tests__

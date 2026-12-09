@@ -272,6 +272,13 @@ export const SAVE_TO_CASE_CLAIMS = defineClaims("caseManagement.saveToCase", {
 		`${F}/a-write-of-the-worker-s-record-to-a-key-no-worker-property-takes`,
 		"xform:model/instance//*",
 	),
+	/** A retype of the worker's record: HQ's next save of the mobile worker
+	 *  finds no `commcare-user` record for them and makes a second one
+	 *  (`sync_usercase.py::_get_sync_usercase_helper`). */
+	workerRetype: refuse(
+		`${Q}/a-savetocase-retype-of-the-worker-s-record`,
+		"xform:model/instance//*",
+	),
 	/** A Save to Case update of the worker's record in a form that also
 	 *  updates that record in another change: another block, Case
 	 *  Management's worker update, a load of the record, the record as an
@@ -1768,7 +1775,8 @@ function rowCondition(
  * - on the worker's record, whose writes the gate holds to a worker property
  *   the reading declares (`validateWorkerRecordProperty`), every other name
  *   but one (`worldEntities.ts::holdsWorkerRecordWrite`): a key HQ's user-case
- *   sync writes over (`USERCASE_BUILT_IN_KEYS`), including `case_type`.
+ *   sync writes over (`USERCASE_BUILT_IN_KEYS`). A `case_type` row is read
+ *   before this (`workerRetype`).
  *   A direct worker-record block can update `case_name` and `owner_id` as
  *   case facets. A profile sync can later write the profile name and owner
  *   again (`callcenter/sync_usercase.py::_get_user_case_fields`). A
@@ -2796,7 +2804,7 @@ function readBlock(
 			const text = bind?.attribs.calculate;
 			if (bind === undefined || text === undefined) return { ok: false };
 			if (property === "case_type" && targetsWorkerRecord(target))
-				return fail(SAVE_TO_CASE_CLAIMS.workerKey, { name: property });
+				return fail(SAVE_TO_CASE_CLAIMS.workerRetype, { name: property });
 			if (property === "case_type") {
 				retypeIndex = index;
 				const relevant = bind.attribs.relevant;

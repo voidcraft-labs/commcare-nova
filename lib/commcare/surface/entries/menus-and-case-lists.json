@@ -11510,7 +11510,7 @@
 		"id": "menus-and-case-lists/first-menu-registration-return-without-a-compatible-case",
 		"area": "menus-and-case-lists",
 		"section": "Case selection extras",
-		"item": "the return would carry a case the form does not supply or a different kind of case in another command",
+		"item": "the return reads the first menu's case, of another type than the host's, from a registration whose session holds nothing for it",
 		"surfaceKeys": [
 			"schema:AdvancedModule.case_list_form",
 			"schema:CaseListForm",
@@ -11518,9 +11518,9 @@
 			"schema:Module.case_list_form",
 			"schema:ShadowModule.case_list_form"
 		],
-		"valueClass": "incompatible-first-menu-case",
+		"valueClass": "first-menu-case-the-registration-lacks",
 		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: the return would carry a case the form does not supply or a different kind of case in another command",
+		"dispositionCell": "**REFUSED**: broken at runtime. HQ's build writes the first menu's case into the return as a read of the registration's session (`workflow.py::CaseListFormWorkflow._add_stack_children_for_target`, `_find_best_match`), which holds no such value; once the form is sent, Web Apps answers with an error (`FormSubmissionHelper.doEndOfFormNav`) and Android's home stops at \"Error Occurred\"",
 		"subject": "case-list-registration",
 		"platforms": {
 			"kind": "none",
@@ -11533,10 +11533,45 @@
 		"gates": [],
 		"reasons": [
 			{
-				"kind": "unrepresentable-identity",
-				"named": "the return would carry a case the form does not supply or a different kind of case in another command"
+				"kind": "broken-at-runtime",
+				"named": "the return reads a session value the registration does not hold: Formplayer's end of form navigation fails and Android's home shows \"Error Occurred\" after the form is sent"
 			}
 		]
+	},
+	{
+		"id": "menus-and-case-lists/first-menu-registration-return-carrying-a-case-into-another-command",
+		"area": "menus-and-case-lists",
+		"section": "Case selection extras",
+		"item": "the return carries the first menu's case from a registration whose session holds a case under its ID or of its type",
+		"surfaceKeys": [
+			"schema:AdvancedModule.case_list_form",
+			"schema:CaseListForm",
+			"schema:CaseListForm.form_id",
+			"schema:Module.case_list_form",
+			"schema:ShadowModule.case_list_form"
+		],
+		"valueClass": "incompatible-first-menu-case",
+		"disposition": "HELD-NEW",
+		"dispositionCell": "**HELD-NEW**: HQ's build carries the case the registration's session holds into the first menu ahead of the host (`workflow.py::CaseListFormWorkflow`); Web Apps rebuilds the first menu fresh (`MenuSessionFactory.rebuildSessionFromFrame`), and Android keeps the case for the next command that reads its ID (`CommCareSession.getNeededData`)",
+		"subject": "case-list-registration",
+		"owner": "menus",
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / DIFFERENT",
+			"webApps": {
+				"reading": "runs",
+				"note": "the first menu asks for its case again"
+			},
+			"android": {
+				"reading": "different",
+				"note": "the next command that reads the case's ID opens on it"
+			}
+		},
+		"emission": {
+			"cell": "case list form and its return frame",
+			"markers": []
+		},
+		"gates": []
 	},
 	{
 		"id": "menus-and-case-lists/hq-computed-datums-case-id-new-type-n-usercase-id-datum-parent",

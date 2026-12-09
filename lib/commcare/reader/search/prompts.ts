@@ -75,6 +75,7 @@ import {
 	intersectObservedSuiteSources,
 	suiteSearchScope,
 } from "../../hq/suiteDetailSources";
+import { pythonStrip } from "../../localeFile";
 import {
 	bindLookupRead,
 	lookupReadNames,
@@ -95,6 +96,7 @@ import {
 } from "../../suite/case-search/reservedInputNames";
 import { savedAddressDefaultWire } from "../../suite/case-search/savedAddressDefault";
 import { restoredCaseNameSearchNodeset } from "../../suite/case-search/searchPrompts";
+import { xmlTextIssue } from "../../xmlText";
 import {
 	type FormSyntax,
 	literalInstanceId,
@@ -398,6 +400,13 @@ export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 		`${S}choice-reads-an-unavailable-search-answer-instance`,
 		"schema:Itemset.sort",
 	),
+	/** A queried choice list whose label is a translation key, claimed beside the label's
+	 *  expression once the expression stage has claimed it
+	 *  (`assemble.ts::claimSearchTranslationLabels`). */
+	itemsetTranslationLabel: take(
+		`${S}search-choice-translation-key-label`,
+		"schema:Itemset.label",
+	),
 	itemsetTranslationEndsEarly: refuse(
 		`${S}choice-translation-key-label-closes-early`,
 		"schema:Itemset.label",
@@ -605,6 +614,17 @@ export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 		`${S}search-group-layout-unreadable`,
 		"schema:CaseSearchProperty.group_key",
 	),
+	/** A heading name CommCare HQ builds that Nova's wording key grammar leaves out
+	 *  (`SEARCH_LABEL_KEY_PATTERN`), and a heading's or field's key HQ builds that the membership
+	 *  grammar leaves out (`SEARCH_GROUP_MEMBERSHIP_KEY_PATTERN`). */
+	groupNameOutside: refuse(
+		`${S}search-heading-name-or-key-outside-nova-s-grammar`,
+		"schema:CaseSearchProperty.name",
+	),
+	groupKeyOutside: refuse(
+		`${S}search-heading-name-or-key-outside-nova-s-grammar`,
+		"schema:CaseSearchProperty.group_key",
+	),
 	groupHeading: refuse(
 		`${S}search-group-heading-unreadable`,
 		"schema:CaseSearchProperty.label",
@@ -619,6 +639,20 @@ export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 	),
 	unmatchedGroupKey: take(
 		`${S}field-key-without-a-search-heading`,
+		"schema:CaseSearchProperty.group_key",
+	),
+	/** A held check on the Name field the search matches with HQ's quoted Name query, which lets
+	 *  an answer holding both quote marks through (`nameCheckAdmitsBothQuotes`), claimed beside
+	 *  the check's own class once the settle has chosen the field's matcher
+	 *  (`assemble.ts::claimNameChecksAdmittingBothQuotes`). */
+	nameCheckAdmitsBothQuotes: take(
+		`${S}name-check-allows-both-quote-delimiters`,
+		"schema:Assertion.test",
+	),
+	/** A held heading whose saved key names no wording, claimed beside `groupKey` once the
+	 *  document's wording is known (`assemble.ts::claimSearchHeadingsWithoutWording`). */
+	headingKeyWithoutWording: take(
+		`${S}search-heading-key-without-wording`,
 		"schema:CaseSearchProperty.group_key",
 	),
 });
@@ -1063,6 +1097,49 @@ function searchHeadingPlacement(prompts: readonly JsonCursor[]) {
 	};
 }
 
+/**
+ * Whether CommCare HQ builds a Search heading saved under `key` and `labelKey` (its `name`), and
+ * its Case Search editor keeps it. HQ's build stops on a heading with no key (`validators.py`,
+ * "invalid grouping from ungrouped search property") and on a key XML cannot carry (lxml's
+ * "All strings must be XML compatible", the key being an attribute of the suite), and on a name
+ * whose wording line `hqReadsBackSearchHeadingName` refuses; its editor deletes a heading with no
+ * name on its next save (`case_claim.js::_getProperties` skips a property with a blank name).
+ */
+function hqBuildsAndKeepsSearchHeading(
+	key: unknown,
+	labelKey: unknown,
+): boolean {
+	return (
+		typeof key === "string" &&
+		key !== "" &&
+		xmlTextIssue(key) === undefined &&
+		typeof labelKey === "string" &&
+		labelKey !== "" &&
+		hqReadsBackSearchHeadingName(labelKey)
+	);
+}
+
+/**
+ * Whether CommCare HQ's build reads back the app strings it writes under a heading's name
+ * `name`: its wording under `search_property.m<n>.<name>` and its hint under `<name>.hint`
+ * (`app_strings.py`), each one `dumps` line of the key stripped, `=` and the text
+ * (`commcare_translations.py::dumps`, which escapes a `#` in the text and none in the key).
+ * HQ's build reads each file back (`loads`): split at line breaks, each piece cut at its first
+ * `#` no backslash precedes, stripped, and a piece left with text but no `=` stops the build
+ * (`line.index('=')`, "substring not found").
+ */
+function hqReadsBackSearchHeadingName(name: string): boolean {
+	for (const key of [
+		`search_property.m0.${name}`,
+		`search_property.m0.${name}.hint`,
+	])
+		for (const piece of `${pythonStrip(key)}=text`.split("\n")) {
+			const kept = pythonStrip(piece.split(/(?<!\\)#/u)[0] ?? "");
+			if (kept !== "" && !kept.includes("=")) return false;
+		}
+	return true;
+}
+
 function readSearchGroups(
 	ctx: ReadContext,
 	module: DraftModule,
@@ -1162,13 +1239,24 @@ function readSearchGroups(
 		if (row.peek("is_group") !== true) continue;
 		const key = row.peek("group_key");
 		const labelKey = row.peek("name");
+		const nameOutside =
+			typeof labelKey !== "string" || !SEARCH_LABEL_KEY_PATTERN.test(labelKey);
 		if (
 			typeof key !== "string" ||
 			!SEARCH_GROUP_MEMBERSHIP_KEY_PATTERN.test(key) ||
-			typeof labelKey !== "string" ||
-			!SEARCH_LABEL_KEY_PATTERN.test(labelKey)
+			nameOutside
 		) {
-			row.refuseWhole(P.groupLayout, { name: String(key ?? "") });
+			const claim = !hqBuildsAndKeepsSearchHeading(key, labelKey)
+				? P.groupLayout
+				: nameOutside
+					? P.groupNameOutside
+					: P.groupKeyOutside;
+			const detail = { name: String(key ?? "") };
+			row.refuseWhole(claim, detail);
+			// Each field the heading holds stands under the heading's finding.
+			const finding = manifestFindingOf(claim, place, detail);
+			for (const member of placement.members.get(row) ?? [])
+				headingRefusals.set(member, finding);
 			refused = true;
 			continue;
 		}
@@ -1229,6 +1317,7 @@ function readSearchGroups(
 						codes,
 						searchInputGroupHintUnitId(uuid),
 					);
+		ctx.searchHeadings.push({ moduleUuid: module.uuid, key, row, place });
 		groups.push({
 			uuid,
 			label,
@@ -1451,6 +1540,7 @@ export function readSearchPrompts(
 			groupReading.grouped && headingRefusal === undefined,
 			groupReading.memberships.get(prompt),
 			savedGroupKey,
+			headingRefusal !== undefined,
 			liveCaptionKeys.has(`${prompt.peek("name")}.hint`),
 			suiteSources,
 			projectService,
@@ -1701,6 +1791,7 @@ function readPrompt(
 	grouped: boolean,
 	group: Uuid | undefined,
 	savedGroupKey: string | undefined,
+	headingRefused: boolean,
 	keepHiddenHint: boolean,
 	suiteSources: ReadonlyMap<string, string>,
 	projectService: boolean,
@@ -1871,8 +1962,17 @@ function readPrompt(
 		prompt.take("group_key", P.unmatchedGroupKey, String).value;
 	else if (group !== undefined || savedGroupKey !== undefined)
 		prompt.take("group_key", P.groupKey, String).value;
-	else if (prompt.used("group_key")) refuseWith("group_key", P.groupLayout);
-	else if (grouped) refuseWith("group_key", P.groupMissing);
+	// A member of a heading the reading refused stands under the heading's finding
+	// (`readSearchGroups`), whatever its own key.
+	else if (!headingRefused && prompt.used("group_key")) {
+		const key = prompt.peek("group_key");
+		refuseWith(
+			"group_key",
+			typeof key === "string" && xmlTextIssue(key) === undefined
+				? P.groupKeyOutside
+				: P.groupLayout,
+		);
+	} else if (grouped) refuseWith("group_key", P.groupMissing);
 	const address = canReadAddressPrompt(prompt);
 	const inputType = editorAppearance(prompt);
 	const sourceReceiver = prompt.peek("receiver_expression");
@@ -2459,12 +2559,7 @@ function readPrompt(
 								? "checkboxes"
 								: "multi-select";
 					if (translationLabel !== undefined && type !== "multi-select")
-						ctx.accounting.claimEntry(
-							{ json: cursor, key: "label" },
-							"case-search/search-choice-translation-key-label",
-							"schema:Itemset.label",
-							place,
-						);
+						ctx.searchTranslationLabels.push({ itemset: cursor, place });
 					options = {
 						kind: "query",
 						tableId,
@@ -3000,7 +3095,13 @@ function readPrompt(
 		);
 		if (validation.kind === "guard") first.derived("test", P.validationGuard);
 		else {
-			if (validation.rule !== undefined)
+			if (validation.rule !== undefined) {
+				ctx.searchChecks.push({
+					moduleUuid: module.uuid,
+					inputUuid: uuid,
+					check: first,
+					place,
+				});
 				validationRule = register(
 					"search_input_validation_rule",
 					validation.rule,
@@ -3010,6 +3111,7 @@ function readPrompt(
 					// Whether the refusal is the rule's or the message's the settle tells.
 					validation.untold,
 				);
+			}
 			if (!validationBlank) {
 				validationMessage = sourceText(ctx, validation.messages);
 				ctx.translations.set(
@@ -3525,4 +3627,42 @@ export function blankSearchFieldLabelsAreTheirNames(
 			for (const input of module.caseListConfig?.searchInputs ?? [])
 				if (input.label === "") input.label = input.name;
 	});
+}
+
+/** The patterns a Name check matches that let an answer holding both quote marks through:
+ *  any text, or text whose first letter is a letter of one case. */
+const BOTH_QUOTE_PATTERNS: ReadonlySet<string> = new Set([
+	"^.+$",
+	"^[a-z].*$",
+	"^[A-Z].*$",
+]);
+
+/**
+ * Whether a held check on a Search field lets the worker send a Name answer holding both quote
+ * marks to the quoted Name query Nova prints for a simple text field on `case_name` that the
+ * project space's own matcher does not match: a pattern test of a Search answer that admits
+ * both marks. A lowercase-letters test admits neither, except where it tests another answer.
+ */
+export function nameCheckAdmitsBothQuotes(input: SearchInputDef): boolean {
+	if (
+		input.kind !== "simple" ||
+		input.type !== "text" ||
+		input.property !== "case_name" ||
+		input.matching !== undefined ||
+		input.via !== undefined
+	)
+		return false;
+	const rule = input.validation?.rule;
+	if (
+		rule?.kind !== "matches-pattern" ||
+		typeof rule.pattern !== "string" ||
+		rule.left.kind !== "term" ||
+		rule.left.term.kind !== "input"
+	)
+		return false;
+	return (
+		BOTH_QUOTE_PATTERNS.has(rule.pattern) ||
+		(rule.pattern === "^[a-z]+$" &&
+			rule.left.term.searchInputUuid !== input.uuid)
+	);
 }

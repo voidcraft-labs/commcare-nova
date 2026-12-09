@@ -374,6 +374,14 @@ describe("writing the worker's case", () => {
 			outcome.kind === "account" ? outcome.findings.map((one) => one.code) : [],
 		).toEqual([WORKER]);
 	});
+
+	it("refuses a Save to Case block that retypes the worker's record", async () => {
+		const outcome = await readWith(basicApp(true), "case_type");
+		expect(outcome.defects).toEqual([]);
+		expect(
+			outcome.kind === "account" ? outcome.findings.map((one) => one.code) : [],
+		).toEqual(["questions/a-savetocase-retype-of-the-worker-s-record"]);
+	});
 });
 
 describe("operation-level execution of a Save to Case worker update", () => {

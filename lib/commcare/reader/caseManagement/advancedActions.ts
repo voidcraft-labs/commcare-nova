@@ -348,6 +348,10 @@ export const ADVANCED_CLAIMS = defineClaims("caseManagement.advancedActions", {
 		`${F}/update-key-holding-a-non-ascii-core-name-character`,
 		"schema:LoadUpdateAction.case_properties",
 	),
+	loadAndroidKey: take(
+		`${F}/advanced-case-property-unicode-name`,
+		"schema:LoadUpdateAction.case_properties",
+	),
 	loadWorkerKey: refuse(
 		`${F}/a-write-of-the-worker-s-record-to-a-key-no-worker-property-takes`,
 		"schema:LoadUpdateAction.case_properties",
@@ -590,6 +594,10 @@ export const ADVANCED_CLAIMS = defineClaims("caseManagement.advancedActions", {
 		`${F}/update-key-holding-a-non-ascii-core-name-character`,
 		"schema:AdvancedOpenCaseAction.case_properties",
 	),
+	openAndroidKey: take(
+		`${F}/advanced-case-property-unicode-name`,
+		"schema:AdvancedOpenCaseAction.case_properties",
+	),
 	openRepeat: take(
 		`${F}/advancedopencaseaction-repeat-context-equal-to-the-name-question`,
 		"schema:AdvancedOpenCaseAction.repeat_context",
@@ -727,6 +735,7 @@ const LOAD_PROPERTY_CLAIMS = {
 		"non-core": ADVANCED_CLAIMS.loadNonCoreKey,
 		"non-ascii": ADVANCED_CLAIMS.loadNonAsciiKey,
 	},
+	android: ADVANCED_CLAIMS.loadAndroidKey,
 };
 
 /** The worker's load's: a key no worker property takes is its own row. */
@@ -1110,6 +1119,10 @@ function readProperties(
 		readonly slash: Claim<"refuse"> | undefined;
 		/** The rows of a key outside Nova's property grammar, by `propertyNameClass`. */
 		readonly names: Readonly<Record<PropertyNameClass, Claim<"refuse">>>;
+		/** The row of a non-ASCII key Android reads and Web Apps cannot submit
+		 *  (`casePropertyName.ts::advancedCasePropertyNeedsAndroid`), which the
+		 *  action keeps as written. */
+		readonly android: Claim<"take">;
 		/** The worker's load's row of a key the worker's record takes no write to
 		 *  (`worldEntities.ts::holdsWorkerRecordWrite`); absent on every other action. */
 		readonly worker?: Claim<"refuse">;
@@ -1388,6 +1401,7 @@ function readProperties(
 
 		if (viaFacet)
 			cursor.holdMapEntry(ADVANCED_CLAIMS.loadViaFacet, "destination-facet");
+		if (unicode) cursor.holdMapEntry(claims.android, "android-name");
 		if (via !== undefined)
 			out.writes.push({
 				...(fromLinkedRecord && { fromLinkedRecord: true }),
@@ -2707,6 +2721,7 @@ function readOrdinaryAdvancedActions(
 					"non-core": ADVANCED_CLAIMS.openNonCoreKey,
 					"non-ascii": ADVANCED_CLAIMS.openNonAsciiKey,
 				},
+				android: ADVANCED_CLAIMS.openAndroidKey,
 			},
 			{ kind: "elsewhere" },
 			{ opens: true, labelScope: { repeat: configuredRepeat } },

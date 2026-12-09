@@ -204,7 +204,9 @@ export const FINDING_COPY: Readonly<
 	},
 	"case-list-registration": {
 		never:
-			"The form offered from a case list here returns through the first menu with a case the form doesn't give, or one another form reads as a different kind of case, which Nova doesn't bring in.",
+			"The form offered from a case list here returns with a search for the case it may not create, which Nova doesn't bring in.",
+		"not-yet":
+			"The form offered from a case list here returns through the first menu carrying a case another form reads as a different kind or number of cases, which Nova can't hold yet.",
 	},
 	"case-list-setup": {},
 	"case-list-sorting": {
@@ -254,8 +256,8 @@ export const FINDING_COPY: Readonly<
 			"This condition reads a value that the worker’s menu cannot use. In CommCare HQ, choose a condition that uses the information available on that menu, then bring the app in again.",
 	},
 	"display-only-forms": {
-		never:
-			"A case chosen on the first menu here would reach a form or case list that reads a different kind of case, or a different number of them, under the same name, which Nova doesn't bring in.",
+		"not-yet":
+			"A case chosen on the first menu here would reach a form or case list that reads a different number of cases under the same name, which Nova can't hold yet.",
 	},
 	expressions: {
 		never:
@@ -340,8 +342,6 @@ export const FINDING_COPY: Readonly<
 		"not-yet": "This uses a search expression, which Nova can't hold yet.",
 	},
 	"search-fields": {
-		never:
-			"Nova couldn’t read this Search group or its heading. In CommCare HQ, give the group a heading and check that each field is assigned to the right group. Then bring the app in again.",
 		"not-yet": "A search field here is set up in a way Nova can't hold yet.",
 	},
 	"search-setup": {
@@ -570,6 +570,20 @@ export const FIX_IN_HQ_SENTENCES: Readonly<
  * get past it. `findingLine` adds the name itself ("In CommCare HQ: …").
  */
 export const FIX_IN_HQ_ENTRY_SENTENCES: Readonly<Record<string, string>> = {
+	// HQ's Case Search editor never lets a person type a group's name or key:
+	// case_claim.js::search_properties.subscribe names each group
+	// group_header_<its row> and gives every field the key of the group above
+	// it whenever the list of rows changes, and ::_getProperties saves that,
+	// leaving out a field with a blank name. So adding a field and removing it
+	// again renames every group (proof/webapps/
+	// test_search_group_language_fallback.py walks it for each shape whose
+	// settings open; a group with no name stops the settings from opening).
+	"case-search/search-group-layout-unreadable":
+		"CommCare HQ can't build this Search group, or its Case Search editor can't keep it. Where this menu's Case Search settings open in CommCare HQ, you can add a search field and remove it again, and CommCare HQ names each group afresh. Save there, then bring the app in again.",
+	"questions/a-savetocase-retype-of-the-worker-s-record":
+		"A Save to Case question here gives the worker's own record a new case type. The next time the mobile worker is saved, CommCare HQ makes them a new, empty record, and what this form saved stays on the old one. In CommCare HQ, you can remove the case_type update from this Save to Case question.",
+	"menus-and-case-lists/first-menu-registration-return-without-a-compatible-case":
+		"After the form offered from this case list is sent, CommCare stops with an error, because the return reads the first menu's case and the form never has one. In CommCare HQ, you can give this menu and the registration form the first menu's case type, or move this menu out from under the first menu.",
 	"forms-and-case-writes/typed-hidden-clock-cannot-convert-in-commcare":
 		"CommCare stops this form because a Hidden Value tries to convert an input it can't read as a date. Check the input to date() in the Hidden Value's calculation in CommCare HQ.",
 	"forms-and-case-writes/form-requires-none-with-child-cases-but-no-open":

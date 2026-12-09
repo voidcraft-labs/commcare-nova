@@ -768,6 +768,50 @@ describe("the rows a block meets after its own registration", () => {
 		});
 	});
 
+	it("refuses a return through a first menu of another type from a registration that holds none of its case", async () => {
+		const household = {
+			...visit,
+			name: "Household visit",
+			fields: [
+				f({
+					kind: "text",
+					id: "notes",
+					caseWrite: { caseType: "household", property: "notes" },
+				}),
+			],
+		};
+		const doc = produce(
+			buildDoc({
+				modules: [
+					{ name: "Households", caseType: "household", forms: [household] },
+					{
+						name: "Follow up",
+						caseType: "patient",
+						forms: [{ ...visit, name: "Check in" }],
+					},
+					{ name: "Registration", caseType: "patient", forms: [register] },
+				],
+			}),
+			(draft) => {
+				const [households, followUp] = draft.moduleOrder;
+				const above = draft.modules[households as string];
+				const host = draft.modules[followUp as string];
+				if (above === undefined || host === undefined) return;
+				above.formsInMenuAbove = true;
+				host.parentModuleUuid = households;
+				host.caseListRegistrationForm = {
+					kind: "always",
+					formUuid: testUuid("reg"),
+					afterSubmit: "case-list",
+				};
+			},
+		);
+		const reading = await readMenusOf(doc);
+		expect(codesOf(reading)).toEqual([
+			"menus-and-case-lists/first-menu-registration-return-without-a-compatible-case",
+		]);
+	});
+
 	it.each(["Patients", "Registration"] as const)(
 		"reads back a list action where %s is an advanced menu, as Nova publishes it",
 		async (name) => {

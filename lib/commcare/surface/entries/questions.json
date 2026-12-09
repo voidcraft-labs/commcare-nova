@@ -4285,7 +4285,7 @@
 		"id": "questions/a-savetocase-change-of-a-case-s-type-to-a-type-that-holds-one-of-its-properties-as-another-type",
 		"area": "questions",
 		"section": "Question types",
-		"item": "a SaveToCase `case_type` row that gives a case a type whose property of a name the case's earlier type holds is of another type where an existing value would need conversion (for example, text that the later type would read as a date)",
+		"item": "a SaveToCase `case_type` row that gives a case a type whose property of a name the case's earlier type holds is of another type where an existing value would need conversion (for example, a whole number the later type reads as a date, or a date it reads as a whole number; text kept on a number or a date, a date kept as text and text beside a choice code are their own classes)",
 		"surfaceKeys": ["mug:SaveToCase"],
 		"valueClass": "type-change-to-a-type-holding-a-property-as-another-type",
 		"disposition": "HELD",
@@ -5187,6 +5187,32 @@
 			{
 				"kind": "managed-worker-record-lifecycle",
 				"named": "Step 7 excludes closing a worker’s record. Pinned Vellum, Core and HQ case processing prove a conditional close can run."
+			}
+		],
+		"platforms": {
+			"kind": "none",
+			"cell": "—"
+		},
+		"emission": {
+			"cell": "—",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "questions/a-savetocase-retype-of-the-worker-s-record",
+		"area": "questions",
+		"section": "Question types",
+		"item": "Save to Case writes the worker's own record a new case type",
+		"surfaceKeys": ["xform:model/instance//*"],
+		"valueClass": "worker-record-retype",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: broken at runtime. HQ builds the block, Web Apps sends it and HQ's server retypes the record (`update_strategy.py::SqlCaseUpdateStrategy._apply_update_action`). The next save of the mobile worker looks the record up by the worker's ID and the type `commcare-user` (`sync_usercase.py::_get_sync_usercase_helper`, `get_case_by_external_id`), finds none, and makes a second, empty record, which HQ then serves as the worker's record; every value the form saved stays on the retyped case (`proof/editors/test_save_to_case_worker_condition.py::test_a_worker_record_save_to_case_row_under_a_reserved_key_and_the_next_user_sync`)",
+		"subject": "worker-record",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "the next save of the mobile worker makes a second worker record, and HQ serves that empty record in place of the one the form retyped"
 			}
 		],
 		"platforms": {

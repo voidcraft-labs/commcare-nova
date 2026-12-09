@@ -1601,7 +1601,7 @@
 		"id": "forms-and-case-writes/first-menu-selection-used-for-different-records",
 		"area": "forms-and-case-writes",
 		"section": "Form fields",
-		"item": "one selection ID refers to different record types or different collection sizes on a reachable command",
+		"item": "one selection ID refers to different collection sizes on a reachable command",
 		"surfaceKeys": [
 			"schema:Form.form_links",
 			"schema:AdvancedForm.form_links",
@@ -1619,24 +1619,27 @@
 			"schema:AdvancedModule.case_list_session_endpoint_id"
 		],
 		"valueClass": "incompatible-first-menu-case",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: one selection ID refers to different record types or different collection sizes on a reachable command",
+		"disposition": "HELD-NEW",
+		"dispositionCell": "**HELD-NEW**: a frame HQ builds through the first menu carries its chosen case's ID ahead of the first command (`workflow.py::WorkflowHelper.get_frame_children`, matched by ID alone in `WorkflowSessionMeta.__eq__`) into a destination that reads that ID as a different number of cases (the gate's `previousTaskProjection.ts::homeSelectionConsumers`, by each datum's maximum; a destination of another case type that reads one case is `form-link-or-endpoint-through-a-first-menu-that-shares-one-case`). No CommCare runtime refuses it: Core treats the ID as chosen once its key is present (`CommCareSession.getFirstMissingDatum`), and Web Apps rebuilds the frame from the first menu and asks again (`MenuSessionFactory.rebuildSessionFromFrame`, `proof/formplayer/test_end_of_form.py::test_previous_on_a_deep_linked_first_menu_form_rebuilds_a_fresh_case_choice`). Held on both platforms by the first-menu package",
 		"subject": "display-only-forms",
+		"owner": "menus",
 		"platforms": {
-			"kind": "none",
-			"cell": "—"
+			"kind": "each",
+			"cell": "RUNS / DIFFERENT",
+			"webApps": {
+				"reading": "runs",
+				"note": "the first menu asks for its case again"
+			},
+			"android": {
+				"reading": "different",
+				"note": "the next command that reads the ID opens on the kept choice"
+			}
 		},
 		"emission": {
-			"cell": "—",
+			"cell": "form link or deep link with its first-menu selection and command",
 			"markers": []
 		},
-		"gates": [],
-		"reasons": [
-			{
-				"kind": "unrepresentable-identity",
-				"named": "one selection ID refers to different record types or different collection sizes on a reachable command"
-			}
-		]
+		"gates": []
 	},
 	{
 		"id": "forms-and-case-writes/form-links-target-the-current-form-or-a-link-cycle",
@@ -3536,21 +3539,22 @@
 			"xform:model/instance//*"
 		],
 		"valueClass": "worker-record-key-no-worker-property",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: A worker case update needs a case property key. Transaction keys such as case type and status do not belong to a generic property update.",
+		"disposition": "HELD-NEW",
+		"dispositionCell": "**HELD-NEW**: a write of the worker's record whose key HQ's build writes and no Nova write of that record names (`usercase.ts::workerRecordWriteNameAllowed`): a Save to Case `commcare-user` block's `name` row and its rows under the case's reserved words other than its name, owner, opening day, `status` and `last_modified` (`closed`, `user_id`, `case_id`, `date_modified` and the rest), and any key of a `usercase_update` or of a load of the record that the same rule leaves out and no other name class takes. CommCare runs each as it does on any other case: HQ's build checks no block's keys (`helpers/validators.py::IndexedFormBaseValidator.check_case_properties`), Core keeps every key as a property of that name (`CaseXmlParser.updateCase`, `Case.setProperty`), and HQ's server renames it on `name` and keeps the rest outside `RESTRICTED_PROPERTIES` in its properties (`update_strategy.py::SqlCaseUpdateStrategy._apply_update_action`). Nova holds the same keys on other cases (`standardCaseProperties.ts::isSavedFormCustomCaseProperty`) and not yet on the worker's record. Web Apps sends a block's `name` and `closed` rows, and the next save of the mobile worker finds and serves the same record (`proof/editors/test_save_to_case_worker_condition.py::test_a_worker_record_save_to_case_row_under_a_reserved_key_and_the_next_user_sync`). A block's `case_type` row is `questions/a-savetocase-retype-of-the-worker-s-record`",
 		"subject": "worker-record",
-		"reasons": [
-			{
-				"kind": "unrepresentable-identity",
-				"named": "A worker case update needs a case property key. Transaction keys such as case type and status do not belong to a generic property update."
-			}
-		],
+		"owner": "forms-and-case-management",
 		"platforms": {
-			"kind": "none",
-			"cell": "—"
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "runs"
+			}
 		},
 		"emission": {
-			"cell": "—",
+			"cell": "the block's row or the action's key, as written",
 			"markers": []
 		},
 		"gates": []

@@ -590,6 +590,89 @@ def test_nova_publishes_the_legacy_address_as_the_same_hq_widget(
         assert home.appearance == "address"
 
 
+LEGACY_ADDRESS_REFUSALS = (
+    "legacy-address-input-on-a-digit-led-name",
+    "legacy-address-input-with-a-required-check",
+    "legacy-address-input-beside-a-barcode-appearance",
+)
+
+
+@pytest.mark.parametrize("variant_name", LEGACY_ADDRESS_REFUSALS)
+def test_hq_editor_turns_a_legacy_address_input_nova_cannot_respell_into_another_field(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, variant_name,
+):
+    """A legacy ``input_: address`` whose field Nova cannot publish with the address appearance.
+
+    HQ builds the stored input as the address widget whatever the appearance
+    (``remote_requests.py::build_query_prompts``), but the Case Search editor
+    shows only the appearance (``case_claim.js::_getAppearance``) and saves no
+    ``input_`` beside any appearance but a choice, checkbox or date
+    (``views/modules.py::_update_search_properties``). The ordinary field moves
+    to the address appearance (``test_nova_publishes_the_legacy_address_as_the_same_hq_widget``);
+    these do not: the appearance blanks a check, keeps the barcode reader, or
+    names a widget Web Apps cannot find (``hq-search/digit-led-address-picker-does-not-mount``).
+    So no spelling Nova could publish is one the editor keeps, and the editor's
+    next save leaves a field with no address widget.
+    """
+    from proof.matrix.retain import run_bundle
+    from proof.matrix.search_address_publication import saved_receiver_source
+    from proof.observe.search_address import save_search_prompts
+
+    row = next(row for row in load_variants() if row.id == f"hq-search/{variant_name}")
+    value = row.change["value"]
+    name = value["name"]
+
+    def change(app):
+        app["cloudcare_enabled"] = True
+        app["modules"][0]["search_config"]["properties"][1] = dict(value)
+
+    document = webapps_documents["hq-search"]
+    widget = {"eval": f"""() => ({{
+        target: !!document.getElementById({name + "_mapbox"!r}),
+        picker: !!document.querySelector('[id$=_mapbox] input.mapboxgl-ctrl-geocoder--input'),
+    }})"""}
+    opening = [*steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"), steps.SCREEN]
+
+    def worker_widget(project):
+        with project.released(formplayer_runner, database=casedata.document_case_database(document)) as release:
+            run = Session(release, editor_driver).run([*opening, widget])
+        assert not run.dialogs, run.dialogs
+        return run.value(len(opening)), run.page_errors
+
+    with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
+        menu_id = save_search_prompts(project, change)
+        stored = next(field for field in operations.held_app(project.unit, project.app_id)
+                      .get_module_by_unique_id(menu_id).search_config.properties if field.name == name)
+        assert stored.input_ == "address" and stored.appearance == value.get("appearance")
+        with saved_receiver_source(project) as (_author, _credential, source):
+            [read] = run_bundle([{"id": f"{variant_name}-source", "mode": "first-read", "input": source}])
+        assert read["kind"] == "account", read
+        assert {finding["code"] for finding in read["findings"]} == {
+            "case-search/legacy-address-input-without-address-appearance",
+        }, read["findings"]
+        before = worker_widget(project) if variant_name.endswith("digit-led-name") else None
+
+        saved = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, (saved.alerts, saved.unsent)
+        kept = next(field for field in operations.held_app(project.unit, project.app_id)
+                    .get_module_by_unique_id(menu_id).search_config.properties if field.name == name)
+        after = worker_widget(project)
+        evidence(variant_name, {
+            "stored": stored.to_json(), "findings": read["findings"], "before": before,
+            "editorSave": kept.to_json(), "after": after,
+        })
+    # The stored input is the address widget HQ builds; the editor's save
+    # keeps the field and its other settings, but no address input.
+    assert not kept.input_, kept.to_json()
+    assert (kept.appearance or None) == value.get("appearance"), kept.to_json()
+    if "required" in value:
+        assert kept.required.test == value["required"]["test"], kept.to_json()
+    assert after[0]["picker"] is False, after
+    if before is not None:
+        # HQ builds the digit-led address input, and Web Apps cannot mount it.
+        assert before[0] == {"target": True, "picker": False}, before
+
+
 @pytest.mark.parametrize("clear_before", [False, True], ids=["picked", "cleared-picker"])
 def test_address_blank_checkbox_surfaces_when_lookup_receiver_refreshes(
     hq, formplayer_runner, editor_driver, webapps_documents, evidence, clear_before,
