@@ -3112,21 +3112,6 @@
 		]
 	},
 	{
-		"id": "hq-advanced/advanced-menu-following-a-modifier-letter-index-beside-two-household-links",
-		"base": "hq-advanced",
-		"entry": "menus-and-case-lists/advanced-module-nova-would-write-as-a-basic-one",
-		"standing": "not-yet",
-		"place": {
-			"kind": "menu",
-			"menu": 1,
-			"name": "Member visits"
-		},
-		"change": {
-			"op": "named",
-			"name": "advanced_menu_following_a_modifier_letter_index_beside_two_household_links"
-		}
-	},
-	{
 		"id": "hq-advanced/advanced-inline-search-with-an-excluded-prompt",
 		"base": "hq-advanced",
 		"entry": "menus-and-case-lists/advanced-inline-search-without-entry-query",
