@@ -1111,7 +1111,12 @@ A change that holds one removes its line.
   on each, or as text on one and a number on another, where a text answer stays its text.
   Case Management's change of the form's own case after such a create is not among them: the gate
   admits it whatever kind the other type holds its properties as, and the reading claims neither
-  entry for it (`caseManagement/__tests__/typeChangeMet.test.ts`). No row names that shape yet.
+  entry for it (`caseManagement/__tests__/typeChangeMet.test.ts`): it reads under Case Management's
+  own update rows, as any own change does. Both platforms walk it where the other type declares the
+  property nowhere (`proof/formplayer/test_type_met.py`, `proof/android/test_type_met.py`): HQ's
+  build appends the own block after both Save to Case blocks, and a device and HQ write the answer
+  on the case whatever type the create left it. A walk where the other type declares the property
+  as another kind is not written yet.
 - **A Save to Case update, close or link that names its case by a type the case does not hold**,
   with no change of its type before it (a link's `case_type` other than the menu's case type, an
   update of a case a create of the form makes as another type): one finding at the block under
