@@ -2150,6 +2150,22 @@ describe("an override of a generated media key in `translations`", () => {
 		]);
 	});
 
+	// A value that starts as a web address but does not parse is neither an
+	// address the reading keeps nor a file it packages: it stays not yet held
+	// under the same entry as a NUL and a left-out ordinary file.
+	it.each(["https://", "http://a b"])(
+		"leaves an icon override %j that is no address and no packaged file not yet held",
+		async (value) => {
+			const outcome = await readWithMedia(app(), (json) => {
+				json.modules[0].media_image = { en: MENU_ICON, es: MENU_ICON };
+				overriding(json, { "modules.m0.icon": value });
+			});
+			expect(findings(outcome)).toEqual([
+				"application-and-settings/translations-generated-navigation-file-not-packaged",
+			]);
+		},
+	);
+
 	it.each([
 		"not-an-installation-file",
 		"./lookup.mp3",
