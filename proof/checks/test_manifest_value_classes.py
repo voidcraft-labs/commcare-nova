@@ -9009,16 +9009,16 @@ def _held_new():
         body="""<select1 ref="/data/s"><item><value>a'b"c</value></item><item><value>a'b</value></item></select1>""",
     )
     named = _form(data="<q/>").replace(b"<data ", b'<visit uiVersion="1" ').replace(b"</data>", b"</visit>")
-    def owner_form(create, leaf, case_id, guard=None):
+    def owner_form(create, leaf, case_id, guard=None, extra="", guard_updates="<case_type/>"):
         """A Save to Case block ``change`` whose ``leaf`` owner row has a condition; with ``guard``, a Save to Case
         block ``guard`` beside it whose case ID is the change's only where ``guard``'s checks hold, as HQ's form
-        builder keeps Nova's text guard."""
+        builder keeps Nova's text guard, updating ``guard_updates``; ``extra`` binds after the owner's."""
         start = "<create><owner_id/></create>" if create and leaf == "create" else (
             "<create><case_type/></create>" if create else ""
         )
         update = "<update><owner_id/></update>" if leaf == "update" else ""
         guard_data = "" if guard is None else (
-            f'<guard vellum:role="SaveToCase" vellum:case_type="household">{case}<update><case_type/></update>'
+            f'<guard vellum:role="SaveToCase" vellum:case_type="household">{case}<update>{guard_updates}</update>'
             "</case></guard>"
         )
         guard_bind = "" if guard is None else (
@@ -9031,7 +9031,7 @@ def _held_new():
             model=f'<bind nodeset="/data/change/case/{leaf}/owner_id" relevant="/data/q &gt; 5" calculate="/data/q"/>'
                   + (f'<setvalue event="xforms-ready" ref="/data/change/case/@case_id" value="{case_id}"/>'
                      if create else f'<bind nodeset="/data/change/case/@case_id" calculate="{case_id}"/>')
-                  + guard_bind,
+                  + guard_bind + extra,
         )
 
     guarded_owner = "current()/../../../change/case/create/owner_id"
@@ -9042,15 +9042,44 @@ def _held_new():
     alias = owner_form(True, "create", "'household-01'")
     alias_guarded = owner_form(True, "create", "'household-01'", requires_owner)
     always_present = alias_guarded.replace(b"/data/q &gt; 5", b"( true() )")
+    fresh = owner_form(True, "create", "uuid()")
     fresh_guarded = owner_form(True, "create", "uuid()", requires_owner)
+    fresh_skipping = owner_form(True, "create", "uuid()", f"({skips_owner})")
     alias_skipping = owner_form(True, "create", "'household-01'", f"({skips_owner})")
+    # Core refuses a blank case ID on any block (``CaseXmlParserUtil.validateMandatoryProperty``), whatever it
+    # updates: the requiring block need not be Nova's guard in name or shape.
+    guard_updates_more = owner_form(
+        True, "create", "'household-01'", requires_owner, guard_updates="<case_type/><checked/>",
+    )
+
+    def sent_on(condition, where="/data"):
+        """The requiring block's sending under ``condition`` on the node at ``where``."""
+        return owner_form(
+            True, "create", "'household-01'", requires_owner,
+            extra=f'<bind nodeset="{where}" relevant="{condition}"/>',
+        )
+
+    # Both blocks under one condition wider than the owner's: the guard goes with a blank case ID where it
+    # holds and the owner's does not.
+    shared_wider = sent_on("/data/q &gt; 1")
+    # Both blocks under the owner's own condition: the guard never goes without the owner.
+    shared_same = sent_on("/data/q &gt; 5")
+    # The guard under a condition of its own the create does not share: the form does not show it goes
+    # without the owner.
+    guard_own = sent_on("/data/q &gt; 5", "/data/guard/case")
     update_owner = owner_form(False, "update", "'household-01'")
     owner_key, owner_site = "xform:model/bind@relevant", "bind[1]/@relevant"
     return {
         "questions/savetocase-owner-condition-on-an-aliased-create": (
             refused("form", alias_guarded, owner_key, owner_site),
             refused("form", fresh_guarded, owner_key, owner_site),
+            refused("form", guard_updates_more, owner_key, owner_site),
+            refused("form", shared_wider, owner_key, owner_site),
+            accepted("form", shared_same, owner_key, owner_site),
+            accepted("form", guard_own, owner_key, owner_site),
             accepted("form", alias, owner_key, owner_site),
+            accepted("form", fresh, owner_key, owner_site),
+            accepted("form", fresh_skipping, owner_key, owner_site),
             accepted("form", alias_skipping, owner_key, owner_site),
             accepted("form", always_present, owner_key, owner_site),
             accepted("form", update_owner, owner_key, owner_site),

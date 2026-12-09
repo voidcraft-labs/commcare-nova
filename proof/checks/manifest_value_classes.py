@@ -14637,15 +14637,33 @@ def _requires_text(check, context, path):
     )
 
 
+def _relevance_holders(form, element):
+    """The nodes at and above ``element`` in the main instance whose bind carries a ``relevant``, each with that
+    condition's tree (``expression_tree``): where any is false, Core leaves ``element`` out of the submission."""
+    found = {}
+    while element is not None and element in form.paths:
+        bind = form.bind(form.paths[element])
+        if bind is not None and bind.get("relevant"):
+            found[element] = expression_tree(bind.get("relevant"))
+        element = element.getparent()
+    return found
+
+
 def conditioned_aliased_create_owner(use, manifest):
     """``questions/savetocase-owner-condition-on-an-aliased-create``: a condition other than ``true()`` on a Save to
-    Case create's owner row, beside a Save to Case block whose case ID is blank unless that owner holds text,
-    ``if(<checks>, <case id>, '')`` with ``string-length(<the owner>) > 0`` among the checks joined by ``and``, as
-    HQ's form builder keeps a text guard Nova wrote before the owner had its condition. Where the condition is
-    false the owner row is left out, the guard's block goes with a blank case ID, and Core refuses the submission
-    (``CaseXmlParserUtil.validateMandatoryProperty``; ``proof/editors/test_remaining_save_to_case.py::
+    Case create's owner row, beside another Save to Case block that is sent where the owner is left out and whose
+    case ID is then blank: ``if(<checks>, <case id>, '')`` with ``string-length(<the owner>) > 0`` among the checks
+    joined by ``and``, as HQ's form builder keeps a text guard Nova wrote before the owner had its condition, or as
+    any author writes one. Where the owner is left out that block goes with a blank case ID, and Core refuses the
+    submission (``CaseXmlParserUtil.validateMandatoryProperty``; ``proof/editors/test_remaining_save_to_case.py::
     test_existing_case_with_conditional_create_owner_and_saved_owner_guard``), whatever the create's own case ID.
-    A guard that skips the owner's check where the condition is false (Nova's own print) or no guard at all leaves
+
+    The block is sent where the owner is left out when every condition that can leave the block out also stands
+    above the owner (the same node, so the create is never sent without it), and the owner's own condition and
+    the conditions above it are not all among the block's (compared as written): otherwise the block is left out
+    with the owner and no blank case ID is sent, or the form says nothing either way, and the owner's condition
+    is not this class. Both are the reader's test (``saveToCase.ts::ownerLeftOutBesideRequiringBlock``). A guard
+    that skips the owner's check where the condition is false (Nova's own print) or no such block at all leaves
     the condition one Nova holds (``proof/editors/test_save_to_case_owner_condition.py``)."""
     form, bind, node = _bind(use)
     if form is None:
@@ -14659,23 +14677,34 @@ def conditioned_aliased_create_owner(use, manifest):
     holder = case.getparent() if case is not None else None
     if holder is None or holder.get(f"{{{VELLUM}}}role") != "SaveToCase" or holder not in form.paths:
         return False
-    if expression_tree(bind.get("relevant")) == ["call", "true", []]:
+    condition = expression_tree(bind.get("relevant"))
+    if condition == ["call", "true", []]:
         return False
     owner = f"{form.paths[holder]}/case/create/owner_id"
-    for guard, path in form.paths.items():
-        if guard is holder or guard.get(f"{{{VELLUM}}}role") != "SaveToCase":
+    above_owner = _relevance_holders(form, create)
+    owner_needs = [*_conjuncts(condition), *(part for tree in above_owner.values() for part in _conjuncts(tree))]
+    for block, path in form.paths.items():
+        if block is holder or block.get(f"{{{VELLUM}}}role") != "SaveToCase":
             continue
-        guard_id = f"{path}/case/@case_id"
-        target = form.bind(guard_id)
+        block_id = f"{path}/case/@case_id"
+        target = form.bind(block_id)
         tree = expression_tree((target.get("calculate") or "") if target is not None else "")
-        if (
+        if not (
             isinstance(tree, list)
             and tree[:2] == ["call", "if"]
             and len(tree[2]) == 3
             and tree[2][2] == ["text", ""]
-            and any(_requires_text(check, guard_id, owner) for check in _conjuncts(tree[2][0]))
+            and any(_requires_text(check, block_id, owner) for check in _conjuncts(tree[2][0]))
         ):
-            return True
+            continue
+        block_case = next((child for child in _children(block) if child.tag == f"{{{CASE}}}case"), block)
+        above_block = _relevance_holders(form, block_case)
+        if not set(above_block) <= set(above_owner):
+            continue
+        block_needs = [part for tree in above_block.values() for part in _conjuncts(tree)]
+        if all(part in block_needs for part in owner_needs):
+            continue
+        return True
     return False
 
 
