@@ -121,6 +121,9 @@ FAMILIES = {
         # The function vectors Core's answers are recorded for (FunctionVectorRuntimeTest), the golden Preview and
         # the case store are held to.
         _script("function-vectors", "emit-function-vectors.ts"),
+        # One local archive whose streamed lookup rows put its suite past 16 MiB, which
+        # proof/native/test_large_device_lookup.py installs in Core.
+        _script("large-device-lookup", "emit-large-device-lookup.ts"),
         _script("localization", "emit-localization-evidence.ts"),
         _script("location", "emit-location-evidence.ts"),
         _script("lookup", "emit-lookup-evidence.ts"),
