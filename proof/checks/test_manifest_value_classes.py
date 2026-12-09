@@ -8856,8 +8856,9 @@ def _held_new():
             refused("app", basic_worker_update("notaЖ"), update_map, updates.replace("update_case", "usercase_update")),
             accepted("app", basic_worker_update("note"), update_map,
                      updates.replace("update_case", "usercase_update"), standing=manifest_usage.HELD),
+            # Not Android's: the worker key class Nova does not hold yet.
             accepted("app", basic_worker_update("aⅣ"), update_map,
-                     updates.replace("update_case", "usercase_update"), standing=manifest_usage.REFUSED),
+                     updates.replace("update_case", "usercase_update"), standing=manifest_usage.HELD_NEW),
         ),
         "forms-and-case-writes/basic-child-android-case-property-name": (
             refused("app", child_update("größe"), child_map, children),
