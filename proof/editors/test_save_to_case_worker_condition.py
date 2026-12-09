@@ -1698,6 +1698,7 @@ def test_a_worker_record_save_to_case_row_under_a_reserved_key_and_the_next_user
         ) as served:
             record_id = served.usercase_id
             assert record_id
+            # What HQ keeps of the run is read inside it: the run's fork puts the unit back once it ends.
             with served.run(key):
                 web = apps.web(formplayer_runner, served)
                 screen = web.navigate(["0"])
@@ -1713,33 +1714,33 @@ def test_a_worker_record_save_to_case_row_under_a_reserved_key_and_the_next_user
                 start = len(served.hq.submissions)
                 result = web.submit(screen["session_id"], {offered["/data/decision"]["ix"]: "save"})
                 assert result["status"] == "success", result
-            [submitted] = served.hq.submissions[start:]
-            [block] = etree.fromstring(submitted.instance).iter(f"{{{CASE}}}case")
-            assert block.get("case_id") == record_id
-            assert block.findtext(f"{{{CASE}}}update/{{{CASE}}}{key}") == value
+                [submitted] = served.hq.submissions[start:]
+                [block] = etree.fromstring(submitted.instance).iter(f"{{{CASE}}}case")
+                assert block.get("case_id") == record_id
+                assert block.findtext(f"{{{CASE}}}update/{{{CASE}}}{key}") == value
 
-            def worker_record(case_id):
-                case = CommCareCase.objects.get_case(case_id, served.domain)
-                return {"caseId": case.case_id, "type": case.type, "name": case.name, "closed": case.closed,
-                        "externalId": case.external_id, "properties": dict(case.case_json)}
+                def worker_record(case_id):
+                    case = CommCareCase.objects.get_case(case_id, served.domain)
+                    return {"caseId": case.case_id, "type": case.type, "name": case.name, "closed": case.closed,
+                            "externalId": case.external_id, "properties": dict(case.case_json)}
 
-            received = worker_record(record_id)
-            with served.unit.committing(), served.operation(f"sync-worker-after-{key}", b"case-write"):
-                sync_usercases(served.worker, served.domain, sync_call_center=False)
-            kept = worker_record(record_id)
-            found = CommCareCase.objects.get_case_by_external_id(served.domain, served.worker.get_id, "commcare-user")
-            served_record = served.worker.get_usercase_id()
-            record = {"key": key, "received": received, "afterSync": kept,
-                      "lookedUp": None if found is None else worker_record(found.case_id), "served": served_record}
-            write_evidence(f"worker-record-{key}-and-user-sync", record)
-            assert received["properties"]["visits"] == "updated", record
-            if key == "case_type":
-                # HQ retypes the record, the sync finds no commcare-user record for the worker and makes a second
-                # one, and HQ serves the worker that new, empty record.
-                assert received["type"] == value and kept["type"] == value and not kept["closed"], record
-                assert found is not None and found.case_id != record_id, record
-                assert served_record == found.case_id and "visits" not in found.case_json, record
-            else:
-                # The record keeps its type, so the sync finds it again and HQ serves the same record.
-                assert received["type"] == kept["type"] == "commcare-user" and not kept["closed"], record
-                assert found is not None and found.case_id == record_id == served_record, record
+                received = worker_record(record_id)
+                with served.unit.committing(), served.operation(f"sync-worker-after-{key}", b"case-write"):
+                    sync_usercases(served.worker, served.domain, sync_call_center=False)
+                kept = worker_record(record_id)
+                found = CommCareCase.objects.get_case_by_external_id(served.domain, served.worker.get_id, "commcare-user")
+                served_record = served.worker.get_usercase_id()
+                record = {"key": key, "received": received, "afterSync": kept,
+                          "lookedUp": None if found is None else worker_record(found.case_id), "served": served_record}
+                write_evidence(f"worker-record-{key}-and-user-sync", record)
+                assert received["properties"]["visits"] == "updated", record
+                if key == "case_type":
+                    # HQ retypes the record, the sync finds no commcare-user record for the worker and makes a second
+                    # one, and HQ serves the worker that new, empty record.
+                    assert received["type"] == value and kept["type"] == value and not kept["closed"], record
+                    assert found is not None and found.case_id != record_id, record
+                    assert served_record == found.case_id and "visits" not in found.case_json, record
+                else:
+                    # The record keeps its type, so the sync finds it again and HQ serves the same record.
+                    assert received["type"] == kept["type"] == "commcare-user" and not kept["closed"], record
+                    assert found is not None and found.case_id == record_id == served_record, record
