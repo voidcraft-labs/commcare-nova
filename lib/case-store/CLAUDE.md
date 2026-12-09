@@ -572,11 +572,42 @@ When Core’s `date()` reads a restored case leaf, its text uses JavaRosa’s
 calendar syntax. For instance, a saved `2024-01-02T01:00:00Z` yields
 January 2 at the case date boundary. The offset moves its clock. PostgreSQL’s
 own date parser accepts terms such as `tomorrow` that Core refuses, so the case
-SQL compiler reads the selected text through `public.nova_device_date_text`.
+SQL compiler reads the selected text through `public.nova_device_date_parts`.
 An actual number still takes the device’s epoch-day path. The date helper and
 decimal printer are installed before the application rolls out and leave case
 rows unchanged. An application rollback can retain both routines and the
 modifier column.
+
+### Device functions that fail run per row
+
+A device function that fails on a value an author can write is `VOLATILE`
+(`20261211032000_device_raising_functions_per_row`, whose
+`RAISING_DEVICE_FUNCTIONS` names them: the text argument, `selected-at`,
+`sort-by`, `join-chunked`, `checksum`, `id-compress`, `weighted-checklist`,
+`json-property` and the date parser with the SQL function over it). Postgres folds an
+`IMMUTABLE` call whose arguments are decided before the query runs, a bound
+parameter included, while it plans the statement, and evaluates a `STABLE`
+one while estimating a comparison with a column or as a filter checked
+before the first row; only a `VOLATILE` call waits for a row. A device
+evaluates a case list's filter, columns and sort keys per case, so a list
+with no cases is empty even where a call fails for every case. Every other
+device function keeps `IMMUTABLE` and raises only for an operation or a byte
+length the compiler never passes, or, for `nova_device_utf16_text`, a U+0000,
+which only `json-property` produces (from a `\u0000` escape). Postgres text
+cannot hold it, so there a list with a case fails where Core answers; a list
+with none is empty, as `json-property` is `VOLATILE`.
+A list filter condition that reads nothing of the listed case runs once
+before the first row whatever its functions' volatility, so the list and count
+reads compile the filter through `sql/compilePredicate.ts::compileListFilter`,
+which evaluates such a condition per row.
+None of the volatile functions may back an index, a constraint or a generated
+column, which Postgres requires to be `IMMUTABLE`: a function that must back
+one keeps an `IMMUTABLE` body that answers every value, and the failure
+moves to a `VOLATILE` function that calls it.
+`postgres/__tests__/raisingFunctions.postgres.test.ts` holds the three
+classes to what each does, every failing family to an empty list and a
+failing one, the catalog's volatility to this list, and the list read to its
+tenant index with the functions evaluated per row as with them folded.
 
 ### Ordered Preview selections
 

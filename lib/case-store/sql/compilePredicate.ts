@@ -123,14 +123,15 @@ import {
 	typeOf,
 } from "@/lib/domain/expression/typeChecker";
 import type {
+	CheckPath,
 	ComparisonKind,
 	Expression as DomainExpression,
 	MultiSelectQuantifier,
 	PropertyRef,
 	Term,
 } from "@/lib/domain/expression/types";
-import { isConditionArm } from "@/lib/domain/expression/types";
-import { walkPropertyRefs } from "@/lib/domain/expression/walk";
+import { isConditionArm, isRelationPath } from "@/lib/domain/expression/types";
+import { walkExpression, walkPropertyRefs } from "@/lib/domain/expression/walk";
 import { SYSTEM_DATETIME_CASE_PROPERTIES } from "@/lib/domain/standardCaseProperties";
 import { CaseSearchUnavailableError } from "../searchRequest";
 import {
@@ -220,6 +221,89 @@ const GEOPOINT_CENTER_NUMBER_PATTERN = `${GEOPOINT_NUMBER_PATTERN}(?:[eE][+-]?[0
 const GEOPOINT_CENTER_PATTERN = `^${GEOPOINT_CENTER_NUMBER_PATTERN} ${GEOPOINT_CENTER_NUMBER_PATTERN}(?: ${GEOPOINT_METADATA_PATTERN} ${GEOPOINT_METADATA_PATTERN})?$`;
 const SQL_ASCII_WHITESPACE = "[ \t\n\u000b\f\r]";
 const GEOPOINT_RAW_CENTER_PATTERN = `^(?:${SQL_ASCII_WHITESPACE}*${GEOPOINT_CENTER_NUMBER_PATTERN}${SQL_ASCII_WHITESPACE}+${GEOPOINT_CENTER_NUMBER_PATTERN}(?:${SQL_ASCII_WHITESPACE}+${GEOPOINT_METADATA_PATTERN}${SQL_ASCII_WHITESPACE}+${GEOPOINT_METADATA_PATTERN})?${SQL_ASCII_WHITESPACE}*|${SQL_ASCII_WHITESPACE}*${GEOPOINT_CENTER_NUMBER_PATTERN}${SQL_ASCII_WHITESPACE}*,${SQL_ASCII_WHITESPACE}*${GEOPOINT_CENTER_NUMBER_PATTERN}${SQL_ASCII_WHITESPACE}*)$`;
+
+/**
+ * A list's filter, evaluated per case as a device evaluates it: Core expands
+ * the case nodeset with the filter as its predicate, so a list with no cases
+ * evaluates none of it. Postgres runs a WHERE conjunct that reads no column of
+ * the row once, before the first row (a one-time filter), and with it every
+ * subquery the compiler builds for that conjunct, so a call there that fails
+ * (`date('abc')`, whose date parser the compiler reads through a subquery)
+ * failed a list with no cases even where the function is VOLATILE. Each
+ * top-level conjunct that reads nothing of the listed case is evaluated inside
+ * a subquery over the row instead. That subquery reads the row's ID in its own
+ * WHERE: Postgres replaces a derived table's output that nothing reads with a
+ * null (`remove_unused_subquery_outputs`), which would leave the subquery
+ * reading no row and run it once, before the first row, after all. The derived
+ * table's OFFSET keeps the test from being pushed into it, and its output
+ * carries no NOT NULL constraint for the planner to decide the test with.
+ * A conjunct that reads the row already runs
+ * per row and keeps its form, and with it its index scans and semi-joins, as
+ * does `match-all` and `match-none`. HQ's Search (`search`) runs the query as
+ * a whole and fails it whatever the rows, so its filter compiles as written.
+ */
+export function compileListFilter(
+	pred: DomainExpression,
+	ctx: PredicateCompileContext,
+): Expression<SqlBool> {
+	if (ctx.reading === "search") return compilePredicate(pred, ctx);
+	const conjuncts = topLevelConjuncts(pred);
+	const runsPerRow = (conjunct: DomainExpression) =>
+		conjunct.kind === "match-all" ||
+		conjunct.kind === "match-none" ||
+		readsListedCase(conjunct);
+	if (conjuncts.every(runsPerRow)) return compilePredicate(pred, ctx);
+	return eb.and(
+		conjuncts.map((conjunct) => {
+			const condition = compilePredicate(conjunct, ctx);
+			return runsPerRow(conjunct)
+				? condition
+				: sql<SqlBool>`(select ${condition}
+					from (select ${sql.ref(`${ctx.anchorAlias}.case_id`)} as id offset 0) as listed_case
+					where listed_case.id is not null)`;
+		}),
+	);
+}
+
+function topLevelConjuncts(pred: DomainExpression): DomainExpression[] {
+	return pred.kind === "and" ? pred.clauses.flatMap(topLevelConjuncts) : [pred];
+}
+
+/** Whether a condition reads the case it lists: a property of it or of a case
+ *  related to it, its type or its index. A query of other cases (`cases`)
+ *  reads the listed case only through a property marked `listedCase`. */
+function readsListedCase(condition: DomainExpression): boolean {
+	const queries: CheckPath[] = [];
+	const inQuery = (path: CheckPath) =>
+		queries.some(
+			(query) =>
+				query.length < path.length &&
+				query.every((step, index) => path[index] === step),
+		);
+	let reads = false;
+	walkExpression(condition, {
+		visitExpression: (node, path) => {
+			if (inQuery(path)) return;
+			if (node.kind === "cases") queries.push(path);
+			else if (
+				node.kind === "exists" ||
+				node.kind === "missing" ||
+				(node.kind === "count" && isRelationPath(node.via))
+			)
+				reads = true;
+		},
+		visitTerm: (term, path) => {
+			if (term.kind === "prop" && (term.listedCase || !inQuery(path)))
+				reads = true;
+			else if (
+				!inQuery(path) &&
+				(term.kind === "case-row-type" || term.kind === "case-index")
+			)
+				reads = true;
+		},
+	});
+	return reads;
+}
 
 /** Compile a `DomainExpression` to a Kysely `Expression<SqlBool>`. */
 export function compilePredicate(
