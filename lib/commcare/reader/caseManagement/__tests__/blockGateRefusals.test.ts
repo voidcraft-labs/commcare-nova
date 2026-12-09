@@ -1381,6 +1381,54 @@ it("keeps a positioned update before the managed block when their target IDs can
 	).toMatchObject({ target: change.target, writes: change.writes });
 });
 
+it.each([
+	["renames", { rename: term(literal("Authored name")) }],
+	["closes", { action: "close" }],
+])(
+	"holds a positioned block that %s a case the managed own change also renames",
+	async (_what, facet) => {
+		const change = update({
+			target: { kind: "expression", expr: term(literal("patient-01")) },
+			writes: [
+				{ property: "outcome", value: term(literal("authored outcome")) },
+			],
+			...facet,
+		});
+		const position = testUuid("authored-case-coupled");
+		const managed = {
+			...own,
+			name: answer,
+			placement: { kind: "basic", slot: "own" },
+		} as const;
+		const doc = produce(app("followup", [managed, change]), (draft) => {
+			draft.fields[position] = {
+				kind: "case_change",
+				id: "save_outcome",
+				uuid: position,
+				operationUuid: change.uuid,
+			};
+			draft.fieldParent[position] = FORM;
+			draft.fieldOrder[FORM].splice(1, 0, position);
+		});
+		expect(gateCodes(doc)).toEqual([]);
+		const outcome = await readBack(doc);
+		expect(outcome.defects).toEqual([]);
+		if (outcome.kind !== "read") throw Error(JSON.stringify(outcome.findings));
+		expect(
+			outcome.draft.doc.forms[FORM].caseOperations?.find(
+				(operation) => operation.uuid === change.uuid,
+			),
+		).toMatchObject({ action: change.action, target: change.target });
+		expect([...outcome.claims.records()]).toContainEqual(
+			expect.objectContaining({
+				entry:
+					"questions/a-positioned-case-change-coupled-to-an-hq-case-action",
+				standing: "held",
+			}),
+		);
+	},
+);
+
 it.each([false, true])(
 	"keeps fixed Text before the managed answer (positioned: %s)",
 	async (positioned) => {

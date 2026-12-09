@@ -43,7 +43,7 @@ def _open_followup(web, title):
 
 
 def _worker(unit, app_id, document, runner, stage, cases, *, title="Followup", note_relevance=False,
-            case_name=None, close_when=None, managed_close_when=None):
+            case_name=None, close_when=None, managed_close_when=None, written="note"):
     from corehq.form_processor.models import CommCareCase
 
     observations = {}
@@ -82,12 +82,14 @@ def _worker(unit, app_id, document, runner, stage, cases, *, title="Followup", n
                 root = etree.fromstring(submission.instance)
                 selected_blocks = [block for block in root.iter(f"{CASE_NS}case") if block.get("case_id") == CASE_ID]
                 writes = [
-                    value.text for block in selected_blocks for value in block.findall(f"{CASE_NS}update/{CASE_NS}note")
+                    value.text for block in selected_blocks
+                    for value in block.findall(f"{CASE_NS}update/{CASE_NS}{written}")
                 ]
                 assert writes == notes, etree.tostring(root)
                 assert len(selected_blocks) == blocks, etree.tostring(root)
                 observed = CommCareCase.objects.get_case(CASE_ID, served.domain)
-                assert observed.get_case_property("note") == final
+                kept = observed.external_id if written == "external_id" else observed.get_case_property(written)
+                assert kept == final, (written, kept, etree.tostring(root))
                 if close_when is not None:
                     expected = ([0] if visited in close_when else []) + (
                         [1] if managed_close_when and visited in managed_close_when else []
@@ -102,8 +104,7 @@ def _worker(unit, app_id, document, runner, stage, cases, *, title="Followup", n
                         for node in block.findall(f"{CASE_NS}update/{CASE_NS}case_name")
                     ] == [case_name], etree.tostring(root)
                 observations[branch] = {
-                    "writes": writes, "case": CASE_ID, "final": observed.get_case_property("note"),
-                    "blocks": len(selected_blocks),
+                    "writes": writes, "case": CASE_ID, "final": kept, "blocks": len(selected_blocks),
                 }
     return observations
 
@@ -275,6 +276,40 @@ def test_an_authored_update_precedes_case_management_for_the_same_case(
     evidence("own-case-overlap", {
         "ordinary": ordinary, "paired": paired, "positioned": positioned, "authoredOnly": authored_only, **fixed,
     })
+
+
+def test_an_authored_external_id_precedes_case_management_for_the_same_case(
+    hq, core_runner, formplayer_runner, formplayer_documents, editor_driver, evidence,
+):
+    """HQ's Case Management tab saves the household's external id from ``visit_note``, and a Save to Case block HQ's
+    form builder keeps writes it from ``new_member`` earlier in the form. Formplayer sends both blocks in the form's
+    order and HQ's server applies both updates in that order (``casexml/apps/case/xform.py::order_updates``), so the
+    appended block's row stands where it is sent, blank included; Nova reads, publishes and reads back both after
+    HQ's editors save the form."""
+    from proof.matrix.registry import named_change
+
+    document = formplayer_documents[BASE]
+    configuration = document.exports["minimum"].configuration.hq()
+    configuration = replace(configuration, privileges=configuration.privileges | {"VELLUM_SAVE_TO_CASE"})
+    with hq_check(configuration) as (unit, _):
+        with unit.operation("own-case-external-id:source", BASE.encode()):
+            app_id, refusal, _ = publish.create_authored(unit, document)
+            assert refusal is None
+        authoring = Authoring(unit, {}, base=BASE, operation=unit.operation)
+        named_change("save_to_case_external_id_beside_own")(authoring, app_id)
+        controls = [
+            ("yes", [AUTHORED, MANAGED], MANAGED, 2),
+            ("no", [AUTHORED, None], "", 2),
+        ]
+        observed = {"source": _worker(
+            unit, app_id, document, formplayer_runner, "external-id", controls, written="external_id",
+        )}
+        title = _republish_overlap(unit, app_id, "external-id", editor_driver, evidence)
+        observed["reopened"] = _worker(
+            unit, app_id, document, formplayer_runner, "external-id-reopened", controls, title=title,
+            written="external_id",
+        )
+    evidence("own-case-external-id-overlap", observed)
 
 
 @pytest.mark.parametrize("scope", [

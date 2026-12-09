@@ -160,7 +160,7 @@ SEARCH_DETAIL_PROJECTIONS = {
 PARENT_USER_WRITE = "forms-and-case-writes/update-key-through-a-typed-user-index"
 CONDITIONAL_WORKER_UPDATE = "questions/savetocase-update-case-id-xpath"
 REPEATED_WORKER_UPDATE = "questions/savetocase-inside-a-repeat"
-HELD_REPEATED_WORKER_UPDATE = "questions/a-savetocase-update-of-commcare-user-under-a-condition-or-inside-a-repeat"
+NESTED_WORKER_UPDATE = "questions/a-savetocase-update-of-commcare-user-under-a-condition-or-inside-a-repeat"
 TWO_PARENT_LINKS_PROMPT = "case-search/prompt-key-matching-two-parent-links"
 PARENT_PROMPT_SHAPES = {
     DIRECT_PARENT_PROMPT: direct_parent_text_prompt_key,
@@ -1074,7 +1074,7 @@ def _forms_variant_uses(found, held, entries):
         RETYPE_OLD_EDITOR_LABEL, DIRECT_CREATE_EDITOR_LABEL, BASIC_OWN_TEXT_OVERLAP, BASIC_WORKER_TEXT_OVERLAP, LOOKUP_COUNT, BARE_LOOKUP_COUNT, GUARDED_LOOKUP_FALLBACK, ITEMSET_FILTER, ITEMSET_PREDICATE, HELD_AVAILABLE_CASES, QUERIED_CHOICES,
         PARENT_USER_WRITE, FIRST_ADVANCED_PARENT_WRITE, *UNBOUND_WRITES.values(), ORDERED_LINK_WRITE,
         *REGISTRATION_ENTRIES, *RETYPE_ENTRIES,
-        CONDITIONAL_WORKER_UPDATE, REPEATED_WORKER_UPDATE, HELD_REPEATED_WORKER_UPDATE, LATER_OWNER_ON_CREATE,
+        CONDITIONAL_WORKER_UPDATE, REPEATED_WORKER_UPDATE, NESTED_WORKER_UPDATE, LATER_OWNER_ON_CREATE,
         PASSIVE_LABEL_WRITE, EARLIER_OR_OPEN_PASSIVE_LABEL, GROUPED_PASSIVE_LABEL, REPEATED_PASSIVE_LABEL, OTHER_ADVANCED_LABEL, UNICODE_PRIMARY_ROOT, TYPED_CREATE, CALCULATED_CREATE_TYPE, CHOSEN_CREATE_TYPE_WITH_LABEL, SHARED_WHOLE_NUMBER_KEY, KEYED_REPEAT_BESIDE_ROOT_CLOSE,
         SECONDARY_UNICODE_WRITE, CYRILLIC_WRITE, BASIC_WORKER_WRITE,
     }.intersection(entries)
@@ -1209,7 +1209,7 @@ def _forms_variant_uses(found, held, entries):
                 and save_to_case_before_optional_own_update(use)):
             block = manifest_usage.Use("mug:SaveToCase", use.artifact, use.where.rsplit("/", 1)[0], at)
             yield Decided(block, manifest_usage.HELD, (by_id[BASIC_OWN_TEXT_OVERLAP],))
-        if (wanted.intersection((CONDITIONAL_WORKER_UPDATE, REPEATED_WORKER_UPDATE, HELD_REPEATED_WORKER_UPDATE))
+        if (wanted.intersection((CONDITIONAL_WORKER_UPDATE, REPEATED_WORKER_UPDATE, NESTED_WORKER_UPDATE))
                 and use.key == "vellum-markup:model/instance//*@vellum:role"):
             shape = worker_record_save_to_case_shape(use)
             block = manifest_usage.Use("mug:SaveToCase", use.artifact, use.where.rsplit("/", 1)[0], at)
@@ -1217,8 +1217,8 @@ def _forms_variant_uses(found, held, entries):
                 yield Decided(block, manifest_usage.HELD, (by_id[CONDITIONAL_WORKER_UPDATE],))
             elif shape == "repeat" and REPEATED_WORKER_UPDATE in wanted:
                 yield Decided(block, manifest_usage.HELD, (by_id[REPEATED_WORKER_UPDATE],))
-            elif shape == "repeat-held" and HELD_REPEATED_WORKER_UPDATE in wanted:
-                yield Decided(block, manifest_usage.HELD_NEW, (by_id[HELD_REPEATED_WORKER_UPDATE],))
+            elif shape == "nested" and NESTED_WORKER_UPDATE in wanted:
+                yield Decided(block, manifest_usage.HELD, (by_id[NESTED_WORKER_UPDATE],))
         if wanted.intersection((QUERIED_CHOICES, ITEMSET_PREDICATE)) and use.key in ITEMSET_NODESETS:
             shape = itemset_literal_row_index(use)
             if shape == "ordinal" and ITEMSET_PREDICATE in wanted:
@@ -1655,7 +1655,7 @@ def _projects(decided: Decided, record: Record, held) -> tuple[bool, bool]:
     exact = PARENT_PROMPT_SHAPES.keys() | SEARCH_DETAIL_PROJECTIONS.keys() | {
         BASIC_WORKER_WRITE,
         ADDRESS_SAVED_TEXT, FLAT_CLOSE_MAXIMUM, FLAT_FOLLOWUP_MAXIMUM, ORDINARY_LIST_MAXIMUM,
-        REQUIRED_DATE_RETYPE, RETYPE_DATE_TEXT, UNICODE_PRIMARY_ROOT, TYPED_CREATE, CALCULATED_CREATE_TYPE, CHOSEN_CREATE_TYPE_WITH_LABEL, LATER_OWNER_ON_CREATE, SHARED_WHOLE_NUMBER_KEY, KEYED_REPEAT_BESIDE_ROOT_CLOSE,
+        NESTED_WORKER_UPDATE, REQUIRED_DATE_RETYPE, RETYPE_DATE_TEXT, UNICODE_PRIMARY_ROOT, TYPED_CREATE, CALCULATED_CREATE_TYPE, CHOSEN_CREATE_TYPE_WITH_LABEL, LATER_OWNER_ON_CREATE, SHARED_WHOLE_NUMBER_KEY, KEYED_REPEAT_BESIDE_ROOT_CLOSE,
         UNMATCHED_ADDRESS_TOPIC, ADDRESS_UNUSED_SUFFIX, ADDRESS_CLEARS_TEXT, SEARCH_INDEX_FALLBACK, TILE_GROUP_CONNECTION_ATTRIBUTE,
         SEARCH_CLOSED_CASE_CHOICES, LATER_RESTORED_SEARCH_VALUE,
     }

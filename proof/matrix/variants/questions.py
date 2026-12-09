@@ -3348,6 +3348,64 @@ def save_to_case_worker_in_query_repeat(authoring, app_id):
     _edit(authoring, app_id, "save-to-case-worker-in-query-repeat", transform)
 
 
+CHECK_NOTE_CLOSE = "ref=\"jr:itext('checks/check_note-label')\" />\n\t\t\t\t</input>"
+
+
+def _checks_in_members(text):
+    """``text`` with the counted repeat ``checks`` moved into each row of the counted repeat ``members``, as the
+    form builder writes a repeat dragged into another."""
+    text = _moved(text, '<checks jr:template="">', "</checks>", "<member_name />")
+    text = _moved(text, CHECKS_OPEN[: -len("\n\t\t\t<repeat")], CHECKS_CLOSE, MEMBER_NAME_CLOSE)
+    return _replaced(
+        text, [("/data/checks", "/data/members/checks", None), ("#form/checks", "#form/members/checks", None)]
+    )
+
+
+def save_to_case_worker_in_nested_repeat(authoring, app_id):
+    """In each row of the counted repeat ``checks``, moved into each row of ``members``, a Save to Case update of
+    the worker's record (``commcare-user``) saving the row's ``check_note``."""
+    group = "/data/members/checks/nova_operations"
+    read = "current()/../../../../../check_note"
+    block = _block(
+        "worker", "commcare-user", "<update><last_check/></update>", WORKER_CASE,
+        [("update/last_check", f'relevant="count({read}) &gt; 0" calculate="{read}"')],
+        group=group,
+    )
+
+    def transform(text):
+        return _with_blocks(_checks_in_members(text), [block], data_before="</checks>",
+                            binds_before=FIRST_SETVALUE, group_after=CHECK_NOTE_CLOSE, group=group)
+
+    _edit(authoring, app_id, "save-to-case-worker-in-nested-repeat", transform)
+
+
+def save_to_case_worker_under_nested_repeat_condition(authoring, app_id):
+    """The nested repeated worker update, inside a condition of its own in each inner row."""
+    group = "/data/members/checks/nova_operations"
+    condition = f"{group}/nova_condition_worker"
+    read = "current()/../../../../../../check_note"
+    data, binds = _block(
+        "worker", "commcare-user", "<update><last_check/></update>", WORKER_CASE,
+        [("update/last_check", f'relevant="count({read}) &gt; 0" calculate="{read}"')],
+        group=condition,
+    )
+
+    def transform(text):
+        text = _with_blocks(
+            _checks_in_members(text),
+            [(f"<nova_condition_worker>{data}</nova_condition_worker>",
+              f'<bind nodeset="{condition}" relevant="/data/weight &gt; 0"/>' + binds)],
+            data_before="</checks>",
+            binds_before=FIRST_SETVALUE,
+            group_after=CHECK_NOTE_CLOSE,
+            group=group,
+        )
+        return _replaced(text, [(f'<group ref="{group}"/>',
+                                 f'<group ref="{group}"><group ref="{condition}"/></group>', 1)])
+
+    _edit(authoring, app_id, "save-to-case-worker-under-nested-repeat-condition", transform)
+
+
 def nest_save_to_case_worker_query_repeat(authoring, app_id):
     """Add the worker change, then move its query repeat inside the members repeat."""
     save_to_case_worker_in_query_repeat(authoring, app_id)
@@ -3951,6 +4009,30 @@ def save_to_case_positioned_beside_own(authoring, app_id, *, first_value="/data/
     )
 
 
+def save_to_case_external_id_beside_own(authoring, app_id):
+    """In hq-case-management's third follow-up form, the form's Case Management tab saves the household's
+    ``external_id`` from ``visit_note`` beside its ``note``, and a Save to Case update of the household writes
+    ``external_id`` from ``new_member`` in the form before HQ's appended block."""
+    from proof.matrix.bases import _pages
+
+    _pages.save_case_management(
+        authoring, app_id, 0, 2,
+        diff={"update_case": {"add": {"external_id": [{"question_path": "/data/visit_note", "update_mode": "always"}]}}},
+        what="external id beside an authored block",
+    )
+    block = _block(
+        "again", "household", "<update><external_id/></update>", MENU_CASE,
+        [("update/external_id", 'calculate="/data/new_member"')],
+    )
+    _edit(
+        authoring, app_id, "save-to-case-external-id-beside-own",
+        lambda text: _with_blocks(
+            text, [block], data_before="<visited />", binds_before="<itext>", group_after="<h:body>"
+        ),
+        form=2,
+    )
+
+
 def save_to_case_own_case_beside_a_fixed_write(authoring, app_id):
     save_to_case_own_case_beside(authoring, app_id, first_value="'fixed'")
 
@@ -3981,6 +4063,96 @@ def save_to_case_close_and_update_before_advanced_load(authoring, app_id):
                                   group_after="<h:body>"),
         menu=1,
     )
+
+
+def save_to_case_update_after_a_keyed_create_of_another_type(authoring, app_id):
+    """In hq-case-management's "Members" follow-up form, a Save to Case create of a ``visit`` keyed by the
+    ``status_note`` answer, then a Save to Case update of the member the menu chose writing ``outcome``: the key can
+    name the chosen member, which the create then gives the type ``visit`` before the update writes it."""
+    data = TYPE_CHANGE_DATA[: TYPE_CHANGE_DATA.index("<again ")]
+    model = TYPE_CHANGE_MODEL[: TYPE_CHANGE_MODEL.index('<bind nodeset="/data/nova_operations/again/')]
+    later_data, later_binds = _block(
+        "later", "member", "<update><outcome/></update>", MENU_CASE,
+        [("update/outcome", 'calculate="/data/status_note"')],
+    )
+    data = (data + later_data + "</nova_operations>").replace("/data/full_name", "/data/status_note")
+    model = (model + later_binds).replace("/data/full_name", "/data/status_note")
+    _change(
+        authoring, app_id, "save-to-case-update-after-a-keyed-create-of-another-type",
+        ("<status_note />", data + "\n<status_note />", 1),
+        ("<itext>", model + "\n<itext>", 1),
+        ("<h:body>", "<h:body>\n" + TYPE_CHANGE_BODY, 1),
+        ("</instance>\n", f"</instance>\n{SESSION_INSTANCE}\n", 1),
+        menu=1,
+    )
+
+
+def save_to_case_worker_rows_beside_a_shared_entry_s_worker_load(authoring, app_id):
+    """In hq-advanced's "Member visits" form, a Save to Case update of the worker's record (``commcare-user``) in
+    each row of a counted repeat ``rows``, writing ``notes`` (``row-<position>``); then a second entry of that form
+    in a new advanced menu "Worker visits" (its own form deleted), added as the add-form button posts a shared form
+    (``views/forms.py::new_form``, ``form_type`` ``shadow``) and saved on its settings and Advanced Case Management
+    pages, which chooses the household and loads
+    the signed-in worker's own record (``auto_select`` ``usercase``) under the member's tag. The form's own write
+    of the member's ``notes`` (``load_member1``) is then, in that entry, a write of the worker's record after the
+    rows' updates of it (``models/forms.py::ShadowForm._merge_actions`` keeps the parent's ``case_properties``)."""
+    import json
+
+    from corehq.apps.app_manager.models import AdvancedFormActions, AutoSelectCase, LoadUpdateAction
+    from proof.hq import operations
+    from proof.matrix.bases import _pages
+    from proof.matrix.bases.hq_advanced import new_advanced_module
+
+    rows = "/data/rows"
+    data, binds = _block(
+        "worker", "commcare-user", "<update><notes/></update>", WORKER_CASE,
+        [("update/notes", 'relevant="count(current()/../../../../../row_label) &gt; 0" '
+                          'calculate="current()/../../../../../row_label"')],
+        group=f"{rows}/nova_operations",
+    )
+    _change(
+        authoring, app_id, "save-to-case-worker-rows-beside-a-shared-entry-s-worker-load",
+        ("<notes />", f'<notes />\n<row_count /><rows jr:template=""><row_label /><nova_operations>{data}'
+                      "</nova_operations></rows>", 1),
+        ("<itext>", '<bind nodeset="/data/row_count" type="xsd:int"/>'
+                    f'<bind nodeset="{rows}/row_label" calculate="concat(&apos;row-&apos;, position(..))"/>'
+                    f"{binds}\n<itext>", 1),
+        ("</h:body>", '<input ref="/data/row_count"><label>Rows</label></input>'
+                      f'<group ref="{rows}"><label>Rows</label><repeat nodeset="{rows}" jr:count="/data/row_count"'
+                      f' jr:noAddRemove="true()"><group ref="{rows}/nova_operations"/></repeat></group>\n</h:body>', 1),
+        ("</instance>\n", '</instance>\n<instance src="jr://instance/casedb" id="casedb" />\n'
+                          f"{SESSION_INSTANCE}\n", 1),
+        menu=1,
+    )
+    # The entry stands alone in a menu of its own: Core asks a menu's entries for the first datum they all miss
+    # by its id (``CommCareSession.getDataNeededByAllEntries``), and the parent's choice of the member and the
+    # entry's load of the worker share ``case_id_load_member1``.
+    new_advanced_module(authoring, app_id, "Worker visits")
+
+    def member_type(app):
+        app.get_module(3).case_type = "member"
+
+    _pages.change_app_model(authoring, app_id, "worker-visits-type", member_type)
+    parent = operations.held_app(authoring.state, app_id).get_module(1).get_form(0)
+    _pages.new_form(authoring, app_id, 3, form_type="shadow")
+    _pages.delete_form(authoring, app_id, 3, 0)
+    _pages.save_form_attributes(authoring, app_id, 3, 0, [
+        ("name", "Visit as the worker"), ("shadow_parent", parent.unique_id),
+    ], "shared entry loading the worker")
+    household = LoadUpdateAction.wrap(parent.actions.load_update_cases[0].to_json())
+    worker = LoadUpdateAction(
+        case_type="commcare-user", case_tag="load_member1",
+        auto_select=AutoSelectCase(mode="usercase", value_source="", value_key=""),
+    )
+    pairs = [
+        ("actions", json.dumps(AdvancedFormActions(load_update_cases=[household, worker]).to_json())),
+        ("arbitrary_datums", "[]"),
+    ]
+    with authoring.step("build:shared-entry-worker-load", json.dumps(pairs).encode()):
+        entry = operations.held_app(authoring.state, app_id).get_module(3).get_form(0)
+        body, content_type = ops.form_body(pairs)
+        ops.post(authoring, "edit_advanced_form_actions", [app_id, entry.unique_id], body, content_type,
+                 "Visit as the worker")
 
 
 # More questions ------------------------------------------------------------------------------------------------------

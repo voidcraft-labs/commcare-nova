@@ -1,0 +1,294 @@
+// The order a worker's device applies a form's case blocks in, against the
+// order CommCare HQ's server applies them in.
+//
+// Contract (`caseOperationOrder.ts::caseEffectOrderDifferences`): a device
+// applies the blocks in the order the form submits them (Core's
+// `CaseXmlParser`); HQ's server applies one case's blocks by the first action
+// each holds, a create first, equal ranks in submitted order
+// (`casexml/apps/case/xform.py::order_updates`). Two blocks that may reach one
+// case and set one thing of it to values that may differ keep the later
+// block's value on the device until sync and the earlier block's on HQ when HQ
+// moves the later block first (`after-sync`), and the same value on both when
+// it does not (`same-order`). An update before the create that alone makes its
+// case stops the submission on the device (`device-refuses`). The builder's
+// sentence for each change states the two results
+// (`casePlacements.ts::caseChangeOrderNotes`).
+//
+// Plausible failures: a pair that HQ keeps in order reported as differing, a
+// keyed create that may reach an existing case treated as fresh, equal values
+// or disjoint properties reported as differing, a later repeat row's block
+// left out, and a fresh create's dependent update not seen as refused.
+
+import { describe, expect, it } from "vitest";
+import { testUuid } from "@/__tests__/helpers/uuid";
+import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	OP,
+	OWN,
+	own,
+	placementFixture,
+	read,
+} from "@/lib/commcare/__tests__/placementFixture";
+import { caseEffectOrderDifferences } from "@/lib/doc/caseOperationOrder";
+import { caseChangeOrderNotes } from "@/lib/doc/casePlacements";
+import type { BlueprintDoc, CaseOperation, Uuid } from "@/lib/domain";
+import { eq, formField, literal, term } from "@/lib/domain/expression";
+
+const FORM = testUuid("order-form");
+const ROOT_NAME = testUuid("order-root-name");
+const MEMBERS = testUuid("order-members");
+const MEMBER_NAME = testUuid("order-member-name");
+const UPDATE = testUuid("order-root-update");
+const CREATE = testUuid("order-repeat-create");
+const CHILD_UPDATE = testUuid("order-child-update");
+
+function survey(operations: readonly CaseOperation[]): BlueprintDoc {
+	return buildDoc(
+		{
+			caseTypes: [
+				{
+					name: "visit",
+					properties: [
+						{ name: "note", label: "Note" },
+						{ name: "outcome", label: "Outcome" },
+					],
+				},
+			],
+			modules: [
+				{
+					name: "Visits",
+					caseType: "visit",
+					caseListConfig: caseListConfig([
+						{ field: "case_name", header: "Name" },
+					]),
+					forms: [
+						{
+							uuid: FORM,
+							name: "Members",
+							type: "survey",
+							fields: [
+								f({ uuid: ROOT_NAME, kind: "text", id: "full_name" }),
+								f({
+									uuid: MEMBERS,
+									kind: "repeat",
+									id: "members",
+									repeat_mode: "user_controlled",
+									children: [
+										f({ uuid: MEMBER_NAME, kind: "text", id: "member_name" }),
+									],
+								}),
+							],
+						},
+					],
+				},
+			],
+		},
+		(draft) => {
+			draft.forms[FORM].caseOperations = [...operations];
+		},
+	);
+}
+
+/** A root change of the case whose id the first question names. */
+function rootUpdate(patch: Partial<CaseOperation>): CaseOperation {
+	return {
+		uuid: UPDATE,
+		id: "root_change",
+		action: "update",
+		caseType: "visit",
+		target: { kind: "expression", expr: term(formField(ROOT_NAME)) },
+		...patch,
+	} as CaseOperation;
+}
+
+/** A create in each member row, keyed by the row's name. */
+function keyedRepeatCreate(patch: Partial<CaseOperation> = {}): CaseOperation {
+	return {
+		uuid: CREATE,
+		id: "member_visit",
+		action: "create",
+		caseType: "visit",
+		forEach: { repeat: MEMBERS },
+		target: { kind: "new", idFrom: MEMBER_NAME },
+		name: term(formField(MEMBER_NAME)),
+		...patch,
+	} as CaseOperation;
+}
+
+function kinds(doc: BlueprintDoc) {
+	return caseEffectOrderDifferences(doc, FORM).map(
+		({ kind, earlier, later, facets, acrossRows }) => ({
+			kind,
+			earlier,
+			later,
+			facets,
+			acrossRows,
+		}),
+	);
+}
+
+describe("the device's order and HQ's order of one form's case blocks", () => {
+	it("finds a root rename that HQ applies after a later keyed create of the same case", () => {
+		const doc = survey([
+			rootUpdate({ rename: term(literal("Root name")) }),
+			keyedRepeatCreate(),
+		]);
+		expect(kinds(doc)).toEqual([
+			{
+				kind: "after-sync",
+				earlier: UPDATE,
+				later: CREATE,
+				facets: ["case_name"],
+				acrossRows: false,
+			},
+		]);
+		const notes = caseChangeOrderNotes(doc, FORM);
+		expect(notes.get(UPDATE)).toEqual({
+			kind: "after-sync",
+			text: "The worker’s device saves “root_change” first and “member_visit” after it, so until the worker syncs, the case keeps the case name from “member_visit”. CommCare HQ applies “member_visit” first, so after sync the case keeps the case name from “root_change”.",
+		});
+		expect(notes.get(CREATE)).toBe(notes.get(UPDATE));
+	});
+
+	it("finds nothing where the two set different properties or the same value", () => {
+		expect(
+			kinds(
+				survey([
+					rootUpdate({
+						writes: [{ property: "note", value: term(literal("Seen")) }],
+					}),
+					keyedRepeatCreate(),
+				]),
+			),
+		).toEqual([]);
+		expect(
+			kinds(
+				survey([
+					rootUpdate({ rename: term(literal("Same name")) }),
+					keyedRepeatCreate({ name: term(literal("Same name")) }),
+				]),
+			),
+		).toEqual([]);
+		expect(
+			caseChangeOrderNotes(
+				survey([
+					rootUpdate({ rename: term(literal("Same name")) }),
+					keyedRepeatCreate({ name: term(literal("Same name")) }),
+				]),
+				FORM,
+			).size,
+		).toBe(0);
+	});
+
+	it("finds a later row's create of the case an earlier row's update changed", () => {
+		const doc = survey([
+			keyedRepeatCreate({
+				writes: [{ property: "outcome", value: term(literal("Opened")) }],
+			}),
+			{
+				uuid: CHILD_UPDATE,
+				id: "member_outcome",
+				action: "update",
+				caseType: "visit",
+				forEach: { repeat: MEMBERS },
+				target: { kind: "op", opUuid: CREATE },
+				writes: [{ property: "outcome", value: term(literal("Followed")) }],
+			} as CaseOperation,
+		]);
+		expect(kinds(doc)).toEqual([
+			{
+				kind: "same-order",
+				earlier: CREATE,
+				later: CHILD_UPDATE,
+				facets: ["outcome"],
+				acrossRows: false,
+			},
+			{
+				kind: "after-sync",
+				earlier: CHILD_UPDATE,
+				later: CREATE,
+				facets: ["outcome"],
+				acrossRows: true,
+			},
+		]);
+		// A change in both kinds of pair shows the sentence of the pair whose
+		// results differ.
+		expect(caseChangeOrderNotes(doc, FORM).get(CREATE)?.kind).toBe(
+			"after-sync",
+		);
+	});
+
+	it("finds an update before the fresh create that alone makes its case", () => {
+		const fresh = keyedRepeatCreate({
+			forEach: undefined,
+			target: { kind: "new" },
+			name: term(literal("Fresh")),
+		});
+		const doc = survey([
+			rootUpdate({
+				target: { kind: "op", opUuid: CREATE as Uuid },
+				writes: [{ property: "note", value: term(literal("Early")) }],
+			}),
+			fresh,
+		]);
+		expect(kinds(doc)).toEqual([
+			{
+				kind: "device-refuses",
+				earlier: UPDATE,
+				later: CREATE,
+				facets: [],
+				acrossRows: false,
+			},
+		]);
+	});
+
+	// The own change of a several-case form is a Save to Case block of its
+	// own, first in the form; a later block of the selected case that saves
+	// the same property keeps its value on the device and on HQ, and the
+	// builder names it. Case Management's appended block, last in the form,
+	// keeps its value instead.
+	it.each([
+		["a several-case follow-up", true, undefined, OP("again")],
+		[
+			"a follow-up whose own write is guarded",
+			false,
+			eq(read("flag"), literal("yes")),
+			OP("again"),
+		],
+		["a Basic follow-up", false, undefined, OWN],
+	] as const)(
+		"names the change whose value the selected case keeps on %s",
+		(_name, severalCases, condition, kept) => {
+			const { doc, formUuid } = placementFixture("followup", {
+				severalCases,
+				operations: () => [
+					own({
+						writes: [
+							{
+								property: "age",
+								value: read("age"),
+								...(condition !== undefined && { condition }),
+							},
+						],
+					}),
+					{
+						uuid: OP("again"),
+						id: "again",
+						action: "update",
+						caseType: "patient",
+						target: { kind: "session" },
+						writes: [{ property: "age", value: term(literal("40")) }],
+					} as CaseOperation,
+				],
+			});
+			const keptId = kept === OWN ? "patient" : "again";
+			const otherId = kept === OWN ? "again" : "patient";
+			const note = caseChangeOrderNotes(doc, formUuid).get(OWN);
+			expect(note).toEqual({
+				kind: "same-order",
+				text: `“${otherId}” and “${keptId}” both save “age” to this case. The worker’s device and CommCare HQ apply “${keptId}” after “${otherId}”, so the case keeps “age” from “${keptId}” whenever “${keptId}” saves it.`,
+			});
+			expect(caseChangeOrderNotes(doc, formUuid).get(OP("again"))).toBe(note);
+		},
+	);
+});

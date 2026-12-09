@@ -1,0 +1,293 @@
+/**
+ * A Save to Case change of a case it names directly, after an earlier change
+ * of the form that may give that case another type.
+ *
+ * Contract: a create whose case id is not a fresh `uuid()` (an answer, or the
+ * `nova-case-v1:` key an answer gives) may name the case a menu chose, and a
+ * create of a case that exists gives it the create's type on a device
+ * (`CaseXmlParser.createCase` under `acceptCreateOverwrites`) and on CommCare
+ * HQ's server (`update_strategy.py::_apply_create_action`). A later update of
+ * the chosen case writes its properties to that case whatever its type (Core's
+ * `CaseXmlParser.updateCase`, HQ's `_apply_update_action`). The gate holds
+ * the later update with every type its case may hold
+ * (`analyzeCaseOperationTargetOrder`'s `typeChangesMet` and
+ * `directTargetTypes`), where each property it writes means the same on each
+ * type, or is text on one and a number on another, and refuses a property the
+ * types hold as other different kinds. The reading holds both blocks under the
+ * HELD entry, and the narrower residual (a link to such a case) stays refused.
+ *
+ * The plausible failure: the old alias refusal returns and the reader refuses
+ * the form under the type-change entry, or the gate admits a write whose
+ * meaning differs on the two types beyond text and a number, which Preview
+ * would save as a value the case's type cannot read.
+ */
+import { describe, expect, it } from "vitest";
+import { testUuid } from "@/__tests__/helpers/uuid";
+import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import { validateCaseOperations } from "@/lib/commcare/validator/rules/caseOperations";
+import { analyzeCaseOperationTargetOrder } from "@/lib/doc/caseOperationOrder";
+import { caseChangeOrderNotes } from "@/lib/doc/casePlacements";
+import type {
+	BlueprintDoc,
+	CaseOperation,
+	CasePropertyDataType,
+	Uuid,
+} from "@/lib/domain";
+import { eq, formField, literal, term } from "@/lib/domain/expression";
+import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
+import { exportedBody, inputFor } from "../../__tests__/novaExport";
+import { matchingResolver } from "../../identity";
+import { externalIdentityMap } from "../../identityMap";
+import { knownCaseTypesOf } from "../../index";
+import { readHqApp } from "./heldReading";
+
+const MET =
+	"questions/a-savetocase-change-of-a-case-an-earlier-change-of-the-form-may-give-another-type";
+const TYPE_CHANGE =
+	"questions/a-savetocase-change-of-a-case-s-type-another-change-of-the-form-may-read-as-its-earlier-type";
+
+const FORM = testUuid("type-met-form") as Uuid;
+const MODULE = testUuid("type-met-module") as Uuid;
+const NOTE = testUuid("type-met-note");
+const KEY = testUuid("type-met-key");
+const OWN = testUuid("type-met-own") as Uuid;
+const CREATE = testUuid("type-met-create") as Uuid;
+const LATER = testUuid("type-met-later") as Uuid;
+const answer = term(formField(NOTE));
+
+/** A follow-up of patients; `visit` declares `outcome` as `visitOutcome`. */
+function app(
+	operations: CaseOperation[],
+	visitOutcome: {
+		readonly data_type?: CasePropertyDataType;
+		readonly options?: readonly { value: string; label: string }[];
+	} = {},
+): BlueprintDoc {
+	return buildDoc(
+		{
+			appId: "app-1",
+			caseTypes: [
+				{
+					name: "patient",
+					properties: [{ name: "outcome", label: "Outcome" }],
+				},
+				{
+					name: "visit",
+					properties: [
+						{ name: "outcome", label: "Outcome", ...visitOutcome } as never,
+					],
+				},
+			],
+			modules: [
+				{
+					uuid: "type-met-module",
+					name: "Patients",
+					caseType: "patient",
+					caseListConfig: caseListConfig([
+						{ field: "case_name", header: "Name" },
+					]),
+					forms: [
+						{
+							uuid: "type-met-form",
+							name: "Visit",
+							type: "followup",
+							fields: [
+								f({ kind: "text", id: "note", uuid: NOTE }),
+								f({ kind: "text", id: "key", uuid: KEY }),
+							],
+						},
+					],
+				},
+			],
+		},
+		(built) => {
+			built.forms[FORM] = {
+				...built.forms[FORM],
+				caseOperations: operations,
+			} as never;
+		},
+	);
+}
+
+const own: CaseOperation = {
+	uuid: OWN,
+	id: "patient",
+	action: "own",
+	writes: [{ property: "outcome", value: answer }],
+};
+
+/** A create of a `visit` whose case id the `key` answer gives. */
+function create(target: "keyed" | "answer" | "fresh"): CaseOperation {
+	return {
+		uuid: CREATE,
+		id: "mk",
+		action: "create",
+		caseType: "visit",
+		name: answer,
+		target:
+			target === "keyed"
+				? { kind: "new", idFrom: KEY }
+				: target === "answer"
+					? { kind: "new", expr: term(formField(KEY)) }
+					: { kind: "new" },
+	} as CaseOperation;
+}
+
+function later(extra: Readonly<Record<string, unknown>> = {}): CaseOperation {
+	return {
+		uuid: LATER,
+		id: "later",
+		action: "update",
+		caseType: "patient",
+		target: { kind: "session" },
+		writes: [{ property: "outcome", value: answer }],
+		...extra,
+	} as CaseOperation;
+}
+
+function findings(doc: BlueprintDoc) {
+	return validateCaseOperations(doc, FORM, MODULE).map((one) => ({
+		code: one.code,
+		reason: (one.details as { reason?: string } | undefined)?.reason,
+	}));
+}
+
+function met(doc: BlueprintDoc) {
+	return analyzeCaseOperationTargetOrder(
+		doc,
+		FORM,
+		doc.forms[FORM].caseOperations ?? [],
+	).typeChangesMet;
+}
+
+async function readBack(doc: BlueprintDoc) {
+	return readHqApp(
+		await inputFor(exportedBody(doc), {
+			resolver: matchingResolver(
+				doc.appId,
+				externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
+			),
+			knownCaseTypes: knownCaseTypesOf(doc),
+		}),
+		{ claims: "full" },
+	);
+}
+
+describe("a change of the chosen case after a create that may name it as another type", () => {
+	it.each(["keyed", "answer"] as const)(
+		"holds the later update with both types after a create whose id is %s",
+		(target) => {
+			const doc = app([own, create(target), later()]);
+			expect(findings(doc)).toEqual([]);
+			const entry = met(doc).get(LATER);
+			expect(entry?.changes).toEqual([CREATE]);
+			expect([...(entry?.types ?? [])].sort()).toEqual(["patient", "visit"]);
+		},
+	);
+
+	it("names the create and the type it may meet in the later change's builder note", () => {
+		const note = caseChangeOrderNotes(
+			app([own, create("keyed"), later()]),
+			FORM,
+		).get(LATER);
+		expect(note?.kind).toBe("another-type");
+		expect(note?.text).toContain("“mk” may give this case the type “visit”");
+		expect(
+			caseChangeOrderNotes(app([own, create("fresh"), later()]), FORM).get(
+				LATER,
+			),
+		).toBeUndefined();
+	});
+
+	it("meets no other type after a create under a fresh id, or on a branch the create never runs", () => {
+		expect(met(app([own, create("fresh"), later()])).size).toBe(0);
+		const yes = eq(answer, literal("yes"));
+		const no = eq(answer, literal("no"));
+		const guarded = app([
+			own,
+			{ ...create("keyed"), condition: yes } as CaseOperation,
+			later({ condition: no }),
+		]);
+		expect(findings(guarded)).toEqual([]);
+		expect(met(guarded).size).toBe(0);
+	});
+
+	it.each(["int", "decimal"] as const)(
+		"holds a text write to a property the other type declares as %s",
+		(dataType) => {
+			const doc = app([own, create("keyed"), later()], { data_type: dataType });
+			expect(findings(doc)).toEqual([]);
+		},
+	);
+
+	it.each([
+		["a date", { data_type: "date" }],
+		[
+			"a choice",
+			{
+				data_type: "single_select",
+				options: [{ value: "done", label: "Done" }],
+			},
+		],
+	] as const)(
+		"refuses a write to a property the other type declares as %s",
+		(_, declared) => {
+			const doc = app([own, create("keyed"), later()], declared);
+			expect(findings(doc)).toEqual([
+				{ code: "CASE_OPERATION_TARGET_TYPE_MISMATCH", reason: "type-change" },
+			]);
+		},
+	);
+
+	it("still refuses a link to the chosen case after the create", () => {
+		const linker = {
+			uuid: testUuid("type-met-linker") as Uuid,
+			id: "linker",
+			action: "create",
+			caseType: "patient",
+			name: answer,
+			target: { kind: "new" },
+			links: [
+				{
+					identifier: "parent",
+					relationship: "child",
+					targetType: "patient",
+					target: { kind: "session" },
+				},
+			],
+		} as CaseOperation;
+		expect(findings(app([own, create("keyed"), linker]))).toEqual([
+			{ code: "CASE_OPERATION_TARGET_TYPE_MISMATCH", reason: "type-change" },
+		]);
+	});
+
+	it.each([
+		["the same kind", {}],
+		["text and a number", { data_type: "int" }],
+	] as const)(
+		"reads both blocks back under the held entry where the types hold the property as %s",
+		async (_, declared) => {
+			const doc = app([own, create("keyed"), later()], declared);
+			const outcome = await readBack(doc);
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
+			expect(outcome.defects).toEqual([]);
+			const read = outcome.draft.doc.forms[FORM].caseOperations ?? [];
+			expect(
+				read.map((one) => [
+					one.action,
+					one.action === "own" ? "own" : one.caseType,
+				]),
+			).toEqual([
+				["own", "own"],
+				["create", "visit"],
+				["update", "patient"],
+			]);
+			const records = [...outcome.claims.records()];
+			expect(records).toContainEqual(
+				expect.objectContaining({ entry: MET, standing: "held" }),
+			);
+			expect(records.map((one) => one.entry)).not.toContain(TYPE_CHANGE);
+		},
+	);
+});

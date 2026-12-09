@@ -22523,6 +22523,37 @@
 		}
 	},
 	{
+		"id": "hq-case-management/save-to-case-external-id-beside-own",
+		"base": "hq-case-management",
+		"entry": "questions/a-savetocase-change-of-the-form-s-own-case-beside-the-form-s-own-change-of-it",
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [0, 2]
+					}
+				],
+				"pointer": "/caseOperations/3/writes/0/property",
+				"value": "external_id"
+			},
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [0, 2]
+					}
+				],
+				"pointer": "/caseOperations/3/placement/path",
+				"value": ["nova_operations", "again"]
+			}
+		],
+		"change": {
+			"op": "named",
+			"name": "save_to_case_external_id_beside_own"
+		}
+	},
+	{
 		"id": "hq-case-management/save-to-case-own-case-beside-a-fixed-write",
 		"base": "hq-case-management",
 		"entry": "questions/a-basic-own-text-write-after-an-authored-update",
@@ -22712,6 +22743,48 @@
 				],
 				"pointer": "/caseOperations/3/placement/path",
 				"value": ["again"]
+			}
+		]
+	},
+	{
+		"id": "hq-case-management/save-to-case-update-after-a-keyed-create-of-another-type",
+		"base": "hq-case-management",
+		"entry": "questions/a-savetocase-change-of-a-case-an-earlier-change-of-the-form-may-give-another-type",
+		"change": {
+			"op": "named",
+			"name": "save_to_case_update_after_a_keyed_create_of_another_type"
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [1, 0] }],
+				"pointer": "/caseOperations/1/caseType",
+				"value": "visit"
+			},
+			{
+				"key": ["form", { "$xmlns": [1, 0] }],
+				"pointer": "/caseOperations/2/target/kind",
+				"value": "session"
+			}
+		]
+	},
+	{
+		"id": "hq-advanced/save-to-case-worker-rows-beside-a-shared-entry-s-worker-load",
+		"base": "hq-advanced",
+		"entry": "questions/a-savetocase-update-of-commcare-user-beside-another-update-of-the-worker-s-record",
+		"change": {
+			"op": "named",
+			"name": "save_to_case_worker_rows_beside_a_shared_entry_s_worker_load"
+		},
+		"holds": [
+			{
+				"key": ["form", ["shared-form", { "$form": [3, 0] }]],
+				"pointer": "/shadowOf/selections/1/caseType",
+				"value": "commcare-user"
+			},
+			{
+				"key": ["form", { "$xmlns": [1, 0] }],
+				"pointer": "/caseOperations/2/target",
+				"value": { "kind": "worker-record" }
 			}
 		]
 	},
@@ -42805,6 +42878,48 @@
 				"key": ["form", { "$xmlns": [0, 0] }],
 				"pointer": "/caseOperations/0/writes/0/property",
 				"value": "last_member"
+			}
+		]
+	},
+	{
+		"id": "hq-questions/save-to-case-worker-in-nested-repeat",
+		"base": "hq-questions",
+		"entry": "questions/a-savetocase-update-of-commcare-user-under-a-condition-or-inside-a-repeat",
+		"change": {
+			"op": "named",
+			"name": "save_to_case_worker_in_nested_repeat"
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/target/kind",
+				"value": "worker-record"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/writes/0/property",
+				"value": "last_check"
+			}
+		]
+	},
+	{
+		"id": "hq-questions/save-to-case-worker-under-nested-repeat-condition",
+		"base": "hq-questions",
+		"entry": "questions/a-savetocase-update-of-commcare-user-under-a-condition-or-inside-a-repeat",
+		"change": {
+			"op": "named",
+			"name": "save_to_case_worker_under_nested_repeat_condition"
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/condition/kind",
+				"value": "gt"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/target/kind",
+				"value": "worker-record"
 			}
 		]
 	},

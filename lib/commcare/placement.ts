@@ -1239,6 +1239,67 @@ export function managedOwnPropertyOverlaps(doc: BlueprintDoc, formUuid: Uuid) {
 }
 
 /**
+ * The Save to Case changes of the case a follow-up or close form loads that
+ * set what the form's own change sets (a property, `external_id` among them,
+ * the case's name or its owner) or close the case, other than the authored
+ * writes `managedOwnPropertyOverlaps` names and a close beside an appended
+ * Case Management block: chiefly where the own change is a Save to Case
+ * block itself (a form of a menu that chooses several cases, whose Case
+ * Management HQ builds no block for, or an own change Case Management cannot
+ * state). Each maps to what it shares with the own change, `close` for a
+ * close. A device applies the blocks in the form's order and HQ's server
+ * keeps that order for one case's updates and moves only a close after them
+ * (`casexml/apps/case/xform.py::order_updates`), so both keep the later
+ * block's value; the commit gate holds every such pair.
+ */
+export function ownCaseChangesBesideOwn(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+): ReadonlyMap<Uuid, readonly string[]> {
+	const facts = caseSlotFacts(doc, formUuid);
+	const own = facts.own;
+	const beside = new Map<Uuid, readonly string[]>();
+	if (!CASE_LOADING_FORM_TYPES.has(facts.form.type) || own === undefined)
+		return beside;
+	const ownFacets = new Set<string>(
+		own.writes
+			?.filter(({ via }) => via === undefined)
+			.map(({ property }) => property),
+	);
+	if (own.name !== undefined) ownFacets.add("case_name");
+	if (own.owner !== undefined) ownFacets.add("owner_id");
+	const plan = planPlacements(doc, formUuid);
+	const managed = isManagedSelectedCasePlacement(
+		plan.placements.get(own.uuid)?.placement,
+	);
+	const taken = managedOwnPropertyOverlaps(doc, formUuid)?.authored;
+	for (const operation of facts.operations) {
+		if (
+			operation.action === "own" ||
+			operation.target.kind !== "session" ||
+			plan.placements.get(operation.uuid)?.placement.kind !== "save-to-case"
+		)
+			continue;
+		const already = taken?.get(operation.uuid);
+		const shared = new Set<string>();
+		for (const { property, via } of operation.writes ?? [])
+			if (via === undefined && ownFacets.has(property)) shared.add(property);
+		if (operation.rename !== undefined && ownFacets.has("case_name"))
+			shared.add("case_name");
+		if (operation.owner !== undefined && ownFacets.has("owner_id"))
+			shared.add("owner_id");
+		for (const facet of already ?? []) shared.delete(facet);
+		if (
+			!managed &&
+			(operation.action === "close" || operation.closeAfter === true)
+		)
+			shared.add("close");
+		if (shared.size > 0) beside.set(operation.uuid, [...shared]);
+	}
+	return beside;
+}
+
+/**
  * Whether a basic or an advanced action carries the operation
  * `operationUuid` of `formUuid`, or the own case's change, wherever it is
  * placed: the questions such an action reads a case name or an external id
