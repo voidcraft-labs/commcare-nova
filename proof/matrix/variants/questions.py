@@ -4121,8 +4121,17 @@ def save_to_case_update_after_a_keyed_create_of_another_type(authoring, app_id):
     """In hq-case-management's "Members" follow-up form, a Save to Case create of a ``visit`` keyed by the
     ``status_note`` answer, then a Save to Case update of the member the menu chose writing ``outcome``: the key can
     name the chosen member, which the create then gives the type ``visit`` before the update writes it."""
-    data = TYPE_CHANGE_DATA[: TYPE_CHANGE_DATA.index("<again ")]
-    model = TYPE_CHANGE_MODEL[: TYPE_CHANGE_MODEL.index('<bind nodeset="/data/nova_operations/again/')]
+    _keyed_create_then_member_update(
+        authoring, app_id, "save-to-case-update-after-a-keyed-create-of-another-type",
+        TYPE_CHANGE_DATA[: TYPE_CHANGE_DATA.index("<again ")],
+        TYPE_CHANGE_MODEL[: TYPE_CHANGE_MODEL.index('<bind nodeset="/data/nova_operations/again/')],
+    )
+
+
+def _keyed_create_then_member_update(authoring, app_id, what, data, model):
+    """``data`` and ``model``, the keyed ``visit`` create's, in the "Members" follow-up form, with the Save to Case
+    update of the member the menu chose writing ``outcome`` after them, every read of ``full_name`` read of
+    ``status_note``."""
     later_data, later_binds = _block(
         "later", "member", "<update><outcome/></update>", MENU_CASE,
         [("update/outcome", 'calculate="/data/status_note"')],
@@ -4130,7 +4139,7 @@ def save_to_case_update_after_a_keyed_create_of_another_type(authoring, app_id):
     data = (data + later_data + "</nova_operations>").replace("/data/full_name", "/data/status_note")
     model = (model + later_binds).replace("/data/full_name", "/data/status_note")
     _change(
-        authoring, app_id, "save-to-case-update-after-a-keyed-create-of-another-type",
+        authoring, app_id, what,
         ("<status_note />", data + "\n<status_note />", 1),
         ("<itext>", model + "\n<itext>", 1),
         ("<h:body>", "<h:body>\n" + TYPE_CHANGE_BODY, 1),
@@ -5211,4 +5220,116 @@ def save_to_case_keyed_beside_a_close_of_another_type(authoring, app_id):
         ('shut vellum:role="SaveToCase" vellum:case_type="visit"',
          'shut vellum:role="SaveToCase" vellum:case_type="household"', 1),
         ("@case_type = 'visit']/@case_id", "@case_type = 'household']/@case_id", 1),
+    )
+
+
+# The residual shapes of not-yet and refused entries: each a shape a person can make in CommCare HQ that Nova's
+# reader still names under its entry, beside the narrower held entries that took the shapes these rows once made.
+
+
+def save_to_case_case_element_beyond_nova_s_shape(authoring, app_id):
+    """The Save to Case create of a ``household`` with an element ``note`` in its ``case`` beside its ``create`` and
+    ``update``: Core's ``CaseXmlParser.parse`` and HQ's server skip an element no case action names, and Nova's
+    emitter writes none, so the block is outside the shape Nova writes."""
+    _save_to_case(
+        authoring, app_id, "save-to-case-case-element-beyond-nova-s-shape",
+        (STC_UPDATE + "</case></make_household>", STC_UPDATE + "<note/></case></make_household>", 1),
+    )
+
+
+def save_to_case_update_of_a_case_a_typed_query_selects(authoring, app_id):
+    """In hq-questions' survey, a Save to Case update ``later`` writing ``seen`` to the ``household`` whose case ID
+    ``full_name`` holds, its case ID the ID a query of the worker's cases of that type selects
+    (``instance('casedb')/casedb/case[@case_type = 'household'][@case_id = /data/full_name]/@case_id``)."""
+    block = _block(
+        "later", "household", "<update><seen/></update>",
+        "instance('casedb')/casedb/case[@case_type = 'household'][@case_id = /data/full_name]/@case_id",
+        [("update/seen", "calculate=\"'yes'\"")],
+    )
+    _edit(
+        authoring, app_id, "save-to-case-update-of-a-case-a-typed-query-selects",
+        lambda text: _with_blocks(
+            text, [block], data_before="<intro />", binds_before=FIRST_SETVALUE, group_after="<h:body>", instances=(),
+        ),
+    )
+
+
+def save_to_case_keyed_by_the_worker_s_id(authoring, app_id):
+    """In each row of hq-questions' repeat ``members``, a ``visit`` created under Nova's keyed case ID
+    (``nova-case-v1:`` and a key), its key the worker's ID (``/data/meta/userID``), which is no question of the form:
+    every row creates the one case of that worker."""
+    _edit(
+        authoring, app_id,
+        "save-to-case-keyed-by-the-worker-s-id",
+        lambda text: _transplanted(
+            text, KEYED_IN_REPEAT_DATA,
+            KEYED_IN_REPEAT_MODEL.replace("current()/../../../../member_name", "/data/meta/userID"),
+            KEYED_IN_REPEAT_BODY, data_before="</members>", body_after=MEMBER_NAME_CLOSE,
+        ),
+    )
+
+
+def save_to_case_worker_record_retype(authoring, app_id):
+    """In hq-questions' survey, a Save to Case update of the worker's record (``commcare-user``) whose
+    ``case_type`` row gives it the type ``patient``."""
+    block = _block(
+        "worker", "commcare-user", "<update><case_type/></update>", WORKER_CASE,
+        [("update/case_type", "calculate=\"'patient'\"")],
+    )
+    _edit(
+        authoring, app_id, "save-to-case-worker-record-retype",
+        lambda text: _with_blocks(
+            text, [block], data_before="<intro />", binds_before=FIRST_SETVALUE, group_after="<h:body>",
+        ),
+    )
+
+
+def save_to_case_menu_case_labelled_a_claim(authoring, app_id):
+    """In hq-case-management's third household follow-up, a Save to Case update of the household the menu chose,
+    writing ``visit_seen``, whose case type the form builder holds as ``commcare-case-claim``: neither runtime reads
+    a block's ``vellum:case_type``, so the update changes the household."""
+    data, binds = _block(
+        "touch", "commcare-case-claim", "<update><visit_seen/></update>", MENU_CASE,
+        [("update/visit_seen", "calculate=\"'yes'\"")],
+    )
+    _change(
+        authoring, app_id, "save-to-case-menu-case-labelled-a-claim",
+        ("</data>", "<nova_operations>" + data + "</nova_operations></data>", 1),
+        ("<itext>", binds + "<itext>", 1),
+        ("<h:body>", '<h:body><group ref="/data/nova_operations"/>', 1),
+        ("</instance>\n", "</instance>\n" + SESSION_INSTANCE + "\n", 1),
+        menu=0, form=2,
+    )
+
+
+def save_to_case_keyed_create_writes_a_date_the_later_update_writes_as_text(authoring, app_id):
+    """``save_to_case_update_after_a_keyed_create_of_another_type`` with the keyed ``visit`` create also writing
+    ``outcome`` as today's date: the later update of the member the menu chose writes ``outcome`` as text, and the
+    key can name that member, which the create makes a ``visit``, a type that holds ``outcome`` as a date."""
+    date_modified = '<bind type="xsd:dateTime" nodeset="/data/nova_operations/nova_keyed_mk/mk/case/@date_modified"'
+    data = _replaced(
+        TYPE_CHANGE_DATA[: TYPE_CHANGE_DATA.index("<again ")],
+        [("</create></case></mk>", "</create><update><outcome/></update></case></mk>", 1)],
+    )
+    model = _replaced(
+        TYPE_CHANGE_MODEL[: TYPE_CHANGE_MODEL.index('<bind nodeset="/data/nova_operations/again/')],
+        [(
+            date_modified,
+            '<bind nodeset="/data/nova_operations/nova_keyed_mk/mk/case/update/outcome" calculate="today()"/>'
+            + date_modified,
+            1,
+        )],
+    )
+    _keyed_create_then_member_update(
+        authoring, app_id, "save-to-case-keyed-create-writes-a-date-the-later-update-writes-as-text", data, model,
+    )
+
+
+def itemset_over_cases_matching_any_property(authoring, app_id):
+    """The district select's choices read from the worker's ``household`` cases any of whose properties holds
+    ``north`` (``[* = 'north']``), which Core's name test matches against every child of a case
+    (``XPathPathExpr``, ``TreeElement.getChildrenWithName``)."""
+    _case_itemset(
+        authoring, app_id, "itemset-over-cases-matching-any-property",
+        "[@case_type = &apos;household&apos;][* = &apos;north&apos;]",
     )

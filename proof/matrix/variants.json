@@ -29171,6 +29171,24 @@
 		}
 	},
 	{
+		"id": "hq-lookups/itemset-over-cases-matching-any-property",
+		"base": "hq-lookups",
+		"entry": "questions/itemset-over-casedb-or-another-instance-advanced-data-source",
+		"standing": "not-yet",
+		"place": {
+			"kind": "question",
+			"menu": 0,
+			"form": 0,
+			"menuName": "Farm survey",
+			"formName": "Survey",
+			"path": "district"
+		},
+		"change": {
+			"op": "named",
+			"name": "itemset_over_cases_matching_any_property"
+		}
+	},
+	{
 		"id": "hq-media/amr-sound",
 		"base": "hq-media",
 		"entry": "expressions-and-data/audio-raw-aac-adts-aac-amr-midi",
@@ -45139,6 +45157,78 @@
 		}
 	},
 	{
+		"id": "hq-questions/save-to-case-case-element-beyond-nova-s-shape",
+		"base": "hq-questions",
+		"entry": "questions/savetocase-block-outside-nova-s-own-block-shape",
+		"standing": "not-yet",
+		"place": {
+			"kind": "question",
+			"menu": 0,
+			"form": 0,
+			"menuName": "Questions",
+			"formName": "Survey",
+			"path": "nova_operations/make_household"
+		},
+		"change": {
+			"op": "named",
+			"name": "save_to_case_case_element_beyond_nova_s_shape"
+		}
+	},
+	{
+		"id": "hq-questions/save-to-case-update-of-a-case-a-typed-query-selects",
+		"base": "hq-questions",
+		"entry": "questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id",
+		"standing": "not-yet",
+		"place": {
+			"kind": "question",
+			"menu": 0,
+			"form": 0,
+			"menuName": "Questions",
+			"formName": "Survey",
+			"path": "nova_operations/later"
+		},
+		"change": {
+			"op": "named",
+			"name": "save_to_case_update_of_a_case_a_typed_query_selects"
+		}
+	},
+	{
+		"id": "hq-questions/save-to-case-keyed-by-the-worker-s-id",
+		"base": "hq-questions",
+		"entry": "questions/savetocase-create-with-an-authored-non-uuid-case-id-xpath-inside",
+		"standing": "not-yet",
+		"place": {
+			"kind": "question",
+			"menu": 0,
+			"form": 0,
+			"menuName": "Questions",
+			"formName": "Survey",
+			"path": "members/nova_operations/kid"
+		},
+		"change": {
+			"op": "named",
+			"name": "save_to_case_keyed_by_the_worker_s_id"
+		}
+	},
+	{
+		"id": "hq-questions/save-to-case-worker-record-retype",
+		"base": "hq-questions",
+		"entry": "questions/a-savetocase-retype-of-the-worker-s-record",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "question",
+			"menu": 0,
+			"form": 0,
+			"menuName": "Questions",
+			"formName": "Survey",
+			"path": "nova_operations/worker"
+		},
+		"change": {
+			"op": "named",
+			"name": "save_to_case_worker_record_retype"
+		}
+	},
+	{
 		"id": "hq-saved-pages/case-tile-field-off-a-template-tile",
 		"base": "hq-saved-pages",
 		"entry": "menus-and-case-lists/case-tile-field-blank-or-off-a-template-tile",
@@ -57036,6 +57126,41 @@
 				"value": ["household"]
 			}
 		]
+	},
+	{
+		"id": "hq-case-management/save-to-case-menu-case-labelled-a-claim",
+		"base": "hq-case-management",
+		"entry": "questions/a-savetocase-change-whose-case-type-is-not-the-type-of-the-case-it-reaches",
+		"standing": "not-yet",
+		"place": {
+			"kind": "question",
+			"menu": 0,
+			"form": 2,
+			"menuName": "Households",
+			"formName": "Followup",
+			"path": "nova_operations/touch"
+		},
+		"change": {
+			"op": "named",
+			"name": "save_to_case_menu_case_labelled_a_claim"
+		}
+	},
+	{
+		"id": "hq-case-management/save-to-case-keyed-create-writes-a-date-the-later-update-writes-as-text",
+		"base": "hq-case-management",
+		"entry": "questions/a-savetocase-change-of-a-case-s-type-another-change-of-the-form-may-read-as-its-earlier-type",
+		"standing": "not-yet",
+		"place": {
+			"kind": "form",
+			"menu": 1,
+			"form": 0,
+			"menuName": "Members",
+			"name": "Followup Form"
+		},
+		"change": {
+			"op": "named",
+			"name": "save_to_case_keyed_create_writes_a_date_the_later_update_writes_as_text"
+		}
 	},
 	{
 		"id": "hq-search/related-hierarchy-request",

@@ -3613,7 +3613,7 @@
 		"id": "questions/savetocase-create-with-an-authored-non-uuid-case-id-xpath-inside",
 		"area": "questions",
 		"section": "Question types",
-		"item": "SaveToCase create with an authored (non-`uuid()`) Case ID XPath, inside a repeat, or at the form root unless the row below refuses it (an id that is blank on every actual opening only through a condition on values that vary between openings, such as the date, is held, and fails each submission as any id whose data makes it blank does)",
+		"item": "SaveToCase create whose Case ID is in no shape Nova holds: an authored Case ID XPath is the typed create id above, so what stays here is a create under Nova's keyed id (a `nova_keyed_` repeat, or a calculate of `nova-case-v1:` and a key) whose key is no question that can key a create, sits in a repeat other than the block's own or one around it, or whose prefix is off Nova's shape, and a create whose id setvalue sets no value (no `value`, or a `bind` naming its target in place of `ref`)",
 		"surfaceKeys": [
 			"jr-action:setvalue",
 			"jr-event:xforms-ready",
@@ -3624,7 +3624,7 @@
 		],
 		"valueClass": "savetocase-authored-create-id",
 		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: authored create id expression (beyond `idFrom`); at the form root a load-time value: HQ's editor keeps it only as an `xforms-ready` setvalue (`saveToCase.js::getSetValues`), so each answer it reads has its load-time value at the id's place in the load (README, \"Load-time values\"; executed: `concat(/data/key, '-')` gives `abc-` after a default of `abc` and `-` without one, a read of a calculate that default feeds gives `abc-`, and `concat(/data/key, uuid())` gives a fresh id)",
+		"dispositionCell": "**HELD-NEW**: a keyed create id beyond `idFrom`'s keys, such as the worker's ID (`/data/meta/userID`), which keys every row's create to one case; and an id setvalue Core reads as setting no id (`XFormParser.parseSetValueAction`: a `bind` sets the node it names, so the block submits a blank id)",
 		"subject": "save-to-case",
 		"owner": "xform",
 		"platforms": {
