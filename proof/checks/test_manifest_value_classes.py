@@ -5109,6 +5109,8 @@ def _search_and_menus():
                 # HQ's build writes no receiver beside a stored appearance and no choice list: INERT
                 (accepted, {"appearance": "barcode_scan"}),
                 (accepted, {"appearance": "address", "input_": "date"}),
+                (accepted, {"appearance": "barcode_scan", "input_": "date"}),
+                (accepted, {"appearance": "barcode_scan", "input_": "daterange"}),
                 (accepted, {"appearance": "address"}),
                 (accepted, {}),  # a plain text field
                 # a selection's lookup choice shows over a stored barcode appearance

@@ -304,7 +304,10 @@ CommCare HQ sends a field's address subscription only to a plain text field or
 a field with choices. On a field with another appearance, such as an address
 or barcode field, no device reads it, so the field comes in without it. An
 address appearance beside another input type, such as a date or a choice list,
-comes in as that input, the field workers already see.
+comes in as that input, the field workers already see. A barcode appearance
+beside a date, a date range, checkboxes or a choice list comes in the same way:
+Android shows its scanner only on a plain text field, and Web Apps never shows
+one, so workers see the date or the choices.
 
 A Search field can match a related case by its name, ID, type, external ID,
 or an indexed property. Nova keeps the saved search key and follows the

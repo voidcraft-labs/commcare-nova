@@ -5070,7 +5070,7 @@
 		],
 		"valueClass": "other-value",
 		"disposition": "INERT",
-		"dispositionCell": "**INERT**: no reader on either runtime (with a `receiver_expression` the row above refuses it, and HQ's build drops `receive` for any prompt with an appearance and no itemset)",
+		"dispositionCell": "**INERT**: no reader on either runtime. HQ's build writes no `receive` for any prompt with an appearance and no choice list (`remote_requests.py::build_query_prompts`), so a `receiver_expression` beside it with no choice list is the INERT `receiver-expression-hq-s-build-never-writes`; with a choice list HQ's build writes it, and the receiver's own rows read it",
 		"platforms": {
 			"kind": "not-applicable",
 			"cell": "n/a"
@@ -5101,7 +5101,26 @@
 		},
 		"gates": []
 	},
-
+	{
+		"id": "case-search/appearance-barcode-scan-beside-an-input-type",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "`appearance: barcode_scan` beside an `input_` of `date`, `daterange`, `checkbox`, `select1` or `select`",
+		"surfaceKeys": ["schema:CaseSearchProperty.appearance"],
+		"valueClass": "barcode-beside-an-input-type",
+		"disposition": "INERT",
+		"dispositionCell": "**INERT**: HQ's build writes the prompt's `input` and `appearance=\"barcode_scan\"` beside it (`remote_requests.py::build_query_prompts`), and no runtime reads that appearance on a prompt with an input type: Android draws its scanner button only on a prompt with no `input` (`QueryRequestUiController.kt::setUpBarCodeScanButton`), and Web Apps receives no appearance for any prompt (Formplayer's `QueryResponseBean` builds each prompt's `DisplayElement` without it). HQ's Case List page shows the input type over it (`case_claim.js::_getAppearance`), and its save writes no `appearance` for it (`views/modules.py::_update_search_properties`), so only an app's source holds the pair. The field is read by its `input_`'s row",
+		"platforms": {
+			"kind": "not-applicable",
+			"cell": "n/a"
+		},
+		"emission": {
+			"cell": "omit",
+			"markers": ["omit"]
+		},
+		"gates": []
+	},
 	{
 		"id": "case-search/prompt-order",
 		"area": "case-search",

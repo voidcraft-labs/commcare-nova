@@ -2698,6 +2698,48 @@ describe("a Search field Nova cannot hold", () => {
 			},
 		);
 
+		// HQ's build writes a barcode appearance beside the stored `input_`, and no runtime reads it
+		// there: Android draws its scanner only on a prompt with no `input`
+		// (`QueryRequestUiController.kt::setUpBarCodeScanButton`), and Web Apps receives no prompt
+		// appearance. HQ's Case List page shows the input type over it.
+		it.each(["select1", "select", "checkbox"])(
+			"reads a barcode appearance beside a %s as the field its input type gives",
+			async (widget) => {
+				const read = async (barcode: boolean) => {
+					const body = exportedBody(PROMPTS);
+					overTable(body);
+					const prompt = first(body);
+					prompt.input_ = widget;
+					prompt.itemset = { ...TABLE, label: "code", sort: "code" };
+					if (barcode) prompt.appearance = "barcode_scan";
+					const told = withTable(await inputFor(body));
+					const outcome = readHqApp({
+						...told,
+						lookup: {
+							...told.lookup,
+							definitions: new Map([[TABLE_T.id, TABLE_T]]),
+						},
+					});
+					expect(outcome.defects).toEqual([]);
+					if (outcome.kind !== "read")
+						throw new Error(JSON.stringify(outcome.findings));
+					return outcome.draft;
+				};
+				const plain = await read(false);
+				const under = await read(true);
+				expect(under.doc).toEqual(plain.doc);
+				expect(
+					under.facts.sameStateRewrites.map(
+						(one) => [one.entry, one.path, one.register] as const,
+					),
+				).toContainEqual([
+					`${S}appearance-barcode-scan-beside-an-input-type`,
+					"/modules/0/search_config/properties/0/appearance",
+					"list-settings-respelled",
+				]);
+			},
+		);
+
 		it("binds both fields sharing an address subscription that includes a lookup choice", async () => {
 			const body = exportedBody(PROMPTS);
 			overTable(body);
@@ -3235,6 +3277,10 @@ describe("a Search field Nova cannot hold", () => {
 			"a date field over a stored address appearance",
 			{ appearance: "address", input_: "date" },
 		],
+		[
+			"a date field over a stored barcode appearance",
+			{ appearance: "barcode_scan", input_: "date" },
+		],
 	] as const)(
 		"for a value received on %s with no choice list is read as nothing",
 		async (_title, widget) => {
@@ -3254,6 +3300,39 @@ describe("a Search field Nova cannot hold", () => {
 				`${AT}/receiver_expression`,
 				"list-settings-respelled",
 			]);
+		},
+	);
+
+	// Beside a date or date range input no runtime reads a barcode appearance, with or without a
+	// received value HQ's build leaves out, and the field reads as the date field alone.
+	it.each(["date", "daterange"])(
+		"reads a barcode appearance beside a %s input as the date field alone",
+		async (input) => {
+			const dress = (prompt: JsonObject) => {
+				delete prompt.required;
+				prompt.input_ = input;
+			};
+			const plain = await documentOf((body) => dress(first(body)));
+			for (const receiver of [undefined, "home-address"]) {
+				const under = await documentOf((body) => {
+					const prompt = first(body);
+					dress(prompt);
+					prompt.appearance = "barcode_scan";
+					if (receiver !== undefined) prompt.receiver_expression = receiver;
+				});
+				expect(under.doc).toEqual(plain.doc);
+				expect(under.respelled).toContainEqual([
+					`${S}appearance-barcode-scan-beside-an-input-type`,
+					`${AT}/appearance`,
+					"list-settings-respelled",
+				]);
+				if (receiver !== undefined)
+					expect(under.respelled).toContainEqual([
+						UNBUILT,
+						`${AT}/receiver_expression`,
+						"list-settings-respelled",
+					]);
+			}
 		},
 	);
 

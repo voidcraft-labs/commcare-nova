@@ -44041,6 +44041,50 @@
 		]
 	},
 	{
+		"id": "hq-search/barcode-appearance-on-a-date-field",
+		"base": "hq-search",
+		"entry": "case-search/appearance-barcode-scan-beside-an-input-type",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties/3",
+			"value": {
+				"name": "dob",
+				"label": {
+					"en": "Born on"
+				},
+				"hint": {},
+				"exclude": true,
+				"input_": "date",
+				"hidden": false,
+				"allow_blank_value": false,
+				"required": {
+					"test": null,
+					"text": {},
+					"doc_type": "Assertion"
+				},
+				"validations": [],
+				"itemset": {
+					"doc_type": "Itemset"
+				},
+				"is_group": false,
+				"doc_type": "CaseSearchProperty",
+				"appearance": "barcode_scan"
+			}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/3/type",
+				"value": "date"
+			}
+		]
+	},
+	{
 		"id": "hq-search/field-key-counting-related-records",
 		"base": "hq-search",
 		"entry": "case-search/related-prompt-key-hq-reads-as-a-count-of-related-records",

@@ -1516,9 +1516,12 @@ function promptDifference(
 			stored[key] !== ours[key]
 		)
 			return `schema:CaseSearchProperty.${key}`;
+	// A barcode appearance is read only on a field with no input type (`prompts.ts::readPrompt`):
+	// beside one, no runtime reads it, and the reading drops it. The input types already agree.
 	if (
+		BLANK(stored.input_) &&
 		(stored.appearance === "barcode_scan") !==
-		(ours.appearance === "barcode_scan")
+			(ours.appearance === "barcode_scan")
 	)
 		return "schema:CaseSearchProperty.appearance";
 	for (const [key, role] of PROMPT_TEXT_KEYS)

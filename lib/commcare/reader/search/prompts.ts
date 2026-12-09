@@ -292,6 +292,11 @@ export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 		`${S}appearance-any-other-value`,
 		"schema:CaseSearchProperty.appearance",
 	),
+	/** `appearance: barcode_scan` beside an input type, which no runtime reads (`readPrompt`). */
+	barcodeUnderInput: drop(
+		`${S}appearance-barcode-scan-beside-an-input-type`,
+		"schema:CaseSearchProperty.appearance",
+	),
 	date: take(`${S}input-date`, "schema:CaseSearchProperty.input_"),
 	dateBare: take(
 		`${S}date-prompt-matched-by-hq-s-own-rule`,
@@ -812,6 +817,16 @@ const RECEIVER_REFUSED_APPEARANCES = new Set([
 	"date",
 	"daterange",
 	"checkbox",
+]);
+
+/** The input types a stored `barcode_scan` appearance can stand beside in a field Nova reads,
+ *  where no runtime reads the appearance (`readPrompt`). */
+const BARCODE_UNREAD_INPUTS = new Set([
+	"date",
+	"daterange",
+	"checkbox",
+	"select1",
+	"select",
 ]);
 
 function receiverSelector(source: unknown): RegExpExecArray | null {
@@ -2652,6 +2667,23 @@ function readPrompt(
 			} else if (appearance === "barcode_scan" && type === "text") {
 				prompt.take("appearance", P.barcode, String).value;
 				type = "barcode";
+			} else if (
+				appearance === "barcode_scan" &&
+				typeof input === "string" &&
+				BARCODE_UNREAD_INPUTS.has(input)
+			) {
+				// HQ's build writes the input type and the appearance beside it, and no runtime reads
+				// the appearance there: Android draws its scanner only on a prompt with no `input`
+				// (`QueryRequestUiController.kt::setUpBarCodeScanButton`), and Web Apps receives no
+				// prompt appearance (Formplayer's `QueryResponseBean`). HQ's Case List page shows the
+				// input type over it and its save writes no appearance.
+				prompt.drop("appearance", P.barcodeUnderInput);
+				sameState(
+					ctx,
+					P.barcodeUnderInput.entry,
+					`${prompt.pointer}/appearance`,
+					"list-settings-respelled",
+				);
 			} else if (appearance === "address" && inputOverAddress) {
 				prompt.drop("appearance", P.addressUnderInput);
 				sameState(
