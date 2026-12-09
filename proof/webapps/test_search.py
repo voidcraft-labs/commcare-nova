@@ -4390,3 +4390,82 @@ def test_hq_case_list_editor_removes_later_validation_seen_by_web_apps(
         "tests": [first["test"]],
         "fieldErrors": ["Use three letters.", None, "Use three letters."],
     }
+
+
+# A case list filter reading the Search answers, on a menu whose search is not inline. HQ writes the filter only into
+# the menu's own case list (``entries.py::EntriesHelper.get_filter_xpath``); the search results detail is a copy of
+# the case list's detail (``models/modules.py::Module.search_detail``) whose list is the results with no filter
+# (``remote_requests.py::_build_datum_nodeset``).
+FILTER_READS_SEARCH = "village = instance('search-input:results')/input/field[@name = 'village']"
+
+
+def _filter_reading_search(document, search_first):
+    seed = casedata.document_case_database(document)
+    sample = next(case for case in seed.cases if case.case_type == "client")
+    clients = tuple(
+        dataclasses.replace(sample, case_id=f"{village}-client", name=f"{village.title()} client", properties=(
+            ("village", village), ("last_visit", "2025-01-01"),
+        ))
+        for village in ("north", "south")
+    )
+    database = dataclasses.replace(seed, cases=clients)
+
+    def apply(app):
+        app["cloudcare_enabled"] = True
+        menu = app["modules"][0]
+        assert not menu["search_config"]["inline_search"]
+        menu["case_details"]["short"]["filter"] = FILTER_READS_SEARCH
+        menu["search_config"]["auto_launch"] = search_first
+
+    return database, apply
+
+
+@pytest.mark.parametrize("search_first", [True, False], ids=["search-first", "list-first"])
+def test_formplayer_runs_a_case_list_filter_that_reads_the_search_answers(
+    hq, formplayer_runner, webapps_documents, evidence, search_first,
+):
+    from proof.formplayer import apps
+    from proof.formplayer.test_search import _query_data
+    from proof.formplayer.walk import screen_kind
+    from proof.formplayer.webapps import FormplayerRefused
+    from proof.observe.search_address import enable_address_search
+
+    document = webapps_documents["hq-search"]
+    database, apply = _filter_reading_search(document, search_first)
+    observed = {}
+
+    def step(name, request):
+        try:
+            observed[name] = request()
+        except FormplayerRefused as refused:
+            observed[name] = {"refused": refused.exchange.response.status,
+                              "body": refused.exchange.response.body.decode("utf-8", "replace")[:3000]}
+        return observed[name]
+
+    def opened(screen, label):
+        if screen_kind(screen) != "commands":
+            return None
+        chosen = [str(i) for i, item in enumerate(screen["commands"]) if item["displayText"] == label]
+        return [*map(str, screen.get("selections", ())), *chosen] if chosen else None
+
+    with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
+        with project.released(formplayer_runner, change=apply, database=database, label="filter-reads-search") as release:
+            with release.run("filter-reads-search"):
+                web = apps.web(formplayer_runner, release)
+                home = step("home", web.navigate)
+                menu = step("menu", lambda: web.navigate(opened(home, "Clients")))
+                follow = step("followup", lambda: web.navigate(opened(menu, "Followup Form")))
+                if screen_kind(follow) == "query":
+                    query = _query_data(follow["queryKey"], {"village": "north"})
+                    results = step("results", lambda: web.navigate(follow["selections"], query_data=query))
+                    if screen_kind(results) == "entities":
+                        step("chosen", lambda: web.navigate(
+                            [*map(str, results["selections"]), "north-client"], query_data=query,
+                        ))
+    evidence("filter-reads-search", observed)
+    pytest.fail(json.dumps({
+        name: ({"kind": screen_kind(screen), "rows": [row.get("id") for row in screen.get("entities") or []],
+                "exception": screen.get("exception"), "title": screen.get("title"), "refused": screen.get("refused"),
+                "body": screen.get("body")} if isinstance(screen, dict) else screen)
+        for name, screen in observed.items()
+    })[:6000])

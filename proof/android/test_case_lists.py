@@ -2132,3 +2132,44 @@ def test_named_tile_sorts_by_displayed_dates_when_a_slot_has_no_sort_node(
                     "Next visit": ["Amaya", "Anaya"],
                 }
         later_review()
+
+
+@pytest.mark.parametrize("search_first", [True, False], ids=["search-first", "list-first"])
+def test_android_runs_a_case_list_filter_that_reads_the_search_answers(
+    android_documents, hq, android_walk_evidence, search_first,
+):
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    from lxml import etree
+
+    from proof.android import observe
+    from proof.android.client import AndroidReaderError
+    from proof.observe import services
+    from proof.observe.record import Blobs
+    from proof.observe.search_address import enable_address_search
+    from proof.webapps import hq as webapps_hq
+    from proof.webapps.test_search import _filter_reading_search
+
+    document = android_documents["hq-search"]
+    database, apply = _filter_reading_search(document, search_first)
+    with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
+        with project.released(services.formplayer(), database=database, change=apply) as release:
+            archive = observe.release_archive(release)
+            with ZipFile(BytesIO(archive)) as emitted:
+                suite = etree.fromstring(emitted.read("suite.xml"))
+            storage, = suite.xpath(".//remote-request[command/@id='search_command.m0']//query/@storage-instance")
+            nodesets = suite.xpath(".//entry//datum/@nodeset")
+            blobs = Blobs()
+            try:
+                record = observe.app(
+                    release, blobs, label="filter-reads-search", archive=archive,
+                    commands=["m0-f1", "search_command.m0"], search_answers={storage: {"village": "north"}},
+                )
+                answer = blobs.get_json(record["answer"])
+                observation = {"install": answer.get("install"), "walks": answer.get("walks"),
+                               "completed": answer.get("completedSearches")}
+            except AndroidReaderError as stopped:
+                observation = {"stopped": str(stopped)[-5000:]}
+    android_walk_evidence({**observation, "nodesets": nodesets})
+    pytest.fail(json.dumps(observation)[-6000:])
