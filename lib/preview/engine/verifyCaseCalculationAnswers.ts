@@ -10,6 +10,10 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { formEntryRecord } from "@/lib/domain/advancedEntryDatums";
+import {
+	resolveDeviceTimeZone,
+	unknownDeviceTimeZoneMessage,
+} from "@/lib/domain/deviceTimeZone";
 import { formExpressionFacts } from "@/lib/domain/expression/context";
 import { evaluateRuntimeAsync } from "../xpath/asyncEvaluator";
 import { xpathToString } from "../xpath/coerce";
@@ -26,10 +30,6 @@ import type {
 	SubmissionAnswerEntry,
 	SubmissionOperationAnswers,
 } from "./caseDataBindingTypes";
-import {
-	resolveDeviceTimeZone,
-	unknownDeviceTimeZoneMessage,
-} from "./deviceTimeZone";
 import { buildEngineInput } from "./engineInput";
 import { entrySelectedCaseIds } from "./entrySessionData";
 import { FormEngine, type FormEngineAsyncEvaluator } from "./formEngine";

@@ -1,10 +1,10 @@
 import { parentPort, workerData } from "node:worker_threads";
 import { CaptureSubmissionRejectedError } from "@/lib/case-store/errors";
+import { resolveDeviceTimeZone } from "@/lib/domain/deviceTimeZone";
 import {
 	evaluateInDeviceZone,
 	evaluateInIsolatedDeviceZone,
 } from "../xpath/coreDays";
-import { resolveDeviceTimeZone } from "./deviceTimeZone";
 import {
 	evaluateAuthorizedFormOpeningSnapshot,
 	evaluateFormSnapshot,

@@ -12,6 +12,7 @@ import { runValidation } from "@/lib/commcare/validator/runner";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
+import { unknownDeviceTimeZoneMessage } from "@/lib/domain/deviceTimeZone";
 import {
 	and,
 	arith,
@@ -38,7 +39,6 @@ import { evaluateXPathWorkerRequest } from "../../xpath/workerRuntime";
 import { validateCaptureSubmissionProjection } from "../captureSubmissionValidation";
 import { buildCaseOperationProgramWithRuntime } from "../caseDataBindingHelpers";
 import type { SubmissionMutation } from "../caseDataBindingTypes";
-import { unknownDeviceTimeZoneMessage } from "../deviceTimeZone";
 import { EngineController } from "../engineController";
 import {
 	EvaluationDeadlineError,

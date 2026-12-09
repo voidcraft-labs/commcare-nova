@@ -12,6 +12,7 @@ import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import type { BlueprintDoc } from "@/lib/domain";
+import { unknownDeviceTimeZoneMessage } from "@/lib/domain/deviceTimeZone";
 import {
 	formField,
 	ifExpr,
@@ -25,7 +26,6 @@ import { XPathRuntime } from "../../xpath/workerClient";
 import { submitFormAction } from "../caseDataBinding";
 import { blueprintRevisionDigest } from "../caseDataBindingClient";
 import type { SubmissionMutation } from "../caseDataBindingTypes";
-import { unknownDeviceTimeZoneMessage } from "../deviceTimeZone";
 import { EngineController } from "../engineController";
 import { readFormOpeningAction } from "../formOpeningAction";
 import { restoreOpeningCases } from "../formOpeningSnapshot";
