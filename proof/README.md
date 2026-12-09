@@ -645,7 +645,13 @@ and holds each to the effects as written.
    is the reader's one closed list (`lib/commcare/reader/canon.ts::CANONICALIZATIONS`),
    each row proven there to print the same bytes; the lane keeps no second
    list. Every read back is told the document's own case types and language
-   codes, as production's re-read of an app Nova holds is, and names a file
+   codes, as production's re-read of an app Nova holds is, and the overlay
+   keys the publish of Nova's that left the state wrote
+   (`<import>.ownership.json`, `publish_ownership`; nothing for an A HQ
+   made), as production's re-read is told its baseline's, so a Search
+   indexing key that publish left unwritten, as it does in a project space
+   without `CUSTOM_PROPERTIES` (`minimum`), reads as the document's own
+   Search result mode (`lib/commcare/reader/searchResultMode.ts`). It names a file
    by the asset the document's media give the path it was published at, a
    built-in icon at its content path among them, where two assets of the
    document's media went to one path the first of them, as one Project keeps
@@ -1845,11 +1851,14 @@ reads it. Per document, under its id:
   import and a media upload by how far each moves it. An import that removes
   an unused media mapping can advance the counter twice. A
   control retained before the counter was recorded names none, and only its
-  imports' acknowledgements are held. Beside the first publish's two
-  imports, `create.ownership.json` and `content.ownership.json` hold the
-  overlay keys each body writes (`hqImportApplication`'s `ownership`), which
-  the retained HQ reads copy (`proof/hq-reads/<document>/ownership.json`) and
-  no observation reads. A control retained before the shell create holds
+  imports' acknowledgements are held. Beside each import,
+  `<import>.ownership.json` (`create`, `content`, `republish`, and the edit's
+  `update`) holds the overlay keys its body writes (`hqImportApplication`'s
+  `ownership`, what a deployment's baseline records), which the retained HQ
+  reads copy for the first publish
+  (`proof/hq-reads/<document>/ownership.json`), proof 6 tells its read back of
+  the state that import left (`proof6.py::publish_ownership`, as production's
+  re-read is told its baseline's), and no observation reads. A control retained before the shell create holds
   the legacy layout: no `layout` key, one full `create` that is state A's whole
   app, and `assumedSourceProfile` in place of `assumedSource`. The control
   `targeted-hq-side-state` names that profile with an empty

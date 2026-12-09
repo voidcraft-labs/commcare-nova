@@ -18,9 +18,10 @@
  * resend confirmed (`confirmed`). Every import's sidecar names the capture
  * peer's save counter around it (`saveCounter`, and `mediaSaveCounter`
  * around the media upload after it), which the HQ side holds HQ's own
- * counter's move to (`proof/observe/publish.py`). Beside the two imports of the first
- * publish, `create.ownership.json` and `content.ownership.json` hold the
- * overlay keys each body writes. Beside the exports the directory holds the
+ * counter's move to (`proof/observe/publish.py`). Beside each import,
+ * `<import>.ownership.json` holds the overlay keys its body writes
+ * (`create`, `content`, `republish`, and the edit's `update`), which proof 6
+ * tells its read back of the state that import left. Beside the exports the directory holds the
  * HQ import file (`import-file.zip`).
  *
  * The first publish reads the document as its source wrote it, records its
@@ -436,7 +437,8 @@ async function writeShared(
  * pushes before it and the media upload it sends after it, each written
  * once per directory (`writeShared`) and named in the import's sidecar
  * (`lookups`, `media`), with the layout marker, the placeholder app id the
- * import names and the fields of HQ's source it was built over.
+ * import names and the fields of HQ's source it was built over, and the
+ * overlay keys its body writes (`<name>.ownership.json`).
  */
 async function writeStep(
 	directory: string,
@@ -457,6 +459,7 @@ async function writeStep(
 		...media,
 		...updateSidecar(step),
 	});
+	await writeJson(join(directory, `${name}.ownership.json`), step.ownership);
 }
 
 /**
@@ -1407,19 +1410,16 @@ export async function writeEntry(
 			saveCounter: create.saveCounter,
 		});
 		await writeJson(join(directory, "create.ownership.json"), create.ownership);
+		/* `content.ownership.json`, with `create.ownership.json` the overlay
+		 * keys each body of the first publish writes, which the retained HQ
+		 * reads copy beside HQ's answers to that publish
+		 * (`proof/hq/test_retained_reads.py`), and which a migration witness's
+		 * A is keyed on (`inputs.json`, `proof/observe/unit.py::input_files`). */
 		await writeStep(
 			directory,
 			"content",
 			{ compatibility, ...content },
 			written,
-		);
-		/* The overlay keys each body of the first publish writes, which the
-		 * retained HQ reads copy beside HQ's answers to that publish
-		 * (`proof/hq/test_retained_reads.py`), and which a migration witness's
-		 * A is keyed on (`inputs.json`, `proof/observe/unit.py::input_files`). */
-		await writeJson(
-			join(directory, "content.ownership.json"),
-			content.ownership,
 		);
 		const republish = capture.updates.republish;
 		if (republish?.status === "sent") {

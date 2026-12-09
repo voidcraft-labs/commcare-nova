@@ -1854,6 +1854,8 @@ function readingsWith(
 			domain: fetched.target.domain,
 		},
 		baselineSource: fetched.comparisonSource ?? fetched.baseline.source,
+		baselineCustomProperties:
+			fetched.baseline.ownership.profileCustomProperties,
 		now: { source: fetched.source, modules: fetched.modules },
 		data,
 		...(fetched.saveOnlyEditedApplied !== undefined && {

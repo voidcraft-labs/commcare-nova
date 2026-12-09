@@ -3284,6 +3284,7 @@ async function reviewOverPeer(input: {
 		appId,
 		target: { origin: COMMCARE_SERVERS[PROOF_SERVER].baseUrl, domain },
 		baselineSource: baseline.source,
+		baselineCustomProperties: baseline.ownership.profileCustomProperties,
 		now: { source, modules: alignment.modules },
 		data: projectData.data,
 		...(saveOnlyEditedApplied !== undefined && { saveOnlyEditedApplied }),

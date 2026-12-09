@@ -22,9 +22,14 @@
  * removed reading as Nova's defect.
  */
 
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	hasEffectiveSearch,
+	NOVA_OWNED_DERIVED_PROFILE_PROPERTY_KEYS,
+} from "@/lib/commcare/derivedProfile";
 import {
 	type HqAppSource,
 	type HqMediaType,
@@ -32,8 +37,13 @@ import {
 } from "@/lib/commcare/hq/appSource";
 import type { HqLocationType } from "@/lib/commcare/hq/locations";
 import { LOCATION_LEVELS } from "@/lib/commcare/locations/__tests__/locationOwnerFixture";
+import { readHqApp } from "@/lib/commcare/reader";
+import { retainedSourceBody } from "@/lib/commcare/reader/__tests__/readerInput";
 import { levelsAsPublished } from "@/lib/commcare/reader/worldEntities";
-import { targetWireIdentity } from "@/lib/commcare/wireIdentity";
+import {
+	DERIVED_WIRE_IDENTITY,
+	targetWireIdentity,
+} from "@/lib/commcare/wireIdentity";
 import {
 	type BlueprintDoc,
 	isOrdinaryCaseSearchConfig,
@@ -48,12 +58,15 @@ import type {
 	LookupFixtureDataSnapshot,
 	LookupRevision,
 } from "@/lib/lookup/types";
+import { projectSpaceAdvisoryUse } from "@/lib/publish/projectSpaceCompatibility";
 import type { HqMediaPath, HqMediaStanding } from "../../hqMedia";
 import { normalizeHqAppSource } from "../../hqSourceBaseline";
+import { hqImportApplication } from "../../importApplication";
 import {
 	lookupCatalog,
 	NOVA_DOMAIN,
 	NOVA_ORIGIN,
+	readBackInput,
 	servedExport,
 } from "../../reading/__tests__/novaReading";
 import { provisionalReadingMediaId } from "../../reading/mediaIds";
@@ -65,6 +78,7 @@ import {
 import { readBackDifferences } from "../../reading/readBack";
 import { EMPTY_TARGET_IDENTITY } from "../../targetIdentity";
 import { alignedFromSource } from "../baselineSource";
+import { planFromDocuments } from "../plan";
 import {
 	type HqChangeReadingsInput,
 	makeHqChangeReadings,
@@ -272,6 +286,10 @@ function readingsOf(
 		readonly data?: ReadingProjectData;
 		readonly targetIdentity?: HqChangeReadingsInput["targetIdentity"];
 		readonly advancedCaseSearchApplied?: boolean;
+		/** The profile custom properties the baseline's publish wrote or removed; by default
+		 *  what Nova's publish of `doc` records where the project space applies
+		 *  `CUSTOM_PROPERTIES`, which writes the Search indexing key for an app with Search. */
+		readonly customProperties?: readonly string[];
 	} = {},
 ) {
 	const source = parsed(now);
@@ -279,6 +297,11 @@ function readingsOf(
 		appId: doc.appId,
 		target: { origin: NOVA_ORIGIN, domain: NOVA_DOMAIN },
 		baselineSource: storedBaseline(base),
+		baselineCustomProperties:
+			options.customProperties ??
+			(hasEffectiveSearch(doc)
+				? [...NOVA_OWNED_DERIVED_PROFILE_PROPERTY_KEYS]
+				: []),
 		now: { source, modules: alignedFromSource(source) },
 		data: options.data ?? noProjectData(),
 		advancedCaseSearchApplied: options.advancedCaseSearchApplied,
@@ -836,5 +859,218 @@ describe("a base reading that is an account", () => {
 			kind: "no-base",
 			reason: "base-unreadable",
 		});
+	});
+});
+
+describe("the Search indexing key across a publish and a later reading", () => {
+	const KEY = NOVA_OWNED_DERIVED_PROFILE_PROPERTY_KEYS[0];
+
+	/** A patients menu that lists its cases and searches them by name. */
+	function searched(): BlueprintDoc {
+		const doc = buildDoc({
+			appId: APP_ID,
+			appName: "Search profile",
+			caseTypes: [
+				{ name: "patient", properties: [{ name: "case_name", label: "Name" }] },
+			],
+			modules: [
+				{
+					name: "Patients",
+					caseType: "patient",
+					caseListMenuItem: {},
+					caseListConfig: {
+						...caseListConfig([{ field: "case_name", header: "Name" }]),
+						searchInputs: [
+							{
+								uuid: testUuid("search profile name"),
+								kind: "simple" as const,
+								name: "case_name",
+								label: "Name",
+								type: "text" as const,
+								property: "case_name",
+							},
+						],
+					},
+					forms: [],
+				},
+			],
+		});
+		expect(hasEffectiveSearch(doc)).toBe(true);
+		return doc;
+	}
+
+	/**
+	 * What CommCare HQ holds after Nova's publish of `doc` over the app `current` holds, to a
+	 * project space whose large-Search advisory (`CUSTOM_PROPERTIES`) answers `advisory`: Nova's
+	 * export under the profile the production publish sends, and the profile custom properties
+	 * the deployment's baseline records it wrote or removed.
+	 */
+	function publishedTo(
+		doc: BlueprintDoc,
+		advisory: "available" | "missing" | "unverified",
+		current: Record<string, unknown> = retainedSourceBody("shell/app-source"),
+	) {
+		const source = parsed(current);
+		const { application, ownership } = hqImportApplication({
+			prepared: { doc, assets: new Map(), attachmentTarget: null },
+			target: { server: "production", domain: NOVA_DOMAIN },
+			compatibility: {
+				advisories: [
+					{
+						...projectSpaceAdvisoryUse("large-search-performance", []),
+						state: advisory,
+						message: "",
+					},
+				],
+			},
+			update: { appId: "hq-app", source },
+			identity: DERIVED_WIRE_IDENTITY,
+			languageNames: "nova",
+			seeds: "nova",
+			keyedCaseIdPrefixes: new Map(),
+		});
+		const profile = JSON.parse(
+			JSON.stringify(application.profile ?? source.profile),
+		) as Record<string, unknown>;
+		return {
+			body: servedExport(doc, { root: { profile } }).body,
+			customProperties: ownership.profileCustomProperties,
+		};
+	}
+
+	/** `body` with the Search indexing key set to `value`, or taken out where it is undefined. */
+	function withKey(
+		body: Record<string, unknown>,
+		value: string | undefined,
+	): Record<string, unknown> {
+		const changed = structuredClone(body);
+		const profile = (changed.profile ?? {}) as Record<string, unknown>;
+		const custom = {
+			...((profile.custom_properties ?? {}) as object),
+		} as Record<string, unknown>;
+		if (value === undefined) delete custom[KEY];
+		else custom[KEY] = value;
+		changed.profile = { ...profile, custom_properties: custom };
+		return changed;
+	}
+
+	function keyOf(body: Record<string, unknown>): unknown {
+		const profile = body.profile as
+			| { custom_properties?: Record<string, unknown> }
+			| undefined;
+		return profile?.custom_properties?.[KEY];
+	}
+
+	/** Both readings' Search result modes, and the plan a review makes of them. */
+	function reviewed(
+		doc: BlueprintDoc,
+		base: Record<string, unknown>,
+		now: Record<string, unknown>,
+		customProperties: readonly string[],
+	) {
+		const made = readingsOf(doc, base, now, { customProperties });
+		if (made.kind !== "readings") throw new Error(`No base: ${made.reason}`);
+		const { base: before, now: after } = made.readings;
+		if (after.kind !== "read") throw new Error(JSON.stringify(after.findings));
+		return {
+			base: before.draft.doc.appSettings.searchResultMode,
+			now: after.draft.doc.appSettings.searchResultMode,
+			plan: planFromDocuments({
+				ref: doc,
+				now: doc,
+				base: before.draft.doc,
+				theirs: after.draft.doc,
+				renamesSince: [],
+			}),
+		};
+	}
+
+	it("keeps the document's mode where Nova's publish wrote no key and CommCare HQ still holds none", () => {
+		const doc = searched();
+		const { body, customProperties } = publishedTo(doc, "missing");
+		expect(keyOf(body)).toBeUndefined();
+		expect(customProperties).not.toContain(KEY);
+		const read = reviewed(doc, body, body, customProperties);
+		expect(read).toMatchObject({ base: undefined, now: undefined });
+		expect(read.plan.kind).toBe("nothing");
+
+		/* A change made in CommCare HQ beside it takes nothing of the mode. */
+		const renamed = reviewed(
+			doc,
+			body,
+			{ ...body, name: "Search profile at HQ" },
+			customProperties,
+		);
+		expect(renamed.now).toBeUndefined();
+		if (renamed.plan.kind !== "changes") throw new Error(renamed.plan.kind);
+		expect(renamed.plan.target.appName).toBe("Search profile at HQ");
+		expect(renamed.plan.target.appSettings.searchResultMode).toBeUndefined();
+
+		/* An unindexed document published there keeps its own mode too. */
+		const unindexed = produce(doc, (draft) => {
+			draft.appSettings.searchResultMode = "unindexed";
+		});
+		const plain = publishedTo(unindexed, "missing");
+		expect(
+			reviewed(unindexed, plain.body, plain.body, plain.customProperties),
+		).toMatchObject({ base: "unindexed", now: "unindexed" });
+	});
+
+	it("reads the mode CommCare HQ holds where a reading is told nothing, as a first bring-in is", async () => {
+		const doc = searched();
+		const { body } = publishedTo(doc, "missing");
+		const read = readHqApp(
+			await readBackInput(doc, { ...servedExport(doc), body }),
+		);
+		if (read.kind !== "read") throw new Error(JSON.stringify(read.findings));
+		expect(read.draft.doc.appSettings.searchResultMode).toBe("unindexed");
+	});
+
+	it.each([
+		{ change: "removed", value: undefined },
+		{ change: "set to no", value: "no" },
+	])(
+		"reports the key Nova's publish wrote and CommCare HQ then $change",
+		({ value }) => {
+			const doc = searched();
+			const { body, customProperties } = publishedTo(doc, "available");
+			expect(keyOf(body)).toBe("yes");
+			expect(customProperties).toContain(KEY);
+			const read = reviewed(doc, body, withKey(body, value), customProperties);
+			expect(read).toMatchObject({ base: undefined, now: "unindexed" });
+			if (read.plan.kind !== "changes") throw new Error(read.plan.kind);
+			expect(read.plan.target.appSettings.searchResultMode).toBe("unindexed");
+		},
+	);
+
+	it("reports a key CommCare HQ holds that Nova's publish left unwritten", () => {
+		const doc = searched();
+		/* Written in CommCare HQ after Nova's publish wrote none. */
+		const unwritten = publishedTo(doc, "missing");
+		const read = reviewed(
+			doc,
+			unwritten.body,
+			withKey(unwritten.body, "no"),
+			unwritten.customProperties,
+		);
+		expect(read).toMatchObject({ base: undefined, now: "unindexed" });
+
+		/* Held by CommCare HQ before a publish whose advisory was inconclusive, which leaves
+		 * the project space's key as it is, and taken out since. */
+		const kept = publishedTo(
+			doc,
+			"unverified",
+			withKey(retainedSourceBody("shell/app-source"), "yes"),
+		);
+		expect(keyOf(kept.body)).toBe("yes");
+		expect(kept.customProperties).not.toContain(KEY);
+		expect(
+			reviewed(
+				doc,
+				kept.body,
+				withKey(kept.body, undefined),
+				kept.customProperties,
+			),
+		).toMatchObject({ base: undefined, now: "unindexed" });
 	});
 });

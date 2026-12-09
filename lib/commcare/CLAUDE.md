@@ -747,8 +747,9 @@ changed flag fails CI on that pull request. It is the retirement/GA or
 probe-compatibility review signal.
 
 Nova derives one profile property from app behavior, the custom property
-`cc-index-case-search-results`; it is not an authored setting and never
-enters `BlueprintDoc`. Seventeen ordinary profile properties are stated by
+`cc-index-case-search-results`; it is not an authored setting, and the
+document holds only the Search result mode an app brought in from HQ keeps
+(`appSettings.searchResultMode`). Seventeen ordinary profile properties are stated by
 `appProfileSettings.ts::appProfileProperties`: `cc-show-saved` and
 `cc-show-incomplete` are app content (`appSettings`), and the other fifteen
 are CommCare HQ's to keep: Nova states its own value, the one a device reads
@@ -761,6 +762,24 @@ the derived property as intent. Direct publishing includes it when the selected
 project space supports the performance advisory. An inconclusive advisory
 preserves the target's current owned value on update; confirmed missing support
 removes it, as does removing Search from the app.
+
+A reading gives an app with Search the mode the key says
+(`reader/searchResultMode.ts`): `yes` holds no `appSettings.searchResultMode`,
+`yes` in a project space that does not apply it holds `indexing-unavailable`,
+and any other value or none holds `unindexed`. HQ's build writes custom
+properties only under `CUSTOM_PROPERTIES`
+(`models/applications.py::Application.create_profile`), so a publish to a
+project space without it leaves the key unwritten whatever the document asks,
+and that absence says nothing about the app. A re-read is told so
+(`ReaderInput.knownUnwrittenSearchIndexing`, built by
+`knownUnwrittenSearchIndexingOf` from the deployment baseline's
+`ownership.profileCustomProperties` and the source HQ held after that publish):
+where Nova's publish left the key unwritten and HQ still holds none, the
+reading keeps the published document's mode, so the next "bring changes in"
+shows no change and the document's mode stands for Preview and the next
+publish. A key Nova wrote and HQ has since removed or changed, or a key HQ
+holds that Nova did not write, reads as above and comes in as a change. A first
+bring-in is told nothing and reads the key as HQ holds it.
 
 HQ's import replaces every top-level key an update's body carries and keeps
 every key it leaves out (`models/applications.py::_merge_source_into_app`), so
