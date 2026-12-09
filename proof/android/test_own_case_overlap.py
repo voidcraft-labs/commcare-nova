@@ -223,13 +223,14 @@ def test_android_runs_a_positioned_expression_update_before_an_advanced_load(
 
     # The member list under the chosen household holds only the selected member: ``overlap-other`` is a member
     # of another case, so the walk's first row is the selected one.
+    # Each case an index names comes before the case that names it.
     database = casedata.CaseDatabase(casedata.USER_ID, casedata.USERNAME, (), (
         record(parent, "household", ()),
+        record(different, "retired_type", (("notes", "Before"),)),
         record(selected, "member", (("notes", "Before"), ("age", "15")),
                (("parent", "household", parent, "child"),)),
         record(other, "member", (("notes", "Before"), ("age", "15")),
                (("parent", "retired_type", different, "child"),)),
-        record(different, "retired_type", (("notes", "Before"),)),
     ))
     journey = f"android-positioned-advanced-{'direct' if direct else 'expression'}"
     observed = {}
