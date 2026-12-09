@@ -1146,10 +1146,15 @@ A change that holds one removes its line.
   saved connection from it. A passive label or confirmation can supply the value when it
   stands outside a repeat, including in a group or Question List. With the edited-only
   project setting enabled, the write compares with the property's opening value.
-- **A Save to Case create that can reuse a case ID** keeps an explicit always-true owner
-  condition. A condition that can omit the owner receives the dedicated runtime refusal.
-  HQ preserves an existing owner and Core assigns the submitting worker when the same
-  submission omits the owner field.
+- **A Save to Case create whose owner has a condition** comes in with it. Beside a guard
+  block whose case ID is blank unless the owner holds text (`string-length(owner) > 0`
+  among the `and` checks of its `if`, as HQ's form builder keeps a text guard written
+  before the owner had its condition), the block is refused in pass 1 under
+  `savetocase-owner-condition-on-an-aliased-create`, its owner condition recorded under
+  that entry: where the condition is false the guard's case ID is blank and Core refuses
+  the submission, whether the create's case ID is fresh or can reuse a case. On a create
+  that can reuse a case ID with no such guard, HQ preserves an existing owner when the
+  owner field is left out and Core assigns the submitting worker.
 - **A Save to Case create with a later owner** holds both owner leaves in its one case
   block, on any create: at the root or in each row of a repeat, under a fresh, keyed or
   expression case id, beside other changes, guarded or a bare answer as HQ's form builder

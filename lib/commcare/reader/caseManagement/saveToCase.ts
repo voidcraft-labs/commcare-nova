@@ -4631,6 +4631,27 @@ export function readSaveToCaseBlocks(
 			});
 			continue;
 		}
+		// A create whose owner a condition can leave out, beside a guard that
+		// requires that owner: when the condition is false the guard's case ID
+		// is blank, and Core refuses the submission. Its owner condition is the
+		// refusal's value, so the expression stage never holds it.
+		const ownerCondition = read.proposal.ownerCondition;
+		if (
+			read.proposal.kind === "create" &&
+			ownerCondition !== undefined &&
+			!sameXPathText(ownerCondition.text, "true()", { ruleSet: "form" }) &&
+			reading.guards
+				.get(block)
+				?.some((guard) => guardRequiresCreatedOwner(xform, block, guard))
+		) {
+			reading.failed.push({
+				block,
+				place,
+				claim: SAVE_TO_CASE_CLAIMS.missingOwnerGuard,
+				at: ownerCondition.site,
+			});
+			continue;
+		}
 		let proposal = read.proposal;
 		if (proposal.kind === "update" || proposal.kind === "create") {
 			const typeByGuard = GUARD_KINDS.flatMap((kind) =>
@@ -7686,22 +7707,9 @@ export function settleSaveToCase(ctx: ReadContext, form: DraftForm): void {
 	// A block a finding already stands at (a slot of it the expression stage
 	// could not hold, which the emitter then prints otherwise) is that one
 	// finding: the source's one cause.
-	const retainedXForm = form.xform;
-	const failedClaim = (one: ProposedBlock) =>
-		one.action === "create" &&
-		one.ownerCondition !== undefined &&
-		!sameXPathText(one.ownerCondition.text, "true()", { ruleSet: "form" }) &&
-		retainedXForm !== null &&
-		reading.guards
-			.get(one.block)
-			?.some((guard) =>
-				guardRequiresCreatedOwner(retainedXForm, one.block, guard),
-			)
-			? SAVE_TO_CASE_CLAIMS.missingOwnerGuard
-			: SAVE_TO_CASE_CLAIMS.outsideShape;
+	const claim = SAVE_TO_CASE_CLAIMS.outsideShape;
 	for (const one of failing) {
 		if (ctx.accounting.hasFindingAt(one.place)) continue;
-		const claim = failedClaim(one);
 		ctx.accounting.finding(claim, one.place);
 		const xform = form.xform;
 		if (xform !== null)
@@ -7713,7 +7721,7 @@ export function settleSaveToCase(ctx: ReadContext, form: DraftForm): void {
 		...failing.map((one) => ({
 			block: one.block,
 			place: one.place,
-			claim: failedClaim(one),
+			claim,
 		})),
 	];
 	// The own close, over the document the blocks settled on. One whose
