@@ -85,6 +85,13 @@ def _walk(unit, app_id, document, runner, stage):
                     case: [one.type, one.name, one.get_case_property("outcome"), one.get_case_property("status_note")]
                     for case, one in (("member", member), ("visit", visit))
                 }
+                # The keyed create's blocks come first, then the Save to Case update of the chosen member and Case
+                # Management's own update of it, appended after every authored block.
+                assert blocks[0][0] == created and "create" in blocks[0][1], blocks
+                assert [one for one, _ in blocks[-2:]] == [MEMBER, MEMBER], blocks
+                assert all("update" in kinds for _, kinds in blocks[-2:]), blocks
+                if answer != "m1":
+                    assert {one for one, _ in blocks[:-2]} == {created}, blocks
                 if answer == "m1":
                     assert kept["member"] == ["visit", "m1", "m1", "m1"], (kept, etree.tostring(root))
                 else:
