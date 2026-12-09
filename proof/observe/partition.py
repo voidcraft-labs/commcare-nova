@@ -13,7 +13,10 @@ the checks it runs but does not own: the corpus reader, whose objects the
 observation is handed and calls (``Captured.upload``, ``Export``,
 ``Document``); the ``Difference`` its raw build comparison makes
 (``proof.observe.builds``, through the comparators); and the shard parsing
-``proof/hq/database.py`` names its databases by.
+``proof/hq/database.py`` names its databases by. It also holds the four
+files of the matrix's authoring through HQ's own pages
+(``proof.matrix.authoring``, ``ops``, ``media`` and ``bases._pages``), which a
+served state's change drives.
 
 A pytest test module (``test_*.py``, ``proof/pytest.ini``'s ``python_files``;
 never a ``conftest.py`` or a helper) is in no directory's share of it: a test
@@ -65,6 +68,12 @@ OBSERVATION_FILES = frozenset(
         "proof/checks/eligibility.py",
         "proof/checks/sharding.py",
         "proof/conftest.py",
+        # The matrix's authoring through HQ's own pages, which a served state's change drives
+        # (proof.formplayer.apps.translated_menu_icon_mount saves an App Strings edit as HQ's editor does).
+        "proof/matrix/authoring.py",
+        "proof/matrix/bases/_pages.py",
+        "proof/matrix/media.py",
+        "proof/matrix/ops.py",
         # The Connect pin, which the unit's Connect runtime fetches Connect at (proof.connect.checkout).
         "proof/pins.json",
         "proof/processes.py",
