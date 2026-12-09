@@ -6635,12 +6635,13 @@ describe("engine → builder → executor acceptance", () => {
 	);
 
 	// A conditional type change to a type that declares the written property
-	// a number: the gate holds the text answer beside it (the retype ruling),
-	// and a device and HQ's server save a case change's text as written
-	// whatever the case's type (Core's `CaseXmlParser.updateCase`, HQ's
-	// `update_strategy.py::_apply_update_action`).
+	// nowhere: the catalog declares it there as the write's own text, and a
+	// device and HQ's server save a case change's text as written whatever
+	// the case's type (Core's `CaseXmlParser.updateCase`, HQ's
+	// `update_strategy.py::_apply_update_action`). A number declaration on
+	// the new type refuses the text answer (`typeChangeMet.test.ts`).
 	it.each(["007", "blue"])(
-		"saves the text answer %s as written beside a conditional change to a type that holds it as a number",
+		"saves the text answer %s as written beside a conditional change to a type that takes the property as text",
 		async (answer) => {
 			const built = acceptanceDoc(({ note, extra }) => [
 				{
@@ -6662,13 +6663,7 @@ describe("engine → builder → executor acceptance", () => {
 					...(built.doc.caseTypes ?? []),
 					{
 						name: "outreach",
-						properties: [
-							{
-								name: "op_status",
-								label: proseText("Op status"),
-								data_type: "int",
-							},
-						],
+						properties: [{ name: "op_status", label: proseText("Op status") }],
 					},
 				],
 				forms: {

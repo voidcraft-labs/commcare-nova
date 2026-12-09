@@ -26,9 +26,11 @@ import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { validateCaseOperations } from "@/lib/commcare/validator/rules/caseOperations";
+import { runValidation } from "@/lib/commcare/validator/runner";
 import { addCaseOperationAfterMutations } from "@/lib/doc/caseOperationMutations";
 import { analyzeCaseOperationTargetOrder } from "@/lib/doc/caseOperationOrder";
 import { caseChangeOrderNotes } from "@/lib/doc/casePlacements";
+import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { applyMutations } from "@/lib/doc/mutations";
 import type {
 	BlueprintDoc,
@@ -301,60 +303,64 @@ describe("a change of the chosen case after a create that may name it as another
 		},
 	);
 
-	// A conditional retype makes a later write meet two types: the type the
-	// case holds and the type the change may give it. Text beside a number
-	// is held (the 2026-12-08 retype ruling), and a type that declares the
-	// property nowhere takes the write's own declaration in the catalog
-	// (`caseOperationMutations.ts::caseOperationCatalogMutations`,
-	// `catalog.ts::readCaseCatalog`).
-	it.each([
-		["declares it a number", { data_type: "int" }, "int"],
-		["declares it nowhere", null, "text"],
-	] as const)(
-		"holds a text write beside a conditional retype to a type that %s",
-		async (_, declared, visitType) => {
-			const base = app([own], declared);
-			const retyping = later({
-				retype: "visit",
-				retypeCondition: eq(answer, literal("retype")),
-			});
-			const doc = produce(base, (draft) => {
-				applyMutations(
-					draft,
-					addCaseOperationAfterMutations(base, FORM, retyping),
-				);
-			});
-			expect(findings(doc)).toEqual([]);
-			const declaredOn = (one: BlueprintDoc) =>
-				Object.fromEntries(
-					(one.caseTypes ?? []).map((type) => [
-						type.name,
-						type.properties.find(({ name }) => name === "outcome")?.data_type ??
-							"text",
-					]),
-				);
-			expect(declaredOn(doc)).toEqual({ patient: "text", visit: visitType });
-			const outcome = await readBack(doc);
-			if (outcome.kind !== "read")
-				throw new Error(JSON.stringify(outcome.findings));
-			expect(outcome.defects).toEqual([]);
-			expect(
-				outcome.draft.doc.forms[FORM].caseOperations?.find(
-					(one) => one.action === "update",
-				),
-			).toMatchObject({
-				retype: "visit",
-				retypeCondition: retyping.retypeCondition,
-				writes: retyping.writes,
-			});
-			// HQ's app holds no data types, so the reading declares the
-			// property on both types as text.
-			expect(Object.keys(declaredOn(outcome.draft.doc)).sort()).toEqual([
-				"patient",
-				"visit",
-			]);
-		},
-	);
+	// A conditional retype leaves the case under either type, so its writes
+	// must fit both (`validateCaseOperations`' widening to the incoming
+	// types). A type that declares the property nowhere takes the write's
+	// own declaration in the catalog
+	// (`caseOperationMutations.ts::caseOperationCatalogMutations`), and the
+	// whole gate admits it. A type that declares it a number refuses a text
+	// answer, as it does without a retype (`FIELD_KIND_PROPERTY_TYPE_MISMATCH`).
+	function retyped(declared: Parameters<typeof app>[1]) {
+		const base = app([own], declared);
+		const retyping = later({
+			retype: "visit",
+			retypeCondition: eq(answer, literal("retype")),
+		});
+		const doc = produce(base, (draft) => {
+			applyMutations(
+				draft,
+				addCaseOperationAfterMutations(base, FORM, retyping),
+			);
+		});
+		return { doc, retyping };
+	}
+
+	it("holds a text write beside a conditional retype to a type that declares the property nowhere", async () => {
+		const { doc, retyping } = retyped(null);
+		expect(
+			runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).map(({ code }) => code),
+		).toEqual([]);
+		expect(
+			doc.caseTypes?.map((type) => [
+				type.name,
+				type.properties.find(({ name }) => name === "outcome")?.data_type ??
+					"text",
+			]),
+		).toEqual([
+			["patient", "text"],
+			["visit", "text"],
+		]);
+		const outcome = await readBack(doc);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		expect(outcome.defects).toEqual([]);
+		expect(
+			outcome.draft.doc.forms[FORM].caseOperations?.find(
+				(one) => one.action === "update",
+			),
+		).toMatchObject({
+			retype: "visit",
+			retypeCondition: retyping.retypeCondition,
+			writes: retyping.writes,
+		});
+	});
+
+	it("refuses a text write beside a conditional retype to a type that declares the property a number", () => {
+		const { doc } = retyped({ data_type: "int" });
+		expect(
+			runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).map(({ code }) => code),
+		).toEqual(["FIELD_KIND_PROPERTY_TYPE_MISMATCH"]);
+	});
 
 	// Case Management's change of the form's own case after a keyed create of
 	// another type that may name the chosen case: the gate admits it
