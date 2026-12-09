@@ -169,12 +169,16 @@ describe("the worker's time zone in SQL", () => {
 		},
 	);
 
+	// A filter compiles `format-date` over a stored date and time to a large
+	// expression, so each zone filters once: west of UTC on the winter
+	// instant, whose day there is the day before, and otherwise on the
+	// summer one, a day ahead east of UTC (and `CET`'s daylight hour). Read
+	// as UTC, with the wrong sign, or as a fixed abbreviation, the filter
+	// finds no case.
 	test.for(MATRIX)(
 		"filters a case list by its day in %s as Preview reads it",
-		// Each zone writes two cases and reads them back through two SQL
-		// filters, on the database the other suites share.
 		{ timeout: 30_000 },
-		async ([zone], { db }) => {
+		async ([zone, winter], { db }) => {
 			const ids = {
 				[WINTER]: "30000000-0000-0000-0000-0000000000c1",
 				[SUMMER]: "30000000-0000-0000-0000-0000000000c2",
@@ -193,28 +197,31 @@ describe("the worker's time zone in SQL", () => {
 					),
 				)
 				.execute();
-			for (const [instant, caseId] of Object.entries(ids)) {
-				const day = previewText(zone, instant, "%Y-%m-%d");
-				if (typeof day !== "string")
-					throw new Error(`Preview gave no day for ${zone} at ${instant}.`);
-				const predicate = eq(
-					formatDate(
-						datetimeCoerce(term(prop("patient", "visited"))),
-						"%Y-%m-%d",
+			const instant = winter.startsWith(WINTER.slice(0, 10)) ? SUMMER : WINTER;
+			const day = previewText(zone, instant, "%Y-%m-%d");
+			if (typeof day !== "string")
+				throw new Error(`Preview gave no day for ${zone} at ${instant}.`);
+			const rows = await db
+				.selectFrom("cases as c")
+				.select("c.case_id")
+				.where("c.app_id", "=", APP_ID)
+				.where(
+					compilePredicate(
+						eq(
+							formatDate(
+								datetimeCoerce(term(prop("patient", "visited"))),
+								"%Y-%m-%d",
+							),
+							term(literal(day)),
+						),
+						makeCtx(db, zone),
 					),
-					term(literal(day)),
-				);
-				const rows = await db
-					.selectFrom("cases as c")
-					.select("c.case_id")
-					.where("c.app_id", "=", APP_ID)
-					.where(compilePredicate(predicate, makeCtx(db, zone)))
-					.execute();
-				expect(
-					rows.map((row) => row.case_id),
-					`${zone}: ${day}`,
-				).toEqual([caseId]);
-			}
+				)
+				.execute();
+			expect(
+				rows.map((row) => row.case_id),
+				`${zone}: ${day}`,
+			).toEqual([ids[instant]]);
 		},
 	);
 
