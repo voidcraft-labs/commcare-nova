@@ -885,6 +885,7 @@ describe("PostgresCaseStore — atomic case schema changes", () => {
 			"t7.0": "7.0",
 			"t7.25": "7.25",
 			"t1.0E21": "1.0E21",
+			"t-0.0": "-0.0",
 			blue: "blue",
 		};
 		const seeds: Record<Declared, Record<string, JsonValue>> = {
@@ -907,6 +908,7 @@ describe("PostgresCaseStore — atomic case schema changes", () => {
 				"t7.0": "7.0",
 				"t1.0E7": "1.0E7",
 				"t7.25": "7.25",
+				"t-0.0": "-0.0",
 			},
 			decimal: {
 				"43": 43,
@@ -1081,6 +1083,10 @@ describe("PostgresCaseStore — atomic case schema changes", () => {
 					expect([values.t007, values["t7.0"], values.t_7_, values.t7]).toEqual(
 						["007", "7.0", " 7 ", 7],
 					);
+				// A row's JSON keeps no negative zero, so `-0.0` stays the text
+				// the worker read rather than a number read `0.0`.
+				if (to === "decimal" && "t-0.0" in seeds[from])
+					expect(values["t-0.0"], `${from} to ${to}`).toBe("-0.0");
 			}
 		}
 	});

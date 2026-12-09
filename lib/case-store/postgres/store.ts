@@ -6708,7 +6708,8 @@ function tryCastValue(
  * the device reads that number back as exactly `text`
  * (`restoredCasePropertyText`): `30` for `30` under either declaration's
  * whole-number reading, `42` for a decimal's `42.0`. Text it would read
- * otherwise (`007`, ` 7 `, a whole number's `7.0`) has no such number.
+ * otherwise (`007`, ` 7 `, a whole number's `7.0`, a decimal's `-0.0`, which
+ * the row's JSON keeps as `0`) has no such number.
  */
 function numberReadAs(
 	text: string,
@@ -6719,7 +6720,10 @@ function numberReadAs(
 	const number = Number(trimmed);
 	if (!Number.isFinite(number)) return undefined;
 	if (type === "int" && !Number.isInteger(number)) return undefined;
-	return restoredCasePropertyText(number, type) === text ? number : undefined;
+	/* The number the row holds is the one its JSON keeps: JSON has no
+	 * negative zero, so `-0.0` would come back as `0` and read `0.0`. */
+	const kept = JSON.parse(JSON.stringify(number)) as number;
+	return restoredCasePropertyText(kept, type) === text ? kept : undefined;
 }
 
 /**
