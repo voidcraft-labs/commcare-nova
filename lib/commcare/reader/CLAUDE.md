@@ -1146,15 +1146,24 @@ A change that holds one removes its line.
   saved connection from it. A passive label or confirmation can supply the value when it
   stands outside a repeat, including in a group or Question List. With the edited-only
   project setting enabled, the write compares with the property's opening value.
-- **A Save to Case create whose owner has a condition** comes in with it. Beside a guard
-  block whose case ID is blank unless the owner holds text (`string-length(owner) > 0`
-  among the `and` checks of its `if`, as HQ's form builder keeps a text guard written
-  before the owner had its condition), the block is refused in pass 1 under
+- **A Save to Case create whose owner has a condition** comes in with it. Beside any
+  other Save to Case block whose case ID is blank unless the owner holds text
+  (`if(<checks>, <id>, '')` with `string-length(owner) > 0` among the `and` checks, as
+  HQ's form builder keeps a text guard written before the owner had its condition, or
+  as any author writes one, whatever its name or rows), and that is sent where the owner
+  is left out, the block is refused in pass 1 under
   `savetocase-owner-condition-on-an-aliased-create`, its owner condition recorded under
-  that entry: where the condition is false the guard's case ID is blank and Core refuses
-  the submission, whether the create's case ID is fresh or can reuse a case. On a create
-  that can reuse a case ID with no such guard, HQ preserves an existing owner when the
-  owner field is left out and Core assigns the submitting worker.
+  that entry: the other block then goes with a blank case ID and Core refuses the
+  submission, whether the create's case ID is fresh or can reuse a case. The other block
+  is sent without the owner when every condition that can leave it out also stands
+  above the owner (the same node) and the owner's condition and the conditions above it
+  are not all among its own (`ownerLeftOutBesideRequiringBlock`, the lane classifier's
+  test too). Where they are, or where it has a condition the create does not share, no
+  runtime refusal is shown and the create settles as any other: beside Nova's named guard
+  it is one outside Nova's shape, since Nova prints no guard that requires an owner its
+  condition can leave out. On a create with
+  no such block, HQ preserves an existing owner when the owner field is left out and
+  Core assigns the submitting worker.
 - **A Save to Case create with a later owner** holds both owner leaves in its one case
   block, on any create: at the root or in each row of a repeat, under a fresh, keyed or
   expression case id, beside other changes, guarded or a bare answer as HQ's form builder

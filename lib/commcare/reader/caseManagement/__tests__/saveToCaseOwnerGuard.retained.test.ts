@@ -14,8 +14,13 @@
  * The reading refuses the block under that entry, and the owner's condition,
  * the value that makes the class, is recorded under it, not under the entry
  * that holds an owner condition. That holds whether the case ID is fresh or
- * can reuse a case. Where the guard skips the owner's check when the condition
- * is false (Nova's own print), the block comes in with the condition.
+ * can reuse a case, and whatever the requiring block is named or holds: Core
+ * refuses a blank case ID on any block. Where the guard skips the owner's
+ * check when the condition is false (Nova's own print), the block comes in
+ * with the condition. Where every condition that leaves the requiring block
+ * out stands above the owner and the owner's own condition is among them, the
+ * block is never sent without the owner, and nothing is refused at runtime:
+ * the owner's condition is not that class.
  *
  * Plausible failure: the owner condition claimed as held by the expression
  * stage before the block is refused at settle, so the claim log and the
@@ -66,8 +71,12 @@ function replaced(text: string, pairs: readonly (readonly [string, string])[]) {
 	return out;
 }
 
-/** The first form of `hq-questions` with the variant's create put in and `pairs` then made. */
-function variant(pairs: readonly (readonly [string, string])[]) {
+/** The first form of `hq-questions` with the variant's create put in, `pairs`
+ *  then made, and the guard's name changed to `guardName`. */
+function variant(
+	pairs: readonly (readonly [string, string])[],
+	guardName = "nova_guard_make_household_text",
+) {
 	const base = retainedBase("hq-questions");
 	const body = JSON.parse(base.source.body as string);
 	const formId = body.modules[0].forms[0].unique_id as string;
@@ -77,7 +86,9 @@ function variant(pairs: readonly (readonly [string, string])[]) {
 		[FIRST_SETVALUE, `${BINDS}${ID_SETVALUE}\n\t\t\t${FIRST_SETVALUE}`],
 		["<h:body>", `<h:body>\n\t\t<group ref="${OPS}"/>`],
 		...pairs,
-	]);
+	])
+		.split("nova_guard_make_household_text")
+		.join(guardName);
 	return laneInputOf({
 		...base,
 		source: { ...base.source, body: JSON.stringify(body) },
@@ -96,6 +107,17 @@ const skippedOwnerCheck = [
 	REQUIRED_OWNER,
 	`(not(/data/age &gt; 5) or string-length(${OWNER}) &gt; 0 and string-length(${OWNER}) &lt;= 255) and string-length(${NAME}) &gt; 0 and string-length(${NAME}) &lt;= 255`,
 ] as const;
+
+const guardUpdatesMore = [
+	"<update><case_type/></update>",
+	"<update><case_type/><checked/></update>",
+] as const;
+/** A `relevant` on the group that holds both blocks, written before the guard's binds. */
+const groupCondition = (condition: string) =>
+	[
+		`<bind nodeset="${GUARD}/@user_id"`,
+		`<bind nodeset="${OPS}" relevant="${condition}"/><bind nodeset="${GUARD}/@user_id"`,
+	] as const;
 
 interface Record {
 	readonly artifact: string;
@@ -138,6 +160,59 @@ describe("a Save to Case create with a conditional owner beside the saved owner 
 				REFUSED,
 			]);
 			expect(ownerConditionEntries(reading.claims)).toEqual([REFUSED]);
+		},
+		READING_MS,
+	);
+
+	it.each([
+		[
+			"renamed in the form builder",
+			[conditionalOwner, reusedId],
+			"check_household",
+		],
+		[
+			"with a second update row",
+			[conditionalOwner, reusedId, guardUpdatesMore],
+			undefined,
+		],
+		[
+			"in a group sent on a wider condition than the owner's",
+			[conditionalOwner, reusedId, groupCondition("/data/age &gt; 1")],
+			undefined,
+		],
+	] as const)(
+		"is refused at the owner's condition beside a requiring block %s",
+		async (_, pairs, guardName) => {
+			const reading = await readForLane(variant(pairs, guardName));
+			expect(reading.kind).toBe("account");
+			if (reading.kind !== "account") return;
+			expect(reading.findings.map((finding) => finding.code)).toContain(
+				REFUSED,
+			);
+			expect(ownerConditionEntries(reading.claims)).toEqual([REFUSED]);
+		},
+		READING_MS,
+	);
+
+	it(
+		"is no runtime refusal where the requiring block is sent only on the owner's own condition",
+		async () => {
+			const reading = await readForLane(
+				variant([
+					conditionalOwner,
+					reusedId,
+					groupCondition("/data/age &gt; 5"),
+				]),
+			);
+			// Nova prints no guard that requires an owner its condition can leave
+			// out, so the block is one outside Nova's shape, its owner condition
+			// the one Nova holds.
+			expect(reading.kind).toBe("account");
+			if (reading.kind !== "account") return;
+			expect(reading.findings.map((finding) => finding.code)).toEqual([
+				`${Q}/savetocase-block-outside-nova-s-own-block-shape`,
+			]);
+			expect(ownerConditionEntries(reading.claims)).toEqual([HELD]);
 		},
 		READING_MS,
 	);

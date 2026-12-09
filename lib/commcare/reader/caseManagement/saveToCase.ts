@@ -134,7 +134,11 @@ import { pendingPlaceholder } from "../pendingExpressions";
 import { questionPlace, whereText } from "../place";
 import { readProjectionInputs } from "../projectionInputs";
 import { caseReferencesOf } from "../structure";
-import { sameXPathText, sourceFormExpression } from "../syntaxCompare";
+import {
+	sameSyntax,
+	sameXPathText,
+	sourceFormExpression,
+} from "../syntaxCompare";
 import { readFormSyntax } from "../syntaxRead";
 import type { ReadMenuAndFormIdentities } from "../types";
 import { holdsWorkerBlockRow, holdsWorkerRecordWrite } from "../worldEntities";
@@ -3919,21 +3923,31 @@ function textGuardReadsRename(
 	return readsRename;
 }
 
-/** A guard that demands a nonempty owner even when the create omits it
- * emits a case block with a blank ID. Core refuses that submission. */
-function guardRequiresCreatedOwner(
+/** Whether another Save to Case block's case ID is blank unless the create
+ * `block`'s owner holds text: `if(<checks>, <case id>, '')` with
+ * `string-length(<the owner>) > 0` (or `>= 1`, `!= 0`) among the checks
+ * joined by `and`, as HQ's form builder keeps a text guard Nova wrote before
+ * the owner had its condition, or as any author writes one. */
+function blockRequiresCreatedOwner(
 	xform: ReadXForm,
 	block: ReadSaveToCaseBlock,
-	guard: ReadSaveToCaseBlock,
+	other: ReadSaveToCaseBlock,
 ): boolean {
 	const calculation = ungroup(
 		parse(
-			bindsUnder(xform, guard.path).get("case/@case_id")?.attribs.calculate,
+			bindsUnder(xform, other.path).get("case/@case_id")?.attribs.calculate,
 		),
 	);
-	if (calculation?.kind !== "call" || calculation.name !== "if") return false;
-	const [condition] = calculation.args;
-	if (!condition) return false;
+	if (
+		calculation?.kind !== "call" ||
+		calculation.name !== "if" ||
+		calculation.args.length !== 3
+	)
+		return false;
+	const [condition, , fallback] = calculation.args;
+	const onFailure = ungroup(fallback);
+	if (!condition || onFailure?.kind !== "string" || onFailure.value !== "")
+		return false;
 	const owner = [...block.path, "case", "create", "owner_id"];
 	return conjuncts(condition).some((part) => {
 		const check = ungroup(part);
@@ -3951,11 +3965,70 @@ function guardRequiresCreatedOwner(
 			sameJson(
 				resolveContextPath(
 					length.args[0],
-					[...guard.path, "case", "@case_id"],
+					[...other.path, "case", "@case_id"],
 					xform.parsed.dataRoot.name,
 				),
 				owner,
 			)
+		);
+	});
+}
+
+/** The nodes at and above `node` whose bind carries a `relevant`, each with
+ * that condition's conjuncts: where any is false, Core leaves `node` out of
+ * the submission. */
+function relevanceHolders(
+	xform: ReadXForm,
+	node: DataNode | undefined,
+): Map<DataNode, FormSyntax[]> {
+	const found = new Map<DataNode, FormSyntax[]>();
+	for (let at = node ?? null; at !== null; at = at.parent) {
+		const relevant = parse(xform.binds.get(at)?.logic.relevant);
+		if (relevant !== undefined) found.set(at, conjuncts(relevant));
+	}
+	return found;
+}
+
+/** Whether the create `block`'s owner, under its condition `condition`, can
+ * be left out while another Save to Case block that requires it is sent:
+ * that block's case ID is then blank, and Core refuses the submission
+ * (`CaseXmlParserUtil.validateMandatoryProperty`). The other block is sent
+ * where the owner is left out when every condition that can leave it out
+ * also stands above the owner (the same node, so the create is never sent
+ * without it), and the owner's condition and the conditions above it are not
+ * all among the other block's (compared as written). Otherwise the block goes
+ * with the owner, or the form leaves the question open, and the owner's
+ * condition is no runtime refusal. The proof lane's classifier
+ * (`manifest_value_classes.py::conditioned_aliased_create_owner`) applies
+ * the same test. */
+function ownerLeftOutBesideRequiringBlock(
+	xform: ReadXForm,
+	block: ReadSaveToCaseBlock,
+	condition: string,
+): boolean {
+	const ownerCondition = parse(condition);
+	if (ownerCondition === undefined) return false;
+	const aboveOwner = relevanceHolders(
+		xform,
+		xform.nodes.get([...block.path, "case", "create"].join("/")),
+	);
+	const ownerNeeds = [
+		...conjuncts(ownerCondition),
+		...[...aboveOwner.values()].flat(),
+	];
+	return xform.saveToCaseBlocks.some((other) => {
+		if (other === block || !blockRequiresCreatedOwner(xform, block, other))
+			return false;
+		const aboveOther = relevanceHolders(
+			xform,
+			xform.nodes.get([...other.path, "case"].join("/")) ??
+				xform.nodes.get(other.path.join("/")),
+		);
+		if ([...aboveOther.keys()].some((node) => !aboveOwner.has(node)))
+			return false;
+		const otherNeeds = [...aboveOther.values()].flat();
+		return !ownerNeeds.every((need) =>
+			otherNeeds.some((has) => sameSyntax(need, has, { ruleSet: "form" })),
 		);
 	});
 }
@@ -4642,9 +4715,7 @@ export function readSaveToCaseBlocks(
 			ownerBind !== undefined &&
 			ownerCondition !== undefined &&
 			!sameXPathText(ownerCondition, "true()", { ruleSet: "form" }) &&
-			reading.guards
-				.get(block)
-				?.some((guard) => guardRequiresCreatedOwner(xform, block, guard))
+			ownerLeftOutBesideRequiringBlock(xform, block, ownerCondition)
 		) {
 			reading.failed.push({
 				block,
