@@ -375,6 +375,29 @@ settles:
 - `date(n)` of a NaN is no day, and a column or sort key of `date(n)` reads
   as `NaN` there (`compileExpression.ts::deviceDayNumberText`).
 
+A call that fails does so for a row, never for the statement. A device
+evaluates a list's filter, columns and sort keys per case
+(`EntityScreenHelper.java::initEntities`, `NodeEntityFactory.java::getEntity`;
+the nodeset's predicates as it expands), so a list with no cases is empty and a
+list with one fails, even where every argument of the failing call is
+written in the expression (`count-selected(5)`, `selected-at('a b', 5)`).
+Postgres folds a call it can decide before the query runs, a bound parameter
+included, unless the function is `VOLATILE`, so every device function a value
+can make fail is `VOLATILE` and every other one `IMMUTABLE` (the parent
+`CLAUDE.md`, "Device functions that fail run per row"). A new device function that raises
+on any value an author can write joins `RAISING_DEVICE_FUNCTIONS` through a
+new migration. Two list shapes part from this. A list with faster loading
+(in Web Apps a detail with `lazy_loading`, `EntityScreenHelper.java::initEntities`;
+on Android one with `lazy_loading` or `cache_enabled`,
+`EntityLoaderHelper.kt`) builds its cases through
+`AsyncEntity.java::evaluateField`, which shows `<invalid xpath: …>` in the
+failing cell and sorts by that text, where the case store fails the read. A filter that compares an indexed case
+attribute (`@case_id`, `@case_type`, `@status`, `@owner_id`, `@external_id`,
+`@category`, `@state`, an index) with `=` or `!=`, or tests one with
+`selected`, has the other side evaluated once before any case
+(`StorageBackedTreeRoot.java::collectNativePredicateProfiles`), so there a
+device fails a list with no cases, where the case store shows it empty.
+
 The one value the case store cannot hold as Core does is half a surrogate
 pair: Core's Java strings can end in one (`id-compress`, `join-chunked` and
 `translate` can split a pair), but Postgres text cannot, so

@@ -8,18 +8,22 @@ import { type Kysely, sql } from "kysely";
  * case. Postgres evaluates an IMMUTABLE call whose arguments are all decided
  * before the query runs while it plans the statement, and a STABLE one while
  * it estimates a comparison with a column and as a filter checked before the
- * first row; it evaluates a VOLATILE call only where a row reaches it. A call
- * such as `count-selected(5)` therefore failed the whole read of a list with
- * no cases. Each function here fails on some value an author can write, so
- * each is VOLATILE. `nova_device_date_text` reads `nova_device_date_parts`
- * and follows it, since Postgres folds an IMMUTABLE SQL function over a
- * VOLATILE body instead of inlining it. No index, constraint or generated
- * column uses any of them.
+ * first row; it evaluates a VOLATILE call only where a row reaches it. A
+ * filter such as `count-selected(5) > 0` therefore failed the read and the
+ * count of a list with no cases. Each function here fails on some value an
+ * author can write, so each is VOLATILE. `nova_device_date_text` reads
+ * `nova_device_date_parts` and follows it, since Postgres folds an IMMUTABLE
+ * SQL function over a VOLATILE body instead of inlining it. No index,
+ * constraint or generated column uses any of them.
  *
  * The other device functions stay IMMUTABLE: they answer every value
  * (`nova_case_math` and `nova_device_float_math` keep Java's special values,
- * `nova_device_json_property` reads malformed JSON as `''`), and their only
- * raise is for an operation or a byte length the compiler never passes.
+ * `nova_device_json_property` reads malformed JSON as `''`), and they raise
+ * only for an operation or a byte length the compiler never passes. The one
+ * exception is `nova_device_utf16_text` given U+0000, which `json-property`
+ * decodes from a `\u0000` escape and Postgres text cannot hold; there Core
+ * answers where the case store fails with or without rows, so volatility
+ * does not decide it.
  *
  * `ALTER FUNCTION` takes no table lock and leaves running statements alone;
  * the five-second lock timeout bounds the wait for the catalog row.

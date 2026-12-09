@@ -1,5 +1,5 @@
 # One line of `vitest run` arguments per selection. Removed before the PR heads.
-lib/case-store/postgres/__tests__/raisingFunctions.postgres.test.ts
+lib/case-store/postgres/__tests__/raisingFunctions.postgres.test.ts lib/case-store/sql/__tests__/migrate.postgres.test.ts
 lib/case-store/migrations/__tests__/migrationNames.test.ts lib/case-store/sql/__tests__/functionVectors.postgres.test.ts
 lib/commcare/reader/__tests__/targetedReadBack.test.ts
 lib/commcare/reader/__tests__/canon.test.ts lib/commcare/reader/__tests__/canonicalRowsKeepExport.test.ts lib/commcare/reader/__tests__/assemble.test.ts lib/commcare/reader/xform/__tests__/generated.test.ts

@@ -552,7 +552,7 @@ describe("the store's list read with every failing device function evaluated per
 		await sql`ANALYZE case_indices`.execute(kysely());
 
 		// Inside `exists`, a property reads the related case.
-		const childTags = prop("visit", "tags");
+		const childTags = term(prop("visit", "tags"));
 		const readList = () =>
 			store.query({
 				appId: APP,
@@ -570,7 +570,7 @@ describe("the store's list read with every failing device function evaluated per
 							"join-chunked",
 							text("-"),
 							number(1),
-							prop("household", "tags"),
+							term(prop("household", "tags")),
 						),
 						deviceText: true,
 					},
@@ -581,7 +581,7 @@ describe("the store's list read with every failing device function evaluated per
 						expression: call(
 							"checksum",
 							text("verhoeff"),
-							prop("household", "code"),
+							term(prop("household", "code")),
 						),
 						comparator: "text",
 						direction: "asc",
