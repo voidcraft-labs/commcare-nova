@@ -1,4 +1,8 @@
 # One line of `vitest run` arguments per selection. Removed before the PR heads.
+lib/case-store
+lib/db/__tests__/casePropertyRenameCommit.postgres.test.ts
+lib/db/__tests__/casePropertyRemoval.postgres.test.ts
+lib/domain/__tests__/temporalValues.test.ts
 lib/preview/__tests__/platformRuleReaders.test.ts
 lib/preview/__tests__/platform.test.ts
 lib/preview/__tests__/registrationReturnSearch.test.ts
