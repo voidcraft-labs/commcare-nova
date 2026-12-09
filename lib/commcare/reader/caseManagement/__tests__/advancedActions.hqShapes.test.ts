@@ -55,6 +55,7 @@ import { planPlacements } from "../../../placement";
 import { targetWireIdentity } from "../../../wireIdentity";
 import { buildXForm } from "../../../xform/builder";
 import { namingFromHqPages } from "../../__tests__/hqPageNames";
+import { heldAppOf } from "../../held";
 import { matchingResolver } from "../../identity";
 import {
 	codesOf,
@@ -2086,7 +2087,7 @@ describe("an advanced form's loads and open actions", () => {
 			relationship: "child",
 		});
 		const outcome = await readCases(doc, {
-			input: (input) => ({ ...input, knownCaseTypes: known }),
+			input: (input) => ({ ...input, held: heldAppOf(doc) }),
 		});
 		if (outcome.whole?.kind !== "read")
 			throw new Error(JSON.stringify(findingCodes(outcome)));
@@ -2425,7 +2426,9 @@ describe("a chain through a basic menu", () => {
 				if (visits !== undefined) visits.heldKind = "advanced";
 			},
 		);
-		const reading = await readMenusOf(doc);
+		// A first reading: nothing Nova holds tells it the parent types, so the
+		// selections and the loads are all it has of them.
+		const reading = await readMenusOf(doc, undefined, true, "first");
 		expect(menuCodes(reading)).toEqual([]);
 		const read = reading.doc as BlueprintDoc;
 		const named = (name: string) =>
@@ -2444,6 +2447,14 @@ describe("a chain through a basic menu", () => {
 				relations: [{ identifier: "parent", targetType: "member" }],
 			},
 		);
+		// A re-read of the app Nova holds keeps the parent its catalog declares.
+		const held = await readMenusOf(doc);
+		expect(menuCodes(held)).toEqual([]);
+		expect(
+			(held.doc as BlueprintDoc).caseTypes?.find(
+				(type) => type.name === "visit",
+			),
+		).toMatchObject({ parent_type: "member" });
 		// The loads the reading's chain gives are the ones the source stores, tag by tag.
 		const visitsUuid = named("Visits")?.uuid as string;
 		const form = read.formOrder[visitsUuid]?.[0];

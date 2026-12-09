@@ -528,7 +528,7 @@ export const PLATFORM_FEATURES: Readonly<
 		channel: "structure",
 		webApps: {
 			reading: "runs",
-			note: "a form opened from a link or an entry point reads each Search field's starting value, not what the worker searched for",
+			note: "a form opened from a link, an entry point or the menu a registration returns to reads each Search field's starting value, not what the worker searched for",
 		},
 		android: {
 			reading: "different",

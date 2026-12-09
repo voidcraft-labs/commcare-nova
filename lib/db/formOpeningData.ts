@@ -1,6 +1,7 @@
 import "server-only";
 import { type QueryExecutorProvider, sql } from "kysely";
 import { CaptureSubmissionRejectedError } from "@/lib/case-store/errors";
+import { FORM_RECORDS_CHANGED } from "@/lib/preview/engine/formOpeningMessages";
 import { getAppDb } from "./pg";
 
 /** The audience is computed by the server from the authenticated entry.
@@ -69,9 +70,7 @@ export async function putFormOpeningDataBatch(
 		db,
 	);
 	if (existing.rows[0]?.found !== parts.size)
-		throw new CaptureSubmissionRejectedError(
-			"The opening records changed. Open the form again to load them.",
-		);
+		throw new CaptureSubmissionRejectedError(FORM_RECORDS_CHANGED);
 }
 
 export async function getFormOpeningData(

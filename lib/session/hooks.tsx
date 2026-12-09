@@ -335,7 +335,7 @@ export function usePreviewSearchesAwaitingDeviceValues(): readonly SearchAwaitin
 export function useRecordPreviewSearchDeviceValues(): (
 	moduleUuid: string,
 	submission: string,
-	value: PreviewSearchDeviceValues["value"],
+	values: PreviewSearchDeviceValues,
 ) => void {
 	const store = useContext(BuilderSessionContext);
 	if (!store) {
@@ -344,10 +344,10 @@ export function useRecordPreviewSearchDeviceValues(): (
 		);
 	}
 	return useCallback(
-		(moduleUuid, submission, value) => {
+		(moduleUuid, submission, values) => {
 			const state = store.getState();
 			const current = state.previewSearchStates[moduleUuid];
-			const next = recordSearchDeviceValues(current, submission, value);
+			const next = recordSearchDeviceValues(current, submission, values);
 			if (next !== current) state.setPreviewSearchState(moduleUuid, next);
 		},
 		[store],

@@ -73,6 +73,10 @@ import {
 	formSearchReads,
 } from "../engine/xpathInstances";
 import { previewPlatformRules } from "../platform";
+import {
+	REGISTERED_CASE_NOT_FOUND,
+	startingSearchOutcome,
+} from "../registrationReturnSearch";
 import { runtimeLanguage, runtimeMessage } from "../runtimeMessages";
 import {
 	claimableCaseIds,
@@ -119,6 +123,7 @@ import {
 import {
 	appTestRecords,
 	appTestSearchWorld,
+	appTestStartingSearch,
 	offeredAppTestRows,
 	prepareAppTestRecords,
 } from "./records";
@@ -224,6 +229,45 @@ async function appTestCompletedSearch(
 			prior.registeredCaseId === undefined
 		)
 			throw refused();
+		/* Past a registration's return that chose the registered case, the
+		 * form runs the search again from its starting values and opens only
+		 * on a case that run finds (`registrationReturnSearch.ts`). */
+		if (prior.searchesFromStart && prior.registeredCaseId !== undefined) {
+			const started = await appTestStartingSearch(
+				context,
+				scope,
+				{ ...state, selections: prior.shownWith },
+				supplier,
+			);
+			const [error] = Object.values(started.search.errors);
+			if (error !== undefined) throw new AppTestActionError(error);
+			if (started.refusal !== undefined)
+				throw new AppTestActionError(started.refusal);
+			const results = await readingSurface("search", () =>
+				serverSearchResults(context.store, started.read, needsScore),
+			);
+			if (!results || started.search.submitted === undefined) throw refused();
+			if (
+				startingSearchOutcome(
+					{ kind: "data", snapshot: results },
+					prior.registeredCaseId,
+				).kind !== "data"
+			)
+				throw new AppTestActionError(REGISTERED_CASE_NOT_FOUND);
+			return {
+				menu: supplier,
+				submission: `${supplier}/${index}`,
+				answers: [
+					...searchInputInstanceValues(
+						context.doc.modules[supplier].caseListConfig?.searchInputs ?? [],
+						new Map(
+							started.search.submitted.map(({ name, value }) => [name, value]),
+						),
+					),
+				],
+				...(needsResults && { results }),
+			};
+		}
 		const { read, refusal } = await prepareAppTestRecords(context, scope, {
 			...state,
 			selections: prior.shownWith,

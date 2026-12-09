@@ -18,9 +18,9 @@ import { FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES } from "@/lib/domain/standard
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import type { ClaimRecord } from "../../accounting";
+import { heldAppOf } from "../../held";
 import { matchingResolver } from "../../identity";
 import { externalIdentityMap } from "../../identityMap";
-import { knownCaseTypesOf } from "../../index";
 import { readHqApp } from "./heldReading";
 
 const FORM = testUuid("block-keys-form");
@@ -114,7 +114,7 @@ async function readWith(
 				"app-1",
 				externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
 			),
-			knownCaseTypes: knownCaseTypesOf(doc),
+			held: heldAppOf(doc),
 		}),
 		{ claims: "full" },
 	);

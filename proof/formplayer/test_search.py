@@ -401,6 +401,226 @@ def test_empty_search_registration_returns_to_its_results_or_selects_its_created
             evidence("registered-case", {"case": case_id, "landing": landing, "caseFixture": fixture_reads})
 
 
+def _author_visit_after_registration(project, editor_driver, document, read, *, starting_name=None):
+    """Patients returns to the registered patient and Visit reads the query that supplied it. With
+    ``starting_name``, the Search screen starts with that name, which the registered patient does not hold."""
+    from proof.editors import vellum
+    from proof.hq import operations
+    from proof.matrix import ops, registry
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+    from proof.matrix.bases.empty_search import FIELD, NAME_ROW
+    from proof.matrix.bases.search import field, save_search
+
+    unit, app_id = project.unit, project.app_id
+    author = Authoring(unit, {}, registry.base(document.id).id, driver=editor_driver, operation=unit.operation)
+    followup = operations.held_app(unit, app_id).get_module(0).get_form(0).unique_id
+    _pages.save_module_attributes(author, app_id, 0, [("case_list_post_form_workflow", "default")],
+                                  "select the patient registered from the empty Search")
+    if starting_name is not None:
+        save_search(
+            author,
+            app_id,
+            0,
+            fields=[field("patient_name", "Patient name", exclude=True, default_value=f"'{starting_name}'")],
+            rows=[NAME_ROW],
+            auto_launch=True,
+            inline_search=True,
+            step="search-starts-with-another-name",
+        )
+
+    def start_with_search_value(root, _form):
+        model = root.find(".//{*}model")
+        namespace = etree.QName(model).namespace
+        instance_id, source, value = (
+            ("results:inline", "jr://instance/remote/results:inline",
+             "string(count(instance('results:inline')/results/case))")
+            if read == "records" else
+            ("search-input:results:inline", "jr://instance/search-input/results:inline", f"string({FIELD})")
+        )
+        model.insert(1, etree.Element(f"{{{namespace}}}instance", id=instance_id, src=source))
+        model.append(etree.Element(f"{{{namespace}}}setvalue", ref="/data/note", event="xforms-ready",
+                                   value=value))
+
+    ops.set_form_source(author, app_id, 0, 0, start_with_search_value, what="show the query that supplied Visit")
+    opened = vellum.fresh_open_and_save(editor_driver, unit, app_id, followup)
+    assert opened.loaded and opened.saved, (opened.load_error, opened.save_refusal, opened.form_errors)
+
+
+@pytest.mark.parametrize("read", ["records", "answer"])
+def test_the_visit_after_empty_search_registration_reads_the_return_query(
+    hq, formplayer_runner, editor_driver, formplayer_documents, evidence, read,
+):
+    """The return chooses the new case and opens Visit against its query context."""
+    from proof.webapps import hq as webapps_hq
+
+    document = formplayer_documents["hq-empty-search"]
+    with webapps_hq.authored_project(document, "A") as project:
+        _author_visit_after_registration(project, editor_driver, document, read)
+        with project.released(formplayer_runner) as served, served.run(f"register-then-read-{read}"):
+            web = apps.web(formplayer_runner, served)
+            case_id, returned = _register_from_an_empty_search(web, served, prefilled=False)
+            evidence("registration-return", {"caseId": case_id, "screen": returned, "asked": _asked(served)})
+            assert screen_kind(returned) == "commands", returned
+            commands = [command["displayText"] for command in returned["commands"]]
+            assert commands == ["Visit"] and case_id in returned["selections"], returned
+            visit = web.navigate([*returned["selections"], str(commands.index("Visit"))])
+            evidence("form-from-registered-case", {"screen": visit, "asked": _asked(served)})
+            if read == "answer":
+                assert screen_kind(visit) == "notification", visit
+                assert "patient_name" in visit["exception"] and "not a valid question or value" in visit["exception"], visit
+            else:
+                assert screen_kind(visit) == "form", visit
+                (note,) = [node for node in visit["tree"] if node.get("caption") == "Note"]
+                assert note.get("answer") == "4", note
+            assert [query.url_name for query in served.hq.exchanges if query.url_name in (*SEARCH_VIEWS, "case_fixture")] == [
+                "app_aware_remote_search", "case_fixture", "app_aware_remote_search",
+            ]
+
+
+def _author_registration_reading_the_search(project, editor_driver, document):
+    """Register patient shown on the home screen as well, and its Name starting from the answer the worker gave
+    Patients' Search (``search-input:results:inline``), which HQ's form editor keeps."""
+    from proof.editors import vellum
+    from proof.hq import operations
+    from proof.matrix import ops, registry
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+    from proof.matrix.bases.empty_search import FIELD
+
+    unit, app_id = project.unit, project.app_id
+    author = Authoring(unit, {}, registry.base(document.id).id, driver=editor_driver, operation=unit.operation)
+    registration = operations.held_app(unit, app_id).get_module(1).get_form(0).unique_id
+    _pages.save_module_attributes(author, app_id, 1, [("module_filter", "")], "show Register patient on its own")
+
+    def start_with_search_answer(root, _form):
+        model = root.find(".//{*}model")
+        namespace = etree.QName(model).namespace
+        model.insert(1, etree.Element(f"{{{namespace}}}instance", id="search-input:results:inline",
+                                      src="jr://instance/search-input/results:inline"))
+        model.append(etree.Element(f"{{{namespace}}}setvalue", ref="/data/case_name", event="xforms-ready",
+                                   value=f"string({FIELD})"))
+
+    ops.set_form_source(author, app_id, 1, 0, start_with_search_answer,
+                        what="start the registration's name from the Search answer")
+    opened = vellum.fresh_open_and_save(editor_driver, unit, app_id, registration)
+    assert opened.loaded and opened.saved, (opened.load_error, opened.save_refusal, opened.form_errors)
+
+
+def test_a_registration_reading_the_search_opens_only_from_the_empty_search(
+    hq, formplayer_runner, editor_driver, formplayer_documents, evidence,
+):
+    """A registration Patients offers after an empty Search, whose Name starts from that Search's answer, also
+    listed on its own menu. Contract: offered from the empty results, Formplayer opens it with the Search's query
+    in its frame (``CommCareInstanceInitializer.setupExternalDataInstance``) and Name holds the answer; opened from
+    its own menu, no query step supplies the instance, so Core refuses the read of an instance that has not been
+    loaded (``XPathMissingInstanceException``), and Formplayer opens no form and answers with the error. Plausible
+    failures: a direct opening that starts Name blank (the read answered as an empty node), or one that reads the
+    Search answer of an earlier visit to Patients."""
+    from proof.webapps import hq as webapps_hq
+
+    document = formplayer_documents["hq-empty-search"]
+    with webapps_hq.authored_project(document, "A") as project:
+        _author_registration_reading_the_search(project, editor_driver, document)
+        with project.released(formplayer_runner) as served, served.run("registration-reads-search"):
+            web = apps.web(formplayer_runner, served)
+            offered, name = _open_registration_from_an_empty_search(web, prefilled=True)
+            home = web.navigate([])
+            menus = [command["displayText"] for command in home.get("commands") or []]
+            evidence("registration-reading-search-home", {"home": home})
+            assert menus == ["Patients", "Register patient"], home
+            own_menu = web.navigate(["1"])
+            assert screen_kind(own_menu) == "commands", own_menu
+            assert [command["displayText"] for command in own_menu["commands"]] == ["Register patient"], own_menu
+            direct = web.navigate(["1", "0"])
+            evidence("registration-reading-search", {"offered": offered, "direct": direct, "asked": _asked(served)})
+            assert name.get("answer") == "Empty search patient", name
+            assert screen_kind(direct) != "form", direct
+            message = (direct.get("notification") or {}).get("message") or direct.get("exception") or ""
+            assert "instance(search-input:results:inline)" in message and "has not been loaded" in message, direct
+
+
+STARTING_NAME = "Nobody registered"
+
+
+def test_the_visit_after_registration_fails_where_the_starting_search_lacks_the_new_case(
+    hq, formplayer_runner, editor_driver, formplayer_documents, evidence,
+):
+    """The registration's commit clears the selections Formplayer holds as confirmed (``RestoreFactory.commit``),
+    so Visit's replay looks the registered case up in what the Search screen's starting values find
+    (``MenuSession.handleInput`` → ``EntityScreen.setSelectedEntity``). Contract: where they find other cases,
+    Formplayer runs that search, opens no form and answers with "Could not select case". Plausible failure: the
+    case standing as chosen, which would make Preview's refusal a claim about something Web Apps never does."""
+    from proof.webapps import hq as webapps_hq
+
+    document = formplayer_documents["hq-empty-search"]
+    with webapps_hq.authored_project(document, "A") as project:
+        _author_visit_after_registration(project, editor_driver, document, "records", starting_name=STARTING_NAME)
+        with project.released(formplayer_runner) as served, served.run("register-then-miss"):
+            web = apps.web(formplayer_runner, served)
+            case_id, returned = _register_from_an_empty_search(web, served, prefilled=False)
+            assert screen_kind(returned) == "commands", returned
+            assert case_id in returned["selections"], returned
+            visit = web.navigate([*returned["selections"], "0"])
+            searches = [query for query in served.hq.exchanges if query.url_name in (*SEARCH_VIEWS, "case_fixture")]
+            evidence("registration-return-missing-case", {"caseId": case_id, "screen": visit, "asked": _asked(served)})
+            assert [query.url_name for query in searches] == [
+                "app_aware_remote_search", "case_fixture", "app_aware_remote_search",
+            ], _asked(served)
+            starting = served.hq.searches[-1]
+            assert _carries(starting, STARTING_NAME), starting.params
+            assert screen_kind(visit) != "form", visit
+            message = (visit.get("notification") or {}).get("message") or visit.get("exception") or ""
+            assert f"Could not select case {case_id}" in message, visit
+
+
+def test_confirmed_visit_keeps_its_case_when_history_changes_search_answers(
+    hq, formplayer_runner, editor_driver, formplayer_documents, evidence,
+):
+    from proof.observe import casedata
+    from proof.webapps import hq as webapps_hq
+
+    document = formplayer_documents["hq-empty-search"]
+    database = casedata.CaseDatabase(casedata.USER_ID, casedata.USERNAME, (), tuple(
+        casedata.CaseRecord(
+            case_id, "patient", name, casedata.USER_ID,
+            "2025-12-01T08:00:00.000Z", "2025-12-01T08:00:00.000Z", None, (),
+        )
+        for case_id, name in (("patient-old", "Amina"), ("patient-new", "Berta"))
+    ))
+    with webapps_hq.authored_project(document, "A") as project:
+        _author_visit_after_registration(project, editor_driver, document, "answer")
+        with project.released(formplayer_runner, database=database) as served, served.run("history-confirmed-case"):
+            web = apps.web(formplayer_runner, served)
+            question = web.navigate(SEARCH)
+            assert screen_kind(question) == "query", question
+            key = question["queryKey"]
+            original = _query_data(key, {"patient_name": "Amina"})
+            latest = _query_data(key, {"patient_name": "Berta"})
+            results = web.navigate(SEARCH, query_data=original)
+            assert screen_kind(results) == "entities" and [r["id"] for r in results["entities"]] == ["patient-old"], results
+            menu = web.navigate([*results["selections"], "patient-old"], query_data=original)
+            assert screen_kind(menu) == "commands" and menu["commands"][0]["displayText"] == "Visit", menu
+            address = [*menu["selections"], "0"]
+            opened = web.navigate(address, query_data=original)
+            assert screen_kind(opened) == "form", opened
+            replayed = web.navigate(address, query_data=latest)
+            evidence("history-confirmed-case", {"original": opened, "replayed": replayed, "asked": _asked(served)})
+            assert screen_kind(replayed) == "form", replayed
+            assert "patient-old" in replayed["selections"], replayed
+            (note,) = [node for node in replayed["tree"] if node.get("caption") == "Note"]
+            assert note.get("answer") == "Berta", note
+            # A submission's commit clears the selections Formplayer holds as confirmed (``RestoreFactory.commit``):
+            # the same step back past the list now looks the chosen case up in what the latest answers find
+            # (``MenuSession.handleInput`` → ``EntityScreen.setSelectedEntity``), which lacks it.
+            submitted = web.submit(replayed["session_id"], {note["ix"]: "Seen"})
+            assert submitted["status"] == "success", submitted
+            after = web.navigate(address, query_data=latest)
+            evidence("history-after-commit", {"after": after, "asked": _asked(served)})
+            assert screen_kind(after) != "form", after
+            message = (after.get("notification") or {}).get("message") or after.get("exception") or ""
+            assert "Could not select case patient-old" in message, after
+
 def _optional_creation(stored):
     """The supported HQ Case Management shape that makes the basic open conditional."""
     (registration,) = [
@@ -620,3 +840,114 @@ def test_a_list_button_updates_the_selected_household_and_a_second_button_create
                         assert types["household"] in result["nextScreen"]["selections"], result
                         assert "household-2" not in result["nextScreen"]["selections"], result
             evidence("list-action-records", records)
+
+
+def _could_not_select(screen, case_id):
+    message = (screen.get("notification") or {}).get("message") or screen.get("exception") or ""
+    return screen_kind(screen) != "form" and f"Could not select case {case_id}" in message
+
+
+def _search_exchanges(served):
+    return [query.url_name for query in served.hq.exchanges if query.url_name in (*SEARCH_VIEWS, "case_fixture")]
+
+
+def test_the_visit_after_registration_reads_the_starting_search_formplayer_kept(
+    hq, formplayer_runner, editor_driver, formplayer_documents, evidence,
+):
+    """Formplayer keeps each search's results for the worker by its request (``CaseSearchHelper.getCacheKey``:
+    the user, the URL and every parameter) and a replay reads them without asking HQ (``autoAdvanceSession``:
+    ``skipCache`` is false where the address goes on past the query; ``getExternalRoot`` posts only on a miss).
+    The only results a form's end lets go are those of the query steps its own frame held
+    (``MenuSessionRunnerService.clearVolatiles``). Contract: where the worker ran the Search screen as it starts
+    before searching again and registering, Visit's replay of the starting search reads the results that first
+    run kept, which lack the new patient, so Formplayer asks HQ no third search, opens no form and answers
+    "Could not select case". Plausible failure: a replay that searches again, which would make Preview's fresh
+    run the native one."""
+    from proof.webapps import hq as webapps_hq
+
+    document = formplayer_documents["hq-empty-search"]
+    with webapps_hq.authored_project(document, "A") as project:
+        _author_visit_after_registration(project, editor_driver, document, "records")
+        with project.released(formplayer_runner) as served, served.run("start-then-register"):
+            web = apps.web(formplayer_runner, served)
+            question = web.navigate(SEARCH)
+            assert screen_kind(question) == "query", question
+            everyone = web.navigate(SEARCH, query_data=_query_data(question["queryKey"], {}))
+            assert screen_kind(everyone) == "entities" and len(everyone["entities"]) == 3, everyone
+            case_id, returned = _register_from_an_empty_search(web, served, prefilled=False)
+            assert screen_kind(returned) == "commands" and case_id in returned["selections"], returned
+            visit = web.navigate([*returned["selections"], "0"])
+            evidence("kept-starting-search", {"caseId": case_id, "screen": visit, "asked": _asked(served)})
+            assert _search_exchanges(served) == [
+                "app_aware_remote_search", "app_aware_remote_search", "case_fixture",
+            ], _asked(served)
+            assert _could_not_select(visit, case_id), visit
+
+
+def test_the_visit_after_registration_on_a_skip_to_results_menu_reads_its_kept_default_search(
+    hq, formplayer_runner, editor_driver, formplayer_documents, evidence,
+):
+    """The same menu skipping to the results of its default search (``auto_launch``, ``default_search``). Opening
+    the menu runs the default search, which sends no prompt's answer (``doQuery`` with ``isDefaultSearch``,
+    ``RemoteQuerySessionManager.getRawQueryParams(true)``), and Formplayer keeps its results. The worker searches
+    again by name (the client's Search beside the list, ``force_manual_search``), finds nothing and registers.
+    Contract: Visit's replay is the default search again, with the same request, so it reads the results the menu
+    opened on, which lack the new patient: no third search, no form, "Could not select case". Plausible failure:
+    a replay that runs the default search afresh and opens Visit on the new patient."""
+    from proof.matrix import registry
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases.empty_search import NAME_ROW
+    from proof.matrix.bases.search import field, save_search
+    from proof.webapps import hq as webapps_hq
+
+    document = formplayer_documents["hq-empty-search"]
+    with webapps_hq.authored_project(document, "A") as project:
+        _author_visit_after_registration(project, editor_driver, document, "records")
+        unit = project.unit
+        author = Authoring(unit, {}, registry.base(document.id).id, driver=editor_driver, operation=unit.operation)
+        save_search(
+            author,
+            project.app_id,
+            0,
+            fields=[field("patient_name", "Patient name", exclude=True)],
+            rows=[NAME_ROW],
+            auto_launch=True,
+            default_search=True,
+            inline_search=True,
+            step="search-skips-to-results",
+        )
+        with project.released(formplayer_runner) as served, served.run("default-then-register"):
+            web = apps.web(formplayer_runner, served)
+            opened = web.navigate(SEARCH)
+            assert screen_kind(opened) == "entities" and len(opened["entities"]) == 3, opened
+            searched = {
+                opened["queryKey"]: {
+                    "inputs": {"patient_name": "Empty search patient"},
+                    "execute": True,
+                    "force_manual_search": True,
+                    "selections": SEARCH,
+                }
+            }
+            results = web.navigate(SEARCH, query_data=searched)
+            assert screen_kind(results) == "entities" and results["entities"] == [], results
+            form = web.navigate([*results["selections"], "action 0"], query_data=searched)
+            assert screen_kind(form) == "form" and form["title"] == "Register patient", form
+            (name,) = [node for node in form["tree"] if node.get("caption") == "Name"]
+            submitted = web.submit(form["session_id"], {name["ix"]: "Name on the case"})
+            assert submitted["status"] == "success", submitted
+            (receipt,) = served.hq.submissions
+            case_ns = "{http://commcarehq.org/case/transaction/v2}"
+            (created,) = etree.fromstring(receipt.instance).findall(f"{case_ns}case")
+            case_id, returned = created.attrib["case_id"], submitted["nextScreen"]
+            assert screen_kind(returned) == "commands" and case_id in returned["selections"], returned
+            visit = web.navigate([*returned["selections"], "0"])
+            evidence("kept-default-search", {
+                "caseId": case_id,
+                "screen": visit,
+                "asked": _asked(served),
+                "sentHq": [list(search.params) for search in served.hq.searches],
+            })
+            assert _search_exchanges(served) == [
+                "app_aware_remote_search", "app_aware_remote_search", "case_fixture",
+            ], _asked(served)
+            assert _could_not_select(visit, case_id), visit

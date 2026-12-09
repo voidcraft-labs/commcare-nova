@@ -865,6 +865,16 @@ export class EngineController {
 	 * attachment compaction have finished. Entry retirement may still discard
 	 * the whole engine. */
 	private atomicRevisionsPending = 0;
+	/** The last whole-form submit pass that found the entry valid, with what
+	 * it ran over (`validateAsync`). */
+	private finalizedSubmitPass?: {
+		readonly engine: FormEngine;
+		readonly workerActions: number;
+		readonly keypadRefusals: number;
+		readonly documentState: EngineValidationScope["documentState"];
+		readonly caseDatabaseState: EngineValidationScope["caseDatabaseState"];
+		readonly rebuildWork: EngineValidationScope["rebuildWork"];
+	};
 	/** Raw edits staged synchronously but not yet reconciled by a successful
 	 * worker revision. A newer edit can retire older work without losing paths. */
 	private pendingValuePaths = new Set<string>();
@@ -1394,7 +1404,6 @@ export class EngineController {
 				| "nodeset-values-or-scalar"
 				| ChoiceProjection = "scalar",
 			stateOverrides?: Parameters<FormEngineAsyncEvaluator>[3],
-			observationSlot?: Parameters<FormEngineAsyncEvaluator>[4],
 		) => {
 			if (this.xpathRuntime === undefined) {
 				throw new Error("The browser XPath runtime is unavailable.");
@@ -1407,10 +1416,10 @@ export class EngineController {
 					source,
 					instances: engine.workerInstances(path, world, stateOverrides),
 					dayNumberEpoch: engine.dayNumberEpoch,
-					...((observationSlot !== undefined ||
-						(recordWorkerReadings && engine.tracksWorkerHistory)) && {
-						observeVolatile: true,
-					}),
+					...(recordWorkerReadings &&
+						engine.tracksWorkerHistory && {
+							observeVolatile: true,
+						}),
 					resultMode,
 				},
 				{ signal },
@@ -1425,12 +1434,6 @@ export class EngineController {
 			if (!result.ok) throw workerFailureError(result);
 			if (recordWorkerReadings)
 				engine.recordWorkerReading(path, source, result.observations);
-			if (observationSlot !== undefined)
-				engine.retainVolatileReadings(
-					path,
-					observationSlot,
-					result.observations,
-				);
 			if (result.choices !== undefined) return result.choices;
 			if (
 				resultMode === "nodeset-values-or-scalar" &&
@@ -1680,11 +1683,19 @@ export class EngineController {
 	}
 
 	/** Freeze the entry the Android save used. Context belongs to its original
-	 * restore, while a later mutation still uses current write authorization. */
+	 * restore, while a later mutation still uses current write authorization.
+	 * A completed save freezes the entry Submit's whole-form pass found valid
+	 * and changes no answer, so that pass stays current through the freeze's
+	 * own revision: the submission it precedes still stands on it. */
 	async snapshotAndroidSave(
 		entryKey: string,
-		kind: "incomplete" | "completed",
+		...save:
+			| readonly [kind: "incomplete"]
+			| readonly [kind: "completed", validation?: EngineValidationCompletion]
 	) {
+		const [kind, validation] = save;
+		if (validation !== undefined && !this.isValidationCurrent(validation))
+			return;
 		if (!(await this.awaitSettled(entryKey)) || !this.entryReady) return;
 		const engine = this.engine;
 		const formUuid = this.activeFormUuid;
@@ -1718,11 +1729,15 @@ export class EngineController {
 			};
 		};
 		if (!this.xpathRuntime) return freeze();
+		const fence =
+			validation === undefined
+				? undefined
+				: this.validationCompletions.get(validation);
 		return this.runAsyncRevision(
 			"validation",
 			formUuid,
-			(revision, generation, signal) =>
-				freeze(
+			async (revision, generation, signal) => {
+				const frozen = await freeze(
 					this.evaluatorFor(engine, entryKey, revision, generation, signal),
 					this.evaluatorFor(
 						engine,
@@ -1732,7 +1747,22 @@ export class EngineController {
 						signal,
 						true,
 					),
-				),
+				);
+				/* The pass carries over only when this freeze is the one revision
+				 * since it and left the runtime as the pass saw it. */
+				if (
+					frozen !== undefined &&
+					validation !== undefined &&
+					fence !== undefined &&
+					this.validationCompletions.get(validation) === fence &&
+					fence.revision + 1 === revision &&
+					revision === this.runtimeRevision &&
+					fence.runtimeState === this.store.getState() &&
+					this.validationScopeIsCurrent(fence)
+				)
+					this.validationCompletions.set(validation, { ...fence, revision });
+				return frozen;
+			},
 			undefined,
 			{ atomic: true },
 		);
@@ -3530,6 +3560,26 @@ export class EngineController {
 			});
 			return completion;
 		};
+		/* A Submit pressed again with nothing changed since the last pass that
+		 * found the form valid (a response lost on its way back, say) finds
+		 * the same form: it sends the request it sent before, so the server
+		 * answers it from that request's receipt or saves it exactly once. A
+		 * fresh pass would draw new clock and random readings and lengthen the
+		 * recorded history, making the same entry a different request. */
+		const finalized = this.finalizedSubmitPass;
+		if (
+			within === undefined &&
+			this.xpathRuntime !== undefined &&
+			finalized !== undefined &&
+			finalized.engine === engine &&
+			finalized.workerActions === engine.workerActionCount &&
+			finalized.keypadRefusals === engine.keypadRefusalCount &&
+			finalized.documentState === scope.documentState &&
+			finalized.caseDatabaseState === scope.caseDatabaseState &&
+			finalized.rebuildWork === scope.rebuildWork &&
+			this.pendingValuePaths.size === 0
+		)
+			return complete(true, this.runtimeRevision);
 		if (this.xpathRuntime === undefined) {
 			return this.contain<EngineValidationCompletion>(
 				"validation",
@@ -3587,7 +3637,17 @@ export class EngineController {
 						: screenPath !== undefined
 							? await engine.validateScreenAsync(screenPath, evaluate)
 							: await engine.validateAllAsync(evaluate);
-				return complete(valid, revision);
+				const completion = complete(valid, revision);
+				if (within === undefined && completion.kind === "valid")
+					this.finalizedSubmitPass = {
+						engine,
+						workerActions: engine.workerActionCount,
+						keypadRefusals: engine.keypadRefusalCount,
+						documentState: scope.documentState,
+						caseDatabaseState: scope.caseDatabaseState,
+						rebuildWork: scope.rebuildWork,
+					};
+				return completion;
 			},
 			{ kind: "retired" },
 		);
@@ -3917,6 +3977,10 @@ export class EngineController {
 					signal,
 					true,
 				);
+				/* A click queued behind a revision that removed its row reaches
+				 * no repeat: nothing happens, and nothing is recorded, since the
+				 * replay holds every recorded click to a row that exists. */
+				if (!engine.materializePaths(path).includes(path)) return 0;
 				engine.recordWorkerAction({ kind: "repeat-added", path });
 				if (
 					!(await engine.workerCanEditRepeatAsync(path, uuid, "add", evaluate))
@@ -4015,6 +4079,7 @@ export class EngineController {
 					signal,
 					true,
 				);
+				if (!engine.materializePaths(path).includes(path)) return false;
 				engine.recordWorkerAction({ kind: "repeat-removed", path, index });
 				if (
 					!(await engine.workerCanEditRepeatAsync(

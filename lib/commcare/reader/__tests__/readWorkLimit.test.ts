@@ -28,13 +28,10 @@ import type { MediaKind } from "@/lib/domain";
 import { lookupContextOf } from "@/proof/corpus/documents";
 import { expandDoc } from "../../expander";
 import { DERIVED_WIRE_IDENTITY } from "../../wireIdentity";
+import { heldAppOf } from "../held";
 import { matchingResolver } from "../identity";
 import { externalIdentityMap } from "../identityMap";
-import {
-	knownCaseTypesOf,
-	knownPositionedCaseOperationIdsOf,
-	readHqApp,
-} from "../index";
+import { readHqApp } from "../index";
 import type { ReaderInput, ReaderMediaResolution } from "../types";
 import { readWorkLimit, sourceCharacters } from "../work";
 import { levelsAsPublished } from "../worldEntities";
@@ -139,8 +136,7 @@ it("reads every document the proof lane publishes within a quarter of its limit"
 				doc.appId,
 				externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
 			),
-			knownCaseTypes: knownCaseTypesOf(doc),
-			knownPositionedCaseOperationIds: knownPositionedCaseOperationIdsOf(doc),
+			held: heldAppOf(doc),
 			appStrings: readingAppStrings(lookupContextOf(document.lookup)),
 			lookup: {
 				table: (tag) => {

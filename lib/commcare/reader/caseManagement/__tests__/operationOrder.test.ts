@@ -11,9 +11,9 @@ import { proseText } from "@/lib/domain/prose";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { READER_CANONICAL_CHOICES } from "../../assemble";
+import { heldAppOf } from "../../held";
 import { matchingResolver } from "../../identity";
 import { externalIdentityMap } from "../../identityMap";
-import { knownCaseTypesOf } from "../../index";
 import { readMenusOf } from "../../menus/__tests__/menuReading";
 import { inWireScopeOrder } from "../operationOrder";
 import { readHqApp } from "./heldReading";
@@ -98,7 +98,7 @@ async function readWhole(
 				doc.appId,
 				externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
 			),
-			knownCaseTypes: knownCaseTypesOf(doc),
+			held: heldAppOf(doc),
 		}),
 	);
 }

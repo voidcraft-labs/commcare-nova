@@ -388,7 +388,6 @@ export class DataInstance {
 	/** Structural view consumed by the nodeset-aware XPath evaluator. */
 	asXPathInstance(
 		isRelevant: (path: string) => boolean = () => true,
-		rowIndices?: ReadonlyMap<string, readonly number[]>,
 	): XPathInstance {
 		return new FormXPathInstance(
 			this,
@@ -398,14 +397,12 @@ export class DataInstance {
 			isRelevant,
 			this.rootAttributes,
 			false,
-			rowIndices,
 		);
 	}
 
 	asDeviceXPathInstance(
 		template: readonly XPathTemplateNode[],
 		isRelevant: (path: string) => boolean,
-		rowIndices?: ReadonlyMap<string, readonly number[]>,
 	): XPathInstance & { contextAt(path: string): XPathNode | undefined } {
 		return new FormXPathInstance(
 			this,
@@ -413,7 +410,6 @@ export class DataInstance {
 			isRelevant,
 			this.rootAttributes,
 			true,
-			rowIndices,
 		);
 	}
 
@@ -853,7 +849,6 @@ class FormXPathInstance implements XPathInstance {
 		readonly relevance: (path: string) => boolean,
 		rootAttributes: Readonly<Record<string, string>>,
 		readonly physicalPaths = false,
-		readonly rowIndices?: ReadonlyMap<string, readonly number[]>,
 	) {
 		this.rootNode = new FormXPathNode({
 			instance: this,
@@ -964,20 +959,6 @@ class FormXPathNode implements XPathNode {
 				template.repeat && !schemaOnly
 					? this.instance.data.getRepeatCount(valuePath)
 					: 1;
-			const sparse =
-				template.repeat &&
-				!schemaOnly &&
-				this.instance.rowIndices?.get(valuePath);
-			if (sparse) {
-				for (const position of sparse)
-					result.push(
-						this.childNode(template, valuePath, {
-							physical: position,
-							storage: position,
-						}),
-					);
-				continue;
-			}
 			for (let index = 0; index < count; index += 1) {
 				const duplicated = this.duplicateChildNames.has(template.name);
 				const position = duplicated
@@ -1037,15 +1018,10 @@ class FormXPathNode implements XPathNode {
 	private attributeValue(name: string): string | undefined {
 		if (name === "current_index" && this.template?.queryWrapper)
 			return String(
-				this.instance.rowIndices
-					?.get(this.storagePath)
-					?.filter((index) =>
-						this.instance.relevance(`${this.storagePath}[${index}]`),
-					).length ??
-					this.instance.data.relevantRowCount(
-						this.storagePath,
-						this.instance.relevance,
-					),
+				this.instance.data.relevantRowCount(
+					this.storagePath,
+					this.instance.relevance,
+				),
 			);
 		return (
 			this.instance.data.get(`${this.storagePath}/@${name}`) ??

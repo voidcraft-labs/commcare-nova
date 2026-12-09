@@ -1,0 +1,165 @@
+/**
+ * A standing Search after an edit to the app.
+ *
+ * A form opens on a kept Search response only for the document that Search
+ * ran on (`engine/searchResultReceipt.ts::searchDocumentDigest`), which the
+ * session holds beside the receipt (`PreviewSearchState`'s `resultDocument`
+ * and `previousResultDocument`). Once the builder holds another document (an
+ * edit of the author's own, or one another member saved, arriving over the
+ * realtime channel), the Search the worker stands on is run again on the
+ * server for that document with the answers and device values the worker
+ * searched with (`engine/caseDataBinding.ts::keepStandingSearchAction`), as
+ * Web Apps runs a session's query again on every request
+ * (`platform.ts::PreviewPlatformRules.formSearchRerun`), and its response is
+ * kept for the edited app. A form opens on what that run finds: the case the
+ * worker chose where the results still hold it, and the registration offered
+ * after an empty Search where the run still finds nothing.
+ *
+ * What a run cannot cover stays with Search again: answers that name a field
+ * the edited Search no longer has, a menu whose forms no longer read its
+ * Search, device values worked out from Search rows, filter values or worker
+ * values the edit changed (the device works them out as it sends the
+ * request, so they hold only for what they were worked out from), a Search
+ * the server refuses for the edited app, and a platform that
+ * keeps the response its step got rather than running it again (Android,
+ * which no app whose forms read the Search runs on).
+ */
+
+import type { BlueprintDoc, Uuid } from "@/lib/domain";
+import { moduleFormsReadSearch } from "@/lib/domain/modules";
+import type { StandingSearchRunAgain } from "@/lib/session/previewSearchState";
+import type {
+	PreviewSearchAnswers,
+	PreviewSearchDeviceValues,
+	PreviewSearchState,
+} from "@/lib/session/types";
+import { SEARCH_RAN_ON_EARLIER_APP } from "./engine/formOpeningMessages";
+import type { PreviewSearchSessionValues } from "./engine/identity";
+import { searchDeviceValuesSource } from "./engine/searchCsqlRuntime";
+
+type CompletedSearch = Extract<PreviewSearchState, { kind: "completed" }>;
+
+/** The response a completed search's forms open on, and the document it was
+ *  kept for: the one that served its list once history ran the query again
+ *  past it, else its own. A search keyed to a registered case keeps none. */
+function keptResponse(search: CompletedSearch):
+	| {
+			readonly response: StandingSearchRunAgain["response"];
+			readonly document: string | undefined;
+	  }
+	| undefined {
+	if (search.rerunPastList)
+		return search.previousResultReceipt === undefined
+			? undefined
+			: { response: "listed", document: search.previousResultDocument };
+	return search.resultReceipt === undefined
+		? undefined
+		: { response: "results", document: search.resultDocument };
+}
+
+/** How a standing search's kept response stands for the document the
+ *  builder holds: kept for it, being run again for it, or unable to supply a
+ *  form there, with what the worker is told. */
+export type StandingSearchResponseStatus =
+	| { readonly kind: "current" }
+	| { readonly kind: "running-again" }
+	| { readonly kind: "refused"; readonly message: string };
+
+export function standingSearchResponseStatus(
+	search: PreviewSearchState | undefined,
+	document: string,
+	runsAgain: boolean,
+): StandingSearchResponseStatus {
+	const kept = search?.kind === "completed" ? keptResponse(search) : undefined;
+	if (search?.kind !== "completed" || kept === undefined)
+		return { kind: "current" };
+	if (kept.document === document) return { kind: "current" };
+	if (search.runAgainRefused?.document === document)
+		return { kind: "refused", message: search.runAgainRefused.message };
+	if (!runsAgain)
+		return { kind: "refused", message: SEARCH_RAN_ON_EARLIER_APP };
+	return { kind: "running-again" };
+}
+
+/** One standing search to run again for the edited app, with what it ran
+ *  with. */
+export interface StandingSearchToRunAgain extends StandingSearchRunAgain {
+	readonly moduleUuid: string;
+	readonly deviceValues?: PreviewSearchDeviceValues;
+	/** The menu's default search: its prompts' answers are not sent. */
+	readonly automatic?: true;
+}
+
+/** Whether every answer names a field the menu's Search still has: the field
+ *  itself, or one of its parts (a range's bounds, search for blank). */
+function answersFitSearch(
+	answers: PreviewSearchAnswers,
+	names: ReadonlySet<string>,
+): boolean {
+	return Object.keys(answers).every((key) => {
+		const part = key.indexOf(":");
+		return names.has(part === -1 ? key : key.slice(0, part));
+	});
+}
+
+/**
+ * The standing searches whose kept response was kept for a document other
+ * than `document` (the digest of `doc`): each one the edited app's Search
+ * can take (`run`), and each one it cannot (`changed`: its menu no longer has
+ * a Search its forms read, its answers name a field that Search no longer
+ * has, or its device values were worked out from anything `doc` and the
+ * worker's `session` now give otherwise). A search already refused for
+ * `document` is in neither.
+ */
+export function standingSearchesToRunAgain(
+	doc: BlueprintDoc,
+	searches: Readonly<Record<string, PreviewSearchState | undefined>>,
+	document: string,
+	session: PreviewSearchSessionValues,
+): {
+	readonly run: readonly StandingSearchToRunAgain[];
+	readonly changed: readonly StandingSearchToRunAgain[];
+} {
+	const run: StandingSearchToRunAgain[] = [];
+	const changed: StandingSearchToRunAgain[] = [];
+	for (const [moduleUuid, search] of Object.entries(searches)) {
+		if (
+			standingSearchResponseStatus(search, document, true).kind !==
+				"running-again" ||
+			search?.kind !== "completed"
+		)
+			continue;
+		const kept = keptResponse(search);
+		if (kept === undefined) continue;
+		const listed = kept.response === "listed" ? search.listed : undefined;
+		const answers =
+			kept.response === "listed" ? listed?.answers : search.answers;
+		const deviceValues =
+			kept.response === "listed" ? listed?.deviceValues : search.deviceValues;
+		const entry: StandingSearchToRunAgain = {
+			moduleUuid,
+			submission: search.submission,
+			response: kept.response,
+			answers: answers ?? {},
+			...(deviceValues !== undefined && { deviceValues }),
+			...(kept.response === "results" &&
+				search.automatic && { automatic: true as const }),
+		};
+		const menu = doc.modules[moduleUuid];
+		const names = new Set(
+			(menu?.caseListConfig?.searchInputs ?? []).map((input) => input.name),
+		);
+		if (
+			menu === undefined ||
+			!moduleFormsReadSearch(menu) ||
+			answers === undefined ||
+			!answersFitSearch(answers, names) ||
+			(deviceValues !== undefined &&
+				deviceValues.source !==
+					searchDeviceValuesSource(doc, moduleUuid as Uuid, session))
+		)
+			changed.push(entry);
+		else run.push(entry);
+	}
+	return { run, changed };
+}

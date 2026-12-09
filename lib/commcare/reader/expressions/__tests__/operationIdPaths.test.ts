@@ -45,9 +45,9 @@ import {
 	inputFor,
 } from "../../__tests__/novaExport";
 import { readHqApp } from "../../caseManagement/__tests__/heldReading";
+import { heldAppOf } from "../../held";
 import { matchingResolver } from "../../identity";
 import { externalIdentityMap } from "../../identityMap";
-import { knownCaseTypesOf } from "../../index";
 
 const FORM = testUuid("op-path-form") as Uuid;
 const NOTE = testUuid("op-path-note");
@@ -146,7 +146,7 @@ async function readBack(doc: BlueprintDoc, edits: ExportEdits = {}) {
 				doc.appId,
 				externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
 			),
-			knownCaseTypes: knownCaseTypesOf(doc),
+			held: heldAppOf(doc),
 		}),
 	);
 }
