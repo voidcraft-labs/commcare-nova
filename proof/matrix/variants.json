@@ -57551,7 +57551,8 @@
 		"change": {
 			"op": "named",
 			"name": "zz_probe_label_with_a_centred_appearance"
-		}
+		},
+		"holds": []
 	},
 	{
 		"id": "hq-advanced/zz-probe-interactive-label-preloaded",
@@ -57560,7 +57561,8 @@
 		"change": {
 			"op": "named",
 			"name": "zz_probe_interactive_label_preloaded"
-		}
+		},
+		"holds": []
 	},
 	{
 		"id": "hq-advanced/zz-probe-banner-preloaded",
@@ -57569,6 +57571,7 @@
 		"change": {
 			"op": "named",
 			"name": "zz_probe_banner_preloaded"
-		}
+		},
+		"holds": []
 	}
 ]
