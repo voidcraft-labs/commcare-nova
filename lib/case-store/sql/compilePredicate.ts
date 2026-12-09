@@ -231,7 +231,13 @@ const GEOPOINT_RAW_CENTER_PATTERN = `^(?:${SQL_ASCII_WHITESPACE}*${GEOPOINT_CENT
  * (`date('abc')`, whose date parser the compiler reads through a subquery)
  * failed a list with no cases even where the function is VOLATILE. Each
  * top-level conjunct that reads nothing of the listed case is evaluated inside
- * a subquery over the row instead. A conjunct that reads the row already runs
+ * a subquery over the row instead. That subquery reads the row's ID in its own
+ * WHERE: Postgres replaces a derived table's output that nothing reads with a
+ * null (`remove_unused_subquery_outputs`), which would leave the subquery
+ * reading no row and run it once, before the first row, after all. The derived
+ * table's OFFSET keeps the test from being pushed into it, and its output
+ * carries no NOT NULL constraint for the planner to decide the test with.
+ * A conjunct that reads the row already runs
  * per row and keeps its form, and with it its index scans and semi-joins, as
  * does `match-all` and `match-none`. HQ's Search (`search`) runs the query as
  * a whole and fails it whatever the rows, so its filter compiles as written.
@@ -253,7 +259,8 @@ export function compileListFilter(
 			return runsPerRow(conjunct)
 				? condition
 				: sql<SqlBool>`(select ${condition}
-					from (select ${sql.ref(`${ctx.anchorAlias}.case_id`)} offset 0) as listed_case)`;
+					from (select ${sql.ref(`${ctx.anchorAlias}.case_id`)} as id offset 0) as listed_case
+					where listed_case.id is not null)`;
 		}),
 	);
 }

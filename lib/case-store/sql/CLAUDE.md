@@ -389,7 +389,9 @@ reach a filter condition that reads nothing of the listed case: Postgres runs
 it once before the first row, with every uncorrelated subquery inside it (the
 date parser is read through one), so `compileListFilter` evaluates each such
 top-level conjunct of a casedb list filter inside a subquery over the row,
-and leaves a conjunct that reads the row as it compiles. A new device function that raises
+and leaves a conjunct that reads the row as it compiles. That subquery tests
+the row's ID: Postgres replaces a derived-table output nothing reads with a
+null, and a subquery that then reads no row runs once, before the first row. A new device function that raises
 on any value an author can write joins `RAISING_DEVICE_FUNCTIONS` through a
 new migration. Two list shapes part from this. A list with faster loading
 (in Web Apps a detail with `lazy_loading`, `EntityScreenHelper.java::initEntities`;

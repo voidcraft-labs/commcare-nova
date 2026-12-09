@@ -21,9 +21,11 @@
 // Plausible failures: a device function that fails on an author's value left
 // IMMUTABLE (the empty list fails), one made STABLE (a comparison or a bare
 // condition still fails before the first row), one made VOLATILE that a
-// row no longer reaches (a list with cases shows instead of failing), an
-// index, constraint or generated column over one of them (which Postgres
-// requires to be IMMUTABLE), or a list read that loses an index scan.
+// row no longer reaches (a list with cases shows instead of failing), a
+// failing call folded through a function or a branch around it, a filter
+// condition that reads no case run once before the first row, an index,
+// constraint or generated column over one of them (which Postgres requires
+// to be IMMUTABLE), or a list read that loses an index scan.
 
 import {
 	type CompiledQuery,
@@ -35,11 +37,13 @@ import {
 import { beforeEach, describe, expect, it } from "vitest";
 import type { CaseType } from "@/lib/domain";
 import {
+	and,
 	dateCoerce,
 	dateLiteral,
 	eq,
 	exists,
 	gt,
+	ifExpr,
 	literal,
 	prop,
 	subcasePath,
@@ -219,6 +223,53 @@ const FAMILIES: readonly Family[] = [
 		reason: /could not be converted to a date/,
 	},
 	{
+		// Core answers the U+0000 its JSON reader decodes; Postgres text cannot
+		// hold it, so the store fails a list with a case and shows one with
+		// none empty.
+		name: "a JSON property (json-property of a \\u0000 escape)",
+		value: call("json-property", text('{"a":"\\u0000"}'), text("a")),
+		condition: eq(
+			call("json-property", text('{"a":"\\u0000"}'), text("a")),
+			text("x"),
+		),
+		reason: /null character not permitted/,
+	},
+	{
+		name: "a failing call inside a function that answers every value (string-length of selected-at)",
+		value: call("string-length", call("selected-at", text("a b"), number(5))),
+		condition: eq(
+			call("string-length", call("selected-at", text("a b"), number(5))),
+			number(1),
+		),
+		reason: /select element 5 of a list with only 2 elements/,
+	},
+	{
+		name: "a property compared with a failing call (code = selected-at past its end)",
+		value: call("selected-at", text("a b"), number(5)),
+		condition: eq(
+			term(prop("household", "code")),
+			call("selected-at", text("a b"), number(5)),
+		),
+		reason: /select element 5 of a list with only 2 elements/,
+	},
+	{
+		name: "a failing call in a branch the case chooses (if the code is 123, count-selected of a number)",
+		value: ifExpr(
+			eq(term(prop("household", "code")), text("123")),
+			call("count-selected", number(5)),
+			number(0),
+		),
+		condition: eq(
+			ifExpr(
+				eq(term(prop("household", "code")), text("123")),
+				call("count-selected", number(5)),
+				number(0),
+			),
+			number(1),
+		),
+		reason: /reads this value as text/,
+	},
+	{
 		name: "case math (log of a negative number answers NaN)",
 		value: call("log", number(-1)),
 		condition: eq(call("log", number(-1)), number(0)),
@@ -324,6 +375,18 @@ describe("when Postgres evaluates a call whose arguments are decided before the 
 				sort: await read(
 					`SELECT p FROM probe_rows ORDER BY probe_value_${volatility}(1)`,
 				),
+				// A derived table's output nothing reads becomes a null
+				// (remove_unused_subquery_outputs), so the subquery reads no row,
+				// runs once as an InitPlan, and its value is a one-time filter.
+				"subquery over an unread row": await read(
+					`SELECT p FROM probe_rows WHERE (SELECT probe_test_${volatility}(1)
+					FROM (SELECT probe_rows.p OFFSET 0) AS listed)`,
+				),
+				"subquery over a read row": await read(
+					`SELECT p FROM probe_rows WHERE (SELECT probe_test_${volatility}(1)
+					FROM (SELECT probe_rows.p AS id OFFSET 0) AS listed
+					WHERE listed.id IS NOT NULL)`,
+				),
 			});
 			const empty = {
 				immutable: await positions("immutable"),
@@ -344,6 +407,8 @@ describe("when Postgres evaluates a call whose arguments are decided before the 
 						comparison: "fails",
 						condition: "fails",
 						sort: "fails",
+						"subquery over an unread row": "fails",
+						"subquery over a read row": "fails",
 					},
 					// Selectivity estimation evaluates the side compared with a
 					// column (estimate_expression_value), and a condition with no
@@ -354,6 +419,8 @@ describe("when Postgres evaluates a call whose arguments are decided before the 
 						comparison: "fails",
 						condition: "fails",
 						sort: "answers 0",
+						"subquery over an unread row": "fails",
+						"subquery over a read row": "answers 0",
 					},
 					volatile: {
 						column: "answers 0",
@@ -361,6 +428,8 @@ describe("when Postgres evaluates a call whose arguments are decided before the 
 						comparison: "answers 0",
 						condition: "answers 0",
 						sort: "answers 0",
+						"subquery over an unread row": "fails",
+						"subquery over a read row": "answers 0",
 					},
 				},
 				withRow: {
@@ -370,6 +439,8 @@ describe("when Postgres evaluates a call whose arguments are decided before the 
 						comparison: "fails",
 						condition: "fails",
 						sort: "fails",
+						"subquery over an unread row": "fails",
+						"subquery over a read row": "fails",
 					},
 					volatile: {
 						column: "fails",
@@ -377,6 +448,8 @@ describe("when Postgres evaluates a call whose arguments are decided before the 
 						comparison: "fails",
 						condition: "fails",
 						sort: "fails",
+						"subquery over an unread row": "fails",
+						"subquery over a read row": "fails",
 					},
 				},
 			});
@@ -559,9 +632,14 @@ describe("the store's list read with every failing device function evaluated per
 				caseType: "household",
 				reading: CASEDB_READING,
 				caseTypeSchemas: SCHEMAS,
-				predicate: exists(
-					subcasePath("parent", "visit"),
-					eq(call("selected-at", childTags, number(0)), text("a")),
+				// The second condition reads no case, so it runs per listed case
+				// inside a subquery rather than once before the first row.
+				predicate: and(
+					exists(
+						subcasePath("parent", "visit"),
+						eq(call("selected-at", childTags, number(0)), text("a")),
+					),
+					eq(dateCoerce(text("2026-01-01")), term(dateLiteral("2026-01-01"))),
 				),
 				calculated: [
 					{
