@@ -17506,28 +17506,79 @@ def first_menu_case_read_otherwise(use, manifest):
     return True if any(readings) else None if None in readings else False
 
 
-def first_menu_registration_return_otherwise(use, manifest):
-    """``menus-and-case-lists/first-menu-registration-return-without-a-compatible-case``: a case list's
-    registration form on a menu under a first-menu menu whose forms open one chosen case, which returns to the
-    list or its new case (``post_form_workflow`` other than ``default``), where that return frame carries the
-    first menu's ``case_id`` ahead of the host's command (``workflow.py::CaseListFormWorkflow``): the new case is
-    of another type than the first menu's, so the form does not supply it, or that destination needs several chosen cases
-    (``first_menu_case_read_otherwise``). Undecided where the first menu's datums are (None)."""
+def _first_menu_registration_return(use):
+    """For a case list's registration form on a menu under a first-menu menu whose forms open one chosen case:
+    whether its return frame carries the first menu's ``case_id`` ahead of the host's command in a way Nova does
+    not hold (``workflow.py::CaseListFormWorkflow``, which writes a frame for every ``post_form_workflow``), and
+    whether the registration's own session holds anything for that case. ``(False, None)`` where the return
+    carries nothing Nova does not hold, ``(None, None)`` where the export alone does not say."""
     at, module = _module_of_detail(use)
     if module is None:
-        return None
+        return None, None
     listed = module.get("case_list_form") or {}
-    if not listed.get("form_id") or (listed.get("post_form_workflow") or "default") == "default":
-        return False
+    if not listed.get("form_id"):
+        return False, None
     root = at.app.root(module)
     if root is None or not any(root is menu for menu in _first_menu_modules(at.app)):
-        return False
+        return False, None
     shared = _first_menu_case(at.app)
     if shared is None:
-        return False
+        return False, None
     if shared is ...:
+        return None, None
+    if module.get("case_type") == shared and not _multi_select(module):
+        return False, None
+    return True, _registration_holds_first_menu_case(at.app, listed.get("form_id"), shared)
+
+
+def _registration_holds_first_menu_case(app, form_id, shared):
+    """Whether a registration form's session holds a case HQ's return matches to the first menu's ``case_id``,
+    by that ID or by its type (``workflow.py::_find_best_match`` over ``get_form_datums``): a basic follow-up's
+    own ``case_id``. ``None`` where the export alone does not say: an advanced or shadow menu, a parent selection,
+    or a menu under another menu, whose datums HQ renames against its parent's
+    (``entries.py::EntriesHelper.add_parent_datums``)."""
+    form = app.forms_by_id.get(form_id)
+    reg_module = app.module_of(form) if form is not None else None
+    if reg_module is None:
         return None
-    return module.get("case_type") != shared or _multi_select(module)
+    if (
+        reg_module.get("doc_type") != "Module"
+        or (reg_module.get("parent_select") or {}).get("active")
+        or reg_module.get("root_module_id")
+    ):
+        return None
+    return _requires(form) == "case"
+
+
+def first_menu_registration_return_otherwise(use, manifest):
+    """``menus-and-case-lists/first-menu-registration-return-without-a-compatible-case``: a case list's
+    registration form on a menu of another type than the first menu's, whose session holds nothing for the first
+    menu's case: HQ writes that case into the return as a read of a session value the registration lacks, and
+    CommCare stops with an error once the form is sent (``_first_menu_registration_return``)."""
+    carries, holds = _first_menu_registration_return(use)
+    if carries is None:
+        return None
+    if not carries:
+        return False
+    at, module = _module_of_detail(use)
+    if module.get("case_type") == _first_menu_case(at.app):
+        return False
+    return None if holds is None else not holds
+
+
+def first_menu_registration_return_carries_otherwise(use, manifest):
+    """``menus-and-case-lists/first-menu-registration-return-carrying-a-case-into-another-command``: the return
+    of ``_first_menu_registration_return`` where the registration's session holds a case for the first menu's
+    ``case_id``, or the host reads it as several cases: HQ's frame carries that case on, which Web Apps asks for
+    again and Android keeps for the next command that reads the ID."""
+    carries, holds = _first_menu_registration_return(use)
+    if carries is None:
+        return None
+    if not carries:
+        return False
+    if first_menu_registration_return_otherwise(use, manifest):
+        return False
+    return None if holds is None and not _multi_select(_module_of_detail(use)[1]) else True
 
 
 
@@ -18019,6 +18070,9 @@ VALUE_CLASSES = {
     "menus-and-case-lists/shared-form-menus-with-incomplete-submenus": incomplete_shared_submenus,
     "menus-and-case-lists/first-menu-registration-return-without-a-compatible-case": (
         first_menu_registration_return_otherwise
+    ),
+    "menus-and-case-lists/first-menu-registration-return-carrying-a-case-into-another-command": (
+        first_menu_registration_return_carries_otherwise
     ),
     "forms-and-case-writes/function-datum-endpoints-with-an-unavailable-supplier": function_datum_without_one_creation,
     "forms-and-case-writes/first-menu-selection-used-for-different-records": first_menu_case_read_otherwise,

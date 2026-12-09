@@ -1288,7 +1288,11 @@ offers choices from other menus. People can reach the button through a
 form that asks them to choose a case first or through the case list's own menu
 item. A menu that lists another menu's forms uses that menu's case type.
 When a menu shows its forms in the menu above, people can still open Register
-from a tiled case list. If several saved Register settings use the same form
+from a tiled case list. When you bring an app in from CommCare HQ, Nova names a
+list under such a menu whose Register form returns through that menu's case
+when the form has none to give, because CommCare stops with an error once the
+form is sent. A return that would carry a case of another kind or number of
+cases on to another form is one Nova can't hold yet. If several saved Register settings use the same form
 and return to the same menu, CommCare applies them in app menu order. A later
 setting can determine where the worker lands, even when its button is hidden.
 In Nova's tools, use `register_from_case_list` on the menu.

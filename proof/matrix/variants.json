@@ -34512,6 +34512,21 @@
 		]
 	},
 	{
+		"id": "hq-menus/registration-of-another-type-under-a-first-menu",
+		"base": "hq-menus",
+		"entry": "menus-and-case-lists/first-menu-registration-return-without-a-compatible-case",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "case-list",
+			"menu": 2,
+			"name": "Follow-ups"
+		},
+		"change": {
+			"op": "named",
+			"name": "registration_of_another_type_under_a_first_menu"
+		}
+	},
+	{
 		"id": "hq-menus/report-context-tile",
 		"base": "hq-menus",
 		"entry": "menus-and-case-lists/report-context-tile-true",

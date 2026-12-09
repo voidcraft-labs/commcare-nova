@@ -1069,6 +1069,20 @@ def registration_under_a_first_menu_with_different_case_types(authoring, app_id)
     _second_case_type_on_another_command(authoring, app_id)
 
 
+def registration_of_another_type_under_a_first_menu(authoring, app_id):
+    """Follow-ups under the households' first menu following patients, its Register opening a patient from a
+    registration whose session holds no household, the households' own Register cleared, as HQ's validator
+    asks of a host whose type the form does not register."""
+    registration_under_a_display_only_menu_sharing_its_case(authoring, app_id)
+    _set_each(
+        authoring,
+        app_id,
+        ("/modules/1/case_list_form/form_id", None),
+        ("/modules/0/case_type", "patient"),
+        ("/modules/2/case_type", "patient"),
+    )
+
+
 
 def search_only_column_in_a_tile(authoring, app_id):
     """Follow-ups' list laid out as a tile, its search-only village column given a cell."""

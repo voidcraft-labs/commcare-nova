@@ -9376,6 +9376,7 @@ def _listed_forms_and_first_menu():
         "post_form_workflow": "case_list",
     }
     registration = _module([{**_form_json("none", open_case={"condition": ALWAYS}), "unique_id": "reg"}], unique_id="r")
+    follow_up_register = _module([{**_form_json(), "unique_id": "reg"}], unique_id="r", case_type="visit")
     return {
         "menus-and-case-lists/mirror-form-deep-links-on-a-menu-listing-survey-forms": (
             refused(
@@ -9556,6 +9557,42 @@ def _listed_forms_and_first_menu():
             accepted(
                 "app",
                 first_menu({**review, "case_list_form": register}, registration, household),
+                "schema:CaseListForm.form_id",
+                "/modules/1/case_list_form/form_id",
+            ),
+            accepted(
+                "app",
+                first_menu({**review, "case_list_form": register}, registration),
+                "schema:CaseListForm.form_id",
+                "/modules/1/case_list_form/form_id",
+            ),
+            refused(
+                "app",
+                first_menu(
+                    {**review, "case_type": "household", "case_list_form": {**register, "post_form_workflow": "default"}},
+                    registration,
+                    household,
+                ),
+                "schema:CaseListForm.form_id",
+                "/modules/1/case_list_form/form_id",
+            ),
+            accepted(
+                "app",
+                first_menu({**review, "case_type": "household", "case_list_form": register}, follow_up_register, household),
+                "schema:CaseListForm.form_id",
+                "/modules/1/case_list_form/form_id",
+            ),
+        ),
+        "menus-and-case-lists/first-menu-registration-return-carrying-a-case-into-another-command": (
+            refused(
+                "app",
+                first_menu({**review, "case_type": "household", "case_list_form": register}, follow_up_register, household),
+                "schema:CaseListForm.form_id",
+                "/modules/1/case_list_form/form_id",
+            ),
+            accepted(
+                "app",
+                first_menu({**review, "case_type": "household", "case_list_form": register}, registration, household),
                 "schema:CaseListForm.form_id",
                 "/modules/1/case_list_form/form_id",
             ),
