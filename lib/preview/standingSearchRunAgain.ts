@@ -17,12 +17,15 @@
  *
  * What a run cannot cover stays with Search again: answers that name a field
  * the edited Search no longer has, a menu whose forms no longer read its
- * Search, a Search the server refuses for the edited app, and a platform that
+ * Search, device values worked out from Search rows, filter values or worker
+ * values the edit changed (the device works them out as it sends the
+ * request, so they hold only for what they were worked out from), a Search
+ * the server refuses for the edited app, and a platform that
  * keeps the response its step got rather than running it again (Android,
  * which no app whose forms read the Search runs on).
  */
 
-import type { BlueprintDoc } from "@/lib/domain";
+import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { moduleFormsReadSearch } from "@/lib/domain/modules";
 import type { StandingSearchRunAgain } from "@/lib/session/previewSearchState";
 import type {
@@ -31,6 +34,8 @@ import type {
 	PreviewSearchState,
 } from "@/lib/session/types";
 import { SEARCH_RAN_ON_EARLIER_APP } from "./engine/formOpeningMessages";
+import type { PreviewSearchSessionValues } from "./engine/identity";
+import { searchDeviceValuesSource } from "./engine/searchCsqlRuntime";
 
 type CompletedSearch = Extract<PreviewSearchState, { kind: "completed" }>;
 
@@ -101,13 +106,16 @@ function answersFitSearch(
  * The standing searches whose kept response was kept for a document other
  * than `document` (the digest of `doc`): each one the edited app's Search
  * can take (`run`), and each one it cannot (`changed`: its menu no longer has
- * a Search its forms read, or its answers name a field that Search no longer
- * has). A search already refused for `document` is in neither.
+ * a Search its forms read, its answers name a field that Search no longer
+ * has, or its device values were worked out from anything `doc` and the
+ * worker's `session` now give otherwise). A search already refused for
+ * `document` is in neither.
  */
 export function standingSearchesToRunAgain(
 	doc: BlueprintDoc,
 	searches: Readonly<Record<string, PreviewSearchState | undefined>>,
 	document: string,
+	session: PreviewSearchSessionValues,
 ): {
 	readonly run: readonly StandingSearchToRunAgain[];
 	readonly changed: readonly StandingSearchToRunAgain[];
@@ -145,7 +153,10 @@ export function standingSearchesToRunAgain(
 			menu === undefined ||
 			!moduleFormsReadSearch(menu) ||
 			answers === undefined ||
-			!answersFitSearch(answers, names)
+			!answersFitSearch(answers, names) ||
+			(deviceValues !== undefined &&
+				deviceValues.source !==
+					searchDeviceValuesSource(doc, moduleUuid as Uuid, session))
 		)
 			changed.push(entry);
 		else run.push(entry);

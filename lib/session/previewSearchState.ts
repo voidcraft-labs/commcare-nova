@@ -183,13 +183,13 @@ export function settleSearch(
 export function recordSearchDeviceValues(
 	state: PreviewSearchState | undefined,
 	submission: string,
-	value: PreviewSearchDeviceValues["value"],
+	values: PreviewSearchDeviceValues,
 ): PreviewSearchState | undefined {
 	const attempt = searchAttemptOf(state);
 	if (attempt === undefined) return state;
 	if (attempt.submission !== submission || attempt.deviceValues !== undefined)
 		return state;
-	return { ...attempt, deviceValues: { value } };
+	return { ...attempt, deviceValues: values };
 }
 
 /** A search the device has yet to work out values for. */

@@ -68,6 +68,7 @@ import { csqlRuntimeRoots } from "@/lib/domain/expression/csqlPositions";
 import type { Expression, Term } from "@/lib/domain/expression/types";
 import { expressionReferencesAnySearchInput } from "@/lib/domain/expression/walk";
 import { searchConditionOf } from "@/lib/domain/searchConditions";
+import { canonicalJsonText } from "@/lib/utils/canonicalJsonText";
 import { toBoolean, xpathToString } from "../xpath/coerce";
 import { evaluate } from "../xpath/evaluator";
 import { invokeGeneratedJavaRosaFunction } from "../xpath/generatedJavaRosaFunctions";
@@ -156,6 +157,80 @@ function searchCsqlClauses(
 		undefined,
 		moduleExpressionContexts(doc, moduleUuid, lookupNaming),
 	);
+}
+
+/**
+ * What a search's device values are worked out from: each Search filter value
+ * and each `_xpath_query` row, as authored and as emitted for the device, and
+ * the worker's own values the device reads them over (`session`'s worker
+ * properties and record, which the app's personas define). Two documents with
+ * the same text here give the same device values for the same device cases,
+ * so a standing Search run again for an edited app may carry the values the
+ * worker searched with exactly when this text is unchanged
+ * (`standingSearchRunAgain.ts`). The values are keyed by row position and
+ * filter identity, and the server folds whatever sits at a position into the
+ * edited row, so any other edit must have the worker search again. Lookup
+ * naming spells instance ids alone, so it is left out.
+ */
+export function searchDeviceValuesSource(
+	doc: BlueprintDoc,
+	moduleUuid: Uuid,
+	session: PreviewSearchSessionValues,
+): string {
+	const caseListConfig = doc.modules[moduleUuid]?.caseListConfig;
+	const emitted = (emit: () => unknown): unknown => {
+		try {
+			return emit();
+		} catch {
+			return null;
+		}
+	};
+	const worker = {
+		user: session.user,
+		userPropertySlugs: session.userPropertySlugs,
+		usercase: session.usercase ?? null,
+		dayNumberEpoch: session.dayNumberEpoch ?? null,
+	};
+	if (caseListConfig === undefined)
+		return canonicalJsonText({ filters: [], rows: [], worker });
+	const searchInputInstanceId =
+		STANDALONE_SEARCH_INPUT_INSTANCE_ID as SearchInputInstanceId;
+	const datumId = caseListStepDatumId(doc, moduleUuid);
+	const contexts = moduleExpressionContexts(doc, moduleUuid);
+	return canonicalJsonText({
+		filters: (caseListConfig.searchFilters ?? []).flatMap((filter) =>
+			"value" in filter
+				? [
+						{
+							uuid: filter.uuid,
+							value: filter.value,
+							wire: emitted(() =>
+								emitSearchFilterValue(
+									filter.value,
+									filter.uuid,
+									contexts,
+									searchInputInstanceId,
+									undefined,
+									datumId,
+								),
+							),
+						},
+					]
+				: [],
+		),
+		rows: (searchCsqlClauses(doc, moduleUuid, caseListConfig) ?? []).map(
+			(clause) => ({
+				expression: clause.expression,
+				tree: emitted(() =>
+					emitCsqlTree(clause.expression, {
+						types: clause.context,
+						bindings: { searchInputInstanceId, datumId },
+					}),
+				),
+			}),
+		),
+		worker,
+	});
 }
 
 /** Each case list config's answer, by the config's identity: an edit

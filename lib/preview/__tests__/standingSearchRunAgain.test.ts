@@ -12,6 +12,7 @@ import {
 	noMatchesDoc,
 } from "@/lib/commcare/__tests__/noMatchesWireFixture";
 import type { BlueprintDoc } from "@/lib/domain";
+import { eq, prop, sessionUser } from "@/lib/domain/expression";
 import {
 	beginSearch,
 	noMatchesActionAvailable,
@@ -25,6 +26,8 @@ import {
 	SEARCH_RAN_ON_EARLIER_APP,
 	STANDING_SEARCH_CHANGED,
 } from "../engine/formOpeningMessages";
+import type { PreviewSearchSessionValues } from "../engine/identity";
+import { searchDeviceValuesSource } from "../engine/searchCsqlRuntime";
 import {
 	standingSearchesToRunAgain,
 	standingSearchResponseStatus,
@@ -33,6 +36,22 @@ import {
 type Completed = Extract<PreviewSearchState, { kind: "completed" }>;
 
 const value = { segments: { '0:["right"]': "North" }, choices: {} };
+
+/** The worker the device values were worked out for. */
+const worker: PreviewSearchSessionValues = {
+	context: {},
+	user: { clinic: "North" },
+	userPropertySlugs: {},
+};
+
+/** The app before the edit. */
+const before = noMatchesDoc();
+
+/** The values the device worked out for the app before the edit. */
+const recorded = {
+	value,
+	source: searchDeviceValuesSource(before, HOST_MODULE, worker),
+};
 
 /** The worker searched "Maya" on the app before the edit and found nothing. */
 const empty: Completed = {
@@ -43,7 +62,7 @@ const empty: Completed = {
 	matchCount: 0,
 	resultReceipt: "before",
 	resultDocument: "doc-before",
-	deviceValues: { value },
+	deviceValues: recorded,
 };
 
 function asCompleted(state: PreviewSearchState | undefined): Completed {
@@ -81,7 +100,7 @@ describe("a Search keeps the document its response ran on", () => {
 			answers: { patient_name: "Esi" },
 			previousResultReceipt: "before",
 			previousResultDocument: "doc-before",
-			listed: { answers: { patient_name: "Maya" }, deviceValues: { value } },
+			listed: { answers: { patient_name: "Maya" }, deviceValues: recorded },
 			rerunPastList: true,
 		});
 		// A later rerun keeps the list that served the choice.
@@ -97,7 +116,7 @@ describe("a Search keeps the document its response ran on", () => {
 });
 
 describe("after an edit, the standing Search runs again", () => {
-	const doc = noMatchesDoc();
+	const doc = before;
 
 	it("is current for the document its response ran on, and runs again for any other", () => {
 		expect(standingSearchResponseStatus(empty, "doc-before", true)).toEqual({
@@ -133,6 +152,7 @@ describe("after an edit, the standing Search runs again", () => {
 				doc,
 				{ [HOST_MODULE]: { ...empty, automatic: true } },
 				"doc-after",
+				worker,
 			),
 		).toEqual({
 			run: [
@@ -141,7 +161,7 @@ describe("after an edit, the standing Search runs again", () => {
 					submission: "maya",
 					response: "results",
 					answers: { patient_name: "Maya" },
-					deviceValues: { value },
+					deviceValues: recorded,
 					automatic: true,
 				},
 			],
@@ -149,7 +169,12 @@ describe("after an edit, the standing Search runs again", () => {
 		});
 		// Nothing runs for the document it ran on.
 		expect(
-			standingSearchesToRunAgain(doc, { [HOST_MODULE]: empty }, "doc-before"),
+			standingSearchesToRunAgain(
+				doc,
+				{ [HOST_MODULE]: empty },
+				"doc-before",
+				worker,
+			),
 		).toEqual({ run: [], changed: [] });
 	});
 
@@ -165,15 +190,19 @@ describe("after an edit, the standing Search runs again", () => {
 			kind: "running-again",
 		});
 		expect(
-			standingSearchesToRunAgain(doc, { [HOST_MODULE]: rerun }, "doc-after")
-				.run,
+			standingSearchesToRunAgain(
+				doc,
+				{ [HOST_MODULE]: rerun },
+				"doc-after",
+				worker,
+			).run,
 		).toEqual([
 			{
 				moduleUuid: HOST_MODULE,
 				submission: "maya",
 				response: "listed",
 				answers: { patient_name: "Maya" },
-				deviceValues: { value },
+				deviceValues: recorded,
 			},
 		]);
 	});
@@ -201,7 +230,12 @@ describe("after an edit, the standing Search runs again", () => {
 			},
 		};
 		expect(
-			standingSearchesToRunAgain(edited, { [HOST_MODULE]: empty }, "doc-after"),
+			standingSearchesToRunAgain(
+				edited,
+				{ [HOST_MODULE]: empty },
+				"doc-after",
+				worker,
+			),
 		).toMatchObject({ run: [], changed: [{ submission: "maya" }] });
 		// The menu's forms no longer read its Search.
 		const { caseSearchConfig: _read, ...searchOnly } = host;
@@ -210,7 +244,12 @@ describe("after an edit, the standing Search runs again", () => {
 			modules: { ...renamed.modules, [HOST_MODULE]: searchOnly },
 		};
 		expect(
-			standingSearchesToRunAgain(unread, { [HOST_MODULE]: empty }, "doc-after"),
+			standingSearchesToRunAgain(
+				unread,
+				{ [HOST_MODULE]: empty },
+				"doc-after",
+				worker,
+			),
 		).toMatchObject({ run: [], changed: [{ submission: "maya" }] });
 		// A range's bounds and search for blank name parts of a field the
 		// Search still has.
@@ -224,8 +263,104 @@ describe("after an edit, the standing Search runs again", () => {
 					},
 				},
 				"doc-after",
+				worker,
 			).changed,
 		).toEqual([]);
+	});
+
+	/* The device worked its values out from the Search's rows and the
+	 * worker's own values, and the server folds whatever sits at a row's
+	 * position into the edited row. So values worked out from anything the
+	 * edit changed would answer a Search the edited app does not run: the
+	 * worker searches again, as the device would work them out again. */
+	it("leaves Search again where the edit changes what the device values were worked out from", () => {
+		const reading = (field: string): BlueprintDoc => {
+			const host = before.modules[HOST_MODULE];
+			const config = host.caseListConfig;
+			if (!config) throw new Error("Expected the Search settings.");
+			return {
+				...before,
+				modules: {
+					...before.modules,
+					[HOST_MODULE]: {
+						...host,
+						caseListConfig: {
+							...config,
+							searchCondition: eq(
+								prop("patient", "case_name"),
+								sessionUser(field),
+							),
+						},
+					},
+				},
+			};
+		};
+		const clinic = reading("clinic");
+		const searched = {
+			...empty,
+			deviceValues: {
+				value,
+				source: searchDeviceValuesSource(clinic, HOST_MODULE, worker),
+			},
+		};
+		// An edit elsewhere in the app keeps the values: the search runs.
+		const renamed: BlueprintDoc = { ...clinic, appName: "Registry North" };
+		expect(
+			standingSearchesToRunAgain(
+				renamed,
+				{ [HOST_MODULE]: searched },
+				"doc-after",
+				worker,
+			),
+		).toMatchObject({ run: [{ submission: "maya" }], changed: [] });
+		// The filter now reads another worker property at the same position.
+		expect(
+			standingSearchesToRunAgain(
+				reading("district"),
+				{ [HOST_MODULE]: searched },
+				"doc-after",
+				worker,
+			),
+		).toMatchObject({ run: [], changed: [{ submission: "maya" }] });
+		// The filter reads the same property, whose value for the worker the
+		// edit changed (a persona's worker property).
+		expect(
+			standingSearchesToRunAgain(
+				renamed,
+				{ [HOST_MODULE]: searched },
+				"doc-after",
+				{ ...worker, user: { clinic: "South" } },
+			),
+		).toMatchObject({ run: [], changed: [{ submission: "maya" }] });
+		// The list history ran past is judged by the values it ran with.
+		const past = asCompleted(
+			searchRunPastItsList(
+				searched,
+				{ patient_name: "Esi" },
+				new Set(["patient_name"]),
+			),
+		);
+		expect(
+			standingSearchesToRunAgain(
+				reading("district"),
+				{ [HOST_MODULE]: past },
+				"doc-after",
+				worker,
+			),
+		).toMatchObject({
+			run: [],
+			changed: [{ submission: "maya", response: "listed" }],
+		});
+		// Values recorded with nothing to say what they were worked out from
+		// are never folded into an edited app.
+		expect(
+			standingSearchesToRunAgain(
+				renamed,
+				{ [HOST_MODULE]: { ...searched, deviceValues: { value } as never } },
+				"doc-after",
+				worker,
+			),
+		).toMatchObject({ run: [], changed: [{ submission: "maya" }] });
 	});
 
 	it("takes the run's response for the edited app, and counts what it found", () => {
@@ -249,7 +384,7 @@ describe("after an edit, the standing Search runs again", () => {
 			resultDocument: "doc-after",
 			matchCount: 2,
 			answers: { patient_name: "Maya" },
-			deviceValues: { value },
+			deviceValues: recorded,
 		});
 		expect(kept).not.toHaveProperty("runAgainRefused");
 		expect(standingSearchResponseStatus(kept, "doc-after", true)).toEqual({
@@ -336,11 +471,20 @@ describe("after an edit, the standing Search runs again", () => {
 		).toBe(refused);
 		// It runs nothing more for that document, and runs again for the next.
 		expect(
-			standingSearchesToRunAgain(doc, { [HOST_MODULE]: refused }, "doc-after"),
+			standingSearchesToRunAgain(
+				doc,
+				{ [HOST_MODULE]: refused },
+				"doc-after",
+				worker,
+			),
 		).toEqual({ run: [], changed: [] });
 		expect(
-			standingSearchesToRunAgain(doc, { [HOST_MODULE]: refused }, "doc-next")
-				.run,
+			standingSearchesToRunAgain(
+				doc,
+				{ [HOST_MODULE]: refused },
+				"doc-next",
+				worker,
+			).run,
 		).toHaveLength(1);
 	});
 });

@@ -2307,8 +2307,15 @@ before the edit stays evidence for its own document only. A fresh opening
 (`standingSearchRunAgain.ts::standingSearchResponseStatus`); a running entry
 keeps the snapshot it opened with. What a run cannot cover stays with Search
 again: answers naming a field the edited Search no longer has, a menu whose
-forms no longer read the Search (`standingSearchesToRunAgain`'s `changed`), a
-run the server refuses, and a platform that keeps its step's response. A form
+forms no longer read the Search, device values worked out from Search rows,
+filter values or worker values the edit changed (each recorded value carries
+`searchCsqlRuntime.ts::searchDeviceValuesSource`, what it was worked out from,
+and the server folds whatever sits at a row position into the edited row, so a
+value is carried only where that source is unchanged)
+(`standingSearchesToRunAgain`'s `changed`), a run the server refuses, and a
+platform that keeps its step's response. The action builds its read from the
+fields a standing Search carries and keeps a response only where the server
+ran that Search's request: a read keyed by case ids is never kept as one. A form
 whose Search is no evidence for it (run before an edit and not run again,
 gone, or not the Search the form names) says so with Search again in place of
 Reopen form, since reopening would name the same Search

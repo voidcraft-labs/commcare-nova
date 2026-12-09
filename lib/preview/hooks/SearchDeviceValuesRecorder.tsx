@@ -66,7 +66,7 @@ function SearchDeviceValuesJob({
 		doc,
 		moduleUuid,
 		submission,
-		onWorkedOut: (key, values) => record(search.moduleUuid, key, values.value),
+		onWorkedOut: (key, values) => record(search.moduleUuid, key, values),
 		sessionData: stepSession.data,
 	});
 	return null;

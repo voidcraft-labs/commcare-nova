@@ -204,10 +204,14 @@ export type PreviewSearchFailure =
  * device evaluates them once, as it sends the request, and keeps that query
  * for the session's query step, so Results and the module's forms read this
  * one value: a claim or a lookup that changes later reads nothing again.
- * `value` is `undefined` for a search with no row to fold.
+ * `value` is `undefined` for a search with no row to fold. `source` is what
+ * they were worked out from (`searchCsqlRuntime.ts::searchDeviceValuesSource`),
+ * so a Search run again for an edited app carries them only where the edit
+ * left that unchanged (`standingSearchRunAgain.ts`).
  */
 export interface PreviewSearchDeviceValues {
 	readonly value: SearchCsqlRuntimeWire | undefined;
+	readonly source: string;
 }
 
 /**

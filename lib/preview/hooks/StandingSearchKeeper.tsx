@@ -46,6 +46,10 @@ import {
 	SEARCH_RUN_AGAIN_FAILED,
 	STANDING_SEARCH_CHANGED,
 } from "../engine/formOpeningMessages";
+import {
+	awaitsPreviewIdentity,
+	previewSessionValues,
+} from "../engine/identity";
 import { withNavigationWidth } from "../engine/previewDevice";
 import { previewMenuCaseContext } from "../menuProjection";
 import { previewStandingSearch } from "../searchStanding";
@@ -59,6 +63,7 @@ import {
 	usePreviewStandingSearchesForEntry,
 	useSetPreviewStandingSearchState,
 } from "./usePreviewStandingSearch";
+import { useSelectedPreviewIdentity } from "./useSelectedPreviewIdentity";
 
 /** What the worker is told where a run for the edited app did not keep a
  *  response. */
@@ -95,12 +100,20 @@ export function StandingSearchKeeper() {
 	const document = useDocumentDigest(
 		previewing && holdsResponse && runsAgain ? doc : undefined,
 	);
+	/* The worker's values the search's device values read, as the recorder
+	 * reads them (`useSubmittedSearchDeviceValues`): nothing is planned until
+	 * the worker has arrived. */
+	const identity = useSelectedPreviewIdentity();
+	const workerSession = useMemo(
+		() => previewSessionValues(identity, device),
+		[identity, device],
+	);
 	const plan = useMemo(
 		() =>
-			document === undefined
+			document === undefined || awaitsPreviewIdentity(workerSession)
 				? undefined
-				: standingSearchesToRunAgain(doc, searches, document),
-		[doc, document, searches],
+				: standingSearchesToRunAgain(doc, searches, document, workerSession),
+		[doc, document, searches, workerSession],
 	);
 	/* Each result is written onto the search as it stands when the result
 	 * arrives, read then rather than captured, so a run that settles after

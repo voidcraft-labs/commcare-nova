@@ -15,9 +15,14 @@ import {
 	settleSearch,
 	submittedSearchOf,
 } from "../previewSearchState";
-import type { PreviewSearchState } from "../types";
+import type { PreviewSearchDeviceValues, PreviewSearchState } from "../types";
 
 const answers = { patient_name: "Zzz", search_time: "2026-09-04T10:00:00Z" };
+
+/** Device values worked out for one Search's rows. */
+const device = (
+	value: PreviewSearchDeviceValues["value"],
+): PreviewSearchDeviceValues => ({ value, source: "the Search's rows" });
 
 describe("previewSearchState", () => {
 	it("begins a first search at attempt 1 with the worker's answers", () => {
@@ -238,10 +243,12 @@ describe("a search's device values", () => {
 		const running = recordSearchDeviceValues(
 			beginSearch(undefined, answers, "s1"),
 			"s1",
-			first,
+			device(first),
 		);
 		expect(running).toMatchObject({ deviceValues: { value: first } });
-		expect(recordSearchDeviceValues(running, "s1", later)).toBe(running);
+		expect(recordSearchDeviceValues(running, "s1", device(later))).toBe(
+			running,
+		);
 		expect(
 			settleSearch(running, 1, { kind: "completed", matchCount: 2 }),
 		).toEqual({
@@ -250,15 +257,17 @@ describe("a search's device values", () => {
 			submission: "s1",
 			answers,
 			matchCount: 2,
-			deviceValues: { value: first },
+			deviceValues: device(first),
 		});
 	});
 
 	it("records nothing for another search, and a new search starts without", () => {
 		const running = beginSearch(undefined, answers, "s1");
-		expect(recordSearchDeviceValues(running, "s2", first)).toBe(running);
+		expect(recordSearchDeviceValues(running, "s2", device(first))).toBe(
+			running,
+		);
 		const settled = settleSearch(
-			recordSearchDeviceValues(running, "s1", first),
+			recordSearchDeviceValues(running, "s1", device(first)),
 			1,
 			{ kind: "completed", matchCount: 0 },
 		);
@@ -272,7 +281,7 @@ describe("a search's device values", () => {
 		const retired = recordSearchDeviceValues(
 			beginSearch(undefined, answers, "s1"),
 			"s1",
-			first,
+			device(first),
 		);
 		expect(retired).toMatchObject({ deviceValues: { value: first } });
 		const next = searchAttemptOf(beginSearch(manualSearch("s2"), answers));
@@ -280,9 +289,9 @@ describe("a search's device values", () => {
 		expect(next.attempt).toBe(1);
 		expect(next.submission).not.toBe("s1");
 		// The retired search's evaluation, arriving late, lands nowhere.
-		expect(recordSearchDeviceValues(next, "s1", first)).toBe(next);
+		expect(recordSearchDeviceValues(next, "s1", device(first))).toBe(next);
 		expect(
-			recordSearchDeviceValues(next, next.submission, later),
+			recordSearchDeviceValues(next, next.submission, device(later)),
 		).toMatchObject({ attempt: 1, deviceValues: { value: later } });
 	});
 
@@ -291,7 +300,7 @@ describe("a search's device values", () => {
 			recordSearchDeviceValues(
 				beginSearch(undefined, answers, "s1"),
 				"s1",
-				undefined,
+				device(undefined),
 			),
 		).toMatchObject({ deviceValues: { value: undefined } });
 	});
@@ -309,7 +318,7 @@ describe("the searches awaiting the device's values", () => {
 		expect(searchesAwaitingDeviceValues({ m1: running })).toEqual([
 			{ moduleUuid: "m1", submission: "s1", answers },
 		]);
-		const recorded = recordSearchDeviceValues(running, "s1", value);
+		const recorded = recordSearchDeviceValues(running, "s1", device(value));
 		if (recorded === undefined) throw new Error("Not recorded.");
 		expect(searchesAwaitingDeviceValues({ m1: recorded })).toEqual([]);
 		const completed = settleSearch(recorded, 1, {
@@ -344,7 +353,7 @@ describe("the searches awaiting the device's values", () => {
 				m2: recordSearchDeviceValues(
 					beginSearch(undefined, answers, "s2"),
 					"s2",
-					value,
+					device(value),
 				) as PreviewSearchState,
 			}).map((search) => search.moduleUuid),
 		).toEqual(["m1"]);
@@ -367,7 +376,7 @@ describe("a search history runs again past its list", () => {
 		submission: "s",
 		answers: { patient_name: "Kofi", region: "n" },
 		matchCount: 3,
-		deviceValues: { value },
+		deviceValues: device(value),
 	};
 	const latest = { patient_name: "Ama", region: "n" };
 
@@ -386,7 +395,7 @@ describe("a search history runs again past its list", () => {
 		expect(searchesAwaitingDeviceValues({ m1: rerun })).toEqual([
 			{ moduleUuid: "m1", submission: "s", answers: latest },
 		]);
-		const recorded = recordSearchDeviceValues(rerun, "s", value);
+		const recorded = recordSearchDeviceValues(rerun, "s", device(value));
 		expect(recorded).toMatchObject({
 			rerunPastList: true,
 			deviceValues: { value },
@@ -499,7 +508,7 @@ describe("a Search action's search and a Search screen asked for again", () => {
 				recordSearchDeviceValues(
 					state,
 					state.kind === "action" ? "a1" : "m1",
-					undefined,
+					device(undefined),
 				),
 			).toBe(state);
 			expect(noMatchesActionAvailable(state)).toBe(false);
