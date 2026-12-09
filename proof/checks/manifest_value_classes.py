@@ -11141,8 +11141,8 @@ def _entry_launched(root, holder, datum_id):
     command, what the session holds once that menu's ``root`` shows its items (``_menu_supplied``; the ids the
     menu then collects are the entry's own, judged where they sit in its session); from a stack or a detail's
     action that launches it, the frame the operation holds (``_launch_frames``). Inside a datum (``datum_id``), a
-    launch whose frame already holds that datum never runs it, so it says nothing there. Empty where no launch is
-    read."""
+    launch whose frame already holds that datum never runs it, so it says nothing there. Empty where no menu lists
+    the entry: the suite then does not say every way a worker reaches it."""
     command_id = _command_id(holder)
     frames = [
         _menu_supplied(root, menu.get("root") or "root") or []
@@ -11150,6 +11150,8 @@ def _entry_launched(root, holder, datum_id):
         if _local(menu) == "menu"
         and any(_local(child) == "command" and child.get("id") == command_id for child in _children(menu))
     ]
+    if not frames:
+        return []
     for frame, launch in _launch_frames(root, command_id):
         if launch is None or (datum_id is not None and datum_id in frame):
             continue

@@ -153,16 +153,18 @@ public class TileGroupingRuntimeTest {
 
  @Test public void aChildMenuOfAnotherTypeOpensWhereEveryRootFormAsksForTheRootCaseFirst()throws Exception{
   CommCareSession session=groupedRootChild("one-form");Runtime runtime=new Runtime(session);
-  // The root's one entry needs the chosen case first, so the root menu asks for it before it lists anything.
+  // The root's one entry needs the chosen case and then the parent ids it carries, so the root menu collects
+  // both before it lists anything.
   assertEquals(SessionFrame.STATE_DATUM_VAL,session.getNeededData(session.getEvaluationContext(runtime)));
   assertEquals("case_id",session.getNeededDatum().getDataId());
   session.setEntityDatum("case_id","p1");
-  assertEquals(SessionFrame.STATE_COMMAND_ID,session.getNeededData(session.getEvaluationContext(runtime)));
-  session.setCommand("m1");
   assertEquals(SessionFrame.STATE_DATUM_COMPUTED,session.getNeededData(session.getEvaluationContext(runtime)));
   assertEquals("case_id_parent_ids",session.getNeededDatum().getDataId());
   session.setComputedDatum(session.getEvaluationContext(runtime));
   assertEquals("h1",ExprEvalUtils.xpathEval(session.getEvaluationContext(runtime),"string(instance('commcaresession')/session/data/case_id_parent_ids)"));
+  assertEquals(SessionFrame.STATE_COMMAND_ID,session.getNeededData(session.getEvaluationContext(runtime)));
+  // The child menu's entry finds its carried parent ids already set and asks for its own case.
+  session.setCommand("m1");
   assertEquals(SessionFrame.STATE_DATUM_VAL,session.getNeededData(session.getEvaluationContext(runtime)));
   assertEquals("case_id_household",session.getNeededDatum().getDataId());
   session.setEntityDatum("case_id_household","h1");
