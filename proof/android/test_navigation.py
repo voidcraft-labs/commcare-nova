@@ -30,7 +30,8 @@ Android's own home activity reads the session each navigation leaves (``proof.an
   so no after-submit runs and the next visit starts fresh.
 - ``hq-menus`` as a person leaves it on HQ's pages with Households' forms on the first menu: Register from
   Follow-ups under it returns with the first menu's ``case_id`` ahead of Follow-ups' command, which the next
-  command opens on with no list, a blank id where the new case is of another type.
+  command opens on with no list; where the new case is of another type, the return reads a ``case_id`` the
+  registration's session does not hold, and home stops at "Error Occurred" once the registration is sent.
 
 The plausible failures: a destination HQ builds as another (``root`` as the app's home, ``parent_module`` as
 the form's own menu); a device that opens a menu selecting several cases, so a destination there would be one a
@@ -527,7 +528,7 @@ def test_a_worker_can_hold_a_grid_label_to_hear_it_and_choose_that_command(andro
 
 
 @pytest.mark.parametrize("host_type", ["household", "patient"], ids=["first-menu-type", "another-type"])
-def test_a_register_return_through_a_first_menu_keeps_the_first_menu_case_by_its_id(
+def test_a_register_return_through_a_first_menu_needs_the_first_menu_case_in_the_registration(
     android_documents, hq, android_walk_evidence, host_type
 ):
     """Register from Follow-ups, under a menu that shows its forms on the first menu, returning to the new case,
@@ -536,14 +537,14 @@ def test_a_register_return_through_a_first_menu_keeps_the_first_menu_case_by_its
     HQ builds the return frame with the first menu's ``case_id`` ahead of Follow-ups' command, matched to the
     registration form's datums by type (``workflow.py::CaseListFormWorkflow._add_stack_children_for_target``,
     ``_find_best_match``): the new case where it is the first menu's type, and otherwise
-    ``session/data/case_id``, which the registration's session does not hold, so the frame carries a blank
-    ``case_id`` and Follow-ups' own ``case_id`` is left off as already on the frame. Core takes a datum whose key
-    the session holds as chosen, whatever it names (``CommCareSession.getFirstMissingDatum``). Contract: Android
-    lands on Follow-ups' forms holding the frame's ``case_id`` and opens the follow-up on it with no list: the new
-    case, which the follow-up's note reaches; or, with another type, the blank id, whose update Core refuses as
-    the form saves (``CaseXmlParser.parse``), so the device sends HQ only the registration. Plausible failures: a
-    device that asks for Follow-ups' case again, which would make the Android half of Nova's reading of this
-    return untrue, and one that sends the follow-up's update."""
+    ``instance('commcaresession')/session/data/case_id``, a value the registration's session does not hold. Core
+    takes a datum whose key the session holds as chosen (``CommCareSession.getFirstMissingDatum``). Contract: with
+    the first menu's type, Android lands on Follow-ups' forms holding the new case and opens the follow-up on it with
+    no list, its note reaching that case; with another type the device saves and sends the registration, then
+    fails to run the return: home shows "Error Occurred" naming that read and leaves the session on the
+    registration's command, so the worker goes on from nowhere the app offers. Plausible failures: a device that
+    lands anywhere with another type, which would make the refusal of this return in Nova a refusal of something
+    Android runs, and a lost registration."""
     from lxml import etree
 
     from proof.android import observe
@@ -574,19 +575,25 @@ def test_a_register_return_through_a_first_menu_keeps_the_first_menu_case_by_its
     assert answer["install"] == "Installed", answer
     steps = _steps(answer["navs"]["path:" + "/".join(path)])
     forms = [index for index, step in enumerate(steps) if step["screen"] == FORM_ENTRY]
-    assert len(forms) == 2, steps
-    registration, landed, follow_up = steps[forms[0]], steps[forms[0] + 1], steps[forms[1]]
-    assert forms[1] == forms[0] + 2, steps
+    registration = steps[forms[0]]
     assert registration["session"]["command"] == "m0-f0", registration
-    created = etree.fromstring(sent[0]).xpath("string(//*[local-name()='case']/@case_id)")
-    kept = created if host_type == "household" else ""
-    assert landed["screen"] == MENU and landed["chose"] == "m2-f0", landed
-    assert landed["session"]["command"] == "m2" and landed["session"]["selectedCase"] == kept, landed
-    assert follow_up["session"]["command"] == "m2-f0" and follow_up["session"]["selectedCase"] == kept, follow_up
-    assert follow_up["form"]["loaded"] is True, follow_up
-    if host_type == "household":
-        assert len(sent) == 2, sent
-        [block] = etree.fromstring(sent[1]).xpath("//*[local-name()='case']")
-        assert block.get("case_id") == created, sent[1]
-    else:
+    receipt = etree.fromstring(sent[0])
+    assert receipt.xpath("string(//*[local-name()='case_type'])") == host_type, sent[0]
+    created = receipt.xpath("string(//*[local-name()='case']/@case_id)")
+    if host_type != "household":
+        assert len(forms) == 1 and forms[0] + 2 == len(steps), steps
+        stopped = steps[-1]
+        assert stopped["screen"] == "home" and stopped["session"]["command"] == "m0-f0", stopped
+        assert stopped["alert"]["title"] == "Error Occurred", stopped
+        assert "instance(commcaresession)/session/data/case_id" in stopped["alert"]["msg"], stopped
         assert len(sent) == 1, sent
+        return
+    assert len(forms) == 2 and forms[1] == forms[0] + 2, steps
+    landed, follow_up = steps[forms[0] + 1], steps[forms[1]]
+    assert landed["screen"] == MENU and landed["chose"] == "m2-f0", landed
+    assert landed["session"]["command"] == "m2" and landed["session"]["selectedCase"] == created, landed
+    assert follow_up["session"]["command"] == "m2-f0" and follow_up["session"]["selectedCase"] == created, follow_up
+    assert follow_up["form"]["loaded"] is True, follow_up
+    assert len(sent) == 2, sent
+    [block] = etree.fromstring(sent[1]).xpath("//*[local-name()='case']")
+    assert block.get("case_id") == created, sent[1]

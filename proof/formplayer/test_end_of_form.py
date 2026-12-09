@@ -362,7 +362,7 @@ def _register_under_a_first_menu(project, host_type):
 
 
 @pytest.mark.parametrize("host_type", ["household", "patient"], ids=["first-menu-type", "another-type"])
-def test_a_register_return_through_a_first_menu_carries_the_first_menu_case_by_its_id(
+def test_a_register_return_through_a_first_menu_needs_the_first_menu_case_in_the_registration(
     hq, formplayer_runner, formplayer_documents, evidence, host_type
 ):
     """Register from Follow-ups, under a menu that shows its forms on the first menu, returning to the new case.
@@ -370,13 +370,13 @@ def test_a_register_return_through_a_first_menu_carries_the_first_menu_case_by_i
     HQ builds the return frame with the first menu's ``case_id`` ahead of Follow-ups' command, matched to the
     registration form's datums by type (``workflow.py::CaseListFormWorkflow._add_stack_children_for_target``,
     ``_find_best_match``): the new case where it is the first menu's type, and otherwise
-    ``session/data/case_id``, which the registration's session does not hold, so the frame carries a blank
-    ``case_id`` and Follow-ups' own ``case_id`` is left off as already on the frame. Formplayer rebuilds the frame
-    from the first menu, keeping a step only where the screen it reaches lists it
-    (``MenuSessionFactory.java::rebuildSessionFromFrame``). Contract: with the first menu's type it lands on
-    Follow-ups' forms with the new case chosen; with another type it stops on Follow-ups' list, which lists the new
-    case and has nothing chosen. Plausible failures: a landing on the new case of another type, which would make
-    the Web Apps half of Nova's reading of this return untrue, and a landing on the first menu."""
+    ``instance('commcaresession')/session/data/case_id``, a value the registration's session does not hold.
+    Formplayer sends the form to HQ before it runs the form's stack (``FormSubmissionHelper.processAndSubmitForm``:
+    ``processFormXml``, then ``doEndOfFormNav``). Contract: with the first menu's type it lands on Follow-ups' forms
+    with the new case chosen; with another type HQ holds the new case, and the end of form navigation fails on that
+    read, so Formplayer answers the submission with an error and no next screen (``executeStep``,
+    ``getErrorResponse``). Plausible failures: a landing on a list or on the new case of another type, which would
+    make the refusal of this return in Nova a refusal of something Web Apps runs, and a lost registration."""
     from proof.formplayer.walk import questions
     from proof.webapps import hq as webapps_hq
 
@@ -395,21 +395,21 @@ def test_a_register_return_through_a_first_menu_carries_the_first_menu_case_by_i
             assert screen_kind(form) == "form", form
             (name,) = [node for node in questions(form["tree"]) if node.get("binding") == "/data/head_name"]
             submitted = web.submit(form["session_id"], {name["ix"]: "Asha"})
-            assert submitted["status"] == "success", submitted
-            (receipt,) = served.hq.submissions
-            created = etree.fromstring(receipt.instance).xpath("string(//*[local-name()='case']/@case_id)")
-            landed = submitted["nextScreen"]
+            received = [etree.fromstring(one.instance) for one in served.hq.submissions]
+            landed = submitted.get("nextScreen")
             evidence(f"register-return-{host_type}", {
-                "root": _landing(root), "list": _landing(listed), "created": created,
-                "landed": landed and {**_landing(landed), "selections": landed.get("selections"),
-                                      "rows": [row["id"] for row in landed.get("entities") or []]},
+                "root": _landing(root), "list": _landing(listed), "submitted": submitted,
+                "received": [etree.tostring(one, encoding="unicode") for one in received],
             })
+    (receipt,) = received
+    (created,) = receipt.xpath("//*[local-name()='case']/@case_id")
+    assert receipt.xpath("string(//*[local-name()='case_type'])") == host_type, etree.tostring(receipt)
     if other:
-        assert screen_kind(landed) == "entities", landed
-        assert created in [row["id"] for row in landed["entities"]], landed
-        assert created not in map(str, landed["selections"]), landed
-        assert len(landed["selections"]) == 1, landed
+        assert submitted["status"] == "error" and landed is None, submitted
+        message = submitted["notification"]["message"]
+        assert "instance(commcaresession)/session/data/case_id" in message, submitted
     else:
+        assert submitted["status"] == "success", submitted
         assert screen_kind(landed) == "commands", landed
         assert [row["displayText"] for row in landed["commands"]] == ["Followup Form"], landed
         assert created in map(str, landed["selections"]), landed
