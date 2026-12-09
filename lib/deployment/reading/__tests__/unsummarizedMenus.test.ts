@@ -247,7 +247,14 @@ describe("unsummarizedBeside", () => {
 				code,
 				standing: "fix-in-hq",
 				cause: entry.cause,
-				place: { ...atQuestion(0), path: "nova_operations/make_visit" },
+				place: {
+					kind: "question",
+					menu: 0,
+					form: 0,
+					menuName: "Patients",
+					formName: "Visit",
+					path: "nova_operations/make_visit",
+				},
 				subject: "save-to-case",
 				detail: {},
 			};
