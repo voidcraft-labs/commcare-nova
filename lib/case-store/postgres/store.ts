@@ -75,7 +75,6 @@ import {
 	caseTypeToJsonSchema,
 	schemaForDataType,
 } from "@/lib/domain/expression/jsonSchema";
-import { openJdk17DoubleToString } from "@/lib/domain/expression/openJdk17DoubleString";
 import { isWriteAssignable } from "@/lib/domain/expression/ruleSets";
 import {
 	caseDatetimeValue,
@@ -6629,7 +6628,7 @@ function tryCastValue(
 	// as the whole-number one did: this retype never sets a value aside
 	// (`casePropertyTypes.ts::castCanFail`).
 	if (typeof value === "string" && fromType === "int" && toType === "decimal")
-		return { ok: true, value };
+		return { ok: true, value: numberReadAs(value, toType) ?? value };
 	const candidate = normalizeValueForType(value, toType, fromType);
 	if (!candidate.ok) return candidate;
 	// A number kept as the text the device read is held for the number it
@@ -6651,6 +6650,25 @@ function tryCastValue(
 		};
 	}
 	return candidate;
+}
+
+/**
+ * The number a whole-number or decimal declaration stores for `text`, when
+ * the device reads that number back as exactly `text`
+ * (`restoredCasePropertyText`): `30` for `30` under either declaration's
+ * whole-number reading, `42` for a decimal's `42.0`. Text it would read
+ * otherwise (`007`, ` 7 `, a whole number's `7.0`) has no such number.
+ */
+function numberReadAs(
+	text: string,
+	type: "int" | "decimal",
+): number | undefined {
+	const trimmed = text.trim();
+	if (trimmed === "" || trimmed !== text) return undefined;
+	const number = Number(trimmed);
+	if (!Number.isFinite(number)) return undefined;
+	if (type === "int" && !Number.isInteger(number)) return undefined;
+	return restoredCasePropertyText(number, type) === text ? number : undefined;
 }
 
 /**
@@ -6690,17 +6708,14 @@ function normalizeValueForType(
 					reason: `value ${JSON.stringify(stringValue)} is not a whole number`,
 				};
 			}
-			// A number the whole-number declaration reads as the same text
-			// stays a number. Any other value keeps the text the worker read:
-			// a decimal's `7` read `7.0`, and a text `007` read `007`. int4
-			// range enforcement is the conformance check's job —
-			// `schemaForDataType` bounds the integer schema to int4.
+			// The number the whole-number declaration reads as the same text
+			// is stored as that number (`30` for text `30`). Any other value
+			// keeps the text the worker read: a decimal's `7` read `7.0`, and a
+			// text `007` read `007`. int4 range enforcement is the conformance
+			// check's job — `schemaForDataType` bounds the integer schema to int4.
 			return {
 				ok: true,
-				value:
-					typeof value === "number" && String(value) === stringValue
-						? value
-						: stringValue,
+				value: numberReadAs(stringValue, toType) ?? stringValue,
 			};
 		}
 		case "decimal": {
@@ -6712,17 +6727,13 @@ function normalizeValueForType(
 					reason: `value ${JSON.stringify(stringValue)} is not a number`,
 				};
 			}
-			// A number the decimal declaration reads as the same text stays a
-			// number. Any other value keeps its spelling: a whole number's `7`
-			// stored as a JSON number would read in Java's double spelling
-			// (`7.0`), not as the worker read it.
+			// The number the decimal declaration reads as the same text is
+			// stored as that number (`42` for `42.0`). Any other value keeps its
+			// spelling: a whole number's `7` stored as a JSON number would read
+			// in Java's double spelling (`7.0`), not as the worker read it.
 			return {
 				ok: true,
-				value:
-					typeof value === "number" &&
-					openJdk17DoubleToString(value) === stringValue
-						? value
-						: stringValue,
+				value: numberReadAs(stringValue, toType) ?? stringValue,
 			};
 		}
 		case "date": {

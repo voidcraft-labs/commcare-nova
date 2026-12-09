@@ -669,9 +669,11 @@ execute` command after a production scan.
      worker reads, in every direction between text, the two select types,
      whole numbers and decimals: a string target stores the restored text
      of the old declaration (a decimal's `43` becomes `"43.0"`, its `1e7`
-     `"1.0E7"`), and a number target keeps a number only where the new
-     declaration reads it as the same text (a whole number's `7` reads `7`,
-     a decimal's `7.0`). Anything else keeps its spelling as a retained
+     `"1.0E7"`), and a number target stores a number exactly where the new
+     declaration reads that number as the same text (a whole number's `7`
+     reads `7`, a decimal's `7.0`; so a text `"30"` becomes `30` under a
+     whole number, and a decimal's `42` parked as `"42.0"` returns to `42`,
+     `numberReadAs`). Anything else keeps its spelling as a retained
      number leaf: a decimal's `7` retyped to a whole number stores `"7.0"`,
      a text `"007"` stores `"007"`, and a whole number's `7` retyped to a
      decimal stores `"7"`. A whole-number target still sets aside text that

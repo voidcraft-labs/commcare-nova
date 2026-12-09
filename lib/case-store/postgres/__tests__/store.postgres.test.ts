@@ -1025,18 +1025,19 @@ describe("PostgresCaseStore — atomic case schema changes", () => {
 				// The examples a whole-number retype used to rewrite.
 				if (from === "decimal" && to === "int")
 					expect([values["43"], values["1e7"]]).toEqual(["43.0", "1.0E7"]);
+				// Text the new declaration reads as a number's own spelling is
+				// stored as that number.
 				if (from === "int" && to === "decimal")
-					expect([values["43"], values["1e7"], values.t007]).toEqual([
-						"43",
-						"10000000",
-						"007",
-					]);
+					expect([
+						values["43"],
+						values["1e7"],
+						values.t007,
+						values["t7.0"],
+					]).toEqual(["43", "10000000", "007", 7]);
 				if (from === "text" && to === "int")
-					expect([values.t007, values["t7.0"], values.t_7_]).toEqual([
-						"007",
-						"7.0",
-						" 7 ",
-					]);
+					expect([values.t007, values["t7.0"], values.t_7_, values.t7]).toEqual(
+						["007", "7.0", " 7 ", 7],
+					);
 			}
 		}
 	});
