@@ -3952,7 +3952,7 @@
 	{
 		"id": "hq-advanced/open-named-relationship-by-question",
 		"base": "hq-advanced",
-		"entry": "forms-and-case-writes/advanced-open-relationship-from-a-question-on-a-chosen-case",
+		"entry": "forms-and-case-writes/advanced-open-relationship-from-text-or-choice-answer",
 		"change": {
 			"op": "named",
 			"name": "open_named_relationship_from_question"

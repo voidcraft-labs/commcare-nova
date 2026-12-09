@@ -7703,13 +7703,13 @@
 			}
 		},
 		"emission": {
-			"cell": "question",
+			"cell": "`question` and each original answer path",
 			"markers": []
 		},
 		"gates": [],
-		"item": "An Advanced case creation reads a constrained Text or Single choice answer outside repeats for its relationship to a selected case",
+		"item": "An Advanced case creation reads an entered or Single choice answer outside repeats for the relationship of a named link to a selected case",
 		"valueClass": "open-relationship-from-text-or-choice-answer",
-		"dispositionCell": "**HELD**: selected cases keep their named link and the relationship uses the answer's value. The last question-driven link supplies the initial owner."
+		"dispositionCell": "**HELD**: each named link to a selected case keeps its own answer path, on a conditional creation too, and the relationship uses the answer's value. The last question-driven link supplies the initial owner."
 	},
 	{
 		"id": "forms-and-case-writes/advanced-open-relationship-from-constrained-text",
@@ -7737,32 +7737,6 @@
 		},
 		"emission": {
 			"cell": "`question`",
-			"markers": []
-		},
-		"gates": []
-	},
-	{
-		"id": "forms-and-case-writes/advanced-open-relationship-from-a-question-on-a-chosen-case",
-		"area": "forms-and-case-writes",
-		"section": "Advanced form actions",
-		"item": "A non-repeat question sets the kind of a named connection to a case chosen for an Advanced case creation",
-		"surfaceKeys": [
-			"schema:AdvancedOpenCaseAction.case_indices",
-			"schema:CaseIndex.relationship",
-			"schema:CaseIndex.relationship_question"
-		],
-		"valueClass": "question-relationship-to-chosen-load",
-		"disposition": "HELD",
-		"dispositionCell": "**HELD**: Conditional opens and several named links keep their own answer paths. HQ uses the last question-driven link to choose the new case's owner.",
-		"slotChanges": [],
-		"platforms": {
-			"kind": "each",
-			"cell": "RUNS / RUNS",
-			"webApps": { "reading": "runs" },
-			"android": { "reading": "runs" }
-		},
-		"emission": {
-			"cell": "`question` and each original answer path",
 			"markers": []
 		},
 		"gates": []
