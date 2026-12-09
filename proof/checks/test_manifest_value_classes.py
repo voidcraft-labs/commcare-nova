@@ -9376,7 +9376,6 @@ def _listed_forms_and_first_menu():
         "post_form_workflow": "case_list",
     }
     registration = _module([{**_form_json("none", open_case={"condition": ALWAYS}), "unique_id": "reg"}], unique_id="r")
-    follow_up_register = _module([{**_form_json(), "unique_id": "reg"}], unique_id="r", case_type="visit")
     return {
         "menus-and-case-lists/mirror-form-deep-links-on-a-menu-listing-survey-forms": (
             refused(
@@ -9573,12 +9572,6 @@ def _listed_forms_and_first_menu():
                     registration,
                     household,
                 ),
-                "schema:CaseListForm.form_id",
-                "/modules/1/case_list_form/form_id",
-            ),
-            accepted(
-                "app",
-                first_menu({**review, "case_type": "household", "case_list_form": register}, follow_up_register, household),
                 "schema:CaseListForm.form_id",
                 "/modules/1/case_list_form/form_id",
             ),

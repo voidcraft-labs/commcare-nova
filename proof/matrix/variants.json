@@ -34515,7 +34515,7 @@
 		"id": "hq-menus/registration-of-another-type-under-a-first-menu",
 		"base": "hq-menus",
 		"entry": "menus-and-case-lists/first-menu-registration-return-without-a-compatible-case",
-		"standing": "fix-in-hq",
+		"standing": "never",
 		"place": {
 			"kind": "case-list",
 			"menu": 2,

@@ -168,16 +168,8 @@ const REGISTRATION = {
 		`${M}/case-list-form-on-a-host-under-a-menu-that-shares-the-first-menu-s-case`,
 		"schema:Module.case_list_form",
 	),
-	/** The return reads a first-menu case the registration's session does not hold: CommCare
-	 *  stops there with an error once the form is sent. */
 	sharesFirstMenuCase: refuse(
 		`${M}/first-menu-registration-return-without-a-compatible-case`,
-		"schema:Module.case_list_form",
-	),
-	/** The return carries a first-menu case the registration's session holds, or one another
-	 *  command reads as a different number of cases. */
-	carriesFirstMenuCase: refuse(
-		`${M}/first-menu-registration-return-carrying-a-case-into-another-command`,
 		"schema:Module.case_list_form",
 	),
 	parentFollowUp: blockClaims(
@@ -1154,8 +1146,7 @@ export function settleCaseListActionConditions(ctx: ReadContext): void {
 type HqModuleJson = HqApplication["modules"][number];
 
 /** The gate's two registration rules over the document, each finding at a host this reading
- *  read a block for: the shared first-menu case is its entries', by whether the registration's
- *  session holds anything for it, any other `unrecognized`. */
+ *  read a block for: the shared first-menu case is its entry's, any other `unrecognized`. */
 function gateFindings(
 	ctx: ReadContext,
 	doc: BlueprintDoc,
@@ -1196,9 +1187,7 @@ function gateFindings(
 		);
 		if (shared !== undefined)
 			ctx.accounting.findingAt(
-				caseListReturnFirstMenuCase(doc, block.host.uuid)?.unread === true
-					? REGISTRATION.sharesFirstMenuCase
-					: REGISTRATION.carriesFirstMenuCase,
+				REGISTRATION.sharesFirstMenuCase,
 				caseListPlaceOf(block.host),
 				`${block.host.json.pointer}/case_list_form`,
 			);

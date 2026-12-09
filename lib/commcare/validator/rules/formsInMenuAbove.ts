@@ -73,7 +73,6 @@ import {
 	formLinkActionsBuildable,
 	formLinkProjectionContext,
 	frameLeadsWithSelection,
-	matchFrameToSource,
 	moduleFrameActionsBuildable,
 	moduleFrameChildren,
 	owningModuleOf,
@@ -370,25 +369,11 @@ export function entryPointSharesFirstMenuCase(
  * after-submit is in force no return frame is written
  * (`caseListRegistrationReturnOf` gives `own`), and an entry that gives the
  * form no new case of the host's type writes none either.
- *
- * `unread` marks a conflict whose shared case the registration's session
- * holds nothing for: no datum of the form's entry matches it by type
- * (`_find_best_match`) or carries its ID, so HQ writes it as a read of the
- * session value under its own ID, which the session lacks. Web Apps answers
- * the submission with an error once the form is sent, and Android's home
- * stops at "Error Occurred" there (`proof/formplayer/test_end_of_form.py`,
- * `proof/android/test_navigation.py`).
  */
 export function caseListReturnFirstMenuCase(
 	doc: BlueprintDoc,
 	hostModuleUuid: Uuid,
-):
-	| {
-			readonly conflict: boolean;
-			readonly unread: boolean;
-			readonly aboveModuleUuid: Uuid;
-	  }
-	| undefined {
+): { readonly conflict: boolean; readonly aboveModuleUuid: Uuid } | undefined {
 	const returnTo = caseListRegistrationReturnOf(doc, hostModuleUuid);
 	if (returnTo === undefined || returnTo.kind === "own") return undefined;
 	const projection = sharedCaseProjection(doc);
@@ -440,16 +425,7 @@ export function caseListReturnFirstMenuCase(
 			(datum.caseType !== host.caseType &&
 				sourceOfFrameSelection(submitting, datum) === undefined),
 	);
-	const unread = roots.some(
-		([datum]) =>
-			matchFrameToSource([{ type: "datum", datum }], submitting).unmatched
-				.length > 0 && !submitting.some((source) => source.id === datum.id),
-	);
-	return {
-		conflict,
-		unread,
-		aboveModuleUuid: aboveModuleOf(doc, hostModuleUuid),
-	};
+	return { conflict, aboveModuleUuid: aboveModuleOf(doc, hostModuleUuid) };
 }
 
 /** The links of `formUuid` whose frames open with the first menu's shared

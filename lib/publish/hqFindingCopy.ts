@@ -207,9 +207,7 @@ export const FINDING_COPY: Readonly<
 	},
 	"case-list-registration": {
 		never:
-			"The form offered from a case list here returns with a search for the case it may not create, which Nova doesn't bring in.",
-		"not-yet":
-			"The form offered from a case list here returns through the first menu carrying a case another form reads as a different kind or number of cases, which Nova can't hold yet.",
+			"The form offered from a case list here returns through the first menu with a case the form doesn't give, so CommCare stops with an error once the form is sent, or with one another form reads as a different kind of case, which Nova doesn't bring in.",
 	},
 	"case-list-setup": {},
 	"case-list-sorting": {
@@ -575,8 +573,6 @@ export const FIX_IN_HQ_SENTENCES: Readonly<
 export const FIX_IN_HQ_ENTRY_SENTENCES: Readonly<Record<string, string>> = {
 	"case-search/search-group-layout-unreadable":
 		"CommCare HQ can't build this Search group, or its Case Search editor can't keep it. In CommCare HQ, you can give the group a heading and a name on one line without a # sign, then assign each field to it.",
-	"menus-and-case-lists/first-menu-registration-return-without-a-compatible-case":
-		"After the form offered from this case list is sent, CommCare stops with an error, because the return reads the first menu's case and the form never has one. In CommCare HQ, you can give this menu and the registration form the first menu's case type, or move this menu out from under the first menu.",
 	"forms-and-case-writes/typed-hidden-clock-cannot-convert-in-commcare":
 		"CommCare stops this form because a Hidden Value tries to convert an input it can't read as a date. Check the input to date() in the Hidden Value's calculation in CommCare HQ.",
 	"forms-and-case-writes/form-requires-none-with-child-cases-but-no-open":
