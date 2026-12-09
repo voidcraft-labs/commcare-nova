@@ -96,6 +96,17 @@ fabricated low cursor would retire a genuinely unsaved batch through the
 false-network path below. A valid ACK records its cursor without advancing the
 confirmed document; its echo or a later authoritative snapshot does that.
 
+**A save cut off by the page's own departure is not an outage.** The PUT is
+never cancelled (an in-app departure keeps the script alive and the save still
+commits). A transport failure (no headers, or a 200 whose body could not be
+read) is judged one task later: if the runtime suspended since the send, the
+outcome is `interrupted`, which keeps the batch unacknowledged and reports
+nothing, and a resumed runtime re-sends it under the same batch id for the
+latch to answer. Leaving the page dispatches `pagehide` before the browser
+cancels the document's requests, and a discarded document runs no later task.
+A 200 whose body could not be read on a page still open is reported as such,
+never as a server that answered without a seq.
+
 **False-network drop.** A `sendBatch` 200 whose `ackedSeq <= baseSeq` means the batch is ALREADY in `confirmedDoc` (a false-network re-send of a batch that actually committed — the idempotent PUT returns the original seq via the change log's `UNIQUE (app_id, batch_id)` latch, and that batch's echo frame was already dropped as stale by `onFrame`). Drop it there (via `withRefold`, so the display picks up `confirmedDoc`'s value for any slot the dropped batch held a stale local value for — else the next autosave re-PUTs the stale value and clobbers a peer's newer edit) — no future echo will drop it, so it would double-fold forever otherwise.
 
 **409 retry storm.** The retry loop's re-send set EXCLUDES `rejectedBatchId` — a 409'd batch is awaiting the deferred reload that drops it, and re-sending it before then just re-409s in a storm.

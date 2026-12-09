@@ -1433,6 +1433,126 @@ describe("native fetch cancellation and resumable state", () => {
 	);
 });
 
+describe("a save whose 200 is cut off before its body is read", () => {
+	/* The server committed the batch and sent `200` headers; the connection
+	 * then dies before the client reads the seq. A full-page departure does
+	 * this: the browser dispatches `pagehide` (which suspends the runtime) and
+	 * then cancels the document's requests. */
+	async function cutOffSave(suspendFirst: boolean) {
+		const nativeFetch = globalThis.fetch;
+		const puts: unknown[] = [];
+		const cutOff: Array<() => void> = [];
+		let headersReceived = 0;
+		await withSocketHttpPeer(
+			"nova-runtime.invalid",
+			(_request, response) => {
+				// The fetch stub records each PUT before it reaches this peer.
+				response.writeHead(200, { "Content-Type": "application/json" });
+				if (puts.length === 1) {
+					response.write('{"ok":true,');
+					cutOff.push(() => response.socket?.destroy());
+					return;
+				}
+				response.end(JSON.stringify({ ok: true, seq: 22 }));
+			},
+			async () => {
+				vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+					puts.push(JSON.parse(String(init?.body)));
+					const response = await nativeFetch(
+						new URL(input, "http://nova-runtime.invalid"),
+						init,
+					);
+					headersReceived += 1;
+					return response;
+				});
+				vi.stubGlobal("EventSource", FakeEventSource);
+				const docStore = createBlueprintDocStore();
+				docStore.getState().load(toPersistableDoc(emptyDoc()));
+				docStore.getState().startTracking();
+				const sessionStore = createBuilderSessionStore({
+					appId: "app-1",
+					projectId: "project-source",
+					role: "editor",
+					canEdit: true,
+				});
+				const runtime = createReconcilerRuntime(
+					docStore,
+					sessionStore,
+					{ appId: "app-1", baseSeq: 21, userId: "self" },
+					() => {},
+				);
+				try {
+					runtime.start();
+					docStore
+						.getState()
+						.applyMany([{ kind: "setAppName", name: "Committed edit" }]);
+					const signals: string[] = [];
+					runtime.reconciler.dispatchHumanBatch((signal) =>
+						signals.push(signal.kind),
+					);
+					await vi.waitFor(() => expect(headersReceived).toBe(1));
+					expect(cutOff).toHaveLength(1);
+					if (suspendFirst) runtime.suspend();
+					cutOff[0]();
+					await vi.waitFor(() =>
+						expect(
+							runtime.reconciler.getSnapshot().sentPending[0]?.putInFlight,
+						).toBe(false),
+					);
+					const pending = runtime.reconciler.getSnapshot().sentPending;
+					expect(pending).toHaveLength(1);
+					expect(pending[0].ackedSeq).toBeUndefined();
+					expect(docStore.getState().appName).toBe("Committed edit");
+					if (suspendFirst) {
+						// Nothing failed that a person or an operator should hear about.
+						expect(signals).toEqual(["saving"]);
+						expect(reportClientError).not.toHaveBeenCalled();
+						// A resumed runtime re-sends the same batch, and the server's
+						// batch latch answers with the seq it committed.
+						runtime.start();
+						await vi.waitFor(
+							() =>
+								expect(
+									runtime.reconciler.getSnapshot().sentPending[0]?.ackedSeq,
+								).toBe(22),
+							{ timeout: 3000 },
+						);
+						expect(puts).toHaveLength(2);
+						expect(puts[1]).toEqual(puts[0]);
+						expect(signals).toEqual(["saving", "saving", "saved"]);
+						expect(reportClientError).not.toHaveBeenCalled();
+					} else {
+						// An active page whose connection drops is an outage, named
+						// as one rather than as a server that answered without a seq.
+						expect(signals).toEqual(["saving", "error"]);
+						expect(reportClientError).toHaveBeenCalledExactlyOnceWith(
+							expect.objectContaining({
+								message: "Reconciler autosave request failed",
+								diagnostics: expect.objectContaining({
+									operation: "autosave-put",
+									failureKind: "network",
+									reason: "200 whose body could not be read",
+								}),
+							}),
+							expect.any(Error),
+						);
+					}
+				} finally {
+					runtime.suspend();
+				}
+			},
+		);
+	}
+
+	it("keeps it, reports nothing and re-sends it after the page's own departure", async () => {
+		await cutOffSave(true);
+	});
+
+	it("keeps it and reports a read failure while the page is still open", async () => {
+		await cutOffSave(false);
+	});
+});
+
 describe("HTTP outcomes cannot retire unrelated state", () => {
 	it.each([-1, 0, 1.5, Number.MAX_SAFE_INTEGER + 1, "23", null, undefined])(
 		"keeps the admitted human batch when a 200 carries invalid seq %s",
