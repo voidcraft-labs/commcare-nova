@@ -1593,7 +1593,7 @@ function propertyNameFinding(
  * say: a basic child case under its menu's case type, an advanced open
  * action's indices, and each menu's parent selection. Where nothing in the
  * app says what an index of a type reaches, the type the reading was told
- * Nova holds for it (`ReaderInput.knownCaseTypes`). Undefined where nothing
+ * Nova holds for it (`ReaderInput.held.caseTypes`). Undefined where nothing
  * says, or two say different types.
  */
 function indexTargets(
@@ -1660,7 +1660,7 @@ function indexTargets(
 			}
 		}
 	}
-	const known = ctx.input.knownCaseTypes;
+	const known = ctx.input.held?.caseTypes;
 	return (caseType, identifier) => {
 		const types = new Set(seen.get(`${caseType}\u0000${identifier}`));
 		if (known?.relationsOf) {

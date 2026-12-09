@@ -75,9 +75,9 @@ import {
 	exportedBody,
 	inputFor,
 } from "../../__tests__/novaExport";
+import { heldAppOf } from "../../held";
 import { matchingResolver } from "../../identity";
 import { externalIdentityMap } from "../../identityMap";
-import { knownCaseTypesOf } from "../../index";
 import type { ReadOutcome } from "../../types";
 import { readHqApp } from "./heldReading";
 
@@ -326,7 +326,7 @@ async function readBack(
 					doc.appId,
 					externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
 				),
-				knownCaseTypes: knownCaseTypesOf(doc),
+				held: heldAppOf(doc),
 				target: TARGET as never,
 			},
 		),

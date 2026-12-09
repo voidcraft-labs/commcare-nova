@@ -209,7 +209,7 @@ function languageNames(
  * finding is raised at the languages place with the code as its name: an
  * empty code, a code outside HQ's grammar or one the list holds twice, and a
  * code Nova's registry cannot name or that names a language an earlier code
- * already named. A code the held document stores (`ReaderInput.knownLanguageCodes`)
+ * already named. A code the held document stores (`ReaderInput.held.languageCodes`)
  * names the language it stores the code for. The draft's localization holds every code the reading
  * named, the first named the default language and the source the one
  * `readingSourceCode` gives among them.
@@ -256,7 +256,7 @@ export function readLanguages(ctx: ReadContext): HqLanguages {
 		if (!refused.has(code))
 			refused.set(code, manifestFindingOf(claim, place, detail));
 	};
-	const known = ctx.input.knownLanguageCodes;
+	const known = ctx.input.held?.languageCodes;
 	for (const code of codes) {
 		if (code === "") {
 			raise(CLAIMS.emptyCode, code, undefined);
@@ -361,7 +361,7 @@ export function readLanguages(ctx: ReadContext): HqLanguages {
 	};
 }
 
-/** The language each CommCare HQ code of `doc` names, for `ReaderInput.knownLanguageCodes` on a
+/** The language each CommCare HQ code of `doc` names, for `ReaderInput.held.languageCodes` on a
  *  re-read of an app Nova holds: its stored wire codes, inverted. An English-only document holds
  *  `en` for English. */
 export function knownLanguageCodesOf(

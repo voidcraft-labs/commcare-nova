@@ -581,8 +581,7 @@ describe("both readings of one app", () => {
 			expect(nowShared[key], key).toBe(baseShared[key]);
 		// One resolver serves both, since a reading keeps what it claims to itself.
 		expect(Object.keys(baseShared)).toContain("resolver");
-		expect(base.knownCaseTypes).toBeDefined();
-		expect(base.knownLanguageCodes).toBeDefined();
+		expect(base.held).toBeDefined();
 	});
 });
 

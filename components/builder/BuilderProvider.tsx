@@ -58,6 +58,7 @@ import { BuilderFormEngineProvider } from "@/lib/preview/engine/provider";
 import { PreviewCaseDatabaseProvider } from "@/lib/preview/engine/useCaseDatabaseSnapshot";
 import { PreviewLookupDataProvider } from "@/lib/preview/engine/useLookupPreviewData";
 import { SearchDeviceValuesRecorder } from "@/lib/preview/hooks/SearchDeviceValuesRecorder";
+import { StandingSearchKeeper } from "@/lib/preview/hooks/StandingSearchKeeper";
 import { AndroidPreviewMember } from "@/lib/preview/hooks/useSelectedPreviewIdentity";
 import { useCanEdit } from "@/lib/session/hooks";
 import {
@@ -240,6 +241,10 @@ function BuilderProviderInner({
 												{/* Works out each pressed search's device values on
 												 *  the session, whichever screen is showing. */}
 												<SearchDeviceValuesRecorder />
+												{/* Runs the Search the worker stands on again
+												 *  for each edited app, whichever screen is
+												 *  showing. */}
+												<StandingSearchKeeper />
 												<AppNoticesProvider initial={initialNotices}>
 													{initialDoc ? <LoadAppHydrator /> : null}
 													{children}

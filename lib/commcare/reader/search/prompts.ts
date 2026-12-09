@@ -1513,7 +1513,7 @@ export function readSearchPrompts(
 		const uuid = ctx.input.resolver.uuidOf(
 			externalKey.searchInput(module.uniqueId, key),
 		);
-		const previous = ctx.input.knownParentPathSearchNames?.get(uuid);
+		const previous = ctx.input.held?.parentPathSearchNames.get(uuid);
 		if (previous !== undefined && !occupiedNames.has(previous)) {
 			savedNames.set(key, previous);
 			occupiedNames.add(previous);
@@ -3208,7 +3208,7 @@ function readPrompt(
 			}),
 		};
 	else if (type === "address") {
-		const knownDefault = ctx.input.knownAddressDefaults?.get(uuid);
+		const knownDefault = ctx.input.held?.addressDefaults.get(uuid);
 		const retained =
 			storedAddressDefault === undefined
 				? undefined

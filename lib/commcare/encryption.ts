@@ -35,8 +35,16 @@ import { KeyManagementServiceClient } from "@google-cloud/kms";
 /** Lazily initialized KMS client singleton. */
 let _client: KeyManagementServiceClient | null = null;
 
-function getClient(): KeyManagementServiceClient {
+/**
+ * The client, its service stub initialized. Each generated method starts by
+ * initializing the stub itself and rethrows that failure from a detached
+ * `.catch` no caller can observe, an unhandled rejection beside the call's
+ * own error. Awaiting the initialization first rejects the call that asked
+ * when credentials cannot load, and the method never runs.
+ */
+async function getClient(): Promise<KeyManagementServiceClient> {
 	if (!_client) _client = new KeyManagementServiceClient();
+	await _client.initialize();
 	return _client;
 }
 
@@ -71,7 +79,7 @@ function getKeyName(): string {
  * encryptions, so key rotation is transparent.
  */
 export async function encrypt(plaintext: string): Promise<string> {
-	const client = getClient();
+	const client = await getClient();
 	const [result] = await client.encrypt({
 		name: getKeyName(),
 		plaintext: Buffer.from(plaintext, "utf8"),
@@ -92,7 +100,7 @@ export async function encrypt(plaintext: string): Promise<string> {
  * so this works seamlessly after key rotation without any special handling.
  */
 export async function decrypt(ciphertext: string): Promise<string> {
-	const client = getClient();
+	const client = await getClient();
 	const [result] = await client.decrypt({
 		name: getKeyName(),
 		ciphertext: Buffer.from(ciphertext, "base64"),

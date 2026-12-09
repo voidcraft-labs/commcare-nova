@@ -28,9 +28,9 @@ import type { BlueprintDoc, CaseOperation, Uuid } from "@/lib/domain";
 import { formField, literal, term } from "@/lib/domain/expression";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
+import { heldAppOf } from "../../held";
 import { matchingResolver } from "../../identity";
 import { externalIdentityMap } from "../../identityMap";
-import { knownCaseTypesOf } from "../../index";
 import { readHqApp } from "./heldReading";
 
 const OPPOSITE =
@@ -123,7 +123,7 @@ async function readBack(doc: BlueprintDoc) {
 				doc.appId,
 				externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
 			),
-			knownCaseTypes: knownCaseTypesOf(doc),
+			held: heldAppOf(doc),
 		}),
 		{ claims: "full" },
 	);

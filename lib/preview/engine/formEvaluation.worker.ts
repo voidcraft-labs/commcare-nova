@@ -1,6 +1,6 @@
 import { parentPort, workerData } from "node:worker_threads";
 import { CaptureSubmissionRejectedError } from "@/lib/case-store/errors";
-import { resolveViewerTimeZone } from "@/lib/case-store/sql/viewerTimeZone";
+import { resolveDeviceTimeZone } from "@/lib/domain/deviceTimeZone";
 import {
 	evaluateInDeviceZone,
 	evaluateInIsolatedDeviceZone,
@@ -17,6 +17,7 @@ import { previewLookupData } from "./lookupEvaluation";
 import { openingSearchAnswers } from "./openingSearchAnswers";
 import { evaluatePostSubmissionSnapshot } from "./postSubmissionEvaluation";
 import { evaluateSearchSnapshot } from "./searchEvaluation";
+import type { SubmissionReplayAllowance } from "./submissionReplayLimit";
 import { dataRefusalTransfer } from "./surfacedDataRefusal";
 import {
 	type CaseCalculationVerification,
@@ -24,9 +25,18 @@ import {
 	verifyCaseCalculationAnswersAsync,
 } from "./verifyCaseCalculationAnswers";
 
-async function verifiedCalculationIndexes(input: CaseCalculationVerification) {
+async function verifiedCalculationIndexes(
+	input: CaseCalculationVerification,
+	allowance: SubmissionReplayAllowance,
+) {
 	const entries = submissionCalculationEntries(input.answers);
-	const verified = await verifyCaseCalculationAnswersAsync(input);
+	/* Each replayed action is reported, so the request earns the replay its
+	 * next step (`evaluateForm.ts::runEvaluationWorker`). */
+	const verified = await verifyCaseCalculationAnswersAsync(
+		input,
+		allowance,
+		(replayed) => parentPort?.postMessage({ progress: replayed }),
+	);
 	return entries.flatMap((entry, index) => {
 		const held = verified?.get(entry);
 		return held === undefined ? [] : [[index, held] as const];
@@ -42,13 +52,10 @@ try {
 				: evaluateFormSnapshot;
 	const result =
 		workerData.kind === "verify-submission"
-			? await evaluateInIsolatedDeviceZone(
-					resolveViewerTimeZone(workerData.input.viewerTimeZone),
-					() => verifiedCalculationIndexes(workerData.input),
-				)
+			? await verifiedCalculationIndexes(workerData.input, workerData.allowance)
 			: workerData.kind === "opening-search-answers"
 				? evaluateInDeviceZone(
-						resolveViewerTimeZone(workerData.input.viewerTimeZone),
+						resolveDeviceTimeZone(workerData.input.viewerTimeZone) ?? "UTC",
 						() =>
 							openingSearchAnswers({
 								...workerData.input,
@@ -57,7 +64,8 @@ try {
 					)
 				: workerData.kind === "authorized-opening"
 					? await evaluateInIsolatedDeviceZone(
-							resolveViewerTimeZone(workerData.authorized.viewerTimeZone),
+							resolveDeviceTimeZone(workerData.authorized.viewerTimeZone) ??
+								"UTC",
 							() =>
 								evaluateAuthorizedFormOpeningSnapshot(
 									workerData.doc,
