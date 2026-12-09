@@ -501,14 +501,26 @@ const blank: Expression = {
 	kind: "term",
 	term: { kind: "literal", value: "" },
 };
+const carried = { kind: "selected-case" as const, module: MENU };
+const datumSlot: SlotContextRef = {
+	entity: "form",
+	uuid: FORM,
+	slot: "form_link_datum_xpath",
+	member: { linkUuid: LINK, datum: carried },
+};
 
-/** The follow-up with a link back to itself and an opening value, each
- * reading the counts the entry's frame holds. */
+/** The follow-up with a link back to itself, the case that link carries
+ * and an opening value, each reading the counts the entry's frame holds. */
 function frameReadingDocument(runsOnlyOnAndroid = true) {
 	const doc = document();
 	if (!runsOnlyOnAndroid) doc.appSettings = NEW_APP_SETTINGS;
 	doc.forms[FORM].formLinks = [
-		{ uuid: LINK, condition: blank, target: { type: "this-form" } },
+		{
+			uuid: LINK,
+			condition: blank,
+			target: { type: "this-form" },
+			datums: [{ name: carried, xpath: blank }],
+		},
 	];
 	doc.forms[FORM].computedDatums = [{ uuid: SEEN, key: "seen", value: blank }];
 	const authored = (ref: SlotContextRef, text: string) => {
@@ -522,17 +534,27 @@ function frameReadingDocument(runsOnlyOnAndroid = true) {
 		openingSlot,
 		"if(count(case-list-lookup-counts()) > 0, case-list-lookup-counts(1), 'none')",
 	);
+	const datum = authored(
+		datumSlot,
+		"if(count(case-list-lookup-counts()) > 0, 'visit-found', 'visit-none')",
+	);
 	doc.forms[FORM].formLinks = [
-		{ uuid: LINK, condition, target: { type: "this-form" } },
+		{
+			uuid: LINK,
+			condition,
+			target: { type: "this-form" },
+			datums: [{ name: carried, xpath: datum }],
+		},
 	];
 	doc.forms[FORM].computedDatums = [{ uuid: SEEN, key: "seen", value }];
-	return { doc, condition, value };
+	return { doc, condition, value, datum };
 }
 
 it("checks the counts in an opening value and a link, which run on the entry's frame", () => {
-	const { doc, condition, value } = frameReadingDocument();
+	const { doc, condition, value, datum } = frameReadingDocument();
 	for (const [ref, expression] of [
 		[linkSlot, condition],
+		[datumSlot, datum],
 		[openingSlot, value],
 	] as const) {
 		const context = slotContext(doc, ref, new Map());
@@ -606,8 +628,8 @@ it("keeps Web Apps for a guarded link and refuses it for a read that needs a res
 	).toEqual([{ feature: "case-list-lookup-count", platform: "web-apps" }]);
 });
 
-it("holds the counts a link and an opening value read through an HQ app reading", async () => {
-	const { doc, condition, value } = frameReadingDocument();
+it("holds the counts a link, its carried case and an opening value read through an HQ app reading", async () => {
+	const { doc, condition, value, datum } = frameReadingDocument();
 	const body = exportedBody(doc);
 	const json = JSON.stringify(body);
 	expect(json).toContain(
@@ -624,6 +646,7 @@ it("holds the counts a link and an opening value read through an HQ app reading"
 		(form) => form.computedDatums !== undefined,
 	);
 	expect(held?.formLinks?.[0]?.condition).toEqual(condition);
+	expect(held?.formLinks?.[0]?.datums?.[0]?.xpath).toEqual(datum);
 	expect(held?.computedDatums?.[0]?.value).toEqual(value);
 	expect([...read.claims.records()]).toContainEqual(
 		expect.objectContaining({

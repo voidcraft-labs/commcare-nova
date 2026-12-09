@@ -4187,6 +4187,30 @@
 		}
 	},
 	{
+		"id": "hq-advanced/link-reads-the-counts-beside-an-opening-value-named-for-them",
+		"base": "hq-advanced",
+		"entry": "expressions-and-data/companion-lookup-values",
+		"change": {
+			"op": "named",
+			"name": "link_reads_the_counts_beside_an_opening_value_named_for_them"
+		},
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [1, 0]
+					}
+				],
+				"pointer": "/formLinks/0/condition/left/via",
+				"value": {
+					"kind": "case-list-lookup-counts",
+					"includesOpeningValue": true
+				}
+			}
+		]
+	},
+	{
 		"id": "hq-advanced/product-details",
 		"base": "hq-advanced",
 		"entry": "menus-and-case-lists/advancedmodule-product-details-differing-from-the-default",
@@ -28696,6 +28720,24 @@
 		}
 	},
 	{
+		"id": "hq-media/translation-names-a-menu-icon-that-is-no-web-address",
+		"base": "hq-media",
+		"entry": "application-and-settings/translations-generated-navigation-file-not-packaged",
+		"standing": "not-yet",
+		"place": {
+			"kind": "app"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/translations",
+			"value": {
+				"en": {
+					"modules.m0.icon": "https://"
+				}
+			}
+		}
+	},
+	{
 		"id": "hq-media/translation-overrides-a-form-recording-with-an-unmapped-local-path",
 		"base": "hq-media",
 		"entry": "application-and-settings/translations-generated-navigation-local-address-without-file",
@@ -32346,6 +32388,31 @@
 				"pointer": "/formLinks/0/condition/left/via",
 				"value": {
 					"kind": "case-list-lookup-counts"
+				}
+			}
+		]
+	},
+	{
+		"id": "hq-menus/link-reads-the-companion-lookup-counts-by-position",
+		"base": "hq-menus",
+		"entry": "expressions-and-data/companion-lookup-counts",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/1/forms/0/form_links/0/xpath",
+			"value": "instance('commcaresession')/session/data/fingerprintquery[1] > 0"
+		},
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [1, 0]
+					}
+				],
+				"pointer": "/formLinks/0/condition/left",
+				"value": {
+					"kind": "case-list-lookup-counts",
+					"position": 1
 				}
 			}
 		]
