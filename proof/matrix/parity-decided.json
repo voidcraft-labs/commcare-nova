@@ -361,6 +361,7 @@
 		"hq-case-management/save-to-case-positioned-computed-write-beside-own",
 		"hq-case-management/save-to-case-positioned-fixed-write-beside-own",
 		"hq-case-management/save-to-case-updates-the-registration-case-before-its-create",
+		"hq-case-management/save-to-case-worker-name-row",
 		"hq-case-management/save-to-case-worker-overlapping",
 		"hq-case-management/save-to-case-worker-overlapping-computed-text",
 		"hq-case-management/save-to-case-worker-twice",

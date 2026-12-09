@@ -3969,6 +3969,26 @@ def save_to_case_worker_twice(authoring, app_id, property_name="visit_seen", *, 
     )
 
 
+def save_to_case_date_opened_from_a_number_and_text(authoring, app_id):
+    """hq-case-management's two household follow-ups each given a Save to Case update of the chosen household's
+    ``date_opened``: the first from its whole number ``members``, the second from its free text ``visit_note``. The
+    form builder takes the row's name (``Vellum/src/saveToCase.js::validatePropertyNameChars``), and HQ's build asks
+    of a Save to Case block only that a create name its case type and case name
+    (``helpers/validators.py::IndexedFormBaseValidator.check_save_to_case_references``)."""
+    for form, question, anchor in ((1, "/data/members", "<members />"), (2, "/data/visit_note", "<visited />")):
+        block = _block(
+            "opened", "household", "<update><date_opened/></update>", MENU_CASE,
+            [("update/date_opened", f'calculate="{question}"')],
+        )
+        _edit(
+            authoring, app_id, "save-to-case-date-opened",
+            lambda text, block=block, anchor=anchor: _with_blocks(
+                text, [block], data_before=anchor, binds_before="<itext>", group_after="<h:body>",
+            ),
+            form=form,
+        )
+
+
 def save_to_case_close_worker_record(authoring, app_id):
     """An explicit close on the entered worker's existing record."""
     block = _block(

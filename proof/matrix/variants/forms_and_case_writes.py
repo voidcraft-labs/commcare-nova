@@ -1164,6 +1164,27 @@ def link_through_a_first_menu_with_different_case_types(authoring, app_id):
     _second_case_type_on_another_command(authoring, app_id)
 
 
+def deep_link_through_a_first_menu_choosing_fewer_households(authoring, app_id):
+    """Two more household menus, "Group visits" and "Short group visits", each keeping only its Followup Form,
+    each a list choosing several households (the case list page's ``multi_select``, the second at most 50 where
+    the first keeps HQ's default 100: ``views/modules.py::edit_module_detail_screens``), and each showing its
+    forms on the first menu (``edit_module_attr``'s ``put_in_root``). HQ builds every frame through the first
+    menu with the first one's ``selected_cases`` ahead of its first command, matched by ID alone
+    (``workflow.py::WorkflowHelper._root_module_datums``, ``WorkflowSessionMeta.__eq__``). The second menu's
+    form takes a deep link (``edit_form_attr``'s ``session_endpoint_id``), which opens through that frame into a
+    form that reads the same ID as at most 50 households."""
+    for name in ("Group visits", "Short group visits"):
+        _pages.new_case_module(authoring, app_id, name=name, case_type="household")
+    for menu in (5, 6):
+        _pages.delete_form(authoring, app_id, menu, 0)
+        ops.set_json(authoring, app_id, f"/modules/{menu}/case_details/short/multi_select", True)
+        ops.set_json(authoring, app_id, f"/modules/{menu}/put_in_root", True)
+    ops.set_json(authoring, app_id, "/modules/6/case_details/short/max_select_value", 50)
+    _pages.save_form_attributes(
+        authoring, app_id, 6, 0, [("session_endpoint_id", "short-group-visit")], "deep link"
+    )
+
+
 def previous_on_a_first_menu_with_no_shared_case(authoring, app_id):
     """Both menus show their forms on the first menu, and the Members follow-up returns with Previous. The first
     menu's forms share no case (the household registration's entry selects none), so Previous carries no case of
@@ -1348,3 +1369,48 @@ def basic_child_connection_name_on_android(authoring, app_id):
 def basic_child_connection_name_above_android_floor(authoring, app_id):
     ops.set_json(authoring, app_id, "/cloudcare_enabled", False)
     ops.set_json(authoring, app_id, "/modules/0/forms/0/actions/subcases/0/reference_id", "აhome")
+
+
+def _claim_record_menu(authoring, app_id):
+    """hq-menus' Follow-ups menu given the case type ``commcare-case-claim`` on its settings page, which takes any
+    case type of HQ's grammar (``views/modules.py::edit_module_attr``, ``util.py::is_valid_case_type``), its Register
+    action cleared, as HQ's validator asks of a host whose type the form does not register."""
+    ops.set_json(authoring, app_id, "/modules/2/case_type", "commcare-case-claim")
+    ops.set_json(authoring, app_id, "/modules/2/case_list_form/form_id", None)
+
+
+def claim_record_follow_up_writes_through_a_user_index(authoring, app_id):
+    """The claim record's follow-up saves its note through the record's ``user`` index (``user/follow_up_note``):
+    a form whose own case is a platform-owned type."""
+    _claim_record_menu(authoring, app_id)
+    ops.set_json(
+        authoring, app_id, "/modules/2/forms/0/actions/update_case/update/user~1follow_up_note",
+        _update("/data/follow_up_note"),
+    )
+
+
+def claim_record_follow_up_writes_through_a_host_index(authoring, app_id):
+    """The claim record's follow-up saves its note through a ``host`` index no link of the app types
+    (``host/follow_up_note``), on a form whose own case is a platform-owned type."""
+    _claim_record_menu(authoring, app_id)
+    ops.set_json(
+        authoring, app_id, "/modules/2/forms/0/actions/update_case/update/host~1follow_up_note",
+        _update("/data/follow_up_note"),
+    )
+
+
+def save_to_case_worker_name_row(authoring, app_id):
+    """hq-case-management's first follow-up given a Save to Case update of the worker's record (``commcare-user``)
+    whose row is ``name``, which HQ's build writes as a property of that name and HQ's server keeps as the case's name
+    (``update_strategy.py::SqlCaseUpdateStrategy._apply_update_action``)."""
+    from proof.matrix.variants.questions import save_to_case_worker_twice
+
+    save_to_case_worker_twice(authoring, app_id, "name", value="'Visitor'")
+
+
+def load_writes_a_label_with_a_default_value(authoring, app_id):
+    """The selected member's load saves a label that holds a Default Value reading the notes, which HQ's form
+    builder keeps on a label (``Vellum/src/mugs/types/misc.js::Trigger``, ``defaultValue`` optional and hidden;
+    ``parser.js`` reads the setvalue into it)."""
+    load_writes_a_label(authoring, app_id)
+    _change(authoring, app_id, "seen-label-default", *_default_value("seen_label", "notes"), menu=1, form=0)
