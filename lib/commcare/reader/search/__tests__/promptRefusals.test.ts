@@ -1396,9 +1396,19 @@ it("uses the exact saved Search keys for excluded worker fields", async () => {
 	);
 });
 
-// HQ's search index keeps the record's own details beside its properties under `@` keys
-// (`case_search/const.py::INDEXED_METADATA_BY_KEY`) and matches a prompt of that name as a property.
-it.each(["1st", "_x", "@case_id", "@case_type", "@owner_id", "@status"])(
+// A bare name outside Nova's catalog (`1st`, `_x`, the hyphenated `date-opened`) is the literal
+// key HQ matches. HQ's search index also keeps the record's own details beside its properties
+// under `@` keys (`case_search/const.py::INDEXED_METADATA_BY_KEY`) and matches a prompt of that
+// name as a property.
+it.each([
+	"1st",
+	"_x",
+	"date-opened",
+	"@case_id",
+	"@case_type",
+	"@owner_id",
+	"@status",
+])(
 	"keeps the exact literal Search request key %s and a sibling that reads it",
 	async (name) => {
 		const { doc } = await documentOf((body) => renameFirst(body, name));

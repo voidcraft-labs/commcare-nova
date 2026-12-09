@@ -9016,6 +9016,7 @@ def _held_new():
             accepted("app", search(name="parent//dob"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
             accepted("app", search(name="parent/dob"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
             accepted("app", search(name="_x"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
+            accepted("app", search(name="date-opened"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
             accepted("app", search(name="@status"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
             accepted("app", search(name="dob"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
             *(accepted("app", search(name=key, exclude=True), "schema:CaseSearchProperty.name", f"{prompts}/name")
