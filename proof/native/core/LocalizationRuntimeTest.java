@@ -85,8 +85,23 @@ public class LocalizationRuntimeTest {
    for(String code:languages(scenario))assertEquals("en".equals(code)?"English":"es".equals(code)?"Español":"zho".equals(code)?"简体中文":"繁體中文",Localization.get(code));
    Suite suite=suite(scenario,hq);
    assertEquals("es".equals(lang)&&!"optional".equals(scenario)&&!"prompts".equals(scenario)?"Pacientes":"Patients",suite.getMenus().firstElement().getName().evaluate());
-   if(!hq)assertEquals(strings(scenario,languages(scenario)[0],false),strings(scenario,"default",false));
+   if(!hq)sameAsDefaultExceptBlankFallbacks(scenario,languages(scenario)[0],strings(scenario,languages(scenario)[0],false),strings(scenario,"default",false));
   }
+ }
+ /** Nova's first language table holds the default table's own value for every key it writes, and leaves a key to
+  * the default locale only where that value is blank: a named language omits a blank generated string, as HQ's
+  * build does (app_strings.py::AppStringsBase.create_custom_app_strings, non_empty_only), and Core then reads the
+  * default table's non-breaking space. */
+ private static void sameAsDefaultExceptBlankFallbacks(String scenario,String lang,Hashtable<String,String> first,Hashtable<String,String> fallback){
+  assertFalse(scenario,first.isEmpty());
+  for(Map.Entry<String,String> entry:first.entrySet())assertEquals(scenario+" "+entry.getKey(),fallback.get(entry.getKey()),entry.getValue());
+  for(Map.Entry<String,String> entry:fallback.entrySet())if(!first.containsKey(entry.getKey()))
+   assertEquals(scenario+" "+entry.getKey()+" is left to the default locale","\u00a0",entry.getValue());
+  LocalizerManager.init(true);Localizer localizer=LocalizerManager.getGlobalLocalizer();
+  localizer.addAvailableLocale("default");localizer.registerLocaleResource("default",new TableLocaleSource(fallback));localizer.setDefaultLocale("default");
+  localizer.addAvailableLocale(lang);localizer.registerLocaleResource(lang,new TableLocaleSource(first));localizer.setLocale(lang);
+  for(Map.Entry<String,String> entry:fallback.entrySet())assertEquals(scenario+" "+entry.getKey(),entry.getValue(),localizer.getText(entry.getKey()));
+  LocalizerManager.clearInstance();
  }
  private static TreeElement node(String name,String value){TreeElement n=new TreeElement(name,0);if(value!=null)n.setValue(new StringData(value));return n;}
  private static InstanceInitializationFactory environment(){return new InstanceInitializationFactory(){

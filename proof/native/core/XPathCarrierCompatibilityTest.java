@@ -93,7 +93,7 @@ public class XPathCarrierCompatibilityTest {
                 }
             }
         }
-        assertEquals("Every raw path control must run", 3, checked);
+        assertEquals("Every raw path control must run", 1, checked);
     }
     @Test public void everyClaimedNativeFunctionUsesCoresBuiltInDispatch() throws Exception {
         int checked = 0;

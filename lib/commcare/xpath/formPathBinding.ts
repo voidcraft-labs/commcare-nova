@@ -63,6 +63,7 @@ import type { FormNodeProjection } from "./formNodeProjection";
 import { FormParseRefusal, refuse } from "./formParseIssues";
 import type { FormParseScope } from "./formParseScope";
 import {
+	anyNameTest,
 	type FormSyntax,
 	literalInstanceId,
 	readFormSyntax,
@@ -166,7 +167,7 @@ function plain(step: Step | undefined, expected: string): boolean {
 }
 function anyChild(node: FormSyntax): boolean {
 	return (
-		(node.kind === "name" && node.wildcard) ||
+		anyNameTest(node) ||
 		(node.kind === "axis" && node.axis === "child" && anyChild(node.value))
 	);
 }
@@ -425,7 +426,7 @@ function rowValue(
 			(tail.length === 1 || tail.length === 2)
 		) {
 			const child = tail[0].node;
-			const all = child.kind === "name" && child.wildcard;
+			const all = anyNameTest(child);
 			const identifier = all ? undefined : name(child);
 			const member = tail[1] && name(tail[1].node);
 			if (

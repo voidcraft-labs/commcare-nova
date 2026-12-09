@@ -172,7 +172,9 @@ import {
 } from "./advancedActions";
 import {
 	basicCaseReading,
+	boundDateTime,
 	dropCreateNameRequired,
+	hiddenClockCalculation,
 	nameBasicOperationsPast,
 	refusedCaseManagement,
 } from "./basicActions";
@@ -752,15 +754,24 @@ function literalOf(text: string | undefined): string | undefined {
  * parse, the saved label stands. Neither runtime reads the label, so a saved
  * label a calculation overrides is the editor's alone, which its next save
  * writes as this one (`proof/editors/test_save_to_case_type_expression.py`).
- * A blank saved label is returned as saved: a quoted type written in the
- * editor's expression mode stays a calculation there.
+ * A blank saved label beside one bare quoted type is that type too: the
+ * builder routes a bare quoted calculation to its named-type dropdown
+ * whatever label it was saved with, and keeps a grouped one, `('visit')`, in
+ * its expression mode. A quoted name outside the case type grammar, or one of
+ * the reserved types, stays a calculation.
  */
 export function createTypeLabel(
 	saved: string | undefined,
 	calculate: string | undefined,
 ): string | undefined {
-	if (saved === undefined || saved === "") return saved;
+	if (saved === undefined) return saved;
 	const node = parse(calculate);
+	if (saved === "")
+		return node?.kind === "string" &&
+			!RESERVED_CASE_OPERATION_TYPES.has(node.value) &&
+			caseOperationCaseTypeNameProblem(node.value) === undefined
+			? node.value
+			: saved;
 	if (node === undefined) return saved;
 	if (node.kind !== "string") return "";
 	return node.value === "" ? saved : node.value;
@@ -2253,11 +2264,14 @@ function readBlock(
 	// A create's saved label its own calculation overrides is the editor's
 	// alone: read the type the calculation gives, and keep the label to write
 	// back as it was saved.
+	const syntax = parse(createTypeText);
+	// A bare quoted type saved with a blank label is a fixed type HQ's form
+	// builder first saved in its expression mode: the worker creates the
+	// named type, and the blank label is written back as it was saved.
 	const declaredType = creates
 		? createTypeLabel(savedLabel, createTypeText)
 		: savedLabel;
 	const editorLabel = declaredType !== savedLabel ? savedLabel : undefined;
-	const syntax = parse(createTypeText);
 	const branches =
 		syntax?.kind === "call" && syntax.name === "if" && syntax.args.length === 3
 			? syntax.args
@@ -2364,6 +2378,7 @@ function readBlock(
 			caseType !== "" &&
 			caseOperationCaseTypeNameProblem(caseType) !== undefined) ||
 		(editorLabel !== undefined &&
+			editorLabel !== "" &&
 			caseOperationCaseTypeNameProblem(editorLabel) !== undefined)
 	)
 		return fail(SAVE_TO_CASE_CLAIMS.caseTypeName);
@@ -2965,10 +2980,30 @@ function readBlock(
 			);
 			const requiresPresentAnswer =
 				hasEntryTarget && condition !== bind.attribs.relevant;
+			// A date-and-time answer read bare into the row's untyped leaf keeps
+			// its day: Core wraps the `Date` there as `DateData`
+			// (`Recalculate.java::wrapData`). So does a Hidden Value bound
+			// `xsd:dateTime` whose calculation holds a date (the date-and-time
+			// split's join among them), read as HQ's basic update reads it
+			// (`basicActions.ts::hiddenClockCalculation`).
+			const hiddenDay =
+				readsField?.kind === "hidden" &&
+				boundDateTime(form, readsField) &&
+				hiddenClockCalculation(form, readsField) === "day";
 			const rawDay =
 				!fixedText &&
-				readsField?.kind === "datetime" &&
+				readsField !== undefined &&
+				(readsField.kind === "datetime" || hiddenDay) &&
 				sameXPathText(text, value.text, { ruleSet: "form" });
+			// The source bind holds the instant though the leaf saves its day,
+			// so the Hidden Value keeps its chosen date-and-time type, as the
+			// split writes it and HQ's basic update reads it.
+			if (rawDay && hiddenDay && readsField !== undefined) {
+				const clock = readsField;
+				ctx.writeDraft(() => {
+					clock.field.answerType = "datetime";
+				});
+			}
 			const directDay = rawDay
 				? {
 						kind: "answer" as const,

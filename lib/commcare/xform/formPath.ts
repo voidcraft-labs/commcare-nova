@@ -26,7 +26,7 @@
 
 import type { Field } from "@/lib/domain";
 import { formRootNameSchema } from "@/lib/domain/formAnswerRoot";
-import { XML_ELEMENT_NAME_REGEX } from "../constants";
+import { XML_NCNAME_PATTERN } from "@/lib/domain/xmlName";
 import { w } from "../xpath/wire/builders";
 import type { WirePath, WireStep } from "../xpath/wire/tree";
 
@@ -89,11 +89,11 @@ export class FormPath {
 			}
 			const isAttr = part.startsWith("@");
 			const name = isAttr ? part.slice(1) : part;
-			if (!XML_ELEMENT_NAME_REGEX.test(name)) {
+			if (!XML_NCNAME_PATTERN.test(name)) {
 				throw new Error(
 					`FormPath.parse found an invalid ${isAttr ? "attribute" : "element"} ` +
-						`name "${name}" in "${raw}". Segment names must match ` +
-						`${XML_ELEMENT_NAME_REGEX}.`,
+						`name "${name}" in "${raw}". Each segment must be an XML name ` +
+						`with no namespace prefix.`,
 				);
 			}
 			segments.push(
@@ -110,11 +110,10 @@ export class FormPath {
 	 */
 	child(name: string): FormPath {
 		this.assertNotTerminated("child");
-		if (!XML_ELEMENT_NAME_REGEX.test(name)) {
+		if (!XML_NCNAME_PATTERN.test(name)) {
 			throw new Error(
-				`FormPath.child got invalid element name "${name}". XForm ` +
-					`element names must match ${XML_ELEMENT_NAME_REGEX} (letter or ` +
-					`underscore, then letters / digits / underscores / hyphens).`,
+				`FormPath.child got invalid element name "${name}". An XForm ` +
+					`element name is an XML name with no namespace prefix.`,
 			);
 		}
 		return new FormPath([...this._segments, { kind: "element", name }]);
@@ -127,11 +126,10 @@ export class FormPath {
 	 */
 	attr(name: string): FormPath {
 		this.assertNotTerminated("attr");
-		if (!XML_ELEMENT_NAME_REGEX.test(name)) {
+		if (!XML_NCNAME_PATTERN.test(name)) {
 			throw new Error(
-				`FormPath.attr got invalid attribute name "${name}". XForm ` +
-					`attribute names must match ${XML_ELEMENT_NAME_REGEX} (letter or ` +
-					`underscore, then letters / digits / underscores / hyphens).`,
+				`FormPath.attr got invalid attribute name "${name}". An XForm ` +
+					`attribute name is an XML name with no namespace prefix.`,
 			);
 		}
 		return new FormPath([...this._segments, { kind: "attribute", name }]);

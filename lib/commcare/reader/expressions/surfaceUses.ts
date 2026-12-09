@@ -23,7 +23,11 @@ import { type SourceTable, tableOf } from "../../sourceKeys";
 import { inlineSearchInstance } from "../../suite/case-search/types";
 import { inventoryIndex } from "../../surface/inventory";
 import { rethrowWorkStop } from "../../workMeter";
-import { type FormSyntax, literalInstanceId } from "../../xpath/formSyntax";
+import {
+	anyNameTest,
+	type FormSyntax,
+	literalInstanceId,
+} from "../../xpath/formSyntax";
 import {
 	CSQL_QUERY_FUNCTIONS,
 	CSQL_VALUE_FUNCTIONS,
@@ -607,9 +611,12 @@ function xpathUses(
 				);
 				return;
 			case "name":
-				if (node.wildcard) {
+				if (anyNameTest(node)) {
 					token("WILDCARD");
 					uses.add("xpath-test:TEST_NAME_WILDCARD");
+				} else if (node.wildcard) {
+					token("NSWILDCARD");
+					uses.add("xpath-test:TEST_NAMESPACE_WILDCARD");
 				} else {
 					token("QNAME");
 					uses.add("xpath-test:TEST_NAME");

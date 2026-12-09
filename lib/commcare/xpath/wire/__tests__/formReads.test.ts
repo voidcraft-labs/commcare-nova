@@ -12,6 +12,7 @@ import {
 	effectiveQueryRepeatPlacement,
 	queryRepeatPlacementNeeds,
 } from "@/lib/domain/queryRepeatPlacement";
+import { parseFormExpression } from "../../expressionAst";
 import { formNodeProjection } from "../../formNodeProjection";
 import { w } from "../builders";
 import { contextualWildcardRead, formReads } from "../formReads";
@@ -185,6 +186,31 @@ describe("form reads use native identity coordinates", () => {
 			serializeWire(lower(expression), { target: "xform", constraint: false })
 				.text,
 		).toBe("count(/data/outer/item/*[1]/*)");
+	});
+
+	it("refuses a namespace wildcard, which Core cannot address as a child step", () => {
+		// XPathPathExpr.getReference turns only `*` into a name wildcard; `ns:*`
+		// is an XPathUnsupportedException there, so it never means every child.
+		const { doc } = fixture();
+		const slot = { entity: "field", uuid: RESULT, slot: "calculate" } as const;
+		for (const source of [
+			"count(ns:*)",
+			"count(child::ns:*)",
+			"count(/data/outer/ns:*)",
+			"count(/data/outer/child::ns:*)",
+			"count(/data/outer/item/*[1]/ns:*)",
+		]) {
+			const parsed = parseFormExpression(source, {
+				doc: { ...doc },
+				slot,
+				lookup: "unavailable",
+			});
+			expect(parsed.ok, source).toBe(false);
+			expect(
+				parsed.ok ? [] : parsed.issues.map((issue) => issue.code),
+				source,
+			).toEqual(["wildcard"]);
+		}
 	});
 
 	it("counts query wrappers and row nodes as separate physical ancestors", () => {

@@ -78,17 +78,19 @@ export const nativePathCases = [
 		source: "string(current()/../group/value)",
 		expected: "nested",
 	},
-] as const;
-
-/** Core can read these raw paths, but they have no authored graph identity.
- * They are independent runtime controls, never admitted Nova expressions. */
-export const rawCorePathControls = [
 	{ name: "child wildcard", source: "count(/data/group/*)", expected: 2 },
 	{
 		name: "explicit child wildcard",
 		source: "count(/data/child::group/child::*)",
 		expected: 2,
 	},
+] as const;
+
+/** Core can read these raw paths, but they have no authored graph identity.
+ * They are independent runtime controls, never admitted Nova expressions. A
+ * child wildcard below a named group is an authored form child path, so it is
+ * among the authored path cases above. */
+export const rawCorePathControls = [
 	{
 		name: "root name attribute",
 		source: "string(/data/attribute::name)",
