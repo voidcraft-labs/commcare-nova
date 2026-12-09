@@ -9059,9 +9059,10 @@ def _held_new():
             refused("app", basic_worker_update("notaЖ"), update_map, updates.replace("update_case", "usercase_update")),
             accepted("app", basic_worker_update("note"), update_map,
                      updates.replace("update_case", "usercase_update"), standing=manifest_usage.HELD),
-            # Not Android's: the worker key class Nova does not hold yet.
+            # Not Android's: the oldest supported Android reads no Roman numeral letter and Web Apps saves no
+            # non-ASCII element, so the key is the refused non-ASCII row's.
             accepted("app", basic_worker_update("aⅣ"), update_map,
-                     updates.replace("update_case", "usercase_update"), standing=manifest_usage.HELD_NEW),
+                     updates.replace("update_case", "usercase_update"), standing=manifest_usage.REFUSED),
         ),
         "forms-and-case-writes/basic-child-android-case-property-name": (
             refused("app", child_update("größe"), child_map, children),
@@ -9189,6 +9190,11 @@ def _held_new():
             accepted("app", search(name="zone\\#code"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
             accepted("app", search(name=" zone"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
             accepted("app", search(name="zone\tcode"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
+            # A heading's name is the heading classes': Android shows the fields under it.
+            accepted("app", _app([_search_module(properties=[
+                _prompt("ward=older", is_group=True, group_key="g", label={"en": "Group"}),
+                _prompt("region", group_key="g"),
+            ])]), "schema:CaseSearchProperty.name", f"{prompts}/name"),
             # A related key HQ's search cannot read is another class's.
             accepted("app", search(name="parent//dob"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
             accepted("app", search(name="parent/dob"), "schema:CaseSearchProperty.name", f"{prompts}/name"),

@@ -16494,6 +16494,10 @@ def prompt_key_outside_nova_s_name_grammar(use, manifest):
         prompt = _prompt_slot(use, "name")
         if prompt is None:
             return None
+        # A heading's name keys its wording, which Android never draws: the heading classes read it, as
+        # ``prompts.ts`` does.
+        if prompt.get("is_group") is True:
+            return False
         name = prompt.get("name")
     if not isinstance(name, str):
         return None
