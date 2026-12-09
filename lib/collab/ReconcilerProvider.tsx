@@ -371,6 +371,9 @@ export function createReconcilerRuntime(
 	 * untear-downable EventSource or schedule an orphan timer — while staying
 	 * RE-ARMABLE for StrictMode's setup→cleanup→setup replay. */
 	let active = false;
+	/* Counts `suspend` calls. A save whose transport failed after a suspension
+	 * began was cut off by this runtime's own lifecycle, not by the network. */
+	let suspensions = 0;
 	let reloadController: AbortController | undefined;
 	/* Backoff attempt counter for the stream REOPEN path below — reset by a
 	 * successful `open`, so an isolated failure retries at 1s while a sustained
@@ -958,13 +961,54 @@ export function createReconcilerRuntime(
 			mutations,
 			batchId,
 		});
-		const res = await fetch(`/api/apps/${id}`, {
-			method: "PUT",
-			headers: { "Content-Type": "application/json" },
-			body: requestBody.json,
-		});
+		/* The request itself is never cancelled: an in-app departure keeps this
+		 * script alive, and the save still commits. A transport failure is judged
+		 * one task later. Leaving the page dispatches `pagehide` (which suspends)
+		 * before the browser cancels the document's requests, and a discarded
+		 * document runs no later task, so a save cut off by the page's own
+		 * departure is never reported as an outage. The batch stays unacknowledged
+		 * either way; a resumed runtime re-sends it under the same batch id, and
+		 * the server's batch latch answers with the seq it already committed. */
+		const suspensionsAtSend = suspensions;
+		const transportFailure = async (
+			detail: string,
+			error: unknown,
+		): Promise<PutOutcome> => {
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			if (suspensions !== suspensionsAtSend) {
+				return { ok: false, kind: "interrupted" };
+			}
+			return { ok: false, kind: "network", detail, error };
+		};
+		let res: Response;
+		try {
+			res = await fetch(`/api/apps/${id}`, {
+				method: "PUT",
+				headers: { "Content-Type": "application/json" },
+				body: requestBody.json,
+			});
+		} catch (error) {
+			return transportFailure(
+				error instanceof Error ? error.message : String(error),
+				error,
+			);
+		}
 		if (res.ok) {
-			const body = (await res.json().catch(() => ({}))) as {
+			let text: string;
+			try {
+				text = await res.text();
+			} catch (error) {
+				return transportFailure("200 whose body could not be read", error);
+			}
+			let parsed: unknown;
+			try {
+				parsed = JSON.parse(text);
+			} catch {
+				parsed = undefined;
+			}
+			const body = (
+				typeof parsed === "object" && parsed !== null ? parsed : {}
+			) as {
 				seq?: number;
 				migration?: {
 					parked?: number;
@@ -1352,6 +1396,7 @@ export function createReconcilerRuntime(
 
 	function suspend(): void {
 		active = false;
+		suspensions += 1;
 		reloadController?.abort();
 		cancelCurrentFrameRecoveries();
 		toastStore.deactivateProjectScope(projectScopeId);

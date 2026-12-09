@@ -81,6 +81,7 @@ import {
 } from "@/lib/domain/standardCaseProperties";
 import { AbsentWorkerFieldError } from "../errors";
 import { readsSubmittedDeviceCases } from "../postgres/deviceCaseRead";
+import { bindOnce, type SharedOperandScope } from "./bindOnce";
 import { compileLiteral } from "./compileLiteral";
 import {
 	compileLookupColumnTerm,
@@ -369,7 +370,24 @@ export interface TermCompileContext {
 	lookupRowScope?: LookupRowScope;
 	/** Fixture place bound inside a record tab, separate from its open case. */
 	locationRowAlias?: string;
+	/** Operands an enclosing predicate compiles once for all its arms
+	 *  (`bindOnce.ts::SharedOperandScope`). */
+	sharedOperands?: SharedOperandScope;
 	bindings: TermBindings;
+}
+
+/** The row an operand compiled under `ctx` reads: the aliases its SQL names
+ *  and the relation and lookup rows it stands on. A shared operand is bound
+ *  only where every arm compiled it at the predicate's own row, so the
+ *  binding names nothing out of its scope (`bindOnce.ts::SharedOperandScope`). */
+export function operandRow(ctx: TermCompileContext): readonly unknown[] {
+	return [
+		ctx.anchorAlias,
+		ctx.relationPathDepth ?? 0,
+		ctx.lookupRowScope,
+		ctx.locationRowAlias,
+		ctx.listedCaseAlias,
+	];
 }
 
 /** SQL has typed runtime bindings and row schemas, without an authored slot. */
@@ -1457,22 +1475,26 @@ function compileDeviceCaseNumber(
 function compileStoredInstant(
 	text: AliasableExpression<unknown>,
 ): AliasableExpression<unknown> {
-	const readable = eb.and([
-		eb(text, "~", eb.val(STORED_INSTANT_TEXT_PATTERN)),
-		eb.fn<boolean>("pg_input_is_valid", [text, eb.val("timestamptz")]),
-	]);
-	const instant = eb
-		.case()
-		.when(eb(text, "~", eb.val(NAIVE_TEMPORAL_TEXT_PATTERN)))
-		.then(eb.fn<Date>("timezone", [eb.val("UTC"), eb.cast(text, "timestamp")]))
-		.else(eb.cast(text, "timestamptz"))
-		.end();
-	return eb
-		.case()
-		.when(readable)
-		.then(instant)
-		.else(eb.cast(eb.val(null), "timestamptz"))
-		.end();
+	return bindOnce("stored_instant_text", text, (stored) => {
+		const readable = eb.and([
+			eb(stored, "~", eb.val(STORED_INSTANT_TEXT_PATTERN)),
+			eb.fn<boolean>("pg_input_is_valid", [stored, eb.val("timestamptz")]),
+		]);
+		const instant = eb
+			.case()
+			.when(eb(stored, "~", eb.val(NAIVE_TEMPORAL_TEXT_PATTERN)))
+			.then(
+				eb.fn<Date>("timezone", [eb.val("UTC"), eb.cast(stored, "timestamp")]),
+			)
+			.else(eb.cast(stored, "timestamptz"))
+			.end();
+		return eb
+			.case()
+			.when(readable)
+			.then(instant)
+			.else(eb.cast(eb.val(null), "timestamptz"))
+			.end();
+	});
 }
 
 /**

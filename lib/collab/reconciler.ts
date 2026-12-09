@@ -188,7 +188,12 @@ export type PutOutcome =
 			detail?: string;
 			httpStatus?: number;
 			error?: unknown;
-	  };
+	  }
+	/** The transport failed after the provider suspended (the page left, or
+	 *  React cleaned up): the owner's lifecycle cut the save off, not an outage.
+	 *  The batch stays unacknowledged and is re-sent when recovery resumes;
+	 *  nothing is reported. */
+	| { ok: false; kind: "interrupted" };
 
 /** Structured failure handed to the provider-owned observability boundary. */
 export interface ReconcilerObservedFailure {
@@ -1243,6 +1248,13 @@ export function createReconciler(
 				httpStatus: outcome.httpStatus,
 			});
 			maybeRunDeferredReload();
+			return;
+		}
+		if (outcome.kind === "interrupted") {
+			// Suspension cut the save off. Keep the batch, and any reload deferred
+			// behind it, for the recovery tick: the provider gates scheduling while
+			// inactive and re-arms recovery when it starts again.
+			scheduleRetryLoop();
 			return;
 		}
 		// Network / 5xx / recoverable 401: leave the batch in

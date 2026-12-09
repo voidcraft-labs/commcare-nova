@@ -41,6 +41,7 @@
 import { type AliasableExpression, expressionBuilder } from "kysely";
 import { prop, term } from "@/lib/domain/expression/builders";
 import type { PropertyRef, RelationStep } from "@/lib/domain/expression/types";
+import { bindOnce } from "./bindOnce";
 import {
 	compileReadingText,
 	compileToday,
@@ -91,7 +92,7 @@ export interface IntervalTextKey {
  * `XPathDate.parse` does.
  */
 function compileCoreDateDay(
-	v: AliasableExpression<string>,
+	v: AliasableExpression<unknown>,
 	zone: string,
 ): AliasableExpression<unknown> {
 	const time = eb.fn<string>("split_part", [v, eb.val("T"), eb.val(2)]);
@@ -151,55 +152,61 @@ export function compileIntervalText(
 			: reservedColumnFor(key.property, ctx) === undefined
 				? compileStoredText(read, ctx)
 				: compileReadingText(term(read), ctx);
-	const v = eb.fn<string>("btrim", [eb.cast(raw, "text")]);
-	const blank = eb.or([eb(v, "is", null), eb(v, "=", eb.val(""))]);
-	const unreadable = eb.not(
-		eb.and([
-			eb(v, "~", eb.val(CORE_DATE_SHAPE)),
-			eb.fn<boolean>("pg_input_is_valid", [v, eb.val("timestamptz")]),
-		]),
+	// The stored text, and the days since its day, are each read once
+	// (`bindOnce`); the days only where the text names a day.
+	return bindOnce(
+		"interval_text",
+		eb.fn<string>("btrim", [eb.cast(raw, "text")]),
+		(v) => {
+			const blank = eb.or([eb(v, "is", null), eb(v, "=", eb.val(""))]);
+			const unreadable = eb.not(
+				eb.and([
+					eb(v, "~", eb.val(CORE_DATE_SHAPE)),
+					eb.fn<boolean>("pg_input_is_valid", [v, eb.val("timestamptz")]),
+				]),
+			);
+			const text = eb.val(key.text);
+			const sinceDay = bindOnce(
+				"interval_elapsed",
+				eb.cast(
+					eb(compileToday(ctx), "-", compileCoreDateDay(v, zone)),
+					"numeric",
+				),
+				(elapsed) => {
+					// The threshold can be fractional (a month is 30.4375 days), so
+					// it is compared as a number, never an integer parameter.
+					const pastThreshold = eb(
+						elapsed,
+						">",
+						eb.cast(eb.val(String(key.thresholdDays)), "numeric"),
+					);
+					const units = eb.cast(
+						eb.fn("trunc", [
+							eb(
+								elapsed,
+								"/",
+								eb.cast(eb.val(String(key.divisorDays)), "numeric"),
+							),
+						]),
+						"text",
+					);
+					if (key.display === "count") return units;
+					return eb
+						.case()
+						.when(pastThreshold)
+						.then(text)
+						.else(key.display === "flag" ? eb.val("") : units)
+						.end();
+				},
+			);
+			return eb
+				.case()
+				.when(blank)
+				.then(key.display === "flag" ? text : eb.val(""))
+				.when(unreadable)
+				.then(v)
+				.else(sinceDay)
+				.end();
+		},
 	);
-	const day = compileCoreDateDay(v, zone);
-	const elapsed = eb(compileToday(ctx), "-", day);
-	// The threshold can be fractional (a month is 30.4375 days), so it is
-	// compared as a number, never an integer parameter.
-	const pastThreshold = eb(
-		eb.cast(elapsed, "numeric"),
-		">",
-		eb.cast(eb.val(String(key.thresholdDays)), "numeric"),
-	);
-	const text = eb.val(key.text);
-	if (key.display === "flag") {
-		return eb
-			.case()
-			.when(blank)
-			.then(text)
-			.when(unreadable)
-			.then(v)
-			.when(pastThreshold)
-			.then(text)
-			.else(eb.val(""))
-			.end();
-	}
-	const units = eb.cast(
-		eb.fn("trunc", [
-			eb(
-				eb.cast(elapsed, "numeric"),
-				"/",
-				eb.cast(eb.val(String(key.divisorDays)), "numeric"),
-			),
-		]),
-		"text",
-	);
-	const readable = eb
-		.case()
-		.when(blank)
-		.then(eb.val(""))
-		.when(unreadable)
-		.then(v);
-	return (
-		key.display === "count" ? readable : readable.when(pastThreshold).then(text)
-	)
-		.else(units)
-		.end();
 }
