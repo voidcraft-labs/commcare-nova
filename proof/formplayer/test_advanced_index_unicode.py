@@ -201,6 +201,103 @@ def test_web_only_georgian_advanced_connection_resolves_the_signed_worker_route(
             evidence("web-only-georgian-index", {"selected": witness, "form": form["title"]})
 
 
+# A load's ``case_index.reference_id`` reaches no form: HQ's build writes it only in the list's filter,
+# ``[index/<name>=<the previous load's case>]`` (``entries.py::EntriesHelper.get_parent_filter_by_ref_id``, which
+# writes a blank name as it is), and Core parses that filter when it reads the suite, before any menu shows
+# (``EntityDatum``'s constructor, ``XPathReference.getPathExpr``). A name the filter cannot parse stops the
+# install on both workers; a name the filter reads as another path (``*``, any connection) runs.
+LOAD_INDEX_NAMES = (
+    pytest.param("métrique", False, id="decomposed-accent"),
+    pytest.param("1parent", False, id="digit-first"),
+    pytest.param("", False, id="blank"),
+    pytest.param("*", True, id="any-connection"),
+)
+LINKED_REQUISITION = "linked-requisition"
+
+
+def _load_index_app(state, name, *, web_apps):
+    app_id = publish_hq_app(state, ADVANCED_APP)
+    app = operations.held_app(state, app_id)
+    app.cloudcare_enabled = web_apps
+    receive = app.modules[1].forms[2]
+    assert receive.actions.load_update_cases[-1].case_index.tag == "load_clinic0"
+    receive.actions.load_update_cases[-1].case_index.reference_id = name
+    app.save()
+    return app_id
+
+
+def _load_index_database():
+    return _worker_database(
+        _worker_case(PARENT, "clinic", "Selected clinic"),
+        _worker_case("other-clinic", "clinic", "Other clinic"),
+        _worker_case(LINKED_REQUISITION, "requisition", "Linked requisition",
+                     indices=(("parent", "clinic", PARENT, "child"),)),
+        _worker_case("other-requisition", "requisition", "Other requisition",
+                     indices=(("parent", "clinic", "other-clinic", "child"),)),
+    )
+
+
+@pytest.mark.reader("formplayer")
+@pytest.mark.parametrize(("name", "runs"), LOAD_INDEX_NAMES)
+def test_formplayer_reads_a_load_index_name_only_where_its_list_filter_parses(
+    hq, formplayer_runner, evidence, name, runs,
+):
+    from proof.formplayer.webapps import FormplayerRefused
+
+    with hq_check(Configuration(privileges={"CHILD_CASES", "CLOUDCARE"})) as (state, _):
+        app_id = _load_index_app(state, name, web_apps=True)
+        with serve(
+            state, None, app_id, runner=formplayer_runner, database=_load_index_database(), platforms={"web-apps"},
+        ) as served, served.run("load-index-name"):
+            web = apps.web(formplayer_runner, served)
+            try:
+                home = web.navigate()
+            except FormplayerRefused as refused:
+                home = {"status": "error", "exception": refused.exchange.response.body.decode("utf-8", "replace")}
+            if not runs:
+                failure = home.get("exception") or ""
+                evidence("load-index-name-stops-the-install", {"name": name, "reply": home})
+                assert screen_kind(home) != "commands", home
+                assert "Parse error in XPath path" in failure, home
+                assert f"[index/{name}=" in failure, home
+                return
+            menu = _open_command(web, home, "Manage Supply Points")
+            clinic = _open_command(web, menu, "Receive Requisition")
+            assert screen_kind(clinic) == "entities", clinic
+            requisition = web.navigate([*map(str, clinic["selections"]), PARENT])
+            assert screen_kind(requisition) == "entities", requisition
+            assert [row["id"] for row in requisition["entities"]] == [LINKED_REQUISITION], requisition
+            evidence("load-index-name-runs", {"name": name, "listed": [LINKED_REQUISITION]})
+
+
+@pytest.mark.reader("android")
+@pytest.mark.parametrize(("name", "runs"), LOAD_INDEX_NAMES)
+def test_installed_android_reads_a_load_index_name_only_where_its_list_filter_parses(hq, evidence, name, runs):
+    from proof.android import observe
+    from proof.observe.record import Blobs
+
+    with hq_check(Configuration(privileges={"CHILD_CASES"})) as (state, _):
+        app_id = _load_index_app(state, name, web_apps=False)
+        with serve(state, None, app_id, database=_load_index_database(), platforms={"android"}) as served:
+            archive = observe.release_archive(served)
+            blobs = Blobs()
+            result = observe.app(
+                served, blobs, label="load-index-name", archive=archive, commands=["m1-f2"],
+                installation_languages=("en",), install_diagnostics=True,
+            )
+            observed = blobs.get_json(result["answer"])
+            evidence("load-index-name-android", {
+                "name": name, "install": observed.get("install"), "invalidResource": observed.get("invalidResource"),
+            })
+            if runs:
+                assert observed["install"] == "Installed", observed
+                return
+            assert observed["install"] == "InvalidResource", observed
+            message = observed["invalidResource"]["message"]
+            assert "Parse error in XPath path" in message, observed
+            assert f"[index/{name}=" in message, observed
+
+
 def _advanced_index_producer(state, name, *, web_apps):
     app_id = publish_hq_app(state, ADVANCED_APP)
     app = operations.held_app(state, app_id)
