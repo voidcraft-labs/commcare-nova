@@ -210,6 +210,7 @@ def test_android_runs_a_positioned_expression_update_before_an_advanced_load(
     """On "Member visits", the block's ``notes`` lands on the case its expression names before the member load's
     update of the chosen member: the chosen member keeps the load's value (closed where the direct block closed
     it), every other case keeps the block's, and a hidden section sends no block."""
+    from proof.matrix import registry  # noqa: F401 (initialize the matrix bases before a variant module)
     from proof.matrix.variants.questions import _positioned_expression_block
 
     document = android_documents[ADVANCED]
