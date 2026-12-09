@@ -30,9 +30,13 @@ export function useCaseListRegistrationAdmission(
 	const entry = usePreviewCaseListRegistrationEntry();
 	const searchState = usePreviewStandingSearchState(moduleUuid);
 	const launch =
-		target?.formUuid === formUuid ? target.searchLaunch : undefined;
+		target !== undefined && target.formUuid === formUuid
+			? target.searchLaunch
+			: undefined;
 	const actionHost =
-		entry?.moduleUuid === moduleUuid && entry.formUuid === formUuid
+		entry !== undefined &&
+		entry.moduleUuid === moduleUuid &&
+		entry.formUuid === formUuid
 			? entry.hostModuleUuid
 			: undefined;
 	return useMemo(
