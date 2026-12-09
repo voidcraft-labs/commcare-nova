@@ -2442,6 +2442,74 @@ function memberOpen(
 }
 
 describe("an open action's index beside the form's parent selection", () => {
+	it.each([
+		["a Text", "name"],
+		["a Number", "age"],
+		["a Single choice", "status"],
+	] as const)(
+		"holds a named link's relationship from %s answer under the text-or-choice answer entry",
+		async (_kind, id) => {
+			// HQ's build binds the index's relationship to the answer whatever the
+			// question's type (`xform.py::XForm._create_casexml_advanced`).
+			const { doc } = memberFollowup();
+			const reading = await readCases(doc, {
+				edit: (app) => {
+					const actions = actionsOf(app);
+					const opened = memberOpen(
+						String(actions.load_update_cases[0]?.case_tag),
+						"child",
+					);
+					opened.case_indices = [
+						{
+							tag: actions.load_update_cases[0]?.case_tag,
+							reference_id: "host",
+							relationship: "question",
+							relationship_question: `/data/${id}`,
+							doc_type: "CaseIndex",
+						},
+					];
+					actions.open_cases = [opened];
+				},
+			});
+			expect(actionFindings(reading)).toEqual([]);
+			if (reading.whole?.kind !== "read")
+				throw new Error(JSON.stringify(findingCodes(reading)));
+			const held = reading.whole.draft.doc;
+			const form = formNamed(held, "Under test");
+			const field = held.fieldOrder[form.uuid].find(
+				(uuid) => held.fields[uuid].id === id,
+			);
+			const create = form.caseOperations?.find(
+				({ action }) => action === "create",
+			);
+			expect(create?.links).toMatchObject([
+				{
+					identifier: "host",
+					targetType: "household",
+					relationshipQuestion: field,
+				},
+			]);
+			const claimed = [...reading.ctx.close().claims.records()]
+				.filter(
+					({ key, where }) =>
+						where.includes("/open_cases/") &&
+						(key === "schema:CaseIndex.relationship" ||
+							key === "schema:CaseIndex.relationship_question"),
+				)
+				.map(({ key, entry }) => ({ key, entry }));
+			expect(claimed).toEqual([
+				{
+					key: "schema:CaseIndex.relationship",
+					entry: `${F}/advanced-open-relationship-from-text-or-choice-answer`,
+				},
+				{
+					key: "schema:CaseIndex.relationship_question",
+					entry: `${F}/advanced-open-relationship-from-text-or-choice-answer`,
+				},
+			]);
+		},
+	);
+
 	it("retains two independent question-driven links on a conditional Advanced case creation", async () => {
 		const { doc } = memberFollowup();
 		const reading = await readMenusOf(doc, (app) => {

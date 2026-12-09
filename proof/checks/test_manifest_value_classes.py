@@ -8825,7 +8825,7 @@ def _held_new():
         ))
         return app
 
-    def question_relationship(constraint, kind="string", *, identifier="parent"):
+    def question_relationship(constraint, kind="string", *, identifier="parent", control="input"):
         index = _index(
             "load_household_0", reference_id=identifier, relationship="question",
             relationship_question="/data/q",
@@ -8840,7 +8840,7 @@ def _held_new():
         form = _form(
             data="<q/>",
             model=f'<bind nodeset="/data/q" required="true()" type="xsd:{kind}"{constraint_attr}/>',
-            body='<input ref="/data/q"/>',
+            body=f'<{control} ref="/data/q"/>',
         )
         return _with_forms(app, f=form)
 
@@ -8851,6 +8851,8 @@ def _held_new():
     text_relationship = question_relationship(". = 'child'")
     integer_relationship = question_relationship(None, "int")
     named_relationship = question_relationship(None, identifier="host")
+    named_integer_relationship = question_relationship(None, "int", identifier="host")
+    named_choice_relationship = question_relationship(None, identifier="host", control="select1")
 
     def load_indexed(identifier):
         index = _index("load_household_0", reference_id=identifier)
@@ -8928,12 +8930,15 @@ def _held_new():
         ),
         "forms-and-case-writes/advanced-open-relationship-from-text-or-choice-answer": (
             refused("app", text_relationship, relationship, relationship_place),
-            accepted("app", integer_relationship, relationship, relationship_place,
-                     standing=manifest_usage.HELD),
-        ),
-        "forms-and-case-writes/advanced-open-relationship-from-a-question-on-a-chosen-case": (
+            # Any bind type: HQ's build binds the relationship to the answer whatever its type
+            # (``xform.py::XForm._create_casexml_advanced``).
+            refused("app", integer_relationship, relationship, relationship_place),
             refused("app", named_relationship, relationship, relationship_place),
+            refused("app", named_integer_relationship, relationship, relationship_place),
+            refused("app", named_choice_relationship, relationship, relationship_place),
             accepted("app", finite_relationship, relationship, relationship_place, standing=manifest_usage.HELD),
+            accepted("app", unrestricted_relationship, relationship, relationship_place,
+                     standing=manifest_usage.HELD),
         ),
         "forms-and-case-writes/basic-update-key-with-an-unaddressable-uncased-letter": (
             refused("app", own_update("n名字"), update_map, updates),

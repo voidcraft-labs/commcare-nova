@@ -4157,14 +4157,21 @@ def _open_relationship_from_text_or_choice_answer(at, form, loads, opens, action
         if link.get("tag") not in choices or link.get("relationship") != "question" or not path or xform.in_repeat(path):
             continue
         controls = xform.question_controls(path)
-        bind = xform.bind(path)
-        if (bind is not None and _vellum_type(bind.get("type") or "string") == "string"
-                and len(controls) == 1 and _local(controls[0]) in ("input", "select1")):
+        if (len(controls) == 1 and _local(controls[0]) in ("input", "select1")
+                and not _open_relationship_from_unrestricted_text(at, form, loads, opens, action, link)
+                and not _open_relationship_from_constrained_text(at, form, loads, opens, action, link)):
             return True
     return False
 
 
 open_relationship_from_text_or_choice_answer = _advanced_reader(_open_relationship_from_text_or_choice_answer)
+open_relationship_from_text_or_choice_answer.__doc__ = """
+``forms-and-case-writes/advanced-open-relationship-from-text-or-choice-answer``: an open action's index to a
+selected case whose ``relationship`` is ``question`` and whose ``relationship_question`` is one ``input`` or
+``select1`` outside any repeat, whatever its bind's type, under any link name and on any open condition. HQ's build
+binds the index's ``@relationship`` to the answer and the create's ``owner_id`` to whether it is ``extension``
+(``xform.py::XForm._create_casexml_advanced``), whatever the question. The root case-name Text the
+``...-from-unrestricted-text`` and ``...-from-constrained-text`` classes take is theirs."""
 
 
 def _open_relationship_from_constrained_text(at, form, loads, opens, action, index):
@@ -4208,35 +4215,6 @@ def _open_relationship_from_constrained_text(at, form, loads, opens, action, ind
 
 
 open_relationship_from_constrained_text = _advanced_reader(_open_relationship_from_constrained_text)
-
-
-def _question_relationship_to_chosen_load(at, form, loads, opens, action, index):
-    if (_is_load(action, loads) or action.get("repeat_context") or at.app.doc.get("case_sharing")
-            or "owner_id" in (action.get("case_properties") or {})):
-        return False
-    xform = at.app.xform(form)
-    if xform is None:
-        return None
-    chosen = {load.get("case_tag") for load in loads if not _auto_selected(load) and not _from_fixture(load)}
-    opened = {other.get("case_tag") for other in opens}
-    earlier_open = False
-    for candidate in _indices(action, loads):
-        target = candidate.get("tag")
-        if earlier_open:
-            return False
-        earlier_open = target in opened
-        if (index is not None and candidate is not index) or target not in chosen or candidate.get("relationship") != "question":
-            continue
-        path = candidate.get("relationship_question") or ""
-        controls = xform.question_controls(path)
-        if (not xform.in_repeat(path) and len(controls) == 1 and _local(controls[0]) in ("input", "select1")
-                and not _open_relationship_from_unrestricted_text(at, form, loads, opens, action, candidate)
-                and not _open_relationship_from_constrained_text(at, form, loads, opens, action, candidate)):
-            return True
-    return False
-
-
-question_relationship_to_chosen_load = _advanced_reader(_question_relationship_to_chosen_load)
 
 
 def _question_relationship_to_open_action(at, form, loads, opens, action, index):
@@ -18486,7 +18464,6 @@ POSITIVE_VALUE_CLASSES = {
         open_relationship_from_constrained_text
     ),
     "forms-and-case-writes/advanced-open-relationship-from-unrestricted-text": open_relationship_from_unrestricted_text,
-    "forms-and-case-writes/advanced-open-relationship-from-a-question-on-a-chosen-case": question_relationship_to_chosen_load,
     "menus-and-case-lists/lookup-extra-with-a-fixed-integer-sum": lookup_with_native_integer_sum,
     "menus-and-case-lists/lookup-extras-explicit-evaluation": lookup_with_forced_extras,
     "menus-and-case-lists/lookup-extras-ordered-protocol-rows": lookup_with_ordered_protocol_rows,
