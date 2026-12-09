@@ -10261,6 +10261,76 @@ def _connect_activities():
     }
 
 
+def _grouped_root_child_shapes():
+    """A visit menu whose case list groups its tiles by parent, its first form a follow-up, with a household menu
+    under it (``groupedRootChildFixture.ts``, built as HQ builds it). Beside a registration the root lists its forms
+    with no case chosen, so the child's carried group of parents reads a case no step chose
+    (``TileGroupingRuntimeTest``); alone, the root asks for the visit first; a child showing its form in the root's
+    screen keeps the root forms first too."""
+    group = ("join(' ', distinct-values(instance('casedb')/casedb/case[@case_id = "
+             "instance('commcaresession')/session/data/case_id]/index/parent))")
+    several = ("join(' ', distinct-values(instance('casedb')/casedb/case[selected(join(' ', "
+               "instance('selected_cases')/results/value), @case_id)]/index/parent))")
+    session = '<instance id="casedb" src="jr://instance/casedb"/><instance id="commcaresession" src="jr://instance/session"/>'
+    chosen = '<instance id="casedb" src="jr://instance/casedb"/><instance id="selected_cases" src="jr://instance/selected-entities/selected_cases"/>'
+
+    def suite(menus, *, multiple=False):
+        case, function, instances = (
+            ("selected_cases", several, chosen) if multiple else ("case_id", group, session)
+        )
+        tag = 'instance-datum max-select-value="10"' if multiple else "datum"
+        visits = "instance('casedb')/casedb/case[@case_type='visit']"
+        households = "instance('casedb')/casedb/case[@case_type='household']"
+        return f"""<suite>
+            <entry><command id="m0-f0"/>{instances}<session>
+              <{tag} id="{case}" nodeset="{visits}" value="./@case_id"/>
+              <datum id="{case}_parent_ids" function="{function}"/>
+            </session></entry>
+            <entry><command id="m0-f1"/><session><datum id="case_id_new_visit_0" function="uuid()"/></session></entry>
+            <entry><command id="m1-f0"/>{instances}<session>
+              <datum id="{case}_parent_ids" function="{function}"/>
+              <datum id="case_id_household" nodeset="{households}" value="./@case_id"/>
+            </session></entry>
+            {menus}
+            </suite>""".encode()
+
+    def use(shape, menus, *, registration=True, multiple=False):
+        forms = [{"doc_type": "Form", "unique_id": "visit", "requires": "case"}]
+        if registration:
+            forms.append({"doc_type": "Form", "unique_id": "register", "requires": "none"})
+        short = {
+            "case_tile_template": "custom",
+            "case_tile_group": {"doc_type": "CaseTileGroupConfig", "index_identifier": "parent", "header_rows": 1},
+        }
+        root = _detail_module(short=short, unique_id="visits", case_type="visit", forms=forms)
+        child = _module(
+            [{"doc_type": "Form", "unique_id": "check", "requires": "case"}],
+            unique_id="households", case_type="household", root_module_id="visits",
+        )
+        sources = {"visit": _form(data="<note/>"), "check": _form(data="<remark/>")}
+        if registration:
+            sources["register"] = _form(data="<name/>")
+        app = _with_forms(_app([root, child]), **sources)
+        return shape(
+            "app", app, "schema:CaseTileGroupConfig.index_identifier",
+            "/modules/0/case_details/short/case_tile_group/index_identifier",
+            entry_suites=(suite(menus, multiple=multiple),),
+        )
+
+    beside = '<menu id="m0"><command id="m0-f0"/><command id="m0-f1"/></menu><menu id="m1" root="m0"><command id="m1-f0"/></menu>'
+    alone = '<menu id="m0"><command id="m0-f0"/></menu><menu id="m1" root="m0"><command id="m1-f0"/></menu>'
+    above = '<menu id="m0"><command id="m0-f0"/></menu><menu id="m0"><command id="m1-f0"/></menu>'
+    return {
+        "menus-and-case-lists/child-menu-reading-a-grouped-root-case-its-root-never-asks-for": (
+            use(refused, beside),
+            use(refused, beside, multiple=True),
+            use(refused, above, registration=False),
+            use(accepted, alone, registration=False),
+            use(accepted, alone, registration=False, multiple=True),
+        ),
+    }
+
+
 def _case_list_lookup_shapes():
     valid = {
         "lookup_enabled": True,
@@ -11107,6 +11177,7 @@ SHAPES = {
     **_android_callout_shapes(),
     **_lookup_count_shapes(),
     **_case_list_lookup_shapes(),
+    **_grouped_root_child_shapes(),
     **_connect_activities(),
     **_questions(),
     **_settings_and_forms(),

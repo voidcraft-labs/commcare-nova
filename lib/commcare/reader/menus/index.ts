@@ -16,6 +16,7 @@ import {
 } from "@/lib/domain";
 import { NO_ENTRIES } from "@/lib/domain/records";
 import { caseListMenuItemLabelUnit } from "../../emissionPlan";
+import type { ValidationError } from "../../validator/errors";
 import { validEntryPoints } from "../../validator/rules/app";
 import {
 	firstMenuSharedCaseFrames,
@@ -95,7 +96,7 @@ const CLAIMS = defineClaims("menus", {
 	),
 	groupedRootCaseNotChosen: refuse(
 		"menus-and-case-lists/child-menu-reading-a-grouped-root-case-its-root-never-asks-for",
-		null,
+		"schema:CaseTileGroupConfig.index_identifier",
 	),
 }) satisfies Record<string, Claim>;
 
@@ -122,36 +123,57 @@ export function readMenus(ctx: ReadContext, app: DraftApp): void {
  * menu whose case list groups its cases where no menu on the way asks for
  * that case (`validator/rules/groupedRootCase.ts::groupedRootCaseNeverChosen`):
  * HQ's build carries the root's group datum into the child's entries, and
- * CommCare stops as the worker chooses the child menu; that finding stands
- * at the child menu.
+ * CommCare stops as the worker chooses the child menu (or, where it shows its
+ * forms in the root's screen, one of those forms); that finding stands at
+ * the child menu.
  */
 export function readRootSelectionsTaken(ctx: ReadContext, app: DraftApp): void {
-	let taken: readonly { readonly formUuid?: string }[];
-	let unchosen: readonly { readonly moduleUuid?: string }[];
+	let doc: ReturnType<typeof provisionalDocument>;
 	try {
-		const doc = provisionalDocument(ctx);
-		taken = rootSelectionTakesNewCase(doc, {
-			kind: "unavailable",
-		}).map((error) => ({ formUuid: error.location.formUuid }));
-		unchosen = groupedRootCaseNeverChosen(doc, { kind: "unavailable" }).map(
-			(error) => ({ moduleUuid: error.location.moduleUuid }),
-		);
+		doc = provisionalDocument(ctx);
 	} catch (error) {
 		rethrowWorkStop(error);
-		// A document the projection cannot walk is the entry facts' to report.
 		return;
 	}
-	for (const { formUuid } of taken) {
+	// Each rule is walked on its own, so a document one projection cannot
+	// walk keeps the other's finding.
+	for (const {
+		location: { formUuid },
+	} of walked(() => rootSelectionTakesNewCase(doc, { kind: "unavailable" }))) {
 		const form = app.modules
 			.flatMap((module) => module.forms)
 			.find((one) => one.uuid === formUuid);
 		if (form !== undefined)
 			ctx.accounting.finding(CLAIMS.newCaseTakesRootCase, form.place);
 	}
-	for (const { moduleUuid } of unchosen) {
-		const module = app.modules.find((one) => one.uuid === moduleUuid);
-		if (module !== undefined)
-			ctx.accounting.finding(CLAIMS.groupedRootCaseNotChosen, module.place);
+	for (const { location, details } of walked(() =>
+		groupedRootCaseNeverChosen(doc, { kind: "unavailable" }),
+	)) {
+		const module = app.modules.find((one) => one.uuid === location.moduleUuid);
+		const root = app.modules.find(
+			(one) => one.uuid === details?.rootModuleUuid,
+		);
+		if (module === undefined || root === undefined) continue;
+		// The finding stands at the child menu that cannot open; the class is
+		// the root's grouping, which the lane reads at its index identifier.
+		ctx.accounting.findingAt(
+			CLAIMS.groupedRootCaseNotChosen,
+			module.place,
+			`${root.json.pointer}/case_details/short/case_tile_group/index_identifier`,
+		);
+	}
+}
+
+/** A rule's findings; none where the projection cannot walk the document,
+ *  which is the entry facts' to report. */
+function walked(
+	rule: () => readonly ValidationError[],
+): readonly ValidationError[] {
+	try {
+		return rule();
+	} catch (error) {
+		rethrowWorkStop(error);
+		return [];
 	}
 }
 
