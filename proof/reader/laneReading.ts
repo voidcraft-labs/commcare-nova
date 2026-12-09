@@ -42,6 +42,7 @@ import {
 	knownCaseTypesOf,
 	knownLanguageCodesOf,
 	knownPositionedCaseOperationIdsOf,
+	knownUnwrittenSearchIndexingOf,
 	type ReadDraft,
 	type ReaderInput,
 	type ReaderLookupCatalog,
@@ -149,6 +150,13 @@ export interface LaneReadInput {
 	 *  paths of a base's held files under `hqAuthored` (`storedDocument`). Absent for a base's first reading,
 	 *  which has no document yet. */
 	readonly document?: unknown;
+	/** A read back's: the overlay keys of the publish of Nova's that left the state read (the corpus's
+	 *  `<import>.ownership.json`, `proof/checks/proof6.py::publish_ownership`), which production's re-read
+	 *  is told from the deployment's baseline (`lib/deployment/hqChanges/readings.ts`). Absent where no
+	 *  publish of Nova's left it, which tells the reading nothing. */
+	readonly ownership?: {
+		readonly profileCustomProperties: readonly string[];
+	};
 	/** HQ's answers, as the unit recorded them or `proof/hq-apps/` retains them. */
 	readonly source: RetainedHqAnswer;
 	readonly application: RetainedHqAnswer;
@@ -1049,6 +1057,15 @@ async function readBack(
 	const { doc } = stored;
 	const files = mediaIndexOf(stored, input.servedMedia);
 	const levels = levelsAsPublished(doc);
+	/* The source read is what HQ held after that publish, as a baseline is. */
+	const unwrittenSearchIndexing =
+		input.ownership === undefined
+			? undefined
+			: knownUnwrittenSearchIndexingOf(
+					doc,
+					input.ownership.profileCustomProperties,
+					source,
+				);
 	const readerInput: ReaderInput = {
 		appId: input.appId,
 		target: {
@@ -1087,6 +1104,9 @@ async function readBack(
 		knownParentPathSearchNames: knownParentPathSearchNamesOf(doc),
 		knownPositionedCaseOperationIds: knownPositionedCaseOperationIdsOf(doc),
 		knownLanguageCodes: knownLanguageCodesOf(doc),
+		...(unwrittenSearchIndexing !== undefined && {
+			knownUnwrittenSearchIndexing: unwrittenSearchIndexing,
+		}),
 	};
 	const discovery = sourceFactoryReads({
 		creds,

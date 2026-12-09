@@ -192,14 +192,31 @@ def _stored(document, *, edit):
     return document.document
 
 
-def read_back_input(document, reads, stored):
+def read_back_input(document, reads, stored, *, ownership=None):
+    """The ``LaneReadInput`` of a read back of ``stored`` over one recorded read. ``ownership`` is the overlay keys
+    of the publish of Nova's that left the state read (``corpus.Captured.ownership``), which production's re-read
+    is told from the deployment's baseline (``lib/deployment/hqChanges/readings.ts``); None where no publish of
+    Nova's left it, which tells the reading nothing."""
     return {
         "appId": app_id(document),
         "document": stored,
         **_answers(reads),
+        **({"ownership": ownership} if ownership is not None else {}),
         "identity": "match",
         "claims": "counts",
     }
+
+
+def publish_ownership(document, name, state):
+    """The overlay keys of the import of Nova's whose app HQ holds at ``state`` under configuration ``name``
+    (``corpus.Captured.ownership``): the first publish's content at A, the republish at B, the edit's update at
+    B-edit; None for an A HQ made (``hq-authored``), which no publish of Nova's left."""
+    if state == "B-edit":
+        captured = document.edit.exports[name].update
+    else:
+        export = document.exports[name]
+        captured = export.republish if state == "B" else export.content
+    return None if captured is None else captured.ownership
 
 
 def structural(path) -> tuple[str, str]:
@@ -342,7 +359,7 @@ def requests_for(document, records):
             request = {
                 "id": request_id,
                 "mode": "read-back",
-                "input": read_back_input(document, reads, stored),
+                "input": read_back_input(document, reads, stored, ownership=publish_ownership(document, name, state)),
                 "expected": stored["doc"],
                 "canon": canon,
             }
@@ -488,7 +505,10 @@ def saved_requests(document, records):
         request = {
             "id": f"{document.id}@{name}@{SAVED}",
             "mode": "read-back",
-            "input": {**read_back_input(document, reads, stored), "servedMedia": reads["media"]},
+            "input": {
+                **read_back_input(document, reads, stored, ownership=publish_ownership(document, name, "A")),
+                "servedMedia": reads["media"],
+            },
             "expected": reading["doc"],
             "canon": True,
         }
