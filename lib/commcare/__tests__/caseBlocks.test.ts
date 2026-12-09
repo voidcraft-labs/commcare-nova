@@ -307,6 +307,26 @@ it("states a yes-or-no question's own truth as a close condition", () => {
 	});
 });
 
+it.each(["household.ref", "café"])(
+	"names a child's index element %s, an XML name HQ keeps as the reference ID",
+	(referenceId) => {
+		// HQ's build names the index element by `reference_id`, and Core reads
+		// a dotted or non-ASCII XML name there, so Nova's block does too.
+		const actions = emptyFormActions();
+		actions.open_case.condition = alwaysCondition();
+		actions.open_case.name_update.question_path = "/data/patient_name";
+		actions.subcases = [{ ...subcase(), reference_id: referenceId }];
+		const output = read(addCaseBlocks(host(), actions, "patient"));
+		const visit = child(child(output.data, "subcase_0"), "case");
+		expect(child(child(visit, "index"), referenceId).attribs).toEqual({
+			case_type: "patient",
+		});
+		expect(output.bind(`/data/subcase_0/case/index/${referenceId}`)).toEqual(
+			expect.objectContaining({ calculate: "/data/case/@case_id" }),
+		);
+	},
+);
+
 it("joins parent and child create IDs, merges name requirements, and guards child property writes", () => {
 	const actions = emptyFormActions();
 	actions.open_case.condition = alwaysCondition();
