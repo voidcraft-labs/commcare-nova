@@ -12,6 +12,8 @@ lib/commcare/surface/__tests__ proof/ci/__tests__/manifestReaders.test.ts
 lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.keys.test.ts lib/commcare/reader/caseManagement/__tests__/operationReadBack.test.ts
 lib/commcare/reader/search/__tests__/promptRefusals.test.ts lib/commcare/reader/search/__tests__/settings.test.ts lib/commcare/reader/search/__tests__/nativeFilters.test.ts lib/commcare/reader/__tests__/claimsBindManifest.test.ts
 lib/commcare/surface/__tests__ lib/publish/__tests__/hqFindings.test.ts lib/publish/__tests__/hqFindingCopy.test.ts lib/commcare/validator/rules/case-list/__tests__/searchInputReservedName.test.ts
+lib/commcare/reader/expressions/__tests__/caseListLookupCount.test.ts lib/commcare/reader/menus/__tests__/navMedia.test.ts lib/publish/__tests__/hqFindingCopy.test.ts lib/commcare/reader/caseManagement/__tests__/linkedRecordExamples.test.ts
+lib/commcare/surface/__tests__
 lib/commcare/reader/__tests__/targetedReadBack.test.ts
 lib/preview/engine/__tests__/searchResultReceipt.postgres.test.ts
 lib/commcare/reader/__tests__/canon.test.ts lib/commcare/reader/__tests__/canonicalRowsKeepExport.test.ts lib/commcare/reader/__tests__/assemble.test.ts lib/commcare/reader/xform/__tests__/generated.test.ts
@@ -122,7 +124,6 @@ lib/commcare/surface/__tests__/entryCoverage.test.ts
 proof/ci/__tests__/manifestReaders.test.ts
 lib/publish/__tests__/hqFindingCopy.test.ts
 lib/commcare/reader/__tests__/claimsBindManifest.test.ts
-lib/commcare/surface/__tests__
 lib/commcare/__tests__/searchEmission.test.ts
 lib/domain/__tests__/modules.test.ts
 lib/commcare/validator/rules/case-list/__tests__

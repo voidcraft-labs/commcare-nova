@@ -4179,6 +4179,75 @@
 		]
 	},
 	{
+		"id": "hq-advanced/opening-value-reads-the-companion-lookup-counts-by-another-path",
+		"base": "hq-advanced",
+		"entry": "expressions-and-data/session-data-fingerprintquery",
+		"standing": "not-yet",
+		"place": {
+			"kind": "form",
+			"menu": 1,
+			"form": 0,
+			"menuName": "Member visits",
+			"name": "Untitled Form"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/1/forms/0/arbitrary_datums",
+			"value": [
+				{
+					"doc_type": "ArbitraryDatum",
+					"datum_id": "lookup_results",
+					"datum_function": "count(instance('commcaresession')/session/data[1]/fingerprintquery)"
+				}
+			]
+		}
+	},
+	{
+		"id": "hq-advanced/link-reads-the-counts-beside-an-opening-value-named-for-them",
+		"base": "hq-advanced",
+		"entry": "expressions-and-data/companion-lookup-values",
+		"change": {
+			"op": "named",
+			"name": "link_reads_the_counts_beside_an_opening_value_named_for_them"
+		},
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [1, 0]
+					}
+				],
+				"pointer": "/formLinks/0/condition/left/via",
+				"value": {
+					"kind": "case-list-lookup-counts",
+					"includesOpeningValue": true
+				}
+			}
+		]
+	},
+	{
+		"id": "hq-advanced/link-reads-the-opening-value-named-for-the-companion-slot",
+		"base": "hq-advanced",
+		"entry": "expressions-and-data/fingerprintquery-as-an-opening-value",
+		"change": {
+			"op": "named",
+			"name": "link_reads_the_opening_value_named_for_the_companion_slot"
+		},
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [1, 0]
+					}
+				],
+				"pointer": "/formLinks/0/condition/left/via/term/datum/kind",
+				"value": "entry-value"
+			}
+		]
+	},
+	{
 		"id": "hq-advanced/product-details",
 		"base": "hq-advanced",
 		"entry": "menus-and-case-lists/advancedmodule-product-details-differing-from-the-default",
@@ -28704,6 +28773,27 @@
 		]
 	},
 	{
+		"id": "hq-media/translation-overrides-a-menu-icon-with-an-empty-first-line",
+		"base": "hq-media",
+		"entry": "application-and-settings/translations-generated-navigation-unresolved-icon-address",
+		"change": {
+			"op": "named",
+			"name": "menu_icon_override_with_an_empty_first_line"
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/mediaByLanguage/eng/iconAddressOverride",
+				"value": "\rjr://file/commcare/image/module0_en.png"
+			}
+		]
+	},
+	{
 		"id": "hq-media/translation-names-a-menu-icon-holding-a-nul",
 		"base": "hq-media",
 		"entry": "application-and-settings/translations-generated-navigation-file-not-packaged",
@@ -28715,6 +28805,24 @@
 			"value": {
 				"en": {
 					"modules.m0.icon": "jr://file/commcare/image/data/animal\u0000name.png"
+				}
+			}
+		}
+	},
+	{
+		"id": "hq-media/translation-names-a-menu-icon-that-is-no-web-address",
+		"base": "hq-media",
+		"entry": "application-and-settings/translations-generated-navigation-file-not-packaged",
+		"standing": "not-yet",
+		"place": {
+			"kind": "app"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/translations",
+			"value": {
+				"en": {
+					"modules.m0.icon": "https://"
 				}
 			}
 		}
@@ -32370,6 +32478,31 @@
 				"pointer": "/formLinks/0/condition/left/via",
 				"value": {
 					"kind": "case-list-lookup-counts"
+				}
+			}
+		]
+	},
+	{
+		"id": "hq-menus/link-reads-the-companion-lookup-counts-by-position",
+		"base": "hq-menus",
+		"entry": "expressions-and-data/companion-lookup-counts",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/1/forms/0/form_links/0/xpath",
+			"value": "instance('commcaresession')/session/data/fingerprintquery[1] > 0"
+		},
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [1, 0]
+					}
+				],
+				"pointer": "/formLinks/0/condition/left",
+				"value": {
+					"kind": "case-list-lookup-counts",
+					"position": 1
 				}
 			}
 		]

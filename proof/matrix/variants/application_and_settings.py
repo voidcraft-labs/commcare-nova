@@ -128,6 +128,24 @@ def menu_icon_override_naming_a_pruned_map_key(authoring, app_id):
         assert pruned not in app.all_media_paths()
 
 
+def menu_icon_override_with_an_empty_first_line(authoring, app_id):
+    """The English menu icon holds nothing before a carriage return, then a mapped path."""
+    from proof.checks.compare.app_strings import parse_app_strings
+    from proof.hq import operations
+
+    app = operations.held_app(authoring.state, app_id)
+    [path] = [value for value in app.modules[0].media_image.values() if value]
+    key = "modules.m0.icon"
+    value = "\r" + path
+    ops.set_json(authoring, app_id, "/translations", {"en": {key: value}})
+    with authoring.step("variant:menu-icon-empty-first-line-source"):
+        app = operations.held_app(authoring.state, app_id)
+        assert app.modules[0].uses_image()
+        # HQ writes the carriage return as stored; Core ends the line there and defines no string.
+        assert f"\n{key}={value}\n" in "\n" + app.create_app_strings("en")
+        assert parse_app_strings(app.create_app_strings("default"))[key] == value
+
+
 def menu_audio_override_with_only_a_map_entry(authoring, app_id):
     """A spoken menu title points at a mapped recording no ordinary carrier keeps."""
     from proof.hq import operations

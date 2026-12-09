@@ -1397,3 +1397,51 @@ def has_own_property_table(authoring, app_id):
 def proto_table_read_by_a_form(authoring, app_id):
     """A table tagged ``__proto__`` a form reads, whose declaration HQ's form builder drops (finding 79)."""
     _table_read_by_a_form(authoring, app_id, "__proto__", "proto-table")
+
+
+def _link_beside_an_opening_value_named_fingerprintquery(authoring, app_id):
+    """The advanced form of Member visits keeps an opening value named ``fingerprintquery`` and links back to
+    itself when the companion slot holds more than one node. Core evaluates the link after the opening value is
+    computed, so the slot holds the value first and any lookup counts after it (``SessionInstanceBuilder.addDatums``
+    before ``addUserQueryData``)."""
+    form = "/modules/1/forms/0"
+    ops.set_json(
+        authoring,
+        app_id,
+        f"{form}/arbitrary_datums",
+        [{"doc_type": "ArbitraryDatum", "datum_id": "fingerprintquery", "datum_function": "'Clinic A'"}],
+    )
+    ops.set_json(authoring, app_id, f"{form}/post_form_workflow", "form")
+    ops.set_json(
+        authoring,
+        app_id,
+        f"{form}/form_links",
+        [
+            {
+                "doc_type": "FormLink",
+                "xpath": f"count({SESSION}/data/fingerprintquery) > 1",
+                "form_id": {"$form": [1, 0]},
+                "form_module_id": {"$menu": 1},
+                "module_unique_id": None,
+                "datums": [],
+            }
+        ],
+    )
+
+
+def link_reads_the_opening_value_named_for_the_companion_slot(authoring, app_id):
+    """The link of ``_link_beside_an_opening_value_named_fingerprintquery`` on an entry whose lists offer no
+    companion lookup: the slot holds the opening value alone."""
+    _link_beside_an_opening_value_named_fingerprintquery(authoring, app_id)
+
+
+def link_reads_the_counts_beside_an_opening_value_named_for_them(authoring, app_id):
+    """The link of ``_link_beside_an_opening_value_named_fingerprintquery`` where Member visits' list offers a
+    companion lookup, whose counts follow the opening value in the slot."""
+    short = "/modules/1/case_details/short"
+    ops.set_json(authoring, app_id, f"{short}/lookup_enabled", True)
+    ops.set_json(authoring, app_id, f"{short}/lookup_action", "org.nova.proof.CASE_LOOKUP")
+    ops.set_json(authoring, app_id, f"{short}/lookup_name", "Find a member")
+    ops.set_json(authoring, app_id, f"{short}/lookup_extras", [{"key": "mode", "value": "'members'"}])
+    ops.set_json(authoring, app_id, f"{short}/lookup_responses", [{"key": "first"}])
+    _link_beside_an_opening_value_named_fingerprintquery(authoring, app_id)

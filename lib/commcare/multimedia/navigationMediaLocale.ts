@@ -102,7 +102,11 @@ export function navigationMediaLocale(
 			else if (earliest !== undefined) selected?.(earliest, "ordinary");
 			return value;
 		}
-		const address = defaultTableText(value.address.split("\r", 1)[0]);
+		// HQ's loader splits lines on line feeds alone, so a carriage return
+		// and what follows it stay in the merged value
+		// (`commcare_translations.py::load`); Core then reads only its first
+		// line (`proof/hq/test_generated_navigation_media.py`).
+		const address = defaultTableText(value.address);
 		if (address !== "") return { address };
 		blank = { address };
 	}

@@ -2089,7 +2089,9 @@ describe("an override of a generated media key in `translations`", () => {
 				localeFileText(table, parts.retainedMediaAddressLocales),
 			).get(key);
 		expect(read(parts.tables.en)).toBeUndefined();
-		expect(read(parts.tables.default)).toBe(read(parts.tables.es));
+		// HQ's default table keeps the first build language's value whole, so
+		// Core reads no icon there either (proof/hq/test_generated_navigation_media.py).
+		expect(read(parts.tables.default)).toBeUndefined();
 	});
 
 	// Postgres text holds no NUL, so neither reading keeps an address that holds one.
@@ -2149,6 +2151,22 @@ describe("an override of a generated media key in `translations`", () => {
 			"application-and-settings/translations-generated-navigation-file-not-packaged",
 		]);
 	});
+
+	// A value that starts as a web address but does not parse is neither an
+	// address the reading keeps nor a file it packages: it stays not yet held
+	// under the same entry as a NUL and a left-out ordinary file.
+	it.each(["https://", "http://a b"])(
+		"leaves an icon override %j that is no address and no packaged file not yet held",
+		async (value) => {
+			const outcome = await readWithMedia(app(), (json) => {
+				json.modules[0].media_image = { en: MENU_ICON, es: MENU_ICON };
+				overriding(json, { "modules.m0.icon": value });
+			});
+			expect(findings(outcome)).toEqual([
+				"application-and-settings/translations-generated-navigation-file-not-packaged",
+			]);
+		},
+	);
 
 	it.each([
 		"not-an-installation-file",
@@ -3161,9 +3179,13 @@ describe("an override of a generated media key in `translations`", () => {
 		},
 	);
 
-	it.each([" ", " \r", " \rworker note"])(
-		"uses the next nonblank icon in the default locale (%j)",
-		async (raw) => {
+	it.each([
+		[" ", true],
+		[" \r", true],
+		[" \rworker note", false],
+	] as const)(
+		"uses the next nonblank icon in the default locale only for a value HQ reads as blank (%j)",
+		async (raw, blank) => {
 			const key = "modules.m0.icon";
 			const result = await readWithMedia(app(), (source) => {
 				source.langs = ["en", "es", "fr"];
@@ -3189,11 +3211,16 @@ describe("an override of a generated media key in `translations`", () => {
 				readLocaleFileAsCore(
 					localeFileText(table, parts.retainedMediaAddressLocales),
 				).get(key);
-			expect(read(parts.tables.default)).toBe(read(parts.tables.es));
+			// HQ writes a value Python reads as blank as one non-breaking space and
+			// its default merge passes over it; any other value it keeps whole,
+			// and Core reads nothing from a first line that holds only spaces.
+			expect(read(parts.tables.default)).toBe(
+				blank ? read(parts.tables.es) : undefined,
+			);
 			expect(
 				previewNavigationMedia(doc, "fra", undefined, "android").projected(menu)
 					.icon,
-			).toBe(testMediaAssetId("other-icon"));
+			).toBe(blank ? testMediaAssetId("other-icon") : undefined);
 		},
 	);
 
