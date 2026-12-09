@@ -15,6 +15,7 @@ from proof.hq.test_case_processing import _case, _submission
 from proof.matrix import ops, registry
 from proof.matrix.authoring import Authoring
 from proof.matrix.bases.hq_case_management import BASE as CASE_MANAGEMENT
+from proof.matrix.bases.hq_questions import ROUNDS_QUERY
 from proof.observe.build import arrange
 from proof.observe.hqside import _patched
 from proof.observe.sessions import admitted, unmarked_submission
@@ -921,9 +922,9 @@ def test_a_root_case_change_reads_the_filtered_generated_case_in_a_repeat(
 
 
 # The outer repeat of ``nested_worker_survey``: two counted rows, rows the worker adds, or a model iteration over
-# the case list's households (``NESTED_OUTER_QUERY``), whose rows the form builder counts itself.
+# every case the worker's device holds (``ROUNDS_QUERY``, the lane's model-iteration query), whose rows the form
+# builder counts itself.
 NESTED_OUTER = ("counted", "added", "model")
-NESTED_OUTER_QUERY = "instance('casedb')/casedb/case[@case_type = 'household']/@case_id"
 
 
 def nested_worker_survey(state, driver, base, managed, outer="counted"):
@@ -932,7 +933,7 @@ def nested_worker_survey(state, driver, base, managed, outer="counted"):
     inner count asked as ``/data/count``; with ``managed``, a Basic ``usercase_update`` saving
     ``/data/final_note`` to ``visits`` after them. The outer repeat (``NESTED_OUTER``) is ``households`` of two
     counted rows, ``households`` of the rows the worker adds, or the model iteration ``households`` whose rows
-    ``item`` are the household cases the worker holds (``Vellum/src/modeliteration.js``, as
+    ``item`` are the cases the worker's device holds (``Vellum/src/modeliteration.js``, as
     ``proof/matrix/bases/hq_questions.py::_model_iteration`` writes one). The author, the app's id and the form."""
     from corehq.apps.app_manager.models import ConditionalCaseUpdate, FormActionCondition, UpdateCaseAction
 
@@ -955,7 +956,7 @@ def nested_worker_survey(state, driver, base, managed, outer="counted"):
             '<bind nodeset="/data/households/@current_index" calculate="count(/data/households/item)"/>'
             f'<bind nodeset="{rows}"/>'
             '<setvalue event="xforms-ready" ref="/data/households/@ids"'
-            f' value="join(\' \', {NESTED_OUTER_QUERY})"/>'
+            f' value="join(\' \', {ROUNDS_QUERY})"/>'
             '<setvalue event="xforms-ready" ref="/data/households/@count"'
             ' value="count-selected(/data/households/@ids)"/>'
             f'<setvalue event="jr-insert" ref="{rows}/@index" value="int(/data/households/@current_index)"/>'

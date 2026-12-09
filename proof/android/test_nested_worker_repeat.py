@@ -5,8 +5,8 @@ HQ's pages and saved in HQ's form builder, updates the worker's record (``visits
 ``<outer row>-<inner row>``) in each row of a counted repeat inside a repeat of two rows, and in its
 ``before-basic`` shape a Basic ``usercase_update`` then saves ``final_note`` to the same property, also where the
 worker leaves that note blank. The outer repeat is also one whose rows the worker adds (two of them) and a model
-iteration over the worker's two household cases, each row of which holds the counted repeat (``NESTED_OUTER``). Installed from
-HQ's release on a device whose network is HQ's views, the worker answers the inner count, finishes and sends the
+iteration over every case the device holds (the worker's two households among them, read by the query Nova
+reads), each row of which holds the counted repeat (``NESTED_OUTER``). Installed from HQ's release on a device whose network is HQ's views, the worker answers the inner count, finishes and sends the
 form: the instance Android sent holds one block of the worker's own record per live inner row of every outer row,
 in form order, then the Basic block, and HQ's receiver keeps the last value sent. With no inner row the form
 sends no authored block. The same holds on the app as HQ made it and after Nova brings it in and publishes it
@@ -26,7 +26,7 @@ from proof.android import observe
 from proof.editors.test_first_advanced_parent_write import republish_linked_form
 from proof.editors.test_save_to_case_worker_condition import nested_worker_survey
 from proof.formplayer import hq as formplayer
-from proof.formplayer.test_nested_worker_repeat import nested_worker_database
+from proof.formplayer.test_nested_worker_repeat import nested_worker_database, outer_rows
 from proof.hq.check import hq_check
 from proof.hq.configuration import Configuration
 from proof.matrix.bases import _pages
@@ -43,6 +43,7 @@ CASE = "{http://commcarehq.org/case/transaction/v2}"
     pytest.param(False, "counted", id="authored-only"),
     pytest.param(True, "counted", id="before-basic"),
     pytest.param(True, "added", id="before-basic-added-outer-rows"),
+    pytest.param(True, "model", id="before-basic-model-iteration-outer"),
 ])
 def test_android_submits_each_nested_worker_update_in_form_order(
     hq, editor_driver, android_walk_evidence, managed, outer,
@@ -80,7 +81,8 @@ def test_android_submits_each_nested_worker_update_in_form_order(
                     assert len(sent) == len(stored) == 1, observed[branch]
                     assert stored[0]["form"]["normal"], observed[branch]
                     blocks = list(etree.fromstring(sent[0]).iter(f"{CASE}case"))
-                    expected = [f"{row}-{inner}" for row in range(2) for inner in range(count)]
+                    rows = outer_rows(etree.fromstring(sent[0]), outer)
+                    expected = [f"{row}-{inner}" for row in range(rows) for inner in range(count)]
                     if managed:
                         expected.append(final_note)
                     assert [block.get("case_id") for block in blocks] == [served.usercase_id] * len(expected), (

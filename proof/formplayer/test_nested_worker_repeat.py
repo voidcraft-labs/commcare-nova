@@ -4,8 +4,9 @@ Contract: a survey made in HQ's pages, its form saved in HQ's form builder, upda
 (``visits``, ``<outer row>-<inner row>``) in each row of a counted repeat inside a repeat of two rows
 (``proof/editors/test_save_to_case_worker_condition.py::nested_worker_survey``), and in its ``before-basic``
 shape a Basic ``usercase_update`` then saves ``final_note`` to the same property. The outer repeat is also one
-whose rows the worker adds (two of them) and a model iteration over the worker's two household cases, each row of
-which holds the counted repeat (``NESTED_OUTER``). On Formplayer's own
+whose rows the worker adds (two of them) and a model iteration over every case the device holds (the worker's
+two households among them, read by the query Nova reads), each row of which holds the counted repeat
+(``NESTED_OUTER``). On Formplayer's own
 application, served by HQ's views, the worker answers the inner count and submits: the instance holds one block
 of the worker's own record per live inner row of every outer row, in form order, then the Basic block, and HQ's
 case processing keeps the last value sent. With no inner row the form sends no authored block, and the worker's
@@ -38,19 +39,35 @@ CASE = "{http://commcarehq.org/case/transaction/v2}"
 STAMP = "2025-12-01T08:00:00.000Z"
 
 
+HOUSEHOLDS = ("nested-household-a", "nested-household-b")
+
+
 def nested_worker_database(user_id, username, outer):
-    """The worker's cases: two households, the rows of a model-iteration outer repeat, where ``outer`` is one."""
+    """The worker's cases: where ``outer`` is a model iteration, two households, rows of it beside every other
+    case the device holds (its query reads every case)."""
     households = tuple(
         CaseRecord(case_id, "household", case_id, user_id, STAMP, STAMP, None, ())
-        for case_id in ("nested-household-a", "nested-household-b")
+        for case_id in HOUSEHOLDS
     ) if outer == "model" else ()
     return CaseDatabase(user_id, username, (), households)
+
+
+def outer_rows(instance, outer):
+    """The outer rows the submitted ``instance`` holds: two for a counted or added outer repeat; for a model
+    iteration, one per case the device held, which counts both households."""
+    if outer != "model":
+        return 2
+    items = instance.findall("{*}households/{*}item")
+    ids = [item.get("id") for item in items]
+    assert set(HOUSEHOLDS) <= set(ids), ids
+    return len(items)
 
 
 @pytest.mark.parametrize(("managed", "outer"), [
     pytest.param(False, "counted", id="authored-only"),
     pytest.param(True, "counted", id="before-basic"),
     pytest.param(True, "added", id="before-basic-added-outer-rows"),
+    pytest.param(True, "model", id="before-basic-model-iteration-outer"),
 ])
 def test_web_apps_submits_each_nested_worker_update_in_form_order(
     hq, formplayer_runner, editor_driver, evidence, managed, outer,
@@ -94,7 +111,8 @@ def test_web_apps_submits_each_nested_worker_update_in_form_order(
                         assert reply["status"] == "success", reply
                         submission, = served.hq.submissions[sent:]
                         blocks = list(etree.fromstring(submission.instance).iter(f"{CASE}case"))
-                        expected = [f"{row}-{inner}" for row in range(2) for inner in range(count)]
+                        rows = outer_rows(etree.fromstring(submission.instance), outer)
+                        expected = [f"{row}-{inner}" for row in range(rows) for inner in range(count)]
                         if managed:
                             expected.append(final_note)
                         observed[branch] = {
