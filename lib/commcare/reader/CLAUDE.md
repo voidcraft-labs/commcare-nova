@@ -917,6 +917,13 @@ A change that holds one removes its line.
   `expressions-and-data/a-form-expression-outside-what-nova-types`, reason
   `operation-id-outside-case-operation` (`expressions/findings.ts::readsOperationId`). Core reads
   the path, but Nova holds the read of a create's id only in a case operation's slots.
+- **A read of a case property by a name a worker's XPath reads and Nova's property names leave
+  out** (`Ωprobe`, `_x`, `first.name`), in any slot or a case preload: one not-yet finding under
+  `expressions-and-data/case-property-read-by-a-name-outside-nova-s-property-names`, reason
+  `name:case-property` (`expressions/findings.ts::nameGrammarEntry`,
+  `caseManagement/preloads.ts::preloadNameRefusal`), never the slot's own refused row. A name past
+  ASCII that neither pinned lexer table holds is
+  `forms-and-case-writes/update-key-holding-a-non-ascii-core-name-character`.
 - **A carriage return in an app string whose rest defines another app string**: refused under
   `application-and-settings/app-text-holding-a-carriage-return-whose-rest-defines-an-app-string`
   at the text's place, or at its key in `translations` (`heldText.ts::refuseLineEndKey`,

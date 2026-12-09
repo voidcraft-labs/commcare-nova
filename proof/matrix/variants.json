@@ -22960,6 +22960,36 @@
 		}
 	},
 	{
+		"id": "hq-case-management/form-condition-reading-a-property-nova-s-names-leave-out",
+		"base": "hq-case-management",
+		"entry": "expressions-and-data/case-property-read-by-a-name-outside-nova-s-property-names",
+		"standing": "not-yet",
+		"place": {
+			"kind": "form",
+			"menu": 1,
+			"form": 0,
+			"menuName": "Members",
+			"name": "Followup Form"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/1/forms/0/form_filter",
+			"value": "count(instance('casedb')/casedb/case[@case_type = 'member'][Ωprobe = 'x']) > 0"
+		}
+	},
+	{
+		"id": "hq-case-lists/filter-reading-a-property-nova-s-names-leave-out",
+		"base": "hq-case-lists",
+		"entry": "expressions-and-data/case-property-read-by-a-name-outside-nova-s-property-names",
+		"standing": "not-yet",
+		"place": { "kind": "case-list", "menu": 0, "name": "Patients" },
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/case_details/short/filter",
+			"value": "Ωprobe = 'x'"
+		}
+	},
+	{
 		"id": "hq-case-management/update-key-with-a-fraction",
 		"base": "hq-case-management",
 		"entry": "forms-and-case-writes/update-key-holding-a-character-validate-property-accepts-that-is",
