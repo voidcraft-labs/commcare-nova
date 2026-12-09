@@ -10855,9 +10855,12 @@ def attachment_in_save_to_case(use, manifest):
 
 
 def reserved_save_to_case_key(use, manifest):
-    """``questions/savetocase-update-key-nova-reserves-for-a-case-s-own-facts``: a row of a SaveToCase node's own
-    ``case/update`` whose name is one Nova reserves (``SAVE_TO_CASE_RESERVED_UPDATE_KEYS``), which HQ's form builder
-    writes (``saveToCase.js::validatePropertyNameChars`` checks no reserved word) and HQ's build checks no key of."""
+    """``questions/savetocase-update-key-nova-reserves-for-a-case-s-own-facts``, a positive class: a row of a
+    SaveToCase node's own ``case/update`` whose name is one Nova reserves (``SAVE_TO_CASE_RESERVED_UPDATE_KEYS``),
+    which HQ's form builder writes (``saveToCase.js::validatePropertyNameChars`` checks no reserved word), HQ's build
+    checks no key of, and HQ's server and Core both apply as the leaf is written
+    (``proof/editors/test_save_to_case_type_expression.py::test_saved_case_keys_can_hold_properties_beside_case_metadata``),
+    so Nova holds it as the block's write of that name."""
     form, element = _data_node(use)
     if form is None:
         return None
@@ -18032,7 +18035,6 @@ VALUE_CLASSES = {
     "questions/default-data-value-datavalue-instance-text": default_data_value,
     "questions/hand-written-case-block-without-vellum-role-incl-a-root-data": hand_written_case_block,
     "questions/attachment-inside-a-savetocase-block": attachment_in_save_to_case,
-    "questions/savetocase-update-key-nova-reserves-for-a-case-s-own-facts": reserved_save_to_case_key,
     "questions/authored-data-meta-block": authored_meta_block,
     "questions/a-root-question-commcare-usercase-in-a-form-with-usercase": usercase_root_question,
     "questions/choice-value-with-whitespace-empty-or-duplicated": choice_value_refused_by_vellum,
@@ -18447,6 +18449,7 @@ VALUE_CLASSES = {
 # A positive class may need an observation beyond the use at its own source.
 # It grants HELD only when that observation establishes the supported class.
 POSITIVE_VALUE_CLASSES = {
+    "questions/savetocase-update-key-nova-reserves-for-a-case-s-own-facts": reserved_save_to_case_key,
     "menus-and-case-lists/menu-order-that-separates-a-child-from-its-parent": child_menu_separated_from_its_parent,
     "menus-and-case-lists/case-list-form-on-a-module-whose-forms-do-not-all-require-a-case": (
         on_module_whose_forms_do_not_all_require_a_case

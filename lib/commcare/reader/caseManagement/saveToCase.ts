@@ -39,9 +39,8 @@ import {
 	isCaseOperationLinkIdentifier,
 	isCaseOperationProperty,
 	isCaseScalarTextProperty,
-	isDeviceOnlySavedCaseUpdateProperty,
 	isSavedCasePropertySharingMetadata,
-	isSavedFormCustomCaseProperty,
+	isSavedFormReservedCaseUpdateProperty,
 	MAX_AUTHORED_CASE_KEY_LENGTH,
 	ownCaseOperationId,
 	prepareCaseScalarTextValue,
@@ -75,7 +74,6 @@ import {
 	stopsFormBuilder,
 } from "@/lib/domain/questionId";
 import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
-import { FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES } from "@/lib/domain/standardCaseProperties";
 import type { FindingDetail, HqPlace } from "@/lib/publish/hqFindings";
 import { planFormCaseWire } from "../../casePlacementPlan";
 import { MAX_CASE_INDEX_IDENTIFIER_LENGTH } from "../../constants";
@@ -263,7 +261,10 @@ export const SAVE_TO_CASE_CLAIMS = defineClaims("caseManagement.saveToCase", {
 		`${Q}/savetocase-create-close-or-link-of-commcare-user-or-type-user`,
 		"vellum-markup:model/instance//*@vellum:case_type",
 	),
-	reservedKey: refuse(
+	/** A row of a block's own `case/update` named as Nova names a case's own
+	 *  facts or as one of CommCare HQ's reserved words, other than the block's
+	 *  own facets (`savedReservedRows`). */
+	reservedKey: take(
 		`${Q}/savetocase-update-key-nova-reserves-for-a-case-s-own-facts`,
 		"xform:model/instance//*",
 	),
@@ -665,12 +666,19 @@ function recordWithin(
 	root: Element,
 	claim: Claim,
 	controls: ReadonlyMap<Element, "group" | "repeat">,
+	reservedRows: ReadonlySet<Element> = new Set(),
 ): void {
 	for (const element of [root, ...descendants(root)]) {
 		if (element !== root) {
 			const key = regionKey(xform, { element });
 			if (key !== undefined && key !== null)
-				xform.cursor.within({ element }, claim, [key]);
+				xform.cursor.within(
+					{ element },
+					reservedRows.has(element) && key === NESTED
+						? SAVE_TO_CASE_CLAIMS.reservedKey
+						: claim,
+					[key],
+				);
 		}
 		if (inInstanceContent(element)) {
 			const question = regionQuestion(element, controls);
@@ -1745,10 +1753,13 @@ function rowCondition(
  *   retype) is read before this, and `case_name` (a rename) and `owner_id`
  *   (the owner) after it. The block can also save the opening day and the
  *   `name` leaf that HQ applies after its ordinary rename;
- * - every other name the gate reserves for an operation's write
- *   can be either a regular leaf or an independent device and server value.
- *   The editor and runtimes keep regular leaves beside case metadata. The
- *   remaining collisions need a representation for both: `reservedKey`;
+ * - every other name the gate reserves for an operation's write is a leaf the
+ *   block saves as written (`isSavedFormCustomCaseProperty`,
+ *   `isDeviceOnlySavedCaseUpdateProperty`): CommCare HQ keeps it as a
+ *   property of that name or takes the value from the block's header, and
+ *   Core keeps the leaf (`proof/editors/test_save_to_case_type_expression.py::
+ *   test_saved_case_keys_can_hold_properties_beside_case_metadata`), each
+ *   row claimed under `reservedKey` (`savedReservedRows`);
  * - a name outside the operation's property grammar,
  *   which HQ's form builder marks as an error and Nova's emitter never
  *   writes, is a block outside Nova's own shape (`"outside"`).
@@ -1776,14 +1787,38 @@ function refusedRowKey(
 	// writes holds: the gate refuses the property
 	// (`CASE_PROPERTY_NAME_FORM_BUILDER_CANNOT_KEEP`).
 	if (sourceWritePropertyProblem(property) !== undefined) return "outside";
-	if (
-		FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES.has(property) &&
-		!isDeviceOnlySavedCaseUpdateProperty(property) &&
-		!isSavedFormCustomCaseProperty(property)
-	)
-		return SAVE_TO_CASE_CLAIMS.reservedKey;
+	if (isSavedFormReservedCaseUpdateProperty(property)) return undefined;
 	if (!isCaseOperationProperty(property)) return "outside";
 	return undefined;
+}
+
+/** The rows of a block's own `case/update` that
+ *  `isSavedFormReservedCaseUpdateProperty` names,
+ *  in a block of any case but the worker's record (whose rows the gate holds
+ *  to its own names, `workerKey`). */
+function savedReservedRows(
+	xform: ReadXForm,
+	block: Element,
+): ReadonlySet<Element> {
+	if (block.attribs["vellum:case_type"] === USERCASE_CASE_TYPE)
+		return new Set();
+	const inCase = (element: Element) =>
+		elementNamespace(element, xform.parsed.scope(element)) ===
+		CASE_TRANSACTION_NS;
+	const step = (from: Element | undefined, name: string) =>
+		from === undefined
+			? undefined
+			: children(from).find(
+					(child) => localName(child) === name && inCase(child),
+				);
+	const update = step(step(block, "case"), "update");
+	return new Set(
+		update === undefined
+			? []
+			: children(update).filter((row) =>
+					isSavedFormReservedCaseUpdateProperty(localName(row)),
+				),
+	);
 }
 
 /** The repeat `field` stands in, nearest first; null at the form's root. */
@@ -5555,7 +5590,13 @@ function claimAccepted(
 			block.element.parent === xform.parsed.dataRoot ? TOP : NESTED,
 		) as Claim<"take">;
 		void xform.cursor.takeSubtree(block.element, own).value;
-		recordWithin(xform, block.element, own, controls);
+		recordWithin(
+			xform,
+			block.element,
+			own,
+			controls,
+			savedReservedRows(xform, block.element),
+		);
 		// Each link and unlink, whatever its target, at its `index/<name>`.
 		for (const link of links ?? []) {
 			const at = linkElement(block.element, link.identifier);

@@ -8033,10 +8033,11 @@ def _data_binds_and_itext():
         ),
         "questions/savetocase-update-key-nova-reserves-for-a-case-s-own-facts": (
             refused("form", reserved, node, f"{update_row}status[1]"),
-            accepted("form", reserved, node, f"{update_row}size[1]"),  # a name Nova holds
-            accepted("form", reserved, node, hand_row),  # a hand-written case block's
-            accepted("form", worker_block, node, f"{worker_row}status[1]"),  # the worker's record's class
-            accepted("form", reserved, node, f"{data}plain[1]/{data}status[1]"),  # a question's node
+            accepted("form", reserved, node, f"{update_row}size[1]", standing=manifest_usage.HELD),  # another name
+            accepted("form", reserved, node, hand_row, standing=manifest_usage.HELD),  # a hand-written case block's
+            # the worker's record's class
+            accepted("form", worker_block, node, f"{worker_row}status[1]", standing=manifest_usage.HELD),
+            accepted("form", reserved, node, f"{data}plain[1]/{data}status[1]", standing=manifest_usage.HELD),
         ),
         "questions/authored-data-meta-block": (
             refused("form", nodes, root_child, f"{data}meta[1]"),
