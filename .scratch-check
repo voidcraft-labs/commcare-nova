@@ -1,4 +1,6 @@
 # One line of `vitest run` arguments per selection. Removed before the PR heads.
+lib/collab
+lib/doc/hooks/__tests__/useAutoSave.runtime.test.tsx
 lib/preview/app-tests/__tests__/platformSessions.postgres.test.ts
 lib/preview/app-tests
 lib/preview/engine/__tests__/searchResultReceipt.postgres.test.ts -t "keeps no Search run again"
