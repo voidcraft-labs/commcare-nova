@@ -279,6 +279,37 @@ def write_through_a_user_index_to_the_worker_record(authoring, app_id):
     )
 
 
+def first_load_writes_through_a_user_link_to_the_worker_record(authoring, app_id):
+    """``hq-advanced``'s households opened under the worker's own record by ``user`` (an advanced open action
+    indexing the usercase load, ``case_config_ui.js::addFormAction`` with ``auto_select`` mode ``usercase``), so the
+    app types the household's ``user`` link as ``commcare-user``; the member visit's first load, the household,
+    saves ``user/last_member_visit``."""
+    from corehq.apps.app_manager.xform_builder import XFormBuilder
+
+    from proof.matrix.bases.hq_advanced import new_advanced_module
+
+    def registration(name):
+        form = XFormBuilder(name)
+        form.new_question("household_name", "Household name", "string")
+        return form.tostring(xml_declaration=True).decode("utf-8")
+
+    new_advanced_module(authoring, app_id, "Register my households")
+    ops.upload_form_source(authoring, app_id, 3, 0, registration, "worker-user-index-household-registration")
+    ops.set_json(authoring, app_id, "/modules/3/case_type", "household")
+    ops.set_json(authoring, app_id, "/modules/3/forms/0/actions/load_update_cases", [
+        {**_worker_load(), "case_properties": {}},
+    ])
+    ops.set_json(authoring, app_id, "/modules/3/forms/0/actions/open_cases", [
+        _open("open_household_0", "household", "/data/household_name",
+              [{**_index(_WORKER_TAG), "reference_id": "user"}]),
+    ])
+    ops.set_json(
+        authoring, app_id,
+        "/modules/1/forms/0/actions/load_update_cases/0/case_properties/user~1last_member_visit",
+        _update("/data/visited_on"),
+    )
+
+
 def update_through_an_unfixed_host_from_a_photo(authoring, app_id):
     """``hq-case-management``'s member follow-up form given an image question ``photo``, whose answer the form saves
     through ``host``, a link no form of the app types, to ``host/photo``."""

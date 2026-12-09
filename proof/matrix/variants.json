@@ -896,6 +896,22 @@
 		]
 	},
 	{
+		"id": "hq-advanced/first-load-writes-through-a-user-link-to-the-worker-record",
+		"base": "hq-advanced",
+		"entry": "forms-and-case-writes/answer-through-the-selected-records-user-link",
+		"change": {
+			"op": "named",
+			"name": "first_load_writes_through_a_user_link_to_the_worker_record"
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [1, 0] }],
+				"pointer": "/caseOperations/1/writes/1/fromLinkedRecord",
+				"value": true
+			}
+		]
+	},
+	{
 		"id": "hq-advanced/first-load-writes-through-worker-index",
 		"base": "hq-advanced",
 		"entry": "forms-and-case-writes/answer-through-the-selected-records-user-link",

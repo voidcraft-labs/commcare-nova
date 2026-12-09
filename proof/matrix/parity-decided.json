@@ -19,6 +19,7 @@
 		"hq-advanced/first-load-write-through-an-unfixed-host",
 		"hq-advanced/first-load-write-through-host-user-parent-host",
 		"hq-advanced/first-load-write-through-user-then-parent",
+		"hq-advanced/first-load-writes-through-a-user-link-to-the-worker-record",
 		"hq-advanced/first-load-writes-through-an-unbound-parent",
 		"hq-advanced/first-load-writes-through-parent",
 		"hq-advanced/first-load-writes-through-worker-index",
