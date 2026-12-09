@@ -1165,7 +1165,7 @@ A version-two menu listing another menu’s forms resolves its source menu throu
 
 ### Menus reached through a selected case on Home
 
-Form links, deep links and Register can carry a case before the first menu command. The reader resolves the finished menu and form structure through the wire frame projector. It accounts the original feature on the physical field that supplied the route. A first menu that would let one datum name different records has a separate, placed refusal. Changing the menu structure or the destination in HQ allows the person to retry the read.
+Form links, deep links and Register can carry a case before the first menu command. The reader resolves the finished menu and form structure through the wire frame projector. It accounts the original feature on the physical field that supplied the route. A first menu that would let one datum name a different number of records has a separate, placed finding. It reads as not yet held, never as refused: CommCare runs the carry (Web Apps asks again, Android keeps the choice), and only Nova does not play it yet. Changing the menu structure or the destination in HQ allows the person to retry the read.
 
 A module's or form's first badge comes from its `custom_icons` list. Its
 nonempty XPath takes precedence over its localized text. A case-list item

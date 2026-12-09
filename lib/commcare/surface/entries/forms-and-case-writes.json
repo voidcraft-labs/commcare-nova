@@ -1601,7 +1601,7 @@
 		"id": "forms-and-case-writes/first-menu-selection-used-for-different-records",
 		"area": "forms-and-case-writes",
 		"section": "Form fields",
-		"item": "one selection ID refers to different record types or different collection sizes on a reachable command",
+		"item": "one selection ID refers to different collection sizes on a reachable command",
 		"surfaceKeys": [
 			"schema:Form.form_links",
 			"schema:AdvancedForm.form_links",
@@ -1619,24 +1619,27 @@
 			"schema:AdvancedModule.case_list_session_endpoint_id"
 		],
 		"valueClass": "incompatible-first-menu-case",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: one selection ID refers to different record types or different collection sizes on a reachable command",
+		"disposition": "HELD-NEW",
+		"dispositionCell": "**HELD-NEW**: a frame HQ builds through the first menu carries its chosen case's ID ahead of the first command (`workflow.py::WorkflowHelper.get_frame_children`, matched by ID alone in `WorkflowSessionMeta.__eq__`) into a destination that reads that ID as a different number of cases (the gate's `previousTaskProjection.ts::homeSelectionConsumers`, by each datum's maximum; a destination of another case type that reads one case is `form-link-or-endpoint-through-a-first-menu-that-shares-one-case`). No CommCare runtime refuses it: Core treats the ID as chosen once its key is present (`CommCareSession.getFirstMissingDatum`), and Web Apps rebuilds the frame from the first menu and asks again (`MenuSessionFactory.rebuildSessionFromFrame`, `proof/formplayer/test_end_of_form.py::test_previous_on_a_deep_linked_first_menu_form_rebuilds_a_fresh_case_choice`). Held on both platforms by the first-menu package",
 		"subject": "display-only-forms",
+		"owner": "menus",
 		"platforms": {
-			"kind": "none",
-			"cell": "—"
+			"kind": "each",
+			"cell": "RUNS / DIFFERENT",
+			"webApps": {
+				"reading": "runs",
+				"note": "the first menu asks for its case again"
+			},
+			"android": {
+				"reading": "different",
+				"note": "the next command that reads the ID opens on the kept choice"
+			}
 		},
 		"emission": {
-			"cell": "—",
+			"cell": "form link or deep link with its first-menu selection and command",
 			"markers": []
 		},
-		"gates": [],
-		"reasons": [
-			{
-				"kind": "unrepresentable-identity",
-				"named": "one selection ID refers to different record types or different collection sizes on a reachable command"
-			}
-		]
+		"gates": []
 	},
 	{
 		"id": "forms-and-case-writes/form-links-target-the-current-form-or-a-link-cycle",

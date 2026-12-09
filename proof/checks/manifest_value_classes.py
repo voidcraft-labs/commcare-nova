@@ -17473,39 +17473,6 @@ def link_carries_first_menu_case(use):
     return False
 
 
-def first_menu_case_read_otherwise(use, manifest):
-    """``forms-and-case-writes/first-menu-selection-used-for-different-records``: a deep link or a form link whose
-    frame opens through the first menu while every form there opens one chosen case
-    (``workflow.py::WorkflowHelper.get_frame_children``, ``_root_module_datums``), where the destination itself reads that
-    datum, ``case_id``, as another case type or as several records. Only Android retains it for later commands
-    (``CommCareSession.syncState``). An app whose first-menu datums HQ names otherwise is undecided (None)."""
-    at = _json(use)
-    if at is None:
-        return None
-    app = at.app
-    shared = _first_menu_case(app)
-    if shared is None:
-        return False
-    if shared is ...:
-        return None
-    owner = at.owner
-    targets = []
-    if at.key in ("form_links", "form_id") or at.nearest("FormLink") is not None:
-        link = at.nearest("FormLink")
-        links = [link] if link is not None else [
-            each for each in (at.nearest(*FORMS) or {}).get("form_links") or [] if isinstance(each, dict)
-        ]
-        for each in links:
-            form = app.forms_by_id.get(each.get("form_id"))
-            module = app.module_of(form) if form is not None else app.modules_by_id.get(each.get("module_unique_id"))
-            targets.append((module, form))
-    elif owner.get(at.key):
-        targets.append((at.nearest(*MODULES), at.nearest(*FORMS)))
-    readings = [_destination_reads_another_case(app, module, form, shared, case_list=at.key == "case_list_session_endpoint_id")
-                for module, form in targets if module is not None and _under_the_first_menu(app, module)]
-    return True if any(readings) else None if None in readings else False
-
-
 def _first_menu_registration_return(use):
     """For a case list's registration form on a menu under a first-menu menu whose forms open one chosen case:
     whether its return frame carries the first menu's ``case_id`` ahead of the host's command in a way Nova does
@@ -18057,7 +18024,6 @@ VALUE_CLASSES = {
         first_menu_registration_return_otherwise
     ),
     "forms-and-case-writes/function-datum-endpoints-with-an-unavailable-supplier": function_datum_without_one_creation,
-    "forms-and-case-writes/first-menu-selection-used-for-different-records": first_menu_case_read_otherwise,
     "menus-and-case-lists/custom-icon-form-other-than-badge": badge_form_other_than_badge,
     "menus-and-case-lists/badge-missing-localized-text": badge_without_text,
     "menus-and-case-lists/badge-calculation-outside-typed-values": badge_calculation_untyped,

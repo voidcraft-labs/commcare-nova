@@ -9519,34 +9519,6 @@ def _listed_forms_and_first_menu():
                 "/modules/0/forms/0/function_datum_endpoints",
             ),
         ),
-        "forms-and-case-writes/first-menu-selection-used-for-different-records": (
-            # A singular household destination consumes the retained case id.
-            # A collection at that slot has a different selection contract.
-            refused(
-                "app",
-                first_menu({**review, "case_type": "household", "case_details": {"short": {"multi_select": True}}}, household),
-                "schema:Form.session_endpoint_id",
-                "/modules/1/forms/0/session_endpoint_id",
-            ),
-            accepted(
-                "app",
-                first_menu({**review, "case_type": "household"}, household),
-                "schema:Form.session_endpoint_id",
-                "/modules/1/forms/0/session_endpoint_id",
-            ),
-            accepted(
-                "app",
-                first_menu(review, household),
-                "schema:Form.session_endpoint_id",
-                "/modules/1/forms/0/session_endpoint_id",
-            ),
-            accepted(
-                "app",
-                first_menu(review),
-                "schema:Form.session_endpoint_id",
-                "/modules/1/forms/0/session_endpoint_id",
-            ),
-        ),
         "menus-and-case-lists/first-menu-registration-return-without-a-compatible-case": (
             refused(
                 "app",

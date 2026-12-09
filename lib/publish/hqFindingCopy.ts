@@ -259,8 +259,8 @@ export const FINDING_COPY: Readonly<
 			"This condition reads a value that the worker’s menu cannot use. In CommCare HQ, choose a condition that uses the information available on that menu, then bring the app in again.",
 	},
 	"display-only-forms": {
-		never:
-			"A case chosen on the first menu here would reach a form or case list that reads a different kind of case, or a different number of them, under the same name, which Nova doesn't bring in.",
+		"not-yet":
+			"A case chosen on the first menu here would reach a form or case list that reads a different number of cases under the same name, which Nova can't hold yet.",
 	},
 	expressions: {
 		never:
