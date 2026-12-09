@@ -168,15 +168,16 @@ Four rules hold everywhere here:
   where that value sits: in a form, at the node whose value makes its class
   (`Accounting.findingAtNode`: a control's `ref` whose data node sits under another repeat, a
   data node holding text, a repeat a worker adds rows to inside a question list, a model
-  iteration's `vellum:role`; a data root's `uiVersion` other than `1` and a data root named other
+  iteration's `vellum:role`, a Save to Case create owner's condition that leaves an aliased
+  create without its guard; a data root's `uiVersion` other than `1` and a data root named other
   than `data` stand at the data root, whose key the entry names), and in the app's JSON at each
   node its class reads around the value (`Accounting.findingAt`: a form's name, its stored
   after-submit word, the language list, the menu order, a menu's display condition, a detail's
   tabs and its tile's cells and template, an empty case list's details, a key a search's request
   carries twice and a name a default filter shares with a Search field). A subtree refused for
   one node in it records its refusal at that node (`XmlCursor.refuseSubtreeAt`: a Save to Case
-  block's attachment and a case element no role marks, and a guard under its
-  block's), an object refused under a narrower class is recorded under the wider one it is in
+  block's attachment, a case element no role marks, and a row of the worker's record no worker
+  property takes or that retypes it, and a guard under its block's), an object refused under a narrower class is recorded under the wider one it is in
   too (`JsonCursor.alsoOfClass`: a mirror under a mirror menu is a version 2 mirror), an entry
   that names no surface key records none, its slot standing under the slot's allowing entry
   beside it (`Accounting.claimEntry`, `expressions/index.ts`), and a claim's reach and a finding's

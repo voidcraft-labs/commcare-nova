@@ -2804,7 +2804,7 @@ function readBlock(
 			const text = bind?.attribs.calculate;
 			if (bind === undefined || text === undefined) return { ok: false };
 			if (property === "case_type" && targetsWorkerRecord(target))
-				return fail(SAVE_TO_CASE_CLAIMS.workerRetype, { name: property });
+				return fail(SAVE_TO_CASE_CLAIMS.workerRetype, { name: property }, row);
 			if (property === "case_type") {
 				retypeIndex = index;
 				const relevant = bind.attribs.relevant;
@@ -7710,7 +7710,21 @@ export function settleSaveToCase(ctx: ReadContext, form: DraftForm): void {
 	for (const one of failing) {
 		if (ctx.accounting.hasFindingAt(one.place)) continue;
 		const claim = failedClaim(one);
-		ctx.accounting.finding(claim, one.place);
+		// A missing owner guard is made of the owner's condition: its record
+		// stands at that `relevant`, beside the condition's own reading.
+		const ownerSite = one.ownerCondition?.site;
+		if (
+			claim === SAVE_TO_CASE_CLAIMS.missingOwnerGuard &&
+			ownerSite !== undefined &&
+			"element" in ownerSite
+		)
+			ctx.accounting.findingAtNode(
+				claim,
+				one.place,
+				ownerSite,
+				"xform:model/bind@relevant",
+			);
+		else ctx.accounting.finding(claim, one.place);
 		const xform = form.xform;
 		if (xform !== null)
 			for (const bind of laterBindsUnder(xform, one.block.path))
