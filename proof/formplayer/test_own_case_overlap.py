@@ -727,7 +727,7 @@ def test_positioned_expression_target_runs_before_managed_case_update(
     from proof.matrix.bases import _pages
     from proof.matrix.registry import base
     from proof.matrix import registry  # noqa: F401 (initialize the matrix bases)
-    from proof.matrix.variants.questions import SESSION_INSTANCE, _block, _change
+    from proof.matrix.variants.questions import _positioned_expression_block
 
     document = formplayer_documents[base("hq-advanced" if advanced else BASE).id]
     configuration = document.exports["minimum"].configuration.hq()
@@ -738,7 +738,6 @@ def test_positioned_expression_target_runs_before_managed_case_update(
     menu_title = "Member visits" if advanced else "Households"
     form_title = "Visit with a case update"
     shared_title = "Start the same visit again"
-    datum = "case_id_load_member1" if advanced else "case_id"
     selected, other, parent = "overlap-selected", "overlap-other", "overlap-parent"
     different = "overlap-different-type"
     stamp = "2025-12-01T08:00:00.000Z"
@@ -791,30 +790,7 @@ def test_positioned_expression_target_runs_before_managed_case_update(
             app.save()
         author = Authoring(unit, {}, document.id, editor_driver, unit.operation)
         ops.set_json(author, app_id, f"/modules/{menu}/forms/{form_index}/name/en", form_title)
-        selected_id = f"instance('commcaresession')/session/data/{datum}"
-        expression = selected_id if direct else (
-            f"if({choice_path} = 'other', '{other}', if({choice_path} = 'different', '{different}',"
-            f" {selected_id}))"
-        )
-        update = f"<update><{property_name}/></update>"
-        binds = [(f"update/{property_name}", f'calculate="concat(\'Authored: \', {choice_path})"')]
-        if direct:
-            update += "<close/>"
-            binds.append(("close", f'relevant="{choice_path} = \'same\'"'))
-        data, binds = _block(
-            "earlier", case_type, update, expression, binds,
-            group="/data/when_needed",
-        )
-        marker = "<notes />" if advanced else "<new_member />"
-        gate = f"""<bind nodeset="/data/when_needed" relevant="{choice_path} != 'skip'"/>"""
-        _change(
-            author, app_id, "position an update inside a relevant section",
-            (marker, f"<when_needed>{data}</when_needed>\n{marker}", 1),
-            ("<itext>", f"{gate}{binds}\n<itext>", 1),
-            ("</instance>\n", f"</instance>\n{SESSION_INSTANCE}\n", 1),
-            ("<h:body>", '<h:body>\n<group ref="/data/when_needed"/>', 1),
-            menu=menu, form=form_index,
-        )
+        _positioned_expression_block(author, app_id, advanced=advanced, direct=direct)
 
         if shared:
             from corehq.apps.app_manager.models import LoadUpdateAction

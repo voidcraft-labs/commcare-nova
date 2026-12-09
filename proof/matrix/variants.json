@@ -22554,6 +22554,26 @@
 		}
 	},
 	{
+		"id": "hq-case-management/save-to-case-positioned-expression-beside-own",
+		"base": "hq-case-management",
+		"entry": "questions/a-positioned-case-change-coupled-to-an-hq-case-action",
+		"holds": [],
+		"change": {
+			"op": "named",
+			"name": "save_to_case_positioned_expression_beside_own"
+		}
+	},
+	{
+		"id": "hq-advanced/save-to-case-positioned-expression-beside-advanced-load",
+		"base": "hq-advanced",
+		"entry": "questions/a-positioned-case-change-coupled-to-an-hq-case-action",
+		"holds": [],
+		"change": {
+			"op": "named",
+			"name": "save_to_case_positioned_expression_beside_advanced_load"
+		}
+	},
+	{
 		"id": "hq-case-management/save-to-case-own-case-beside-a-fixed-write",
 		"base": "hq-case-management",
 		"entry": "questions/a-basic-own-text-write-after-an-authored-update",
