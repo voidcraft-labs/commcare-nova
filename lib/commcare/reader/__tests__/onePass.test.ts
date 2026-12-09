@@ -3,8 +3,9 @@
  *
  * Contract: an app holding a mirror menu, an appearance Nova can't hold yet,
  * two load-time values in an order a save in HQ's form builder changes, and an
- * expression that parses and the checker refuses (a date ordered against a
- * date and time) reads to one account that names all four,
+ * expression that parses and the checker refuses (a date compared with a date
+ * and time Core holds as text, which Core answers false for every day) reads
+ * to one account that names all four,
  * each at its own place: no stage stops the reading early, and a finding of one
  * stage hides none of another's.
  *
@@ -77,10 +78,14 @@ it("names every finding of an app in one account", async () => {
 			'<select1 ref="/data/choice"',
 			'<select1 appearance="minimal foo" ref="/data/choice"',
 		);
-		// It parses, and the checker refuses a date ordered against a date and time.
+		// It parses, and the checker refuses it: a date and time Core holds as
+		// text is compared whole, so it never equals a day
+		// (`XPathEqExpr.testEquality`), the refused vector of
+		// proof/core/form-comparisons.json. A date ordered against now() is
+		// Core's own ordering by day numbers, which Nova holds.
 		const refused = appearance.replaceAll(
 			"early = &apos;x&apos;",
-			"early = &apos;x&apos; and today() &lt; now()",
+			"early = &apos;x&apos; and today() = &apos;2024-01-01T10:00:00&apos;",
 		);
 		expect(refused).not.toBe(appearance);
 		expect(appearance).not.toBe(xml);
@@ -113,10 +118,14 @@ it("names every finding of an app in one account", async () => {
 		question("choice").some((finding) => finding.code.startsWith("questions/")),
 	).toBe(true);
 	expect(
-		question("shown").map((finding) =>
+		question("shown").map((finding) => [
 			finding.code.slice(finding.code.indexOf("/") + 1),
-		),
-	).toContain("a-form-expression-outside-what-nova-types");
+			finding.detail?.reason,
+		]),
+	).toContainEqual([
+		"a-form-expression-outside-what-nova-types",
+		"incompatible-values:date-datetime",
+	]);
 	expect(outcome.findings.map((finding) => finding.code)).toContain(
 		"questions/default-setvalues-in-an-order-a-save-in-the-form-builder-changes",
 	);

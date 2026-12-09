@@ -8,6 +8,7 @@ lib/commcare/__tests__/multiSelectEmission.test.ts lib/commcare/__tests__/extens
 lib/case-store/postgres/__tests__/submissionEnvelope.postgres.test.ts lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts
 lib/commcare/validator/__tests__/parentSelectionRelation.test.ts lib/domain/__tests__/advancedModule.test.ts lib/domain/__tests__/caseRelationCatalog.test.ts lib/commcare/reader/caseManagement/__tests__/advancedActions.roundTrip.test.ts lib/commcare/reader/caseManagement/__tests__/advancedActions.via.test.ts
 lib/doc/__tests__/mutations-formLinks.test.ts lib/doc/__tests__/referenceIndexBatch.property.test.ts lib/commcare/validator/__tests__/gate.test.ts
+--project unit lib/commcare/reader/__tests__/canon.test.ts lib/commcare/reader/__tests__/onePass.test.ts lib/commcare/validator/__tests__/gate.test.ts lib/commcare/reader/__tests__/canonicalRowsKeepExport.test.ts
 --project unit lib/doc/__tests__/searchAnswerColumns.test.ts lib/doc/__tests__/diffReplay.property.test.ts lib/doc/__tests__/diffDocsToMutations.fuzz.test.ts lib/doc/__tests__/columnSnapshotBatchMutations.test.ts lib/doc/__tests__/commitVerdicts.test.ts
 components/builder/case-list-config
 lib/commcare/reader/expressions/__tests__/resultsInListColumn.test.ts lib/commcare/reader/caseList/__tests__/listsReadBack.test.ts

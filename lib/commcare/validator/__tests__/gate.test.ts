@@ -1,5 +1,5 @@
 import { produce } from "immer";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
 import {
 	mutationCommitVerdict,
@@ -32,6 +32,8 @@ import {
 } from "@/lib/domain/expression/builders";
 import type { Expression } from "@/lib/domain/expression/types";
 import { proseText } from "@/lib/domain/prose";
+import { buildEngineInput } from "@/lib/preview/engine/engineInput";
+import { FormEngine } from "@/lib/preview/engine/formEngine";
 import { buildDoc, caseListConfig, f } from "../../../__tests__/docHelpers";
 import { evaluateBoundary, evaluateCommit } from "../gate";
 import { inspectSelectStartingValueRisks, runValidation } from "../runner";
@@ -769,9 +771,15 @@ describe("evaluateCommit — the checker's and writer agreement's codes", () => 
 			refused: hiddenPatch(WRITER, term(literal("soon"))),
 			admitted: hiddenPatch(WRITER, today()),
 		},
+		// A date and time Core holds as text is compared whole, so it never
+		// equals a day (`XPathEqExpr.testEquality` through
+		// `FunctionUtils.toString`): proof/core/form-comparisons.json's refused
+		// vector, which Core answers false for every answer.
 		{
 			code: "XPATH_INCOMPATIBLE_VALUES",
-			refused: notesRelevant(eq(formField(DAY), now())),
+			refused: notesRelevant(
+				eq(formField(DAY), literal("2024-01-01T10:00:00")),
+			),
 			admitted: notesRelevant(eq(formField(DAY), today())),
 		},
 		{
@@ -789,6 +797,37 @@ describe("evaluateCommit — the checker's and writer agreement's codes", () => 
 			expect(gateCommit(doc, [admitted])).toEqual({ ok: true });
 		},
 	);
+	// A date against now() is Core's own equality, by day: `now()` is a Date,
+	// which `FunctionUtils.toString` writes as its ISO day
+	// (`DateUtils.formatDate`, FORMAT_ISO8601), so the question shows on the
+	// device's today and on no other day.
+	it("admits a date compared with now(), which Preview answers by the device's day as Core does", () => {
+		const doc = writersDoc();
+		const mutation = notesRelevant(eq(formField(DAY), now()));
+		expect(gateCommit(doc, [mutation])).toEqual({ ok: true });
+		const next = apply(doc, [mutation]);
+		const formUuid = next.formOrder[next.moduleOrder[0]][0];
+		const input = buildEngineInput(next, formUuid, null);
+		if (input === undefined) throw Error("The form cannot open in Preview.");
+		const instant = Date.UTC(2024, 5, 15, 9, 30);
+		const local = new Date(instant);
+		const day = (offset: number) =>
+			[
+				local.getFullYear(),
+				String(local.getMonth() + 1).padStart(2, "0"),
+				String(local.getDate() + offset).padStart(2, "0"),
+			].join("-");
+		vi.useFakeTimers({ toFake: ["Date"], now: instant });
+		try {
+			const engine = new FormEngine(input);
+			engine.setValue("/data/day", day(0));
+			expect(engine.getState("/data/notes").visible).toBe(true);
+			engine.setValue("/data/day", day(1));
+			expect(engine.getState("/data/notes").visible).toBe(false);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 });
 
 describe("evaluateCommit — an edit that strands an instance read", () => {
