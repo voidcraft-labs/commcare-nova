@@ -11071,23 +11071,11 @@ def _entries_under(root, menu_id):
     ]
 
 
-def _common_prefix(lists):
-    """The longest run of ids every list starts with: the datums Core collects before a menu's items show
-    (``CommCareSession.getDataNeededByAllEntries``, one datum at a time while every entry needs the same)."""
-    if not lists:
-        return []
-    prefix = []
-    for ids in zip(*lists, strict=False):
-        if any(datum_id != ids[0] for datum_id in ids):
-            break
-        prefix.append(ids[0])
-    return prefix
-
-
 def _suite_supplied(document, element, sessions=frozenset()):
     """The session data ids set where a suite element's expressions run, or None where the suite does not say:
     inside an entry or a remote request, the ids its session writes (in a datum, only those before it), and inside
     a remote request also the ids the frame holds wherever its command is launched (``_launch_frames``); inside an
+    entry also the ids every launch of it holds before its own session runs (``_entry_launched``); inside an
     entry's stack operation whose ``if`` holds a session value equal to a literal (``return_to = 'm1'``), also the
     ids every launch of the entry that sets that value holds (``_conditioned_supplied``); inside a menu, the ids
     every entry of the menu it shows in shares first (a menu's own condition shows it in its ``root``'s list, a
@@ -11098,11 +11086,14 @@ def _suite_supplied(document, element, sessions=frozenset()):
     holder = next((at for at in chain if _local(at) in ("entry", "remote-request")), None)
     if holder is not None:
         ids = _session_ids(holder)
+        datum = next((at for at in chain if at.getparent() is not None and _local(at.getparent()) == "session"), None)
         if _local(holder) == "remote-request":
             launched = _agreed(frame for frame, _ in _launch_frames(root, _command_id(holder))) or []
         else:
-            launched = _conditioned_supplied(document, holder, chain, sessions)
-        datum = next((at for at in chain if at.getparent() is not None and _local(at.getparent()) == "session"), None)
+            launched = [
+                *_conditioned_supplied(document, holder, chain, sessions),
+                *_entry_launched(root, holder, None if datum is None else datum.get("id")),
+            ]
         if datum is None:
             return [*launched, *(datum_id for datum_id, _ in ids)]
         before = ids[: next(i for i, (_, at) in enumerate(ids) if at is datum)]
@@ -11117,13 +11108,50 @@ def _suite_supplied(document, element, sessions=frozenset()):
     return _detail_supplied(root, details[-1].get("id"))
 
 
-def _menu_supplied(root, menu_id):
-    """The ids every entry of a menu shares first, which Core collects before the menu's items show; none for the
-    root menu, and None where no entry names a command of the menu."""
+def _menu_supplied(root, menu_id, seen=frozenset()):
+    """The ids the session holds once a menu's items show; none for the root menu, and None where no entry names a
+    command of the menu. A menu shows in its ``root``'s list, so the ids its ``root`` collected come first (every
+    menu of the id agreeing); then, while every entry of the menu needs the same first id the session does not
+    hold, Core collects that one (``CommCareSession.getNeededData``, ``getDataNeededByAllEntries`` over
+    ``getFirstMissingDatum``)."""
     if menu_id == "root":
         return []
-    lists = [[datum_id for datum_id, _ in _session_ids(holder)] for holder in _entries_under(root, menu_id)]
-    return _common_prefix(lists) if lists else None
+    holders = _entries_under(root, menu_id)
+    if not holders or menu_id in seen:
+        return None
+    bases = [
+        _menu_supplied(root, menu.get("root") or "root", seen | {menu_id}) or []
+        for menu in _children(root)
+        if _local(menu) == "menu" and menu.get("id") == menu_id
+    ]
+    collected = [datum_id for datum_id in bases[0] if all(datum_id in base for base in bases[1:])] if bases else []
+    lists = [[datum_id for datum_id, _ in _session_ids(holder)] for holder in holders]
+    while True:
+        firsts = {next((datum_id for datum_id in ids if datum_id not in collected), None) for ids in lists}
+        if len(firsts) != 1 or None in firsts:
+            return collected
+        collected.append(firsts.pop())
+
+
+def _entry_launched(root, holder, datum_id):
+    """The ids every launch of an entry holds before the entry's own session runs: from each menu that lists its
+    command, what the session holds once that menu's ``root`` shows its items (``_menu_supplied``; the ids the
+    menu then collects are the entry's own, judged where they sit in its session); from a stack or a detail's
+    action that launches it, the frame the operation holds (``_launch_frames``). Inside a datum (``datum_id``), a
+    launch whose frame already holds that datum never runs it, so it says nothing there. Empty where no launch is
+    read."""
+    command_id = _command_id(holder)
+    frames = [
+        _menu_supplied(root, menu.get("root") or "root") or []
+        for menu in _children(root)
+        if _local(menu) == "menu"
+        and any(_local(child) == "command" and child.get("id") == command_id for child in _children(menu))
+    ]
+    for frame, launch in _launch_frames(root, command_id):
+        if launch is None or (datum_id is not None and datum_id in frame):
+            continue
+        frames.append(frame)
+    return _agreed(frames) or []
 
 
 def _command_id(holder):
