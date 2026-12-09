@@ -1,4 +1,9 @@
 # One line of `vitest run` arguments per selection. Removed before the PR heads.
+lib/commcare/xpath/wire/__tests__/formReads.test.ts lib/commcare/xpath/__tests__/formSyntax.test.ts lib/commcare/reader/expressions/__tests__/surfaceUses.test.ts lib/commcare/reader/caseList/__tests__/tile.test.ts
+lib/agent/authoring/__tests__/functionDialect.test.ts
+lib/commcare/reader/caseManagement/__tests__/datetimeSavedStraight.test.ts
+lib/commcare/__tests__/formPath.test.ts lib/commcare/__tests__/caseBlocks.test.ts lib/commcare/reader/caseManagement/__tests__/basicActions.hqShapes.test.ts
+lib/commcare/reader/caseManagement/__tests__/blockGateRefusals.test.ts lib/deployment/reading/__tests__/retainedKeyedCaseIds.test.ts lib/commcare/__tests__/caseSaveReferences.test.ts lib/commcare/reader/caseManagement/__tests__/catalog.test.ts
 lib/commcare/reader/__tests__/targetedReadBack.test.ts
 lib/commcare/reader/__tests__/canon.test.ts lib/commcare/reader/__tests__/canonicalRowsKeepExport.test.ts lib/commcare/reader/__tests__/assemble.test.ts lib/commcare/reader/xform/__tests__/generated.test.ts
 lib/commcare/reader/caseManagement/__tests__/advancedActions.hqShapes.test.ts lib/commcare/reader/caseManagement/__tests__/operationOrder.test.ts lib/commcare/reader/caseManagement/__tests__/operationReadBack.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts
