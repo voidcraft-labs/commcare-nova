@@ -38,7 +38,7 @@ import type {
 	CasePropertyDataType,
 	Uuid,
 } from "@/lib/domain";
-import { eq, formField, literal, term } from "@/lib/domain/expression";
+import { eq, formField, ifExpr, literal, term } from "@/lib/domain/expression";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { matchingResolver } from "../../identity";
@@ -384,4 +384,85 @@ describe("a change of the chosen case after a create that may name it as another
 			expect(entries).not.toContain(TYPE_CHANGE);
 		},
 	);
+});
+
+// The gate types a change by every type its case may hold there
+// (`validateCaseOperations`, `writesFitCaseTypes` with `possibleTypes`) for
+// more than the met types above: a later change of a case an earlier
+// conditional type change of the form may have retyped, and a change whose
+// own type change chooses between several types. Each is a change of a case
+// that may hold either type when it runs, which a device and HQ's server
+// write as written whatever the type (Core's `CaseXmlParser.updateCase`,
+// HQ's `_apply_update_action`), so the 2026-12-08 retype ruling holds its
+// text beside a number and a type that declares the property nowhere takes
+// the write's declaration.
+describe("a change of a case that may hold several types, beyond the met types", () => {
+	const AFTER = testUuid("type-met-after") as Uuid;
+	const after = {
+		uuid: AFTER,
+		id: "after",
+		action: "update",
+		caseType: "patient",
+		target: { kind: "session" },
+		writes: [{ property: "outcome", value: answer }],
+	} as CaseOperation;
+	const conditional = later({
+		retype: "visit",
+		retypeCondition: eq(answer, literal("retype")),
+		writes: [],
+	});
+	const chosen = later({
+		retypeExpression: ifExpr(
+			eq(answer, literal("visit")),
+			term(literal("visit")),
+			term(literal("patient")),
+		),
+	});
+
+	function types(doc: BlueprintDoc, uuid: Uuid) {
+		return [
+			...(analyzeCaseOperationTargetOrder(
+				doc,
+				FORM,
+				doc.forms[FORM].caseOperations ?? [],
+			).directTargetTypes.get(uuid) ?? []),
+		].sort();
+	}
+
+	it.each([
+		["declares the property nowhere", null],
+		["declares it as text", {}],
+		["declares it as a number", { data_type: "int" }],
+	] as const)(
+		"holds a later update after a conditional type change where the other type %s",
+		(_, declared) => {
+			const doc = app([own, conditional, after], declared);
+			expect(met(doc).get(AFTER)).toBeUndefined();
+			expect(types(doc, AFTER)).toEqual(["patient", "visit"]);
+			expect(findings(doc)).toEqual([]);
+		},
+	);
+
+	it("refuses a later update after a conditional type change where the other type declares the property as a date", () => {
+		const doc = app([own, conditional, after], { data_type: "date" });
+		expect(findings(doc)).toEqual([
+			{ code: "CASE_OPERATION_TARGET_TYPE_MISMATCH", reason: "type-change" },
+		]);
+	});
+
+	it("holds an update whose type change chooses between two types where the other type declares the property nowhere", () => {
+		const doc = app([own, chosen], null);
+		expect(met(doc).get(LATER)).toBeUndefined();
+		expect(findings(doc)).toEqual([]);
+	});
+
+	// Where the chosen type declares the property a number, the write's own
+	// expression check refuses the text before the several-type mode is
+	// reached: the 2026-12-08 ruling would hold it, which the report names.
+	it("refuses a text write whose type change may choose a type that declares the property a number", () => {
+		const doc = app([own, chosen], { data_type: "int" });
+		expect(findings(doc)).toEqual([
+			{ code: "CASE_OPERATION_EXPRESSION_TYPE", reason: undefined },
+		]);
+	});
 });
