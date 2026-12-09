@@ -24775,7 +24775,7 @@
 					["language"]
 				],
 				"pointer": "/calculate/kind",
-				"value": "multi-select-contains"
+				"value": "call"
 			},
 			{
 				"key": [
@@ -24785,13 +24785,36 @@
 					},
 					["language"]
 				],
-				"pointer": "/calculate/values",
-				"value": [
+				"pointer": "/calculate/fn",
+				"value": "is-selected"
+			},
+			{
+				"key": [
+					"field",
 					{
+						"$xmlns": [0, 0]
+					},
+					["language"]
+				],
+				"pointer": "/calculate/args/0/term/kind",
+				"value": "field"
+			},
+			{
+				"key": [
+					"field",
+					{
+						"$xmlns": [0, 0]
+					},
+					["language"]
+				],
+				"pointer": "/calculate/args/1",
+				"value": {
+					"kind": "term",
+					"term": {
 						"kind": "literal",
 						"value": "a"
 					}
-				]
+				}
 			},
 			{
 				"key": [
@@ -24801,8 +24824,8 @@
 					},
 					["language"]
 				],
-				"pointer": "/calculate/quantifier",
-				"value": "any"
+				"pointer": "/calculate/args/2",
+				"value": null
 			}
 		]
 	},
