@@ -4163,6 +4163,30 @@
 		]
 	},
 	{
+		"id": "hq-advanced/opening-value-reads-the-companion-lookup-counts-by-another-path",
+		"base": "hq-advanced",
+		"entry": "expressions-and-data/session-data-fingerprintquery",
+		"standing": "not-yet",
+		"place": {
+			"kind": "form",
+			"menu": 1,
+			"form": 0,
+			"menuName": "Member visits",
+			"name": "Untitled Form"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/1/forms/0/arbitrary_datums",
+			"value": [
+				{
+					"doc_type": "ArbitraryDatum",
+					"datum_id": "lookup_results",
+					"datum_function": "count(instance('commcaresession')/session/data[1]/fingerprintquery)"
+				}
+			]
+		}
+	},
+	{
 		"id": "hq-advanced/product-details",
 		"base": "hq-advanced",
 		"entry": "menus-and-case-lists/advancedmodule-product-details-differing-from-the-default",

@@ -350,7 +350,7 @@
 		"item": "session `data/fingerprintquery`",
 		"surfaceKeys": ["session-path:session/data/fingerprintquery"],
 		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: a read in a case list, a later selection or a display condition, and an opening value beside one named for the companion slot",
+		"dispositionCell": "**HELD-NEW**: a read in a case list, a later selection or a display condition; an opening value beside one named for the companion slot; and, in any place, a read spelled any other way than the plain `session/data/fingerprintquery` path with a position or filter only on its last step",
 		"valueClass": "count-outside-a-guarded-single-supplier",
 		"subject": "case-list-callout",
 		"owner": "case-list-and-detail",

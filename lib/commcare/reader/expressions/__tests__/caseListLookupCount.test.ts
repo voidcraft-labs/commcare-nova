@@ -671,3 +671,71 @@ it("refuses the counts in an opening value beside one named for the companion sl
 		},
 	});
 });
+
+it.each([
+	"session/data[1]/fingerprintquery",
+	"session[1]/data/fingerprintquery",
+	"session/data/fingerprintquery/.",
+])(
+	"refuses a form calculate reading the counts spelled %s as not yet held",
+	async (spelling) => {
+		const odd = guardAttribute.replace(
+			"count(instance(&apos;commcaresession&apos;)/session/data/fingerprintquery)",
+			`count(instance(&apos;commcaresession&apos;)/${spelling})`,
+		);
+		expect(odd).not.toBe(guardAttribute);
+		const body = exportedBody(document(), {
+			xml: (xml) => xml.replace(guardAttribute, odd),
+		});
+		expect(
+			Object.values(body._attachments as Record<string, string>).join(""),
+		).toContain(odd);
+		const read = readHqApp(
+			await inputFor(body, {
+				appStrings: readingAppStrings(LOOKUP_CONTEXT_UNAVAILABLE),
+			}),
+		);
+		expect(read.kind).toBe("account");
+		if (read.kind !== "account") return;
+		expect(read.findings).toEqual([
+			expect.objectContaining({
+				code: "expressions-and-data/session-data-fingerprintquery",
+				standing: "not-yet",
+				place: expect.objectContaining({
+					kind: "question",
+					path: "lookup_count",
+				}),
+			}),
+		]);
+	},
+);
+
+it("refuses an opening value and a link reading the counts by another path as not yet held", async () => {
+	const { doc } = frameReadingDocument();
+	const body = JSON.parse(
+		JSON.stringify(exportedBody(doc)).replaceAll(
+			"session/data/fingerprintquery",
+			"session/data[1]/fingerprintquery",
+		),
+	);
+	const read = readHqApp(
+		await inputFor(body, {
+			appStrings: readingAppStrings(LOOKUP_CONTEXT_UNAVAILABLE),
+		}),
+	);
+	expect(read.kind).toBe("account");
+	if (read.kind !== "account") return;
+	const form = expect.objectContaining({ kind: "form", menu: 0, form: 0 });
+	expect(read.findings).toEqual(
+		expect.arrayContaining(
+			["datum_function", "xpath"].map((name) =>
+				expect.objectContaining({
+					code: "expressions-and-data/session-data-fingerprintquery",
+					standing: "not-yet",
+					place: form,
+					detail: expect.objectContaining({ name }),
+				}),
+			),
+		),
+	);
+});
