@@ -1348,3 +1348,48 @@ def basic_child_connection_name_on_android(authoring, app_id):
 def basic_child_connection_name_above_android_floor(authoring, app_id):
     ops.set_json(authoring, app_id, "/cloudcare_enabled", False)
     ops.set_json(authoring, app_id, "/modules/0/forms/0/actions/subcases/0/reference_id", "აhome")
+
+
+def _claim_record_menu(authoring, app_id):
+    """hq-menus' Follow-ups menu given the case type ``commcare-case-claim`` on its settings page, which takes any
+    case type of HQ's grammar (``views/modules.py::edit_module_attr``, ``util.py::is_valid_case_type``), its Register
+    action cleared, as HQ's validator asks of a host whose type the form does not register."""
+    ops.set_json(authoring, app_id, "/modules/2/case_type", "commcare-case-claim")
+    ops.set_json(authoring, app_id, "/modules/2/case_list_form/form_id", None)
+
+
+def claim_record_follow_up_writes_through_a_user_index(authoring, app_id):
+    """The claim record's follow-up saves its note through the record's ``user`` index (``user/follow_up_note``):
+    a form whose own case is a platform-owned type."""
+    _claim_record_menu(authoring, app_id)
+    ops.set_json(
+        authoring, app_id, "/modules/2/forms/0/actions/update_case/update/user~1follow_up_note",
+        _update("/data/follow_up_note"),
+    )
+
+
+def claim_record_follow_up_writes_through_a_host_index(authoring, app_id):
+    """The claim record's follow-up saves its note through a ``host`` index no link of the app types
+    (``host/follow_up_note``), on a form whose own case is a platform-owned type."""
+    _claim_record_menu(authoring, app_id)
+    ops.set_json(
+        authoring, app_id, "/modules/2/forms/0/actions/update_case/update/host~1follow_up_note",
+        _update("/data/follow_up_note"),
+    )
+
+
+def save_to_case_worker_name_row(authoring, app_id):
+    """hq-case-management's first follow-up given a Save to Case update of the worker's record (``commcare-user``)
+    whose row is ``name``, which HQ's build writes as a property of that name and HQ's server keeps as the case's name
+    (``update_strategy.py::SqlCaseUpdateStrategy._apply_update_action``)."""
+    from proof.matrix.variants.questions import save_to_case_worker_twice
+
+    save_to_case_worker_twice(authoring, app_id, "name", value="'Visitor'")
+
+
+def load_writes_a_label_with_a_default_value(authoring, app_id):
+    """The selected member's load saves a label that holds a Default Value reading the notes, which HQ's form
+    builder keeps on a label (``Vellum/src/mugs/types/misc.js::Trigger``, ``defaultValue`` optional and hidden;
+    ``parser.js`` reads the setvalue into it)."""
+    load_writes_a_label(authoring, app_id)
+    _change(authoring, app_id, "seen-label-default", *_default_value("seen_label", "notes"), menu=1, form=0)

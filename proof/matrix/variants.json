@@ -57388,5 +57388,128 @@
 			}
 		},
 		"holds": []
+	},
+	{
+		"id": "hq-menus/claim-record-follow-up-writes-through-a-user-index",
+		"base": "hq-menus",
+		"entry": "forms-and-case-writes/update-key-whose-index-segments-include-user-each-parent-host-or",
+		"standing": "not-yet",
+		"place": {
+			"kind": "form",
+			"menu": 2,
+			"form": 0,
+			"menuName": "Follow-ups",
+			"name": "Followup Form"
+		},
+		"change": {
+			"op": "named",
+			"name": "claim_record_follow_up_writes_through_a_user_index"
+		}
+	},
+	{
+		"id": "hq-menus/claim-record-follow-up-writes-through-a-host-index",
+		"base": "hq-menus",
+		"entry": "forms-and-case-writes/index-path-through-a-case-type-the-app-does-not-fix",
+		"standing": "not-yet",
+		"place": {
+			"kind": "form",
+			"menu": 2,
+			"form": 0,
+			"menuName": "Follow-ups",
+			"name": "Followup Form"
+		},
+		"change": {
+			"op": "named",
+			"name": "claim_record_follow_up_writes_through_a_host_index"
+		}
+	},
+	{
+		"id": "hq-case-management/save-to-case-worker-name-row",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/a-write-of-the-worker-s-record-to-a-key-no-worker-property-takes",
+		"standing": "not-yet",
+		"place": {
+			"kind": "question",
+			"menu": 0,
+			"form": 1,
+			"menuName": "Households",
+			"formName": "Followup Form",
+			"path": "nova_operations/worker"
+		},
+		"change": {
+			"op": "named",
+			"name": "save_to_case_worker_name_row"
+		}
+	},
+	{
+		"id": "hq-advanced/worker-load-writes-through-its-parent-index",
+		"base": "hq-advanced",
+		"entry": "forms-and-case-writes/loadupdateaction-case-properties-key-with-on-a-load-with-no-case",
+		"standing": "not-yet",
+		"place": {
+			"kind": "form",
+			"menu": 1,
+			"form": 0,
+			"menuName": "Member visits",
+			"name": "Untitled Form"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/1/forms/0/actions/load_update_cases/2",
+			"value": {
+				"case_type": "commcare-user",
+				"case_tag": "autoload_commcare_user0",
+				"details_module": null,
+				"case_index": {
+					"tag": "",
+					"reference_id": "parent",
+					"relationship": "child",
+					"relationship_question": "",
+					"doc_type": "CaseIndex"
+				},
+				"preload": {},
+				"case_properties": {
+					"parent/last_visit_seen": {
+						"question_path": "/data/visited_on",
+						"update_mode": "always",
+						"doc_type": "ConditionalCaseUpdate"
+					}
+				},
+				"close_condition": {
+					"type": "never",
+					"question": null,
+					"answer": null,
+					"operator": "=",
+					"doc_type": "FormActionCondition"
+				},
+				"show_product_stock": false,
+				"product_program": null,
+				"auto_select": {
+					"mode": "usercase",
+					"value_source": "",
+					"value_key": "",
+					"doc_type": "AutoSelectCase"
+				},
+				"load_case_from_fixture": null,
+				"doc_type": "LoadUpdateAction"
+			}
+		}
+	},
+	{
+		"id": "hq-advanced/load-writes-a-label-with-a-default-value",
+		"base": "hq-advanced",
+		"entry": "forms-and-case-writes/an-advanced-load-s-update-or-preload-or-an-open-action-s-name-or",
+		"standing": "not-yet",
+		"place": {
+			"kind": "form",
+			"menu": 1,
+			"form": 0,
+			"menuName": "Member visits",
+			"name": "Untitled Form"
+		},
+		"change": {
+			"op": "named",
+			"name": "load_writes_a_label_with_a_default_value"
+		}
 	}
 ]
