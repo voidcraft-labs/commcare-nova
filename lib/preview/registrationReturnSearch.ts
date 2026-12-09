@@ -49,12 +49,15 @@ import {
 	type SearchResultsSnapshot,
 	searchSnapshotSelectableIds,
 } from "./engine/xpathInstances";
+import { previewPlatformRules } from "./platform";
 
 /**
  * Whether a form opened past a registration's return runs the search of a
  * menu the return frame keyed to the registered case again from its
- * starting values: in Web Apps, where the form created that case and the
- * frame goes on past the search to choose it. A frame that ends on the
+ * starting values: on the platform that runs a form's Search again as it
+ * opens (`platform.ts::PreviewPlatformRules.formSearchRerun`, Web Apps),
+ * where the form created that case and the frame goes on past the search to
+ * choose it. A frame that ends on the
  * search (`listed` false) lists no row to go on from, and a form that
  * created nothing chose nothing.
  */
@@ -63,7 +66,11 @@ export function registrationReturnSearchesFromStart(args: {
 	readonly created: boolean;
 	readonly listed: boolean;
 }): boolean {
-	return args.platform === "web-apps" && args.created && args.listed;
+	return (
+		previewPlatformRules(args.platform).formSearchRerun &&
+		args.created &&
+		args.listed
+	);
 }
 
 /** Whether the search a form runs past a registration's return is the

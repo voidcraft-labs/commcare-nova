@@ -1304,7 +1304,8 @@ export async function loadSearchResultsSnapshotAction(
 		if (rerun) {
 			if (
 				menu === undefined ||
-				prepared.context.device.platform !== "web-apps" ||
+				!previewPlatformRules(prepared.context.device.platform)
+					.formSearchRerun ||
 				!environment ||
 				environment.doc.modules[menu]?.caseType !== caseType ||
 				!moduleFormsReadSearch(environment.doc.modules[menu]) ||

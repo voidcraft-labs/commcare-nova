@@ -87,7 +87,7 @@ import {
 	holdsStartingSearchAnswers,
 } from "./openingSearchAnswers";
 import { resolveAuthorizedPreviewContext } from "./previewAuthorization";
-import type { PreviewDevice } from "./previewDevice";
+import { atNavigationWidth, type PreviewDevice } from "./previewDevice";
 import {
 	openingCarryScope,
 	signFormOpening,
@@ -784,10 +784,7 @@ async function readOpening(
 					})
 				: undefined;
 		const viewerTimeZone = () => openingDeviceTimeZone(args.viewerTimeZone);
-		const startingDevice =
-			device.platform === "web-apps" && args.navigationWidth !== undefined
-				? { ...device, windowWidth: args.navigationWidth }
-				: device;
+		const startingDevice = atNavigationWidth(device, args.navigationWidth);
 		/* A rerun past a registration's return runs the Search from its
 		 * starting values (`useRegistrationReturnSearch.ts`); its answers are
 		 * those the opening works out for that menu over its own records. */

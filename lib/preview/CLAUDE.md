@@ -70,7 +70,7 @@ it plays. No other module under `lib/preview`, `components/preview`,
 `lib/preview/app-tests` or the authoring evaluator compares a platform value:
 each reads a field, or calls `platformUnavailableSentence` (the refusal for a
 platform the app does not declare) or `engine/previewDevice.ts`'s
-`serverPreviewDevice` and `withNavigationWidth`. Three Android values no source
+`serverPreviewDevice`, `withNavigationWidth` and `atNavigationWidth`. Three Android values no source
 reading settles (Markwon's label rendering, a tile cell's vertical alignment,
 and what a phone does with a form for a case it lacks) are each held by an
 Android reader test over `targeted-preview-android-renders` that asserts what
@@ -2257,8 +2257,8 @@ and the run is kept under a fresh receipt carrying exactly that choice as
 takes the same choice and no other. `submissionSearchFrames.ts` opens the form
 only on exactly the confirmed cases, in place of the new matches, so another
 case the earlier list served cannot stand in for the choice, and no Register
-launch after an empty result accepts such a receipt. A rerun reference stands only on its own menu, in
-Web Apps, in the session and for the worker whose response it names, and
+launch after an empty result accepts such a receipt. A rerun reference stands only on its own menu, on
+the platform that runs a form's Search again (`formSearchRerun`: Web Apps), in the session and for the worker whose response it names, and
 never beside a keyed read or a claim; anything else is refused as a changed
 search. The
 menu's default search (`automatic`) writes no query data and runs as the
@@ -2429,7 +2429,7 @@ nothing, so the server reads the run with `defaultSearch` and refuses a
 `startingSearch` whose `defaultSearch` differs from the menu's. The search
 records `searchesFromStart` (`registrationReturnSearch.ts::
 registrationReturnSearchesFromStart`, the one rule for the browser and App
-Tests, whose records screen carries it too); the form's reads run that search
+Tests, which reads the platform's `formSearchRerun`, whose records screen carries it too); the form's reads run that search
 (`registrationReturnSearch.ts`, which decides which menus a form's opening
 reruns, builds the request and judges the result for both browser callers,
 `hooks/useRegistrationReturnSearch.ts` for the device's starting values,
