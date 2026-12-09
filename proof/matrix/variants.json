@@ -57543,5 +57543,32 @@
 			"op": "named",
 			"name": "save_to_case_date_opened_from_a_number_and_text"
 		}
+	},
+	{
+		"id": "hq-advanced/zz-probe-label-with-a-centred-appearance",
+		"base": "hq-advanced",
+		"entry": "forms-and-case-writes/an-advanced-follow-up-update-from-its-root-passive-label",
+		"change": {
+			"op": "named",
+			"name": "zz_probe_label_with_a_centred_appearance"
+		}
+	},
+	{
+		"id": "hq-advanced/zz-probe-interactive-label-preloaded",
+		"base": "hq-advanced",
+		"entry": "forms-and-case-writes/an-advanced-follow-up-update-from-its-root-passive-label",
+		"change": {
+			"op": "named",
+			"name": "zz_probe_interactive_label_preloaded"
+		}
+	},
+	{
+		"id": "hq-advanced/zz-probe-banner-preloaded",
+		"base": "hq-advanced",
+		"entry": "forms-and-case-writes/an-advanced-follow-up-update-from-its-root-passive-label",
+		"change": {
+			"op": "named",
+			"name": "zz_probe_banner_preloaded"
+		}
 	}
 ]
