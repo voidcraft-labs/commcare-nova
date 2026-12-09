@@ -2375,7 +2375,9 @@ describe("a chain through a basic menu", () => {
 				if (visits !== undefined) visits.heldKind = "advanced";
 			},
 		);
-		const reading = await readMenusOf(doc);
+		// A first reading: nothing Nova holds tells it the parent types, so the
+		// selections and the loads are all it has of them.
+		const reading = await readMenusOf(doc, undefined, true, "first");
 		expect(menuCodes(reading)).toEqual([]);
 		const read = reading.doc as BlueprintDoc;
 		const named = (name: string) =>
@@ -2394,6 +2396,14 @@ describe("a chain through a basic menu", () => {
 				relations: [{ identifier: "parent", targetType: "member" }],
 			},
 		);
+		// A re-read of the app Nova holds keeps the parent its catalog declares.
+		const held = await readMenusOf(doc);
+		expect(menuCodes(held)).toEqual([]);
+		expect(
+			(held.doc as BlueprintDoc).caseTypes?.find(
+				(type) => type.name === "visit",
+			),
+		).toMatchObject({ parent_type: "member" });
 		// The loads the reading's chain gives are the ones the source stores, tag by tag.
 		const visitsUuid = named("Visits")?.uuid as string;
 		const form = read.formOrder[visitsUuid]?.[0];

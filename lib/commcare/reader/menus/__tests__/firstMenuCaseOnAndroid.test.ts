@@ -2,24 +2,25 @@
  * A menu that lists its forms on the app's first menu, beside another list
  * that reads the same `case_id` as another kind of record.
  *
- * Contract: Nova's gate admits such an app where it runs on Web Apps alone
- * and refuses it where it runs on Android (`firstMenuCaseOnAndroid.ts`).
- * HQ's app says nothing of where it runs, so a re-read of an app Nova holds
- * on Web Apps alone (`ReaderInput.held.runsOnlyOn`, which `readMenusOf`
- * tells from the document) offers Web Apps alone and reads it, while an app
- * Nova does not hold that way is still refused, as Android needs. The
- * plausible failure: a reading that judges every first-menu route as Android
- * does, refusing an app Nova itself built and published for Web Apps (the
- * fast-check seed 1286937356 of `basicActions.roundTrip.test.ts`).
+ * Contract: under the user's ruling of 2026-12-08, the first menu's kept case
+ * is held on both platforms and matched on Android too: Android keeps the
+ * chosen case across Back to Home and the next list takes it by its datum ID,
+ * whatever type that list offers (`previousTaskProjection.ts::
+ * homeSelectionConsumers`). So Nova's gate admits each route below wherever
+ * the app runs, `firstMenuCaseOnAndroid.ts` finds no refusal of Android's
+ * alone, and a re-read offers every declaration, Android included, whether or
+ * not Nova holds the app on Web Apps alone (`ReaderInput.held.runsOnlyOn`).
+ * The plausible failure: a reading or gate that still treats another type as
+ * a case Android cannot carry, refusing an app Nova built and published or
+ * offering Web Apps alone where Android runs it (the fast-check seed
+ * 1286937356 of `basicActions.roundTrip.test.ts`).
  *
  * Each document is one route into the shared first-menu case: a deep link to
  * the household form listed on the first menu, a link to it after submit, and
  * a Previous return, after submit or as the otherwise where a link does not
  * run, to the first menu whose case another listed form reads as another
- * type. Where a change made in HQ to an app Nova holds on Web Apps alone
- * leaves the reading no Web Apps choice, each route admitted under the Web
- * Apps view is refused again, so no proposal keeps Android with a route
- * Android cannot run.
+ * type. A change made in HQ that gives the app an answer only Android takes
+ * reads as an app for Android, each route still held.
  */
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
@@ -241,13 +242,6 @@ function sharedFirstMenu(
 const gate = (doc: BlueprintDoc) =>
 	runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).map((error) => error.code);
 
-const FIRST_MENU_REFUSALS: Record<Route, string> = {
-	"entry-point": "ENTRY_POINT_INVALID",
-	link: "FORM_LINK_TARGET_SHARES_FIRST_MENU_CASE",
-	previous: "POST_SUBMIT_NOT_OFFERED",
-	otherwise: "FORM_OTHERWISE_NOT_OFFERED",
-};
-
 const FINDINGS: Record<Route, string> = {
 	"entry-point":
 		"forms-and-case-writes/first-menu-selection-used-for-different-records",
@@ -258,40 +252,43 @@ const FINDINGS: Record<Route, string> = {
 		"forms-and-case-writes/post-form-workflow-fallback-module-parent-module-or-previous",
 };
 
+const PLATFORMS: readonly (Platform | undefined)[] = [
+	undefined,
+	"android",
+	"web-apps",
+];
+
 describe.each<Route>(["entry-point", "link", "previous", "otherwise"])(
 	"the first menu's case on each platform, through a %s",
 	(route) => {
-		it("is admitted on Web Apps alone and refused on Android", () => {
-			const webApps = sharedFirstMenu(route, "web-apps");
-			expect(gate(webApps)).toEqual([]);
-			expect(firstMenuCaseOnAndroid(webApps).refused).toBe(true);
-			expect(gate(sharedFirstMenu(route))).toEqual([
-				FIRST_MENU_REFUSALS[route],
-			]);
-			expect(gate(sharedFirstMenu(route, "android"))).toEqual([
-				FIRST_MENU_REFUSALS[route],
-			]);
+		it("is admitted wherever the app runs, with no refusal of Android's alone", () => {
+			for (const runsOnlyOn of PLATFORMS) {
+				const doc = sharedFirstMenu(route, runsOnlyOn);
+				expect(gate(doc)).toEqual([]);
+				expect(firstMenuCaseOnAndroid(doc).refused).toBe(false);
+			}
 		});
 
-		it("reads Nova's Web Apps emission back for Web Apps alone, the first menu's case keeping it off Android", async () => {
+		it("reads Nova's Web Apps emission back offering every declaration, Android included", async () => {
 			const reading = await readMenusOf(sharedFirstMenu(route, "web-apps"));
 			expect(codesOf(reading)).toEqual([]);
 			const { outcome } = reading;
 			if (outcome.kind !== "read")
 				throw new Error("The reading is an account.");
 			const { declaration } = outcome.draft;
-			expect(declaration.kind === "choices" && declaration.choices).toEqual([
-				expect.objectContaining({ runsOnlyOn: "web-apps" }),
-			]);
+			expect(
+				declaration.kind === "choices" &&
+					declaration.choices.map((choice) => choice.runsOnlyOn),
+			).toEqual([undefined, "android", "web-apps"]);
 			// The proposal is one the gate admits, and acceptance gates each choice.
 			expect(gateRefusal(outcome)).toEqual([]);
-			expect(firstMenuCaseOnAndroid(outcome.draft.doc).refused).toBe(true);
+			expect(firstMenuCaseOnAndroid(outcome.draft.doc).refused).toBe(false);
 		});
 
-		it("refuses each route Android cannot run where a change in HQ leaves the app no Web Apps choice", async () => {
+		it("reads a change in HQ that leaves the app no Web Apps choice, each route held on Android", async () => {
 			// Nova holds the app on Web Apps alone; a change in HQ then gives the
 			// household form an answer only Android takes, so the reading offers
-			// no declaration that leaves Android out.
+			// Android alone, and Android carries the first menu's case.
 			const held = sharedFirstMenu(route, "web-apps");
 			expect(gate(held)).toEqual([]);
 			const changed = expandDoc(sharedFirstMenu(route, "android", true));
@@ -306,27 +303,27 @@ describe.each<Route>(["entry-point", "link", "previous", "otherwise"])(
 					),
 				);
 			});
-			// Where Android refuses the route, the reading proposes no document
-			// for a declaration that keeps Android: an after-submit or otherwise
-			// Previous the Web Apps view admitted is refused at its form.
-			expect(reading.outcome.kind).toBe("account");
+			expect(codesOf(reading)).not.toContain(FINDINGS[route]);
+			const { outcome } = reading;
+			if (outcome.kind !== "read")
+				throw new Error("The reading is an account.");
+			const { declaration } = outcome.draft;
 			expect(
-				reading.findings
-					.filter((finding) => finding.code === FINDINGS[route])
-					.map(
-						(finding) => finding.place.kind === "form" && finding.place.name,
-					),
-			).toEqual([route === "link" ? "Register household" : "Close household"]);
+				declaration.kind === "choices" &&
+					declaration.choices.map((choice) => choice.runsOnlyOn),
+			).toEqual(["android"]);
+			expect(gateRefusal(outcome)).toEqual([]);
 		});
 
-		it("still refuses where Nova does not hold the app on Web Apps alone", async () => {
+		it("reads an app Nova does not hold on Web Apps alone, the route held", async () => {
 			for (const held of [
 				sharedFirstMenu(route),
 				sharedFirstMenu(route, "android", true),
 			]) {
-				expect(gate(held)).toEqual([FIRST_MENU_REFUSALS[route]]);
+				expect(gate(held)).toEqual([]);
 				const reading = await readMenusOf(held);
-				expect(codesOf(reading)).toContain(FINDINGS[route]);
+				expect(codesOf(reading)).not.toContain(FINDINGS[route]);
+				expect(reading.outcome.kind).toBe("read");
 			}
 		});
 	},
