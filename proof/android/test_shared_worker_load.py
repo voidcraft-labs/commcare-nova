@@ -76,9 +76,13 @@ def _walk(unit, app_id, document, stage, android_walk_evidence, observed):
             ]
             expected = [*(f"row-{row}" for row in range(rows)), "Final"]
             assert blocks == [(served.usercase_id, value) for value in expected], blocks
-            device = {case["id"]: case for case in form["saved"]["cases"]}
-            assert device[served.usercase_id]["properties"].get("notes") == "Final", device
-            assert device[OTHER_WORKER]["properties"].get("notes") == "Before", device
+            # The device's record names a case id it did not restore by its type and name, not its id.
+            workers = {
+                case["id"]: case["properties"].get("notes")
+                for case in form["saved"]["cases"]
+                if case.get("type") == "commcare-user"
+            }
+            assert sorted(workers.values()) == ["Before", "Final"], workers
             assert stored[0]["cases"][served.usercase_id]["properties"].get("notes") == "Final", stored
 
 

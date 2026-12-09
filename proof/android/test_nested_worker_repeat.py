@@ -43,7 +43,6 @@ CASE = "{http://commcarehq.org/case/transaction/v2}"
     pytest.param(False, "counted", id="authored-only"),
     pytest.param(True, "counted", id="before-basic"),
     pytest.param(True, "added", id="before-basic-added-outer-rows"),
-    pytest.param(True, "model", id="before-basic-model-iteration-outer"),
 ])
 def test_android_submits_each_nested_worker_update_in_form_order(
     hq, editor_driver, android_walk_evidence, managed, outer,

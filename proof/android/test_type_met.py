@@ -85,8 +85,13 @@ def _walk(unit, app_id, document, stage, android_walk_evidence, observed):
                 for block in etree.fromstring(sent[0]).iter(f"{CASE}case")
                 if block.get("case_id") in {created, MEMBER}
             ]
-            assert [case_id for case_id, _ in blocks] == [created, MEMBER], blocks
-            assert "create" in blocks[0][1] and "update" in blocks[1][1], blocks
+            # The keyed create's blocks come first, then the Save to Case update of the chosen member and Case
+            # Management's own update of it, appended after every authored block.
+            assert blocks[0][0] == created and "create" in blocks[0][1], blocks
+            assert [one for one, _ in blocks[-2:]] == [MEMBER, MEMBER], blocks
+            assert all("update" in kinds for _, kinds in blocks[-2:]), blocks
+            if answer != "m1":
+                assert {one for one, _ in blocks[:-2]} == {created}, blocks
             device = {case["id"]: case for case in form["saved"]["cases"]}
             hq = stored[0]["cases"]
             if answer == "m1":
