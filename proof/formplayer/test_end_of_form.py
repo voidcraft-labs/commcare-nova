@@ -350,13 +350,12 @@ def _register_under_a_first_menu(project, host_type):
     and list that type, and Households' own Register, whose form no longer registers its type, is cleared."""
     from proof.matrix.authoring import Authoring
     from proof.matrix.bases import _pages
-    from proof.matrix.bases.menus import CASE_TYPE
     from proof.matrix.variants.menus_and_case_lists import registration_under_a_display_only_menu_sharing_its_case
 
     author = Authoring(project.unit, {}, project.document.id, operation=project.unit.operation)
     registration_under_a_display_only_menu_sharing_its_case(author, project.app_id)
     _pages.save_case_actions(author, project.app_id, 2, 0, updates={"follow_up_note": "/data/follow_up_note"})
-    if host_type != CASE_TYPE:
+    if host_type != "household":
         _pages.save_module_attributes(author, project.app_id, 1, [("case_list_form_id", "")], "clear Register")
         for menu in (0, 2):
             _pages.save_module_attributes(author, project.app_id, menu, [("case_type", host_type)], "case type")
@@ -378,11 +377,10 @@ def test_a_register_return_through_a_first_menu_carries_the_first_menu_case_by_i
     Follow-ups' forms with the new case chosen; with another type it stops on Follow-ups' list, which lists the new
     case and has nothing chosen. Plausible failures: a landing on the new case of another type, which would make
     the Web Apps half of Nova's reading of this return untrue, and a landing on the first menu."""
-    from proof.matrix.bases.menus import CASE_TYPE
     from proof.formplayer.walk import questions
     from proof.webapps import hq as webapps_hq
 
-    other = host_type != CASE_TYPE
+    other = host_type != "household"
     document = formplayer_documents["hq-menus"]
     with webapps_hq.authored_project(document, "A") as project:
         _register_under_a_first_menu(project, host_type)

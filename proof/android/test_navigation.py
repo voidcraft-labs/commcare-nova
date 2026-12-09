@@ -550,7 +550,6 @@ def test_a_register_return_through_a_first_menu_keeps_the_first_menu_case_by_its
     from proof.android.navigation import nav
     from proof.matrix.authoring import Authoring
     from proof.matrix.bases import _pages
-    from proof.matrix.bases.menus import CASE_TYPE
     from proof.matrix.variants.menus_and_case_lists import registration_under_a_display_only_menu_sharing_its_case
     from proof.observe.record import Blobs
     from proof.webapps.hq import authored_project
@@ -562,7 +561,7 @@ def test_a_register_return_through_a_first_menu_keeps_the_first_menu_case_by_its
         author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
         registration_under_a_display_only_menu_sharing_its_case(author, project.app_id)
         _pages.save_case_actions(author, project.app_id, 2, 0, updates={"follow_up_note": "/data/follow_up_note"})
-        if host_type != CASE_TYPE:
+        if host_type != "household":
             _pages.save_module_attributes(author, project.app_id, 1, [("case_list_form_id", "")], "clear Register")
             for menu in (0, 2):
                 _pages.save_module_attributes(author, project.app_id, menu, [("case_type", host_type)], "case type")
@@ -580,12 +579,12 @@ def test_a_register_return_through_a_first_menu_keeps_the_first_menu_case_by_its
     assert forms[1] == forms[0] + 2, steps
     assert registration["session"]["command"] == "m0-f0", registration
     created = etree.fromstring(sent[0]).xpath("string(//*[local-name()='case']/@case_id)")
-    kept = created if host_type == CASE_TYPE else ""
+    kept = created if host_type == "household" else ""
     assert landed["screen"] == MENU and landed["chose"] == "m2-f0", landed
     assert landed["session"]["command"] == "m2" and landed["session"]["selectedCase"] == kept, landed
     assert follow_up["session"]["command"] == "m2-f0" and follow_up["session"]["selectedCase"] == kept, follow_up
     assert follow_up["form"]["loaded"] is True, follow_up
-    if host_type == CASE_TYPE:
+    if host_type == "household":
         assert len(sent) == 2, sent
         [block] = etree.fromstring(sent[1]).xpath("//*[local-name()='case']")
         assert block.get("case_id") == created, sent[1]
