@@ -17,6 +17,11 @@ import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import { localizationWireFixture } from "@/lib/commcare/__tests__/localizationWireFixture";
+import {
+	promptLookupContext,
+	promptLookupNaming,
+	searchPromptFixture,
+} from "@/lib/commcare/__tests__/searchPromptFixture";
 import { compileCcz } from "@/lib/commcare/compiler";
 import { expandDoc } from "@/lib/commcare/expander";
 import {
@@ -42,6 +47,7 @@ import { runValidation } from "../../../validator/runner";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { patients, uuid } from "../../caseList/__tests__/fixtures";
+import { clauses } from "../../expressions/folds";
 import { matchingResolver } from "../../identity";
 import {
 	externalIdentityMap,
@@ -49,6 +55,7 @@ import {
 	knownParentPathSearchNamesOf,
 } from "../../identityMap";
 import { readHqApp } from "../../index";
+import { readFormSyntax } from "../../syntaxRead";
 import type { ReaderInput } from "../../types";
 
 type ReaderInputOf = ReaderInput;
@@ -3480,3 +3487,59 @@ describe("a Search field Nova cannot hold", () => {
 	});
 });
 
+// A field whose answer Nova's search needs both guards (`prompt-guards`' months: no two kinds of
+// quote, a whole number) holds them as one check of two conjuncts. HQ keeps them in any order, and
+// Core evaluates both alike in either (`XPathBoolExpr.evalRaw`), so a check with no message that
+// holds the two in the other order is the guard alone, written in the order it was stored.
+describe("Nova's guard of two conjuncts held in the other order with no message", () => {
+	const expand = { lookupNaming: promptLookupNaming };
+	const guardOf = async () => {
+		const stripped = exportedBody(searchPromptFixture("prompt-guards"), {
+			expand,
+		});
+		delete first(stripped).validations;
+		const outcome = readHqApp(await inputFor(stripped));
+		if (outcome.kind !== "read")
+			throw new Error("The guarded fields read without their checks.");
+		const [check] = first(exportedBody(outcome.draft.doc)).validations as {
+			test: string;
+		}[];
+		const read = readFormSyntax(check.test);
+		if (!read.ok || !read.node) throw new Error("The guard parses.");
+		return clauses(read.node, "and").map(({ from, to }) =>
+			check.test.slice(from, to),
+		);
+	};
+
+	it.each([["{second} and {first}"], ["({second}) and ({first})"]])(
+		"holds %s as the guard alone and publishes the stored order",
+		async (template) => {
+			const [one, two] = await guardOf();
+			if (one === undefined || two === undefined)
+				throw new Error("The months guard holds two conjuncts.");
+			const stored = template.replace("{first}", one).replace("{second}", two);
+			const body = exportedBody(searchPromptFixture("prompt-guards"), {
+				expand,
+			});
+			first(body).validations = [{ test: stored, text: {} }];
+			const outcome = readHqApp(await inputFor(body));
+			expect(outcome.defects).toEqual([]);
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
+			const doc = outcome.draft.doc;
+			const input =
+				doc.modules[doc.moduleOrder[0]].caseListConfig?.searchInputs[0];
+			expect(
+				input && "validation" in input ? input.validation : undefined,
+			).toEqual({ rule: matchAll(), guardPositions: [1, 0] });
+			const published = first(exportedBody(doc, { expand })).validations;
+			expect(published).toEqual([{ test: `${two} and ${one}`, text: {} }]);
+			expect(
+				outcome.draft.facts.rewrites.filter(
+					({ id }) => id === "search-value-guards",
+				),
+			).toEqual([]);
+			expect(runValidation(doc, promptLookupContext)).toEqual([]);
+		},
+	);
+});
