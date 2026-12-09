@@ -91,6 +91,8 @@ def test_every_file_the_retaining_code_names_is_one_the_layout_names():
 ACCEPTED = {
     "hq-reads/reading/app-source-after-addOns.json": b"{}\n",
     "hq-reads/case-list-inline/ownership.json": b"[]\n",
+    # A witness named by the case property it writes, in CommCare's own spelling.
+    "hq-reads/case-list-inline/create-@user_id-owner_id-reader-source.json": b"{}\n",
     "hq-apps/hq-plain/app.json": APP,
     "hq-apps/hq-plain/fixture-rows-crop-types.json": b"[]\n",
     "hq-apps/hq-media/media.json": json.dumps([{"path": "jr://file/a.mp4", "file": "media/12.mp4"}]).encode(),
@@ -103,7 +105,10 @@ def test_each_shape_a_tree_holds_is_read_member_for_member():
         root = Path(scratch)
         _write(root, ACCEPTED)
         assert layout.read_tree(root, "hq-reads", tree="hq-reads") == {
-            "case-list-inline": {"ownership.json": b"[]\n"},
+            "case-list-inline": {
+                "create-@user_id-owner_id-reader-source.json": b"{}\n",
+                "ownership.json": b"[]\n",
+            },
             "reading": {"app-source-after-addOns.json": b"{}\n"},
         }
         apps = layout.read_tree(root, "hq-apps", tree="hq-apps")
@@ -123,6 +128,8 @@ def test_each_shape_a_tree_holds_is_read_member_for_member():
         ("hq-reads/reading/CLAUDE.md", "CLAUDE.md is not a file a retained tree holds"),
         ("hq-reads/reading/__tests__/a.json", "__tests__/a.json is not a file a retained tree holds"),
         ("hq-reads/reading/a.JSON", "a.JSON is not a file a retained tree holds"),
+        ("hq-reads/reading/owner id.json", "owner id.json is not a file a retained tree holds"),
+        ("hq-reads/reading/owner_id--edit.json", "owner_id--edit.json is not a file a retained tree holds"),
         ("hq-reads/read_ing/a.json", "read_ing is no group name"),
         ("hq-reads/top.json", "top.json is a file at the top of the tree"),
         ("hq-apps/not-a-base/app.json", "not-a-base is no base proof/matrix/bases.json lists"),
