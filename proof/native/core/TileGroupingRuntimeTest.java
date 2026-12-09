@@ -188,4 +188,70 @@ public class TileGroupingRuntimeTest {
    assertTrue(expected.getMessage(),expected.getMessage().contains("/session/data/case_id which is not a valid question or value"));
   }
  }
+
+ /** Drives the session as a worker does from the current command: each case Core asks for is given (a household
+  * datum the household, any other the visit p1), and each computed datum is computed, until Core asks for a
+  * command or needs nothing. */
+ private static void advance(CommCareSession session,Runtime runtime)throws Exception{
+  for(;;){
+   String needed=session.getNeededData(session.getEvaluationContext(runtime));
+   if(SessionFrame.STATE_DATUM_COMPUTED.equals(needed))session.setComputedDatum(session.getEvaluationContext(runtime));
+   else if(SessionFrame.STATE_DATUM_VAL.equals(needed)){
+    String id=session.getNeededDatum().getDataId();session.setEntityDatum(id,id.endsWith("household")?"h1":"p1");
+   }else return;
+  }
+ }
+
+ /** The submenu m1 chosen on the root's screen, then its form m1-f0: null where the form opens, else what Core
+  * threw. `rootHolds` is what the root's screen asked for before it listed anything. */
+ private XPathException openChildForm(String scenario,String... rootHolds)throws Exception{
+  CommCareSession session=groupedRootChild(scenario);Runtime runtime=new Runtime(session);
+  advance(session,runtime);
+  assertEquals(SessionFrame.STATE_COMMAND_ID,session.getNeededData(session.getEvaluationContext(runtime)));
+  assertEquals(scenario+": what the root asks for before it lists",
+   new LinkedHashSet<>(Arrays.asList(rootHolds)),new LinkedHashSet<>(session.getData().keySet()));
+  try{
+   session.setCommand("m1");advance(session,runtime);
+   assertEquals(SessionFrame.STATE_COMMAND_ID,session.getNeededData(session.getEvaluationContext(runtime)));
+   session.setCommand("m1-f0");advance(session,runtime);
+  }catch(XPathException thrown){return thrown;}
+  assertNull(scenario+": the submenu's form opens",session.getNeededData(session.getEvaluationContext(runtime)));
+  return null;
+ }
+
+ private static void assertCannotOpen(String scenario,XPathException thrown){
+  assertNotNull(scenario+": the submenu opens, so Nova's refusal is wider than the failure",thrown);
+  assertTrue(thrown.getMessage(),thrown.getMessage().contains("/session/data/case_id which is not a valid question or value"));
+ }
+
+ // The boundaries of NESTED_MENU_GROUPED_ROOT_CASE_NOT_CHOSEN, each named in groupedRootChildFixture.ts.
+
+ @Test public void aRegistrationFirstCarriesNoGroupSoTheSubmenuOpens()throws Exception{
+  // The root's first form chooses no case, so HQ's alignment carries only its new case's uuid() datum.
+  assertNull(openChildForm("registration-first"));
+ }
+
+ @Test public void aSurveyBesideTheFollowUpKeepsTheRootFormsFirstSoTheSubmenuCannotOpen()throws Exception{
+  assertCannotOpen("survey-beside",openChildForm("survey-beside"));
+ }
+
+ @Test public void aCaseListEntryBesideTheFollowUpStillHasTheRootChooseItsCase()throws Exception{
+  // Both entries need case_id first, so the root asks for it; the case list entry needs nothing after it, so
+  // the group's parents are left for the submenu's entry, which computes them over the chosen case.
+  assertNull(openChildForm("case-list-root","case_id"));
+ }
+
+ @Test public void aSubmenuOfTheRootsOwnTypeChoosesTheCaseItselfAndOpens()throws Exception{
+  // HQ aligns the submenu's own selection with the root's case_id, so its entry chooses it before the group.
+  assertNull(openChildForm("same-type-child"));
+ }
+
+ @Test public void aSurveySubmenuCarriesTheGroupAloneAndCannotOpen()throws Exception{
+  assertCannotOpen("survey-child",openChildForm("survey-child"));
+ }
+
+ @Test public void theWalkAgreesWithTheTwoDetailedScenarios()throws Exception{
+  assertNull(openChildForm("one-form","case_id","case_id_parent_ids"));
+  assertCannotOpen("two-forms",openChildForm("two-forms"));
+ }
 }
