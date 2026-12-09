@@ -9009,28 +9009,50 @@ def _held_new():
         body="""<select1 ref="/data/s"><item><value>a'b"c</value></item><item><value>a'b</value></item></select1>""",
     )
     named = _form(data="<q/>").replace(b"<data ", b'<visit uiVersion="1" ').replace(b"</data>", b"</visit>")
-    def owner_form(create, leaf, case_id):
+    def owner_form(create, leaf, case_id, guard=None):
+        """A Save to Case block ``change`` whose ``leaf`` owner row has a condition; with ``guard``, a Save to Case
+        block ``guard`` beside it whose case ID is the change's only where ``guard``'s checks hold, as HQ's form
+        builder keeps Nova's text guard."""
         start = "<create><owner_id/></create>" if create and leaf == "create" else (
             "<create><case_type/></create>" if create else ""
         )
         update = "<update><owner_id/></update>" if leaf == "update" else ""
+        guard_data = "" if guard is None else (
+            f'<guard vellum:role="SaveToCase" vellum:case_type="household">{case}<update><case_type/></update>'
+            "</case></guard>"
+        )
+        guard_bind = "" if guard is None else (
+            f'<bind nodeset="/data/guard/case/@case_id" calculate="if({guard},'
+            ' current()/../../../change/case/@case_id, &apos;&apos;)"/>'
+        )
         return _form(
-            data=f'<q/><change vellum:role="SaveToCase" vellum:case_type="household">{case}{start}{update}</case></change>',
+            data=f'<q/><change vellum:role="SaveToCase" vellum:case_type="household">{case}{start}{update}</case></change>'
+                 + guard_data,
             model=f'<bind nodeset="/data/change/case/{leaf}/owner_id" relevant="/data/q &gt; 5" calculate="/data/q"/>'
                   + (f'<setvalue event="xforms-ready" ref="/data/change/case/@case_id" value="{case_id}"/>'
-                     if create else f'<bind nodeset="/data/change/case/@case_id" calculate="{case_id}"/>'),
+                     if create else f'<bind nodeset="/data/change/case/@case_id" calculate="{case_id}"/>')
+                  + guard_bind,
         )
 
+    guarded_owner = "current()/../../../change/case/create/owner_id"
+    requires_owner = (
+        f"string-length({guarded_owner}) &gt; 0 and string-length({guarded_owner}) &lt;= 255"
+    )
+    skips_owner = f"not(/data/q &gt; 5) or {requires_owner}"
     alias = owner_form(True, "create", "'household-01'")
-    always_present = alias.replace(b"/data/q &gt; 5", b"( true() )")
-    fresh = owner_form(True, "create", "uuid()")
+    alias_guarded = owner_form(True, "create", "'household-01'", requires_owner)
+    always_present = alias_guarded.replace(b"/data/q &gt; 5", b"( true() )")
+    fresh_guarded = owner_form(True, "create", "uuid()", requires_owner)
+    alias_skipping = owner_form(True, "create", "'household-01'", f"({skips_owner})")
     update_owner = owner_form(False, "update", "'household-01'")
     owner_key, owner_site = "xform:model/bind@relevant", "bind[1]/@relevant"
     return {
         "questions/savetocase-owner-condition-on-an-aliased-create": (
-            refused("form", alias, owner_key, owner_site),
+            refused("form", alias_guarded, owner_key, owner_site),
+            refused("form", fresh_guarded, owner_key, owner_site),
+            accepted("form", alias, owner_key, owner_site),
+            accepted("form", alias_skipping, owner_key, owner_site),
             accepted("form", always_present, owner_key, owner_site),
-            accepted("form", fresh, owner_key, owner_site),
             accepted("form", update_owner, owner_key, owner_site),
         ),
         "forms-and-case-writes/advanced-open-relationship-from-unrestricted-text": (

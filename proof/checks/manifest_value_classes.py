@@ -14614,8 +14614,39 @@ def save_to_case_shared_whole_number_key(use):
     return False
 
 
+def _conjuncts(tree):
+    """The operands of a chain of ``and`` in an expression tree (``expression_tree``), or the tree itself."""
+    if isinstance(tree, list) and tree[:2] == ["binary", "and"]:
+        return [*_conjuncts(tree[2]), *_conjuncts(tree[3])]
+    return [tree]
+
+
+def _requires_text(check, context, path):
+    """Whether ``check``, read at ``context``, holds only where the node at ``path`` holds text:
+    ``string-length(<the node>) > 0``, ``>= 1`` or ``!= 0``."""
+    if not isinstance(check, list) or check[0] != "binary" or check[1] not in (">", ">=", "!="):
+        return False
+    _, op, length, limit = check
+    if limit[:1] != ["number"] or float(limit[1]) != (1 if op == ">=" else 0):
+        return False
+    return (
+        isinstance(length, list)
+        and length[:2] == ["call", "string-length"]
+        and len(length[2]) == 1
+        and _anchored(length[2][0], context) == ["node", path]
+    )
+
+
 def conditioned_aliased_create_owner(use, manifest):
-    """An authored ID can reuse an existing case when the create owner is absent."""
+    """``questions/savetocase-owner-condition-on-an-aliased-create``: a condition other than ``true()`` on a Save to
+    Case create's owner row, beside a Save to Case block whose case ID is blank unless that owner holds text,
+    ``if(<checks>, <case id>, '')`` with ``string-length(<the owner>) > 0`` among the checks joined by ``and``, as
+    HQ's form builder keeps a text guard Nova wrote before the owner had its condition. Where the condition is
+    false the owner row is left out, the guard's block goes with a blank case ID, and Core refuses the submission
+    (``CaseXmlParserUtil.validateMandatoryProperty``; ``proof/editors/test_remaining_save_to_case.py::
+    test_existing_case_with_conditional_create_owner_and_saved_owner_guard``), whatever the create's own case ID.
+    A guard that skips the owner's check where the condition is false (Nova's own print) or no guard at all leaves
+    the condition one Nova holds (``proof/editors/test_save_to_case_owner_condition.py``)."""
     form, bind, node = _bind(use)
     if form is None:
         return None
@@ -14626,46 +14657,26 @@ def conditioned_aliased_create_owner(use, manifest):
         return False
     case = create.getparent()
     holder = case.getparent() if case is not None else None
-    if holder is None or holder.get(f"{{{VELLUM}}}role") != "SaveToCase":
+    if holder is None or holder.get(f"{{{VELLUM}}}role") != "SaveToCase" or holder not in form.paths:
         return False
-    tokens = xpath_tokens(bind.get("relevant")) or ()
-    while len(tokens) > 3 and tokens[0].kind == "LPAREN" and tokens[-1].kind == "RPAREN":
-        tokens = tokens[1:-1]
-    if [(token.kind, token.text) for token in tokens] == [
-        ("QNAME", "true"), ("LPAREN", "("), ("RPAREN", ")"),
-    ]:
+    if expression_tree(bind.get("relevant")) == ["call", "true", []]:
         return False
-    from proof.checks.xpath_tree import tree
-
-    def fresh(node):
-        match node:
-            case ("call", "uuid", ()):
-                return True
-            case ("call", "concat", parts):
-                return any(fresh(part) for part in parts)
-            case ("call", "if", (_, then, otherwise)):
-                return fresh(then) and fresh(otherwise)
-            case ("call", "cond", parts) if len(parts) >= 3 and len(parts) % 2:
-                return all(fresh(part) for part in (*parts[1:-1:2], parts[-1]))
-            case ("call", "coalesce", (first, *_)):
-                return fresh(first)
-            case _:
-                return False
-
-    def aliases(value):
-        return bool(value and value not in ("''", '""') and not fresh(tree(value)))
-
-    id_path = f"{form.paths[holder]}/case/@case_id"
-    id_bind = form.bind(id_path)
-    if id_bind is not None:
-        value = (id_bind.get("calculate") or "").strip()
-        return form.in_repeat(form.paths[holder]) and aliases(value)
-    return any(
-        step.get("ref") == id_path
-        and step.get("event") == "xforms-ready"
-        and aliases((step.get("value") or "").strip())
-        for step in form.model.findall(f"{{{XFORMS}}}setvalue")
-    )
+    owner = f"{form.paths[holder]}/case/create/owner_id"
+    for guard, path in form.paths.items():
+        if guard is holder or guard.get(f"{{{VELLUM}}}role") != "SaveToCase":
+            continue
+        guard_id = f"{path}/case/@case_id"
+        target = form.bind(guard_id)
+        tree = expression_tree((target.get("calculate") or "") if target is not None else "")
+        if (
+            isinstance(tree, list)
+            and tree[:2] == ["call", "if"]
+            and len(tree[2]) == 3
+            and tree[2][2] == ["text", ""]
+            and any(_requires_text(check, guard_id, owner) for check in _conjuncts(tree[2][0]))
+        ):
+            return True
+    return False
 
 
 def save_to_case_calculates_create_type(use):
