@@ -470,15 +470,15 @@ function searchAnswerColumn({
 		blueprintDocSchema.parse(inlineSearchReads().doc),
 	);
 	return withCandidate(doc, (draft) => {
-		const menu = draft.modules[draft.moduleOrder[0] as Uuid];
-		const config = menu?.caseListConfig;
-		const answer = config?.searchInputs[0]?.uuid;
-		const index =
-			config?.columns.findIndex(
-				(one) => one.kind === "calculated" && one.searchResultCalculation,
-			) ?? -1;
-		const column = config?.columns[index];
-		if (menu === undefined || answer === undefined || column === undefined)
+		const config = draft.modules[draft.moduleOrder[0] as Uuid]?.caseListConfig;
+		if (config === undefined)
+			throw new Error("The inline Search document lost its list.");
+		const answer = config.searchInputs[0]?.uuid;
+		const index = config.columns.findIndex(
+			(one) => one.kind === "calculated" && one.searchResultCalculation,
+		);
+		const column = config.columns[index];
+		if (answer === undefined || column === undefined)
 			throw new Error("The inline Search document lost its answer column.");
 		config.columns[index] = calculatedColumn(
 			column.uuid,
