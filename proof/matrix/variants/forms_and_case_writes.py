@@ -1414,20 +1414,3 @@ def load_writes_a_label_with_a_default_value(authoring, app_id):
     ``parser.js`` reads the setvalue into it)."""
     load_writes_a_label(authoring, app_id)
     _change(authoring, app_id, "seen-label-default", *_default_value("seen_label", "notes"), menu=1, form=0)
-
-
-def zz_probe_label_with_a_centred_appearance(authoring, app_id):
-    """Temporary probe: the member's load saves a root label whose appearance is ``minimal text-align-center``."""
-    _load_writes_a_label(authoring, app_id, ' appearance="minimal text-align-center"')
-
-
-def zz_probe_interactive_label_preloaded(authoring, app_id):
-    """Temporary probe: the member's load saves a confirmation that also starts from that record."""
-    load_writes_an_interactive_label(authoring, app_id)
-    ops.set_json(authoring, app_id, f"{_VISIT_LOADS}/1/preload/~1data~1seen_label", "notes")
-
-
-def zz_probe_banner_preloaded(authoring, app_id):
-    """Temporary probe: the member's load saves a banner that also starts from that record."""
-    load_writes_a_banner(authoring, app_id)
-    ops.set_json(authoring, app_id, f"{_VISIT_LOADS}/1/preload/~1data~1seen_label", "notes")
