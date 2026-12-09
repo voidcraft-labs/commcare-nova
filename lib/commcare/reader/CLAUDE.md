@@ -1267,14 +1267,17 @@ A change that holds one removes its line.
   `placement.ts::ownCaseChangesBesideOwn`). A block that writes what the
   own change writes or closes the case, on a registration ahead of the
   create, reads under the registration refusal where Case Management's Basic
-  registration creates the case; where the own change is a Save to Case
-  block or an Advanced open action, the change never runs, or the change is
-  not a block, the form reads under
-  `questions/a-change-of-a-registration-s-new-case-ahead-of-the-change-that-creates-it`
-  (`caseManagement/index.ts::settleCaseChanges`). A device stops a change of
-  a case it does not hold, and a keyed create may name a case an earlier
-  submission made, so whether CommCare takes the form depends on the
-  create's case ID; no walk has decided those shapes.
+  registration creates the case and the block runs. No reading holds any
+  other change ahead of a registration's create: a block names a create of
+  its form by that create's case id only where the create's block comes
+  earlier (`saveToCase.ts::readTarget`), and a block that names Case
+  Management's create by its session value and never runs, or names an
+  Advanced open's case, reads as a block outside Nova's shape, since Nova
+  prints a create another change reaches as a block of its own
+  (`case-changed-before-create`). Only the gate reaches
+  `questions/a-change-of-a-registration-s-new-case-ahead-of-the-change-that-creates-it`,
+  on an order authored in Nova (`caseManagement/__tests__/ownCaseBeside.test.ts`
+  holds where each HQ shape reads).
 - **A Save to Case block a runtime refuses or does not act on as written**: one finding at the
   block, read in `caseManagement/saveToCase.ts::readBlock` where the source spells it and in
   `caseManagement/index.ts::settleCaseChanges` by the gate's typed `details.reason` otherwise. A

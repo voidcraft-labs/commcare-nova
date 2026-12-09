@@ -615,4 +615,152 @@ describe("a Save to Case change of the form's own case beside the form's own cha
 			expect(codes).not.toContain(AHEAD_ROW);
 		},
 	);
+
+	// An Advanced registration (an open of the menu's case type and no load)
+	// beside a Save to Case block that names the case the open makes by the
+	// open's session value (`AdvancedOpenCaseAction.case_session_var`,
+	// `case_id_new_household_0`). HQ's build appends the open's block after
+	// the authored one, so the block stands ahead of the create. Nova keeps a
+	// create another change reaches out of Case Management
+	// (`advancedEntryDatums.ts`, `case-changed-before-create`), so no print of
+	// Nova's holds the pair: each reads as a block outside Nova's shape,
+	// whatever the block writes and whether it runs.
+	const advancedAhead: [string, string, [string, string][], string?][] = [
+		[
+			"writes what the open writes",
+			"<update><remark/></update>",
+			[["remark", "/data/owner_q"]],
+		],
+		[
+			"writes another property",
+			"<update><visited/></update>",
+			[["visited", "/data/owner_q"]],
+		],
+		["closes the case", "<close/>", []],
+		[
+			"closes the case on a condition",
+			"<close/>",
+			[],
+			"/data/owner_q = &apos;x&apos;",
+		],
+		[
+			"never runs",
+			"<update><remark/></update>",
+			[["remark", "/data/owner_q"]],
+			"false()",
+		],
+	];
+	it.each(advancedAhead)(
+		"reads a block ahead of an Advanced registration's open that %s as outside Nova's shape",
+		async (_name, inner, leaves, relevant) => {
+			const doc = advancedFixture({
+				formType: "registration",
+				menu: "households",
+				operations: (): CaseOperation[] => [
+					{
+						uuid: OP("own"),
+						id: "household",
+						action: "own",
+						name: read("name"),
+						writes: [{ property: "remark", value: read("name") }],
+					},
+				],
+			}).doc;
+			expect(gateCodes(doc)).toEqual([]);
+			const group = "/data/nova_operations/nova_condition_early";
+			const at = `${group}/early/case`;
+			const outcome = await readBack(doc, {
+				xml: (xml) => {
+					if (!xml.includes("<owner_q/>")) return xml;
+					if (!xml.includes("<itext>") || !xml.includes("<h:body>"))
+						throw new Error(
+							"The export does not hold the registration's form.",
+						);
+					const session = xml.includes('id="commcaresession"')
+						? ""
+						: '<instance id="commcaresession" src="jr://instance/session"/>';
+					return xml
+						.replace(
+							"<owner_q/>",
+							`<owner_q/><nova_operations><nova_condition_early><early vellum:role="SaveToCase" vellum:case_type="household"><case case_id="" date_modified="" user_id="" xmlns="http://commcarehq.org/case/transaction/v2">${inner}</case></early></nova_condition_early></nova_operations>`,
+						)
+						.replace(
+							"<itext>",
+							`${relevant === undefined ? "" : `<bind nodeset="${group}" relevant="${relevant}"/>`}${leaves.map(([leaf, value]) => `<bind nodeset="${at}/update/${leaf}" calculate="${value}"/>`).join("")}<bind type="xsd:dateTime" nodeset="${at}/@date_modified" calculate="/data/meta/timeEnd"/><bind nodeset="${at}/@user_id" calculate="/data/meta/userID"/><bind nodeset="${at}/@case_id" calculate="instance(&apos;commcaresession&apos;)/session/data/case_id_new_household_0"/><itext>`,
+						)
+						.replace("</instance>", `</instance>${session}`)
+						.replace(
+							"<h:body>",
+							`<h:body><group ref="/data/nova_operations"><group ref="${group}"/></group>`,
+						);
+				},
+			});
+			expect(outcome.defects).toEqual([]);
+			if (outcome.kind !== "account")
+				throw new Error("A block ahead of the registration's open was read.");
+			const codes = outcome.findings.map((one) => one.code);
+			expect(codes).toContain(OUTSIDE);
+			expect(codes).not.toContain(AHEAD_ROW);
+		},
+	);
+
+	// A registration whose own case is a Save to Case create, and a block that
+	// changes that case by the create's own case id, moved ahead of the
+	// create in the source. A block names a create of its form by that id
+	// only where the create's block comes earlier (`saveToCase.ts::
+	// readTarget`), so the block ahead reads as a case id outside Nova's
+	// typed vocabularies and never as a change of the case ahead of its create.
+	it.each([
+		[
+			"writes another property",
+			{ writes: [{ property: "visited", value: answer, condition: onYes }] },
+		],
+		[
+			"writes what the create writes",
+			{ writes: [{ property: "outcome", value: answer }] },
+		],
+		["closes the case", { action: "close", writes: undefined }],
+	] as const)(
+		"reads a block moved ahead of the Save to Case create it names, that %s, by its case id",
+		async (_name, extra) => {
+			const doc = app("registration", [
+				{
+					...ownWrites,
+					name: answer,
+					placement: { kind: "save-to-case", path: ["nova_operations", "own"] },
+				},
+				sessionUpdate({
+					target: { kind: "op", opUuid: OWN },
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "again"],
+					},
+					...extra,
+				}),
+			]);
+			const outcome = await readBack(doc, {
+				xml: (xml) => {
+					const block = (tag: string) => {
+						const from = xml.indexOf(`<${tag} vellum:role="SaveToCase"`);
+						const to = xml.indexOf(`</${tag}>`, from) + `</${tag}>`.length;
+						if (from < 0 || to < from)
+							throw new Error(`The export holds no ${tag} block.`);
+						return xml.slice(from, to);
+					};
+					const create = block("own");
+					const change = block("again");
+					if (xml.indexOf(create) > xml.indexOf(change))
+						throw new Error("The export holds the change ahead of the create.");
+					return xml.replace(change, "").replace(create, `${change}${create}`);
+				},
+			});
+			expect(outcome.defects).toEqual([]);
+			if (outcome.kind !== "account")
+				throw new Error("A block ahead of the create it names was read.");
+			const codes = outcome.findings.map((one) => one.code);
+			expect(codes).toEqual([
+				"questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id",
+			]);
+		},
+	);
 });

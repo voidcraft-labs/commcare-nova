@@ -812,8 +812,16 @@ function detail(
  *   registration, a change that writes what the own change writes, or
  *   closes the case, before the form creates the case. Of a block ahead of
  *   Case Management's Basic registration that runs, at the block, which a
- *   device refuses (`CaseXmlParser.loadCase`); of any other such change, the
- *   not-yet entry at the form (`SAVE_TO_CASE_CLAIMS.ownCaseBeforeCreate`). On a
+ *   device refuses (`CaseXmlParser.loadCase`). A reading holds no other such
+ *   change: a block names a create of its form by the create's own case id
+ *   only where the create's block comes earlier (`saveToCase.ts::readTarget`),
+ *   so it follows the create, and a block that names Case Management's Basic
+ *   or Advanced create by its session value and never runs, or names an
+ *   Advanced create at all, is no block Nova prints, since Nova keeps a
+ *   create another change reaches out of Case Management
+ *   (`case-changed-before-create`), so it reads as a block outside Nova's
+ *   shape (`__tests__/ownCaseBeside.test.ts`). Only the gate reaches the
+ *   not-yet entry for the rest, on an order authored in Nova. On a
  *   follow-up or close form every change of the loaded case is held as
  *   written beside the own change (`placement.ts::ownCaseChangesBesideOwn`):
  *   HQ's build appends Case Management's block after every authored node
@@ -1088,16 +1096,14 @@ function settleCaseChanges(
 		if (claim === SAVE_TO_CASE_CLAIMS.deviceRefuses || !atBlock.has(uuid))
 			atBlock.set(uuid, claim);
 	};
-	// A change of a registration's new case ahead of the change that creates
-	// it, which writes what the own change writes or closes the case. Where
-	// the own change is Case Management's Basic registration, HQ's build
-	// appends its create after every authored block
-	// (`app_manager/xform.py::XForm._create_casexml`) under a fresh
-	// `uuid()`, so a block that runs reaches a case the device does not
-	// hold, and Core stops the submission (`CaseXmlParser.loadCase`). Every
-	// other such change (a block that never runs, an own change that is a
-	// Save to Case block or an Advanced open action, a change no block
-	// holds) is not yet held.
+	// A block ahead of a registration's new case that writes what the own
+	// change writes or closes the case. Where the own change is Case
+	// Management's Basic registration, HQ's build appends its create after
+	// every authored block (`app_manager/xform.py::XForm._create_casexml`)
+	// under a fresh `uuid()`, so a block that runs reaches a case the device
+	// does not hold, and Core stops the submission
+	// (`CaseXmlParser.loadCase`). A reading holds no other change ahead of
+	// the create (see above), so no other is named here.
 	const own = operations.find((one) => one.action === "own");
 	const ownPlacement =
 		own === undefined
@@ -1112,7 +1118,6 @@ function settleCaseChanges(
 			block.condition?.kind !== "match-none"
 		)
 			refuseBlock(block.uuid, SAVE_TO_CASE_CLAIMS.beforeManagedCreate);
-		else atForm.add(SAVE_TO_CASE_CLAIMS.ownCaseBeforeCreate);
 	};
 	for (const uuid of besideOwnUnwalked)
 		refuseBlock(uuid, SAVE_TO_CASE_CLAIMS.ownCaseBesideUnwalked);
