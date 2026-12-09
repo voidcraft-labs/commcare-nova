@@ -4151,13 +4151,25 @@ def _open_relationship_from_text_or_choice_answer(at, form, loads, opens, action
     if xform is None:
         return None
     choices = {load.get("case_tag") for load in loads if not _auto_selected(load)}
-    indices = [index] if index is not None else _indices(action, loads)
-    for link in indices:
+    chosen = {load.get("case_tag") for load in loads if not _auto_selected(load) and not _from_fixture(load)}
+    opened = {other.get("case_tag") for other in opens}
+    plain_open = not (action.get("repeat_context") or at.app.doc.get("case_sharing")
+                      or "owner_id" in (action.get("case_properties") or {}))
+    earlier_open = False
+    for link in _indices(action, loads):
+        after_open, earlier_open = earlier_open, earlier_open or link.get("tag") in opened
+        if index is not None and link is not index:
+            continue
         path = link.get("relationship_question")
         if link.get("tag") not in choices or link.get("relationship") != "question" or not path or xform.in_repeat(path):
             continue
         controls = xform.question_controls(path)
-        if (len(controls) == 1 and _local(controls[0]) in ("input", "select1")
+        if len(controls) != 1 or _local(controls[0]) not in ("input", "select1"):
+            continue
+        bind = xform.bind(path)
+        text_answer = bind is not None and _vellum_type(bind.get("type") or "string") == "string"
+        any_answer = plain_open and not after_open and link.get("tag") in chosen
+        if ((text_answer or any_answer)
                 and not _open_relationship_from_unrestricted_text(at, form, loads, opens, action, link)
                 and not _open_relationship_from_constrained_text(at, form, loads, opens, action, link)):
             return True
@@ -4168,9 +4180,14 @@ open_relationship_from_text_or_choice_answer = _advanced_reader(_open_relationsh
 open_relationship_from_text_or_choice_answer.__doc__ = """
 ``forms-and-case-writes/advanced-open-relationship-from-text-or-choice-answer``: an open action's index to a
 selected case whose ``relationship`` is ``question`` and whose ``relationship_question`` is one ``input`` or
-``select1`` outside any repeat, whatever its bind's type, under any link name and on any open condition. HQ's build
-binds the index's ``@relationship`` to the answer and the create's ``owner_id`` to whether it is ``extension``
-(``xform.py::XForm._create_casexml_advanced``), whatever the question. The root case-name Text the
+``select1`` outside any repeat, under any link name and on any open condition. HQ's build binds the index's
+``@relationship`` to the answer and the create's ``owner_id`` to whether it is ``extension``
+(``xform.py::XForm._create_casexml_advanced``), whatever the question. A Text or Single choice answer (a string bind)
+is in the class wherever it sits. An answer of any other type, or with no bind, is in it only on a plain create: an
+open action with no ``repeat_context`` and no ``owner_id`` update, in an app without case sharing, whose link names a
+case the worker chooses (not from a lookup table) before any index naming an open action. Those other answers beside
+an owner update, case sharing, a repeated create or an earlier open index are the reader's
+``...-the-index-naming-a`` claim or a refusal, never this class. The root case-name Text the
 ``...-from-unrestricted-text`` and ``...-from-constrained-text`` classes take is theirs."""
 
 

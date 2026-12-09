@@ -7705,7 +7705,7 @@
 		"gates": [],
 		"item": "An Advanced case creation reads an entered or Single choice answer outside repeats for the relationship of a named link to a selected case",
 		"valueClass": "open-relationship-from-text-or-choice-answer",
-		"dispositionCell": "**HELD**: each named link to a selected case keeps its own answer path, on a conditional creation too, and the relationship uses the answer's value. HQ uses the last question-driven link to choose the new case's owner."
+		"dispositionCell": "**HELD**: each named link to a selected case keeps its own answer path, on a conditional creation too, and the relationship uses the answer's value. The last question-driven link supplies the initial owner."
 	},
 	{
 		"id": "forms-and-case-writes/advanced-open-relationship-from-constrained-text",

@@ -8715,6 +8715,73 @@ def test_retained_long_text_parity_requires_an_exact_unambiguous_text_role(manif
     assert decided_entries == ([] if entry is None else [f"questions/{entry}"])
 
 
+def _question_relationship(constraint, kind="string", *, identifier="parent", control="input", owner=False,
+                          repeat_context="", case_sharing=False, from_fixture=False, after_open=False):
+    """An advanced form whose one create links to the chosen household load under ``identifier``, taking the
+    relationship from the root question ``/data/q`` (a ``control`` bound to ``kind``), optionally beside an owner
+    update, a repeated create, case sharing, a lookup-table load or an earlier index naming an open action."""
+    index = _index(
+        "load_household_0", reference_id=identifier, relationship="question",
+        relationship_question="/data/q",
+    )
+    chosen = _load("load_household_0", case_type="household", **(
+        {"load_case_from_fixture": {"doc_type": "LoadCaseFromFixture"}} if from_fixture else {}
+    ))
+    create = {
+        "name_update": {"question_path": "/data/q", "doc_type": "ConditionalCaseUpdate"},
+        "open_condition": {"doc_type": "FormActionCondition", "type": "always"},
+        "close_condition": {"doc_type": "FormActionCondition", "type": "never"},
+    }
+    earlier = [_open("open_batch_0", case_type="batch", **create)] if after_open else []
+    if repeat_context:
+        create["repeat_context"] = repeat_context
+    if owner:
+        create["case_properties"] = {"owner_id": _update("/data/q")}
+    app = _advanced_app([chosen], [*earlier, _open(
+        "open_visit_0", case_indices=[*([_index("open_batch_0")] if after_open else []), index], **create,
+    )])
+    if case_sharing:
+        app["case_sharing"] = True
+    constraint_attr = "" if constraint is None else f" constraint={quoteattr(constraint)}"
+    form = _form(
+        data="<q/>",
+        model=f'<bind nodeset="/data/q" required="true()" type="xsd:{kind}"{constraint_attr}/>',
+        body=f'<{control} ref="/data/q"/>',
+    )
+    return _with_forms(app, f=form)
+
+
+@pytest.mark.parametrize("beside", [
+    {"owner": True},
+    {"repeat_context": "/data/q"},
+    {"case_sharing": True},
+    {"from_fixture": True},
+    {"after_open": True},
+], ids=["owner-update", "repeated-create", "case-sharing", "lookup-table-load", "after-an-open-index"])
+def test_a_relationship_answer_that_is_not_text_is_in_the_answer_class_only_on_a_plain_create(beside, manifest):
+    """Contract: ``...-advanced-open-relationship-from-text-or-choice-answer`` is the union of the two classes it
+    was folded from. A Text answer is in it wherever it sits (the class it kept); a Number or Date answer only
+    on a plain create (the class it absorbed, which excluded an owner update, a repeated create, case sharing, a
+    lookup-table load and an index after one naming an open action). The plausible failure: the fold drops one
+    boundary without the other, so a Number answer beside an owner update stands in this class while Nova's reader
+    claims ``...-the-index-naming-a`` for it (``advancedActions.ts``, ``questionWithOwnerOrRepeat``) or refuses
+    it."""
+    entry_id = "forms-and-case-writes/advanced-open-relationship-from-text-or-choice-answer"
+    create = 1 if beside.get("after_open") else 0
+    place = f"/modules/0/forms/0/actions/open_cases/{create}/case_indices/{create}/relationship"
+
+    def verdict(source):
+        found = _shape_uses(accepted("app", source, "schema:CaseIndex.relationship", place), manifest)
+        uses = [use for use in found.uses if use.key == "schema:CaseIndex.relationship" and use.where.endswith(place)]
+        assert len(uses) == 1, [use.where for use in found.uses]
+        return manifest.readers[entry_id](uses[0], manifest)
+
+    assert verdict(_question_relationship(None, "int", **beside)) is False
+    assert verdict(_question_relationship(None, "date", **beside)) is False
+    assert verdict(_question_relationship(". = 'child'", **beside)) is True
+    assert verdict(_question_relationship(None, "int")) is True
+
+
 def _held_new():
     """The shapes of the HELD-NEW classes beside an allowing class of their key: a use the class takes (``refused``:
     its reader says True, and the use stands held-new) and one beside it that the allowing class holds."""
@@ -8825,24 +8892,7 @@ def _held_new():
         ))
         return app
 
-    def question_relationship(constraint, kind="string", *, identifier="parent", control="input"):
-        index = _index(
-            "load_household_0", reference_id=identifier, relationship="question",
-            relationship_question="/data/q",
-        )
-        app = _advanced_app([household], [_open(
-            "open_visit_0", case_indices=[index],
-            name_update={"question_path": "/data/q", "doc_type": "ConditionalCaseUpdate"},
-            open_condition={"doc_type": "FormActionCondition", "type": "always"},
-            close_condition={"doc_type": "FormActionCondition", "type": "never"},
-        )])
-        constraint_attr = "" if constraint is None else f" constraint={quoteattr(constraint)}"
-        form = _form(
-            data="<q/>",
-            model=f'<bind nodeset="/data/q" required="true()" type="xsd:{kind}"{constraint_attr}/>',
-            body=f'<{control} ref="/data/q"/>',
-        )
-        return _with_forms(app, f=form)
+    question_relationship = _question_relationship
 
     relationship = "schema:CaseIndex.relationship"
     relationship_place = f"{opens}/0/case_indices/0/relationship"
