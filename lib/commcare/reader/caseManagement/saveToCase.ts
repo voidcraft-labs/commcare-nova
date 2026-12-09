@@ -4635,11 +4635,13 @@ export function readSaveToCaseBlocks(
 		// requires that owner: when the condition is false the guard's case ID
 		// is blank, and Core refuses the submission. Its owner condition is the
 		// refusal's value, so the expression stage never holds it.
-		const ownerCondition = read.proposal.ownerCondition;
+		const ownerBind = bindsUnder(xform, block.path).get("case/create/owner_id");
+		const ownerCondition = ownerBind?.attribs.relevant;
 		if (
 			read.proposal.kind === "create" &&
+			ownerBind !== undefined &&
 			ownerCondition !== undefined &&
-			!sameXPathText(ownerCondition.text, "true()", { ruleSet: "form" }) &&
+			!sameXPathText(ownerCondition, "true()", { ruleSet: "form" }) &&
 			reading.guards
 				.get(block)
 				?.some((guard) => guardRequiresCreatedOwner(xform, block, guard))
@@ -4648,7 +4650,7 @@ export function readSaveToCaseBlocks(
 				block,
 				place,
 				claim: SAVE_TO_CASE_CLAIMS.missingOwnerGuard,
-				at: ownerCondition.site,
+				at: { element: ownerBind, attribute: "relevant" },
 			});
 			continue;
 		}
