@@ -9870,7 +9870,7 @@
 		],
 		"valueClass": "enabled-on-a-plain-or-custom-case-list-outside-fixed-text-setting",
 		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: enabled lookup with an unsupported argument or result column",
+		"dispositionCell": "**HELD-NEW**: an enabled lookup on a plain or `custom` case list whose settings fall outside the fixed text form Nova holds (`caseList/details.ts::textDeviceLookup`): an action or name that is not one non-blank text, such as no name or a name stored per language; an image, result display or automatic launch stored as another type; an argument that is not one text key with one text value, or a response with no text key; a result column whose saved expression is not text or whose heading Nova can't read in the app's languages; or an argument or result column outside Nova's lookup shape (`modules.ts::caseListDeviceLookupSchema`), such as a result key prefix with no result heading",
 		"subject": "case-list-callout",
 		"owner": "case-list-and-detail",
 		"platforms": {
