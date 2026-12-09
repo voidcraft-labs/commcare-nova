@@ -11455,6 +11455,33 @@ KNOWN_GAPS = frozenset(
 )
 
 
+def test_an_app_form_s_undeclared_choice_instance_is_decided_only_by_hq_s_observed_scan(manifest):
+    """Contract: whether HQ's build declares an app form's undeclared choice instance is what its FormBase pipeline
+    scanned on every build profile, as the observation ran it, so the class decides it only from that scan: refused
+    where no profile's scan names the instance, accepted where one does, and undecided where the reading holds no
+    observation (a variant's parity reads its source without one, ``parity.source_uses``). The plausible failure:
+    the class asking for a scan in a reading that cannot hold one, which raises through the matrix's parity of every
+    variant over the base."""
+    xml = _form(
+        data="<q/>",
+        body='<select1 ref="/data/q"><itemset nodeset="instance(&apos;item-list:meeting.1&apos;)/zones/zone">'
+        '<label ref="name"/><value ref="id"/></itemset></select1>',
+    )
+    app = _with_forms(_app([_module([_form_json("none")])]), f=xml)
+    tables = ("questions", "expressions", "strings", "csql", "trees", "conditions", "media", "authoredMedia")
+
+    def verdict(scans):
+        (use,) = _app_uses(app, manifest, "xform:select1/itemset@nodeset")
+        if scans is not None:
+            use.at.document.readings = manifest_usage.Readings.of({table: {} for table in tables})
+            use.at.document.scans = scans
+        return classes.itemset_undeclared_unscanned_source(use, manifest)
+
+    assert verdict(None) is None
+    assert verdict({'["en"]': {"names": ["commcaresession"]}}) is True
+    assert verdict({'["en"]': {"names": ["item-list:meeting.1"]}}) is False
+
+
 def test_every_keyed_refused_class_has_a_reader_or_is_a_known_gap(manifest):
     """A REFUSED entry that names keys and a value class needs a reader of that class, or every use of its keys is
     undecided: each such entry (but one refused only because HQ's build refuses its state, which is the bar's) has a

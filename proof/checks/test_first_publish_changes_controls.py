@@ -1748,13 +1748,14 @@ def test_legacy_search_group_wording_requires_the_exact_source_pair_and_owning_r
 
     paired = compare(a, b)
     assert held(paired) == [f"/translations/en/{old}", f"/translations/en/{new}"]
-    for group, expected in (("group_header_8", True), ("group_header_1", False)):
+    # A publish gives every saved heading its position's key (6b3f3131), a positional key past the rows and one
+    # naming another row's position alike, and only the places of the key it held hold the rekey.
+    for group in ("group_header_8", "group_header_1"):
         legacy_key = f"search_property.m0.{group}"
         result = compare(app(group, legacy_key), b)
         exact_places = {change: (f"/app/translations/en/{legacy_key}", *places[1:])}
-        assert set(held(result, exact_places)) == (
-            {f"/translations/en/{legacy_key}", f"/translations/en/{new}"} if expected else set()
-        )
+        assert set(held(result, exact_places)) == {f"/translations/en/{legacy_key}", f"/translations/en/{new}"}
+        assert held(result) == []
     duplicate = compare(app("g", old, extra={new: wording}), b)
     assert held(duplicate) == [f"/translations/en/{old}"]
     assert not held(duplicate, {change: places[::2]})
@@ -1799,11 +1800,12 @@ def test_legacy_search_group_wording_requires_the_exact_source_pair_and_owning_r
         (a, app("group_header_0", new.replace("group_header_0", "unrelated"))),
         (a, app("group_header_0", new, field_group="different_group")),
         (a, app("g", new)),
-        (orphan_before, orphan_after),
     ):
         found = compare(before, after)
         assert not held(found)
         assert not any(changes.naming(row, register, {}) == change for row in found)
+    # A heading with no fields under it is a heading a publish keeps and rekeys like any other (6b3f3131).
+    assert held(compare(orphan_before, orphan_after)) == held(paired)
 
     document = SimpleNamespace(
         kind="corpus", next_publish=(change,), legacy_search_group_wording_places=places,

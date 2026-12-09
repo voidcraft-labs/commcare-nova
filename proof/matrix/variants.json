@@ -22664,12 +22664,22 @@
 			},
 			{
 				"key": ["form", { "$xmlns": [1, 0] }],
-				"pointer": "/caseOperations/1/action",
+				"pointer": "/caseOperations/0/writes/0/property",
+				"value": "notes"
+			},
+			{
+				"key": ["form", { "$xmlns": [1, 0] }],
+				"pointer": "/caseOperations/1/placement/tag",
+				"value": "load_household0"
+			},
+			{
+				"key": ["form", { "$xmlns": [1, 0] }],
+				"pointer": "/caseOperations/2/action",
 				"value": "close"
 			},
 			{
 				"key": ["form", { "$xmlns": [1, 0] }],
-				"pointer": "/caseOperations/1/writes/0/property",
+				"pointer": "/caseOperations/2/writes/0/property",
 				"value": "notes"
 			}
 		]

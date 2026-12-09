@@ -4835,8 +4835,12 @@ export function readSaveToCaseBlocks(
 			});
 	}
 
-	// The own arm in a block, where the form's own arm stands in no slot.
-	const ownTaken = (basicCaseReading(form)?.operations ?? []).some(
+	// The own arm in a block, where the form's own arm stands in no slot: the
+	// Basic own arm, or an Advanced form's load of its own case, that writes.
+	const ownTaken = [
+		...(basicCaseReading(form)?.operations ?? []),
+		...(advancedCaseReading(form)?.operations ?? []),
+	].some(
 		(one) =>
 			one.action === "own" &&
 			(one.writes.length > 0 ||

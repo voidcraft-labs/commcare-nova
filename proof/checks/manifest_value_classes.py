@@ -13665,6 +13665,10 @@ def itemset_undeclared_unscanned_source(use, manifest):
         return False
     if form.app_form is None:
         return name not in scanned_instance_names(etree.tostring(form.root, encoding="unicode"))
+    if form.readings is None:
+        # An app form's scan is HQ's build pipeline as the observation ran it, which a reading with no observation
+        # (a variant's parity, ``parity.source_uses`` without readings) does not hold: the class's to say.
+        return None
     # Observe every installed language profile, whose itext can supply an
     # instance used elsewhere even when the choice expression does not.
     _ = form.scanned_instance_ids

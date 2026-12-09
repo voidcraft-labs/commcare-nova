@@ -445,6 +445,33 @@ def test_a_variant_s_added_uses_are_the_one_its_change_makes_and_none_for_its_ba
     assert parity.added_uses(variant, copy.deepcopy(variant)) == []
 
 
+def test_a_positive_class_an_allowing_entry_shadows_decides_its_row_s_use():
+    """Contract: a use a row's own positive HELD class proves is decided under that class even where an allowing
+    entry names the key, which ``manifest_usage.standing`` reads first, so the row whose change makes the class is
+    judged against the reader's record of it. The plausible failure: the use is held alike, with no entry, in the base
+    and the variant, so ``added_uses`` finds nothing and the row is decided by nothing
+    (``hq-media/translation-overrides-a-menu-icon-without-a-map-entry``)."""
+    root = Path(__file__).resolve().parents[1]
+    rows = json.loads((root / "matrix/variants.json").read_text(encoding="utf-8"))
+    row = next(row for row in rows if row["id"] == "hq-media/translation-overrides-a-menu-icon-without-a-map-entry")
+    answer = root / "hq-apps" / row["base"] / "app-source.json"
+    base = json.loads(json.loads(answer.read_text(encoding="utf-8"))["body"])
+    entry = row["entry"]
+    variant = copy.deepcopy(base)
+    variant["translations"] = copy.deepcopy(row["change"]["value"])
+    use = Use("schema:Application.translations", "app.json", "/translations")
+
+    uses, differences = parity.variant_differences(base, variant, [], [entry])
+    assert [(one.use, one.standing, [item.id for item in one.entries]) for one in uses] == [(use, HELD, [entry])]
+    assert _whats(differences) == ["unclaimed"]
+    claimed = parity.Record("app.json", "/translations", use.key, entry, "held", "/translations/en/modules.m0.icon")
+    assert parity.variant_differences(base, variant, [claimed], [entry])[1] == []
+    # The module's own icon is no override, so the class proves nothing and the row's use is the base's.
+    own = copy.deepcopy(base)
+    own["translations"] = {"en": {"modules.m0.icon": base["modules"][0]["media_image"]["en"]}}
+    assert parity.added_uses(base, own, entries=[entry]) == []
+
+
 def test_a_retained_location_write_needs_a_claim_on_its_own_update_member():
     root = Path(__file__).resolve().parents[1]
     rows = json.loads((root / "matrix/variants.json").read_text(encoding="utf-8"))

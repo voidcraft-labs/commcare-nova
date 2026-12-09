@@ -2899,8 +2899,17 @@ function readOrdinaryAdvancedActions(
 							(slot) => slot.slot === "validate",
 						)?.text;
 						const source = form.xform?.binds.get(field.node)?.logic;
+						// The root Text that names the case and sets its one parent
+						// link to the first selected case, as the lane's class reads it
+						// (`manifest_value_classes.py::_open_relationship_from_unrestricted_text`);
+						// any other unrestricted answer is a text-or-choice answer.
 						unrestrictedRootText =
 							field.kind === "text" &&
+							field === name?.field &&
+							identifier === "parent" &&
+							loadIndex === 0 &&
+							indices.length === 1 &&
+							conditionType(openStored) === "always" &&
 							field.node.path.length === 1 &&
 							!source?.constraint?.trim();
 						constrainedRelationship =
