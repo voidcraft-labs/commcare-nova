@@ -3486,7 +3486,7 @@
 		"id": "questions/savetocase-block-outside-nova-s-own-block-shape",
 		"area": "questions",
 		"section": "Question types",
-		"item": "a SaveToCase block at a position, or with content, Nova's emitter does not write: a child of the form root or of an authored group, or one whose elements, binds and setvalues differ from `saveToCaseBlockShape`'s",
+		"item": "a SaveToCase block whose content Nova's emitter does not write: elements, binds or setvalues that differ from `saveToCaseBlockShape`'s, such as an element under its `case` that is no case action, or a block under a node that no group, section or repeat of the form stands for. A block at the form root, in a group or section, or in the repeat it writes for stands where Nova writes one (`reader/caseManagement/saveToCase.ts::scopeOk`)",
 		"surfaceKeys": [
 			"mug:SaveToCase",
 			"vellum-plugin:saveToCase",
@@ -3503,7 +3503,7 @@
 		],
 		"valueClass": "outside-nova-block-shape",
 		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: a Save to Case question at an authored position",
+		"dispositionCell": "**HELD-NEW**: a Save to Case block whose markup Nova does not write. Core applies a case block's `create`, `update`, `close`, `index` and `attachment` and skips any other element under its `case` (`CaseXmlParser.parse`), and HQ's import keeps the markup as the form holds it, while HQ's form builder reads only `create`, `close`, `update` and `index` under `case` (`Vellum/src/saveToCase.js::parseDataNode`), so its next save of the form drops any other element",
 		"subject": "save-to-case",
 		"owner": "xform",
 		"platforms": {
@@ -3573,7 +3573,7 @@
 		"surfaceKeys": ["xform:setvalue@value", "xform:model/bind@calculate"],
 		"valueClass": "typed-create-case-id",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: `target.expr` provides the exact case ID without a derived prefix.",
+		"dispositionCell": "**HELD**: `target.expr` provides the exact case ID without a derived prefix. At the form root it is a load-time value: HQ's editor keeps it only as an `xforms-ready` setvalue (`saveToCase.js::getSetValues`), so each answer it reads has its load-time value at the id's place in the load (README, \"Load-time values\"; executed: `concat(/data/key, '-')` gives `abc-` after a default of `abc` and `-` without one, a read of a calculate that default feeds gives `abc-`, and `concat(/data/key, uuid())` gives a fresh id).",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -4226,11 +4226,11 @@
 		"id": "questions/a-savetocase-change-whose-case-type-is-not-the-type-of-the-case-it-reaches",
 		"area": "questions",
 		"section": "Question types",
-		"item": "a SaveToCase update, close or link whose case type is not the type of the case it reaches, with no change of that case's type before it: a block's `vellum:case_type` or a link's `case_type` other than the menu's case type for the case a menu chose, the type a create of the form gives the case it creates, or the type another change of the form names that case by",
+		"item": "a SaveToCase update, close or link whose case type is not the type of the case it reaches, with no change of that case's type before it: a block's `vellum:case_type` or a link's `case_type` other than the type a create of the form gives the case it creates or the type another change of the form names that case by; a block's `vellum:case_type` other than its case's type where the block reaches its case by no ID Nova reads as naming it directly (the case a basic follow-up's menu chose, a case this form creates, a calculated case ID, the worker's record, a case an opening step chose); and, on a block whose case ID is not calculated, a reserved case type as its `vellum:case_type`: `commcare-case-claim`, `user-owner-mapping-case`, or `commcare-user` on a block that closes or links its case",
 		"surfaceKeys": ["mug:SaveToCase"],
 		"valueClass": "case-type-not-the-type-of-the-case-it-reaches",
 		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: a change that names its case by a type the case does not hold: neither a device nor CommCare HQ's server reads a block's `vellum:case_type`, so an update or close changes the case it reaches whatever its type (a `case_type` row it carries gives the case the type the row names), and both keep a link's `case_type` as written (Core's `CaseXmlParser.indexCase`, HQ's `update_strategy.py::_apply_index_action` into `CommCareCaseIndex.referenced_type`), so the link records a type its case does not hold; Nova types a change and a link by the type of the case it reaches (`lib/doc/caseOperationOrder.ts::caseOperationTargetTypeOrderViolations`, `CASE_OPERATION_TARGET_TYPE_MISMATCH` reason `declared-type`). A root update that only sets properties on a basic follow-up's selected case carries the editor label separately.",
+		"dispositionCell": "**HELD-NEW**: a change that names its case by a type the case does not hold: neither a device nor CommCare HQ's server reads a block's `vellum:case_type`, so an update or close changes the case it reaches whatever its type (a `case_type` row it carries gives the case the type the row names), and both keep a link's `case_type` as written (Core's `CaseXmlParser.indexCase`, HQ's `update_strategy.py::_apply_index_action` into `CommCareCaseIndex.referenced_type`), so the link records a type its case does not hold; Nova types a change and a link by the type of the case it reaches (`lib/doc/caseOperationOrder.ts::caseOperationTargetTypeOrderViolations`, `CASE_OPERATION_TARGET_TYPE_MISMATCH` reason `declared-type`). A label other than a reserved type on a block that names its case directly, such as an update of the case a basic follow-up's menu chose, is held: the operation carries the label beside the type of the case it reaches (`placement.editorCaseType`, `validator/rules/caseOperations.ts::validateOperation`).",
 		"subject": "save-to-case",
 		"owner": "forms-and-case-management",
 		"platforms": {
