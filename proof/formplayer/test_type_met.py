@@ -7,7 +7,9 @@ hq-case-management's "Members" follow-up form, with
 create's type and name (``CaseXmlParser.createCase`` under ``acceptCreateOverwrites``,
 ``update_strategy.py::_apply_create_action``) and then write ``outcome`` to that case, now a ``visit``
 (``CaseXmlParser.updateCase``, ``_apply_update_action``); under another key the create makes a separate visit and
-the update writes the member. Nova reads the form, publishes it, HQ's editors save it, and the walk runs again.
+the update writes the member. Case Management's own update of the chosen case (``status_note``), which HQ's build
+appends after both blocks (``app_manager/xform.py::XForm._create_casexml``), writes the same case after them,
+whatever type the create left it. Nova reads the form, publishes it, HQ's editors save it, and the walk runs again.
 """
 
 from dataclasses import replace
@@ -80,14 +82,14 @@ def _walk(unit, app_id, document, runner, stage):
                 member = CommCareCase.objects.get_case(MEMBER, served.domain)
                 visit = CommCareCase.objects.get_case(created, served.domain)
                 kept = {
-                    "member": [member.type, member.name, member.get_case_property("outcome")],
-                    "visit": [visit.type, visit.name, visit.get_case_property("outcome")],
+                    case: [one.type, one.name, one.get_case_property("outcome"), one.get_case_property("status_note")]
+                    for case, one in (("member", member), ("visit", visit))
                 }
                 if answer == "m1":
-                    assert kept["member"] == ["visit", "m1", "m1"], (kept, etree.tostring(root))
+                    assert kept["member"] == ["visit", "m1", "m1", "m1"], (kept, etree.tostring(root))
                 else:
-                    assert kept["member"] == ["member", "Ada", "other"], (kept, etree.tostring(root))
-                    assert kept["visit"] == ["visit", "other", None], (kept, etree.tostring(root))
+                    assert kept["member"] == ["member", "Ada", "other", "other"], (kept, etree.tostring(root))
+                    assert kept["visit"] == ["visit", "other", None, None], (kept, etree.tostring(root))
                 observed[answer] = {"blocks": blocks, "cases": kept}
     return observed
 
