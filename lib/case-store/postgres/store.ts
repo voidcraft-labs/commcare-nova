@@ -66,6 +66,7 @@ import {
 	prepareCaseScalarTextValue,
 	USERCASE_CASE_TYPE,
 } from "@/lib/domain";
+import { casePropertyDataTypeSchema } from "@/lib/domain/casePropertyTypes";
 import {
 	compilerBugMessage,
 	unhandledKindMessage,
@@ -304,6 +305,43 @@ function submittedDecimalValidationValue(value: unknown): unknown {
 	return Number.isFinite(number) && numericAnswerText(number) === value
 		? number
 		: value;
+}
+
+/**
+ * The value a parked entry goes back as under its property's current
+ * declaration, or `undefined` where that declaration rejects it. Under the
+ * declaration it was parked from it goes back as it was stored, the text a
+ * worker read under the same number declaration included. Under another it
+ * goes back as converting the one to the other writes it (`tryCastValue`),
+ * so a restore never reads differently from the direct conversion: a whole
+ * number's `7` restored under a decimal stays the text `7` the worker read,
+ * and a decimal's `7` restored under a whole number the text `7.0`.
+ */
+function parkedValueRestoredAs(
+	value: unknown,
+	fromType: string,
+	currentType: CasePropertyDataType | undefined,
+	validate: ValidateFunction<unknown>,
+): { readonly value: unknown } | undefined {
+	const parkedFrom = casePropertyDataTypeSchema.safeParse(fromType);
+	if (
+		currentType !== undefined &&
+		parkedFrom.success &&
+		parkedFrom.data !== currentType
+	) {
+		const cast = tryCastValue(value, currentType, parkedFrom.data);
+		return cast.ok ? { value: cast.value } : undefined;
+	}
+	if (
+		isNumericDataType(currentType) &&
+		fromType === currentType &&
+		typeof value === "string"
+	)
+		return { value };
+	const candidate = isNumericDataType(currentType)
+		? submittedDecimalValidationValue(value)
+		: value;
+	return validate(candidate) === true ? { value } : undefined;
 }
 
 /** HQ resolves `parent/...` through every live `parent` identifier, regardless
@@ -5364,42 +5402,38 @@ export class PostgresCaseStore implements CaseStore {
 
 		const ajv = buildAjv();
 		const validators = new Map<string, ValidateFunction<unknown> | null>();
-		const numericTypes = (["int", "decimal"] as const).map(
-			(type) => [type, schemaForDataType(type)] as const,
+		const { dataTypes } = decodeStoredCaseSchema(
+			args.appId,
+			args.caseType,
+			args.schema,
 		);
-		const numericProperties = new Map(
-			Object.entries(args.schema.properties).flatMap(([name, schema]) =>
-				numericTypes
-					.filter(([, numeric]) => isDeepStrictEqual(schema, numeric))
-					.map(([type]) => [name, type] as const),
-			),
-		);
-		const conforms = (
+		const restoredAs = (
 			property: string,
 			value: unknown,
 			fromType: string,
-		): boolean => {
+		): { readonly value: unknown } | undefined => {
 			let validate = validators.get(property);
 			if (validate === undefined) {
 				const propSchema = args.schema.properties[property];
 				validate = propSchema !== undefined ? ajv.compile(propSchema) : null;
 				validators.set(property, validate);
 			}
-			if (validate === null) return false;
-			const numeric = numericProperties.get(property);
-			// The text a worker read under the same number declaration.
-			if (numeric === fromType && typeof value === "string") return true;
-			return (
-				validate(
-					numeric !== undefined
-						? submittedDecimalValidationValue(value)
-						: value,
-				) === true
+			if (validate === null) return undefined;
+			return parkedValueRestoredAs(
+				value,
+				fromType,
+				dataTypes.get(property),
+				validate,
 			);
 		};
-		const candidates = entries.filter((entry) =>
-			conforms(entry.property, entry.original_value, entry.from_type),
-		);
+		const candidates = entries.flatMap((entry) => {
+			const restored = restoredAs(
+				entry.property,
+				entry.original_value,
+				entry.from_type,
+			);
+			return restored === undefined ? [] : [{ entry, value: restored.value }];
+		});
 		if (candidates.length === 0) return 0;
 
 		const rows = await trx
@@ -5409,14 +5443,14 @@ export class PostgresCaseStore implements CaseStore {
 			.where(
 				"c.case_id",
 				"in",
-				candidates.map((entry) => entry.case_id),
+				candidates.map(({ entry }) => entry.case_id),
 			)
 			.forUpdate()
 			.execute();
 		const rowByCaseId = new Map(rows.map((row) => [row.case_id, row]));
 		const nextByCaseId = new Map<string, JsonObject>();
 		const restoredIds: string[] = [];
-		for (const entry of candidates) {
+		for (const { entry, value } of candidates) {
 			const row = rowByCaseId.get(entry.case_id);
 			if (row === undefined) continue;
 			const current = nextByCaseId.get(entry.case_id) ?? row.properties;
@@ -5429,7 +5463,7 @@ export class PostgresCaseStore implements CaseStore {
 			}
 			nextByCaseId.set(entry.case_id, {
 				...current,
-				[entry.property]: entry.original_value,
+				[entry.property]: value as JsonValue,
 			});
 			restoredIds.push(entry.id);
 		}
@@ -5529,7 +5563,7 @@ export class PostgresCaseStore implements CaseStore {
 		entries: ReadonlyArray<Selectable<ParkedCaseValuesTable>>,
 		opts: { overwriteExisting: boolean },
 	): Promise<{ restored: number; kept: number; displaced: number }> {
-		const { classify, currentTypeOf } = await this.parkedValueFitClassifier(
+		const { restoredAs, currentTypeOf } = await this.parkedValueFitClassifier(
 			trx,
 			appId,
 			new Set(entries.map((entry) => entry.case_type)),
@@ -5579,14 +5613,13 @@ export class PostgresCaseStore implements CaseStore {
 				kept++;
 				continue;
 			}
-			if (
-				classify(
-					entry.case_type,
-					entry.property,
-					entry.original_value,
-					entry.from_type,
-				) !== "fits"
-			) {
+			const restored = restoredAs(
+				entry.case_type,
+				entry.property,
+				entry.original_value,
+				entry.from_type,
+			);
+			if (restored === undefined) {
 				kept++;
 				continue;
 			}
@@ -5600,7 +5633,7 @@ export class PostgresCaseStore implements CaseStore {
 			}
 			nextByCaseId.set(entry.case_id, {
 				...current,
-				[entry.property]: entry.original_value,
+				[entry.property]: restored.value as JsonValue,
 			});
 			restoredIds.push(entry.id);
 		}
@@ -5864,6 +5897,14 @@ export class PostgresCaseStore implements CaseStore {
 			value: unknown,
 			fromType: string,
 		) => "fits" | "blocked" | "undeclared";
+		/** What a restore writes for a value that fits (`classify`'s
+		 *  `"fits"`), else `undefined` (`parkedValueRestoredAs`). */
+		restoredAs: (
+			caseType: string,
+			property: string,
+			value: unknown,
+			fromType: string,
+		) => { readonly value: unknown } | undefined;
 		/** The CURRENT declared type token for a property, from the same
 		 *  stored schema the classifier validates against — `undefined`
 		 *  only for an undeclared property or absent schema row. */
@@ -5890,29 +5931,39 @@ export class PostgresCaseStore implements CaseStore {
 		}
 		const ajv = buildAjv();
 		const cache = new Map<string, ValidateFunction<unknown> | null>();
+		const fitOf = (
+			caseType: string,
+			property: string,
+			value: unknown,
+			fromType: string,
+		):
+			| { readonly kind: "fits"; readonly value: unknown }
+			| { readonly kind: "blocked" | "undeclared" } => {
+			const key = `${caseType}\u0000${property}`;
+			let validate = cache.get(key);
+			if (validate === undefined) {
+				const propSchema =
+					schemasByType.get(caseType)?.schema.properties[property];
+				validate = propSchema === undefined ? null : ajv.compile(propSchema);
+				cache.set(key, validate);
+			}
+			if (validate === null) return { kind: "undeclared" };
+			const restored = parkedValueRestoredAs(
+				value,
+				fromType,
+				schemasByType.get(caseType)?.dataTypes.get(property),
+				validate,
+			);
+			return restored === undefined
+				? { kind: "blocked" }
+				: { kind: "fits", value: restored.value };
+		};
 		return {
-			classify: (caseType, property, value, fromType) => {
-				const key = `${caseType}\u0000${property}`;
-				let validate = cache.get(key);
-				if (validate === undefined) {
-					const propSchema =
-						schemasByType.get(caseType)?.schema.properties[property];
-					validate = propSchema === undefined ? null : ajv.compile(propSchema);
-					cache.set(key, validate);
-				}
-				if (validate === null) return "undeclared";
-				const dataType = schemasByType.get(caseType)?.dataTypes.get(property);
-				// The text a worker read under the same number declaration.
-				if (
-					isNumericDataType(dataType) &&
-					fromType === dataType &&
-					typeof value === "string"
-				)
-					return "fits";
-				const candidate = isNumericDataType(dataType)
-					? submittedDecimalValidationValue(value)
-					: value;
-				return validate(candidate) === true ? "fits" : "blocked";
+			classify: (caseType, property, value, fromType) =>
+				fitOf(caseType, property, value, fromType).kind,
+			restoredAs: (caseType, property, value, fromType) => {
+				const fitted = fitOf(caseType, property, value, fromType);
+				return fitted.kind === "fits" ? { value: fitted.value } : undefined;
 			},
 			currentTypeOf: (caseType, property) =>
 				schemasByType.get(caseType)?.dataTypes.get(property),

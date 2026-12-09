@@ -1247,6 +1247,77 @@ describe("PostgresCaseStore — atomic case schema changes", () => {
 		},
 	);
 
+	/* A value parked under one number declaration and put back under the
+	 * other reads as the direct retype between them writes it: CommCare
+	 * keeps the text a worker read, whichever route the author took. */
+	it.each(
+		(["automatic", "manual"] as const).flatMap((recovery) =>
+			(
+				[
+					{ from: "int", to: "decimal", stored: 7, reads: "7" },
+					{ from: "decimal", to: "int", stored: 7, reads: "7.0" },
+					{ from: "decimal", to: "int", stored: 1e7, reads: "1.0E7" },
+				] as const
+			).map((retype) => ({ recovery, ...retype })),
+		),
+	)(
+		"restores a parked number as the direct retype writes it ($recovery, $from to $to, $stored)",
+		async ({ recovery, from, to, stored, reads }) => {
+			const store = makeStore(OWNER_A);
+			type Declared = "int" | "decimal" | "date";
+			const install = (parked: Declared, direct: Declared) =>
+				store.applySchemaChange({
+					appId: APP_ID,
+					caseType: "patient",
+					caseTypeSchemas: buildSchemaMap({
+						name: "patient",
+						properties: [
+							{ name: "score", label: proseText("Score"), data_type: parked },
+							{ name: "direct", label: proseText("Direct"), data_type: direct },
+						],
+					}),
+				});
+			const caseId = "30000000-0000-0000-0000-00000000000a";
+			await install(from, from);
+			await store.insert({
+				appId: APP_ID,
+				row: {
+					case_id: caseId,
+					case_type: "patient",
+					case_name: "Case",
+					properties: {},
+				},
+			});
+			const db = dbHandle.db as unknown as Kysely<Database>;
+			await db
+				.updateTable("cases")
+				.set({ properties: JSON.stringify({ score: stored, direct: stored }) })
+				.where("case_id", "=", caseId)
+				.execute();
+			const parked = await install("date", from);
+			expect(parked.parkedIds).toHaveLength(1);
+			if (recovery === "manual")
+				await db
+					.updateTable("parked_case_values")
+					.set({ dismissed_at: new Date() })
+					.where("id", "in", [...parked.parkedIds])
+					.execute();
+			const changed = await install(to, to);
+			expect(changed.restored).toBe(recovery === "automatic" ? 1 : 0);
+			if (recovery === "manual")
+				await expect(
+					store.unparkValues({ appId: APP_ID, ids: parked.parkedIds }),
+				).resolves.toEqual({ restored: 1, kept: 0 });
+			const row = await db
+				.selectFrom("cases")
+				.select("properties")
+				.where("case_id", "=", caseId)
+				.executeTakeFirstOrThrow();
+			expect(row.properties.direct).toBe(reads);
+			expect(row.properties.score).toBe(reads);
+		},
+	);
+
 	it("on multi_select→text retype: array values join space-separated (the XForms wire convention)", async () => {
 		// A multi-select property's stored value is a JSONB array of
 		// selected option values; its string projection is the XForms
