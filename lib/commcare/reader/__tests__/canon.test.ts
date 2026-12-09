@@ -2289,7 +2289,7 @@ const PAIRS: readonly Pair[] = [
 		},
 	},
 	{
-		id: "search-answer-column-as-result-calculation",
+		id: "search-answer-column-shape",
 		name: "a column over an inline Search's answer written as an ordinary calculation",
 		other: () => searchAnswerColumn(),
 	},
@@ -2363,7 +2363,7 @@ describe("each canonicalization's pair", () => {
 			}
 		});
 
-	// The near miss of `search-answer-column-as-result-calculation`: an order
+	// The near miss of `search-answer-column-shape`: an order
 	// rule runs on every read of the list, before any Search, so a sorted
 	// column over the answers is a document only as its ordinary calculation,
 	// and the row leaves it so.
@@ -2375,7 +2375,7 @@ describe("each canonicalization's pair", () => {
 		};
 		expect(verdict(sorted)).toEqual([]);
 		expect(
-			stored(row("search-answer-column-as-result-calculation").apply(sorted)),
+			stored(row("search-answer-column-shape").apply(sorted)),
 		).toEqual(stored(sorted));
 		const searchOnly = withCandidate(sorted, (draft) => {
 			const config =
