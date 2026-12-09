@@ -1696,6 +1696,53 @@ describe("a later owner on any Save to Case create", () => {
 			);
 		});
 
+	// Nova's own guarded print of a later owner: its text guard checks the
+	// later owner under the row's condition. The same print with that check
+	// edited is no print of the create, so it reads as one finding at the
+	// block, never as the held later owner. Python's `later_owner_on_create`
+	// holds the same guards to the same print
+	// (`test_manifest_value_classes.py::test_a_later_owner_beside_nova_s_text_guard`).
+	it("reads Nova's guarded later owner as held, with its guard", async () => {
+		const doc = survey([visitCreate({ ownerAfterCreate: laterOwner })]);
+		const source = exportedBody(doc);
+		expect(
+			Object.values(source._attachments as Record<string, string>).some((xml) =>
+				xml.includes(OWNER_GUARD),
+			),
+		).toBe(true);
+		const outcome = await readBack(doc);
+		expect(outcome.defects).toEqual([]);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		expect(exportedBody(outcome.draft.doc)._attachments).toEqual(
+			source._attachments,
+		);
+	});
+
+	for (const [name, edited] of [
+		[
+			"a bound edited",
+			OWNER_GUARD.replace("owner_id) &lt;= 255)", "owner_id) &lt;= 254)"),
+		],
+		[
+			"its condition's arm removed",
+			"string-length(current()/../../../mk/case/update/owner_id) &gt; 0 and string-length(current()/../../../mk/case/update/owner_id) &lt;= 255 and ",
+		],
+	] as const)
+		it(`reads Nova's guarded later owner with ${name} as one finding at the block`, async () => {
+			const doc = survey([visitCreate({ ownerAfterCreate: laterOwner })]);
+			const outcome = await readBack(doc, {
+				xml: (xml) => replaceOnce(xml, OWNER_GUARD, edited),
+			});
+			if (outcome.kind !== "account")
+				throw new Error("An edited guard was read as the held later owner.");
+			expect(outcome.findings.map((one) => one.code)).toEqual([OUTSIDE]);
+			expect(outcome.findings[0]?.place).toMatchObject({
+				kind: "question",
+				path: "nova_operations/mk",
+			});
+		});
+
 	// Control: the same owner row blank on every submission. A device clears
 	// the case's owner and HQ's server gives the case to the submitting worker;
 	// Nova holds an owner only as text that is never blank.

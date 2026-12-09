@@ -591,6 +591,67 @@ def test_a_later_owner_on_any_create(manifest, scope, case_id, calculate, case_t
     assert classes.later_owner_on_create(use) is expected
 
 
+_LATER_OWNER_CHECK = (
+    "(not({condition}) or string-length(current()/../../../change/case/update/owner_id) > 0"
+    " and string-length(current()/../../../change/case/update/owner_id) <= 255)"
+)
+_OTHER_CONDITION_CHECK = _LATER_OWNER_CHECK.replace("{condition}", "/data/q = 'no'")
+_CREATE_CHECKS = (
+    "string-length(current()/../../../change/case/create/case_name) > 0"
+    " and string-length(current()/../../../change/case/create/case_name) <= 255"
+    " and string-length(current()/../../../change/case/create/owner_id) > 0"
+    " and string-length(current()/../../../change/case/create/owner_id) <= 255"
+)
+
+
+@pytest.mark.parametrize(("scope", "guard", "expected"), [
+    # Nova's print: the later owner checked under its condition, then the create's name and owner.
+    ("root", f"if({_LATER_OWNER_CHECK} and {_CREATE_CHECKS}, current()/../../../change/case/@case_id, '')", True),
+    # In a repeat's row the condition is printed again from the guard's case id, and reads the same answer.
+    ("repeat", f"if({_LATER_OWNER_CHECK} and {_CREATE_CHECKS}, current()/../../../change/case/@case_id, '')", True),
+    # The form builder's own answer as the later owner, which Nova's guard does not check.
+    ("root", f"if({_CREATE_CHECKS}, current()/../../../change/case/@case_id, '')", True),
+    # One bound edited.
+    ("root", f"if({_LATER_OWNER_CHECK.replace('<= 255', '<= 254')} and {_CREATE_CHECKS},"
+             " current()/../../../change/case/@case_id, '')", False),
+    # The condition's arm removed, so the guard refuses the case whenever the later owner is blank.
+    ("root", "if(string-length(current()/../../../change/case/update/owner_id) > 0"
+             " and string-length(current()/../../../change/case/update/owner_id) <= 255"
+             f" and {_CREATE_CHECKS}, current()/../../../change/case/@case_id, '')", False),
+    # Another condition than the row's.
+    ("root", f"if({_OTHER_CONDITION_CHECK} and {_CREATE_CHECKS}, current()/../../../change/case/@case_id, '')",
+     False),
+])
+def test_a_later_owner_beside_nova_s_text_guard(manifest, scope, guard, expected):
+    """Contract: ``later_owner_on_create`` holds a later owner beside a text guard
+    (``nova_guard_<name>_text``) only where the guard is one Nova's emitter writes for the create: its checks
+    of the create's name and owner, led by the later owner's under the row's condition where Nova checks it, the
+    condition compared by the answer it reads from each bind. The plausible failure: a guard edited or printed
+    wrong counted held, where the reader files the block outside Nova's shape (``blockGateRefusals.test.ts``,
+    "reads Nova's guarded later owner with ...")."""
+    case = f'<case xmlns="{CASE_NS}" case_id="" date_modified="" user_id="">'
+    block = (
+        f'<change vellum:role="SaveToCase" vellum:case_type="household">{case}'
+        "<create><case_type/><case_name/><owner_id/></create><update><owner_id/></update></case></change>"
+        f'<nova_guard_change_text vellum:role="SaveToCase" vellum:case_type="household">{case}'
+        "<update/></case></nova_guard_change_text>"
+    )
+    parent = "/data/rows" if scope == "repeat" else "/data"
+    data = f'<q/><rows jr:template=""><a/>{block}</rows>' if scope == "repeat" else f"<q/>{block}"
+    path = f"{parent}/change/case"
+    # The row's condition as each bind reads one answer: an absolute path at the root, a relative one in a row.
+    condition = "current()/../../../../a = 'yes'" if scope == "repeat" else "/data/q = 'yes'"
+    guarded = "current()/../../../a = 'yes'" if scope == "repeat" else "/data/q = 'yes'"
+    model = (
+        f'<bind nodeset="{path}/update/owner_id" relevant={quoteattr(condition)} calculate="/data/q"/>'
+        f'<bind nodeset="{path}/@case_id" calculate="uuid()"/>'
+        f'<bind nodeset="{parent}/nova_guard_change_text/case/@case_id"'
+        f" calculate={quoteattr(guard.replace('{condition}', guarded))}/>"
+    )
+    use, = _uses(_form(data=data, model=model), manifest, "xform:model/bind@relevant")
+    assert classes.later_owner_on_create(use) is expected
+
+
 @pytest.mark.parametrize("closed_type", ["visit", "household"])
 def test_keyed_repeat_requires_an_earlier_root_close(manifest, closed_type):
     case = "http://commcarehq.org/case/transaction/v2"
