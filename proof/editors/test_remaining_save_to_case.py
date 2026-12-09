@@ -717,17 +717,32 @@ def test_a_conditioned_owner_in_the_create_block_has_one_saved_leaf(
                         "owner": owner, "caseId": received.case_id, "submission": payload.decode(),
                     })
 
+@pytest.mark.parametrize("fresh", [False, True], ids=["existing-case-id", "fresh-case-id"])
 def test_existing_case_with_conditional_create_owner_and_saved_owner_guard(
-    hq, core_runner, editor_driver, tmp_path,
+    hq, core_runner, editor_driver, tmp_path, fresh,
 ):
+    """The variant's create, its owner under a condition beside the text guard that still requires the owner,
+    and the same create with a fresh ``uuid()`` case ID: where the condition is false the guard's case ID is
+    blank and Core refuses the submission whatever the create's own case ID."""
     from dataclasses import replace
 
     from proof.editors import vellum
+    from proof.observe.hqside import _patched
 
     variant = "save_to_case_conditional_owner_aliased_create"
     configuration = replace(BASE.configuration, privileges=BASE.configuration.privileges | {"VELLUM_SAVE_TO_CASE"})
     with hq_check(configuration) as (state, record):
         app_id, form = _survey_with_case_change(state, editor_driver, variant)
+        if fresh:
+            root = etree.fromstring(form.source.encode())
+            [identity] = [
+                step for step in root.xpath("//*[local-name()='setvalue']")
+                if (step.get("ref") or "").endswith("/make_household/case/@case_id")
+            ]
+            assert identity.get("value") == "'household-01'"
+            identity.set("value", "uuid()")
+            _patched(state, app_id, form.unique_id, etree.tostring(root, encoding="unicode"), "a fresh case ID")
+            form = operations.held_app(state, app_id).get_module(0).get_form(0)
         saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
         assert saved.loaded and saved.saved and not saved.page_errors, saved
         saved_root = etree.fromstring(saved.stored_source.encode())
@@ -750,13 +765,19 @@ def test_existing_case_with_conditional_create_owner_and_saved_owner_guard(
                 run = _survey_run(core_runner, application["app"], form, {
                     "/data/age": age, "/data/full_name": "Refreshed household",
                 }, restore=etree.tostring(restore))
-                write_evidence(f"conditional-owner-on-existing-case-{age}", {"form": saved.stored_source, "run": run})
+                write_evidence(
+                    f"conditional-owner-on-{'fresh' if fresh else 'existing'}-case-{age}",
+                    {"form": saved.stored_source, "run": run},
+                )
                 payload, _ = unmarked_submission(run)
                 [main, type_guard] = etree.fromstring(payload).xpath(
                     "//*[local-name()='make_household' or local-name()='nova_guard_make_household_text']"
                     "/*[local-name()='case']",
                 )
-                assert main.get("case_id") == "household-01"
+                if fresh:
+                    assert main.get("case_id") not in ("", "household-01")
+                else:
+                    assert main.get("case_id") == "household-01"
                 assert main.findtext(f"{CASE}create/{CASE}owner_id") == (None if age == "4" else "test_uuid")
                 if age == "4":
                     assert type_guard.get("case_id") == ""
@@ -766,7 +787,9 @@ def test_existing_case_with_conditional_create_owner_and_saved_owner_guard(
                     assert "The case_id attribute of a <case>" in refusal["message"] and "wasn't set" in refusal["message"]
                     continue
                 assert run["end"] == "submitted", run
-                assert type_guard.get("case_id") == "household-01"
+                assert type_guard.get("case_id") == main.get("case_id")
+                if fresh:
+                    continue
                 before = operations.process_case_blocks(state, _submission(initial))
                 assert before.refusal is None
                 after = operations.process_case_blocks(state, payload, cases=[before.touched["household-01"].case])
