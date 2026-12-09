@@ -2067,7 +2067,7 @@
 		"surfaceKeys": ["schema:Application.translations"],
 		"valueClass": "generated-navigation-unresolved-icon-address",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: preserves the exact locale value. Web Apps draws no supplied image and Android uses the ordinary fallback icon when it cannot load the reference. HQ's build prunes a mapped key no ordinary carrier or logo requests, so the release installs no file for it. A first line holding nothing defines no string in that language, which then shows the default table's icon.",
+		"dispositionCell": "**HELD**: preserves the exact locale value. Web Apps draws no supplied image and Android uses the ordinary fallback icon when it cannot load the reference. HQ's build prunes a mapped key no ordinary carrier or logo requests, so the release installs no file for it. A first line holding nothing defines no string in that language. HQ's default table keeps the first build language's value whole, carriage return and all, so where that language holds such a value the default table defines no icon either; otherwise the language shows the default table's icon.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
