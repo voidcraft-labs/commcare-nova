@@ -5175,6 +5175,8 @@ def _search_and_menus():
                 # HQ's build writes no receiver beside a stored appearance and no choice list: INERT
                 (accepted, {"appearance": "barcode_scan"}),
                 (accepted, {"appearance": "address", "input_": "date"}),
+                (accepted, {"appearance": "barcode_scan", "input_": "date"}),
+                (accepted, {"appearance": "barcode_scan", "input_": "daterange"}),
                 (accepted, {"appearance": "address"}),
                 (accepted, {}),  # a plain text field
                 # a selection's lookup choice shows over a stored barcode appearance
@@ -9084,6 +9086,7 @@ def _held_new():
             accepted("app", search(name="parent//dob"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
             accepted("app", search(name="parent/dob"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
             accepted("app", search(name="_x"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
+            accepted("app", search(name="date-opened"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
             accepted("app", search(name="@status"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
             accepted("app", search(name="dob"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
             *(accepted("app", search(name=key, exclude=True), "schema:CaseSearchProperty.name", f"{prompts}/name")
@@ -9112,6 +9115,13 @@ def _held_new():
                      f"{prompts}/name"),
             accepted("app", search(name="parent/visits > 5 or village"), "schema:CaseSearchProperty.name",
                      f"{prompts}/name"),
+            # A count of related records is a query HQ compiles; another function call on the left is not.
+            accepted("app", search(name='subcase-count("parent", parent/age > 1)'), "schema:CaseSearchProperty.name",
+                     f"{prompts}/name"),
+            refused("app", search(name='subcase-exists("parent", parent/age > 1)'), "schema:CaseSearchProperty.name",
+                    f"{prompts}/name"),
+            refused("app", search(name='subcase-count("parent", parent/age > 1) > 2'), "schema:CaseSearchProperty.name",
+                    f"{prompts}/name"),
             *(accepted("app", search(name=key), "schema:CaseSearchProperty.name", f"{prompts}/name")
               for key in ("parent/dob", "parent/" * 8 + "village", "parent/ name", "(parent)/name", "parent/ns:district",
                           "parent/village[1]", "parent//host/name", "_x", "zone=code")),
@@ -9124,6 +9134,16 @@ def _held_new():
             *(accepted("app", search(name=key), "schema:CaseSearchProperty.name", f"{prompts}/name")
               for key in ("parent//dob", "(parent/village or x)", "parent/dob", "village or x")),
             accepted("app", search(name="parent/visits > 5 or village", exclude=True),
+                     "schema:CaseSearchProperty.name", f"{prompts}/name"),
+        ),
+        "case-search/related-prompt-key-hq-reads-as-a-count-of-related-records": (
+            *(refused("app", search(name=key), "schema:CaseSearchProperty.name", f"{prompts}/name")
+              for key in ('subcase-count("parent", parent/age > 1)', '(subcase-count("host", parent/age > 1))')),
+            *(accepted("app", search(name=key), "schema:CaseSearchProperty.name", f"{prompts}/name")
+              for key in ('subcase-exists("parent", parent/age > 1)', 'subcase-count("parent", parent/age > 1) > 2',
+                          'subcase-count("parent", age > 1)', "parent/visits > 5 or village", "parent//dob",
+                          "parent/dob")),
+            accepted("app", search(name='subcase-count("parent", parent/age > 1)', exclude=True),
                      "schema:CaseSearchProperty.name", f"{prompts}/name"),
         ),
         "case-search/date-range-matching-a-related-case-property": (

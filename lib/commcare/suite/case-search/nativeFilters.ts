@@ -231,6 +231,20 @@ export function searchKeyJoinsConditions(key: string): boolean {
 	);
 }
 
+/** A related key HQ places before `= "<answer>"` and compiles as a count of related records
+ * (`case_search/utils.py::CaseSearchQueryBuilder._get_query`): the key is one `subcase-count`
+ * call, so the comparison's left side is that call, which HQ compiles before any property
+ * comparison (`filter_dsl.py::build_filter_from_ast`, `_is_subcase_count`), and the answer is
+ * the count it compares with (`xpath_functions/subcase_functions.py::_extract_subcase_query_parts`:
+ * `int(case_count)`). */
+export function searchKeyCountsRelatedRecords(key: string): boolean {
+	const parsed = readFormSyntax(key, "hq-search");
+	if (!parsed.ok || !parsed.node) return false;
+	let node = parsed.node;
+	while (node.kind === "group") node = node.value;
+	return node.kind === "call" && node.name === "subcase-count";
+}
+
 /** HQ reads a range using the complete request key, without parsing its path. */
 export function isLiteralRelatedDateRangeKey(key: string): boolean {
 	return key.includes("/") && SEARCH_INPUT_NAME_PATTERN.test(key);

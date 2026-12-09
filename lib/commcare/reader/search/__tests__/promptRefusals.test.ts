@@ -1265,6 +1265,40 @@ const CASES: readonly Case[] = [
 			],
 		],
 	},
+	// A key that is one `subcase-count` call is the count HQ compares the answer with; a key whose
+	// left side is another call, or a count already compared, stops the search for any answer.
+	...[
+		'subcase-count("parent", parent/age > 1)',
+		'(subcase-count("host", parent/age > 1))',
+	].map(
+		(name): Case => ({
+			title: `the related key ${name}, which HQ compiles as a count of related records`,
+			edit: (body) => {
+				promptsOf(body).push({ name, label: { en: "Visits" } });
+			},
+			findings: [
+				[
+					`${S}related-prompt-key-hq-reads-as-a-count-of-related-records`,
+					"search",
+					name,
+				],
+			],
+		}),
+	),
+	...[
+		'subcase-exists("parent", parent/age > 1)',
+		'subcase-count("parent", parent/age > 1) > 2',
+	].map(
+		(name): Case => ({
+			title: `the related key ${name}, which HQ's search cannot read`,
+			edit: (body) => {
+				promptsOf(body).push({ name, label: { en: "Visits" } });
+			},
+			findings: [
+				[`${S}related-prompt-key-hq-s-search-cannot-read`, "search", name],
+			],
+		}),
+	),
 ];
 
 /** The document a reading of the edited export gives, with no finding and no defect, and the
@@ -1396,9 +1430,19 @@ it("uses the exact saved Search keys for excluded worker fields", async () => {
 	);
 });
 
-// HQ's search index keeps the record's own details beside its properties under `@` keys
-// (`case_search/const.py::INDEXED_METADATA_BY_KEY`) and matches a prompt of that name as a property.
-it.each(["1st", "_x", "@case_id", "@case_type", "@owner_id", "@status"])(
+// A bare name outside Nova's catalog (`1st`, `_x`, the hyphenated `date-opened`) is the literal
+// key HQ matches. HQ's search index also keeps the record's own details beside its properties
+// under `@` keys (`case_search/const.py::INDEXED_METADATA_BY_KEY`) and matches a prompt of that
+// name as a property.
+it.each([
+	"1st",
+	"_x",
+	"date-opened",
+	"@case_id",
+	"@case_type",
+	"@owner_id",
+	"@status",
+])(
 	"keeps the exact literal Search request key %s and a sibling that reads it",
 	async (name) => {
 		const { doc } = await documentOf((body) => renameFirst(body, name));
@@ -2654,6 +2698,48 @@ describe("a Search field Nova cannot hold", () => {
 			},
 		);
 
+		// HQ's build writes a barcode appearance beside the stored `input_`, and no runtime reads it
+		// there: Android draws its scanner only on a prompt with no `input`
+		// (`QueryRequestUiController.kt::setUpBarCodeScanButton`), and Web Apps receives no prompt
+		// appearance. HQ's Case List page shows the input type over it.
+		it.each(["select1", "select", "checkbox"])(
+			"reads a barcode appearance beside a %s as the field its input type gives",
+			async (widget) => {
+				const read = async (barcode: boolean) => {
+					const body = exportedBody(PROMPTS);
+					overTable(body);
+					const prompt = first(body);
+					prompt.input_ = widget;
+					prompt.itemset = { ...TABLE, label: "code", sort: "code" };
+					if (barcode) prompt.appearance = "barcode_scan";
+					const told = withTable(await inputFor(body));
+					const outcome = readHqApp({
+						...told,
+						lookup: {
+							...told.lookup,
+							definitions: new Map([[TABLE_T.id, TABLE_T]]),
+						},
+					});
+					expect(outcome.defects).toEqual([]);
+					if (outcome.kind !== "read")
+						throw new Error(JSON.stringify(outcome.findings));
+					return outcome.draft;
+				};
+				const plain = await read(false);
+				const under = await read(true);
+				expect(under.doc).toEqual(plain.doc);
+				expect(
+					under.facts.sameStateRewrites.map(
+						(one) => [one.entry, one.path, one.register] as const,
+					),
+				).toContainEqual([
+					`${S}appearance-barcode-scan-beside-an-input-type`,
+					"/modules/0/search_config/properties/0/appearance",
+					"list-settings-respelled",
+				]);
+			},
+		);
+
 		it("binds both fields sharing an address subscription that includes a lookup choice", async () => {
 			const body = exportedBody(PROMPTS);
 			overTable(body);
@@ -3191,6 +3277,10 @@ describe("a Search field Nova cannot hold", () => {
 			"a date field over a stored address appearance",
 			{ appearance: "address", input_: "date" },
 		],
+		[
+			"a date field over a stored barcode appearance",
+			{ appearance: "barcode_scan", input_: "date" },
+		],
 	] as const)(
 		"for a value received on %s with no choice list is read as nothing",
 		async (_title, widget) => {
@@ -3210,6 +3300,39 @@ describe("a Search field Nova cannot hold", () => {
 				`${AT}/receiver_expression`,
 				"list-settings-respelled",
 			]);
+		},
+	);
+
+	// Beside a date or date range input no runtime reads a barcode appearance, with or without a
+	// received value HQ's build leaves out, and the field reads as the date field alone.
+	it.each(["date", "daterange"])(
+		"reads a barcode appearance beside a %s input as the date field alone",
+		async (input) => {
+			const dress = (prompt: JsonObject) => {
+				delete prompt.required;
+				prompt.input_ = input;
+			};
+			const plain = await documentOf((body) => dress(first(body)));
+			for (const receiver of [undefined, "home-address"]) {
+				const under = await documentOf((body) => {
+					const prompt = first(body);
+					dress(prompt);
+					prompt.appearance = "barcode_scan";
+					if (receiver !== undefined) prompt.receiver_expression = receiver;
+				});
+				expect(under.doc).toEqual(plain.doc);
+				expect(under.respelled).toContainEqual([
+					`${S}appearance-barcode-scan-beside-an-input-type`,
+					`${AT}/appearance`,
+					"list-settings-respelled",
+				]);
+				if (receiver !== undefined)
+					expect(under.respelled).toContainEqual([
+						UNBUILT,
+						`${AT}/receiver_expression`,
+						"list-settings-respelled",
+					]);
+			}
 		},
 	);
 

@@ -16478,15 +16478,41 @@ def _key_joins_conditions(name):
     return isinstance(query, BinaryExpression) and query.op in ("and", "or")
 
 
+@cache
+def _key_counts_related_records(name):
+    """HQ compiles ``<key> = "<answer>"`` (``CaseSearchQueryBuilder._get_query``): where the key is one
+    ``subcase-count`` call, that call is the comparison's left side, which ``filter_dsl.py::build_filter_from_ast``
+    compiles as a count of related records (``_is_subcase_count``) before any property comparison, the answer the
+    count (``subcase_functions.py::_extract_subcase_query_parts``: ``int(case_count)``)."""
+    from eulxml.xpath import parse
+    from eulxml.xpath.ast import BinaryExpression, FunctionCall
+
+    try:
+        query = parse(f'{name} = "proof"')
+    except (TypeError, RuntimeError) as rejected:
+        if isinstance(rejected, RuntimeError):
+            parse("thisisdumb")  # reset the parser after a syntax error, as HQ does
+        return False
+    return (isinstance(query, BinaryExpression) and query.op == "=" and isinstance(query.left, FunctionCall)
+            and query.left.name == "subcase-count")
+
+
 def related_prompt_key_hq_s_search_cannot_read(use, manifest):
     """HQ raises compiling ``<key> = "<answer>"`` for any answer (``filter_dsl.py::build_filter_from_xpath``)."""
     key = _unread_related_prompt_key(use, manifest)
-    return key if key is None else bool(key) and not _key_joins_conditions(key)
+    return key if key is None else (
+        bool(key) and not _key_joins_conditions(key) and not _key_counts_related_records(key)
+    )
 
 
 def related_prompt_key_hq_reads_as_several_conditions(use, manifest):
     key = _unread_related_prompt_key(use, manifest)
     return key if key is None else bool(key) and _key_joins_conditions(key)
+
+
+def related_prompt_key_hq_reads_as_a_count_of_related_records(use, manifest):
+    key = _unread_related_prompt_key(use, manifest)
+    return key if key is None else bool(key) and _key_counts_related_records(key)
 
 
 def prompt_key_containing_an_apostrophe(use, manifest):
@@ -18340,6 +18366,9 @@ VALUE_CLASSES = {
     "case-search/prompt-key-outside-nova-s-name-grammar": prompt_key_outside_nova_s_name_grammar,
     "case-search/related-prompt-key-hq-s-search-cannot-read": related_prompt_key_hq_s_search_cannot_read,
     "case-search/related-prompt-key-hq-reads-as-several-conditions": related_prompt_key_hq_reads_as_several_conditions,
+    "case-search/related-prompt-key-hq-reads-as-a-count-of-related-records": (
+        related_prompt_key_hq_reads_as_a_count_of_related_records
+    ),
     "case-search/prompt-key-containing-an-apostrophe": prompt_key_containing_an_apostrophe,
     "questions/data-root-name-that-workers-cannot-address": unaddressable_answer_root,
     "questions/answer-root-that-the-form-designer-reads-as-its-own-element": designer_reserved_answer_root,

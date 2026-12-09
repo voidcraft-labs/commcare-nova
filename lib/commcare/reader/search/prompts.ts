@@ -86,6 +86,7 @@ import {
 	isLiteralRelatedDateRangeKey,
 	isNativeLiteralSearchProperty,
 	isNativeRelatedSearchParameter,
+	searchKeyCountsRelatedRecords,
 	searchKeyJoinsConditions,
 } from "../../suite/case-search/nativeFilters";
 import {
@@ -219,6 +220,10 @@ export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 		`${S}related-prompt-key-hq-reads-as-several-conditions`,
 		"schema:CaseSearchProperty.name",
 	),
+	relatedNameCount: refuse(
+		`${S}related-prompt-key-hq-reads-as-a-count-of-related-records`,
+		"schema:CaseSearchProperty.name",
+	),
 	nameContainsApostrophe: refuse(
 		`${S}prompt-key-containing-an-apostrophe`,
 		"schema:CaseSearchProperty.name",
@@ -285,6 +290,11 @@ export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 	),
 	appearanceOther: drop(
 		`${S}appearance-any-other-value`,
+		"schema:CaseSearchProperty.appearance",
+	),
+	/** `appearance: barcode_scan` beside an input type, which no runtime reads (`readPrompt`). */
+	barcodeUnderInput: drop(
+		`${S}appearance-barcode-scan-beside-an-input-type`,
 		"schema:CaseSearchProperty.appearance",
 	),
 	date: take(`${S}input-date`, "schema:CaseSearchProperty.input_"),
@@ -807,6 +817,16 @@ const RECEIVER_REFUSED_APPEARANCES = new Set([
 	"date",
 	"daterange",
 	"checkbox",
+]);
+
+/** The input types a stored `barcode_scan` appearance can stand beside in a field Nova reads,
+ *  where no runtime reads the appearance (`readPrompt`). */
+const BARCODE_UNREAD_INPUTS = new Set([
+	"date",
+	"daterange",
+	"checkbox",
+	"select1",
+	"select",
 ]);
 
 function receiverSelector(source: unknown): RegExpExecArray | null {
@@ -2647,6 +2667,23 @@ function readPrompt(
 			} else if (appearance === "barcode_scan" && type === "text") {
 				prompt.take("appearance", P.barcode, String).value;
 				type = "barcode";
+			} else if (
+				appearance === "barcode_scan" &&
+				typeof input === "string" &&
+				BARCODE_UNREAD_INPUTS.has(input)
+			) {
+				// HQ's build writes the input type and the appearance beside it, and no runtime reads
+				// the appearance there: Android draws its scanner only on a prompt with no `input`
+				// (`QueryRequestUiController.kt::setUpBarCodeScanButton`), and Web Apps receives no
+				// prompt appearance (Formplayer's `QueryResponseBean`). HQ's Case List page shows the
+				// input type over it and its save writes no appearance.
+				prompt.drop("appearance", P.barcodeUnderInput);
+				sameState(
+					ctx,
+					P.barcodeUnderInput.entry,
+					`${prompt.pointer}/appearance`,
+					"list-settings-respelled",
+				);
 			} else if (appearance === "address" && inputOverAddress) {
 				prompt.drop("appearance", P.addressUnderInput);
 				sameState(
@@ -2664,7 +2701,8 @@ function readPrompt(
 			// (`_x`, `date-opened`, `@status`). A path HQ's search reads as no related property is
 			// refused: HQ places the key before `= "<answer>"` and compiles it
 			// (`case_search/utils.py::CaseSearchQueryBuilder._get_query`), which stops the search
-			// for any answer unless the key itself joins conditions with `and` or `or`.
+			// for any answer unless the key itself joins conditions with `and` or `or`, or is one
+			// `subcase-count` call the answer gives the count of.
 			if (
 				!projectService &&
 				!exclude &&
@@ -2680,7 +2718,9 @@ function readPrompt(
 						? P.nameOutside
 						: searchKeyJoinsConditions(name)
 							? P.relatedNameConditions
-							: P.relatedNameUnread,
+							: searchKeyCountsRelatedRecords(name)
+								? P.relatedNameCount
+								: P.relatedNameUnread,
 				);
 		}
 	}

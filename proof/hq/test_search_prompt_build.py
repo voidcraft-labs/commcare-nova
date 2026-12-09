@@ -13,6 +13,14 @@ and drops the second
 (``case-search/receiver-expression-hq-s-build-never-writes``), both INERT, and
 publishes the prompt without them.
 
+A barcode appearance beside an input type is written as both: the prompt's
+``input`` and ``appearance="barcode_scan"``. No runtime reads that appearance
+there: Android draws its scanner button only on a prompt with no ``input``
+(``QueryRequestUiController.kt::setUpBarCodeScanButton``), and Formplayer gives
+Web Apps no prompt appearance (``QueryResponseBean``). Nova's reader holds the
+field as its ``input_``'s and drops the appearance
+(``case-search/appearance-barcode-scan-beside-an-input-type``, INERT).
+
 The plausible failures: HQ's build writing the address over the stored input,
 or an appearance attribute beside it, so a worker would see an address picker
 Nova reads as a selection or a date; and HQ's build writing ``receive`` beside
@@ -102,3 +110,31 @@ def test_hq_writes_no_receive_beside_an_appearance_without_a_choice_list(hq, app
 
     assert unbuilt.get("receive") is None and beside_date.get("receive") is None
     assert plain.get("receive") == date.get("receive") == choices.get("receive") == "home-region"
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"input_": "date"},
+        {"input_": "daterange"},
+        {"input_": "checkbox", "itemset": ITEMSET},
+        {"input_": "select1", "itemset": ITEMSET},
+        {"input_": "select", "itemset": ITEMSET},
+    ],
+    ids=["date", "date-range", "checkboxes", "single-choice", "multiple-choice"],
+)
+def test_hq_writes_a_barcode_appearance_beside_an_input_as_both(hq, fields):
+    """The suite prompt is the one the ``input_`` alone gives plus ``appearance="barcode_scan"``, so what a worker
+    sees rests on whether a runtime reads that appearance on a prompt with an input type. The plausible failures:
+    HQ's build leaving the input out, so the prompt would be a barcode field Nova reads as a date or a choice, or
+    leaving the appearance out, so Nova's publish would change nothing there."""
+    with hq_check(Configuration()) as (state, _):
+        alone = _built_prompt(state.domain, **fields)
+        beside = _built_prompt(state.domain, appearance="barcode_scan", **fields)
+
+    assert beside.get("input") == alone.get("input") == fields["input_"]
+    assert beside.get("appearance") == "barcode_scan" and alone.get("appearance") is None
+    attributes, children = _shape(beside)
+    attributes.pop("appearance")
+    assert (attributes, children) == _shape(alone)
+

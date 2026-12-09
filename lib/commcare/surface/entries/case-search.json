@@ -2555,7 +2555,7 @@
 		"area": "case-search",
 		"section": "Case search",
 		"subsection": "Search prompts",
-		"item": "`name` (prompt key) holding `/` on a Search field without `exclude`, outside a project search, that HQ's search cannot read as one related property: `<key> = \"<answer>\"` does not parse, or is one comparison whose left side is no path ending in a property step (`parent//village`, `/village`, `parent/village + 1`); a Date Range field only where it also offers a search for blank",
+		"item": "`name` (prompt key) holding `/` on a Search field without `exclude`, outside a project search, that HQ's search cannot read as one related property: `<key> = \"<answer>\"` does not parse, or is one comparison whose left side is no path ending in a property step and no `subcase-count` call (`parent//village`, `/village`, `parent/village + 1`); a Date Range field only where it also offers a search for blank",
 		"surfaceKeys": ["schema:CaseSearchProperty.name"],
 		"valueClass": "related-key-hq-cannot-read",
 		"disposition": "REFUSED",
@@ -2587,6 +2587,34 @@
 		"valueClass": "related-key-joining-conditions",
 		"disposition": "HELD-NEW",
 		"dispositionCell": "**HELD-NEW**: a Search field whose key HQ compiles as a query of its own, the answer completing its last condition",
+		"subject": "search-fields",
+		"owner": "case-search",
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "runs"
+			}
+		},
+		"emission": {
+			"cell": "`name`",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "case-search/related-prompt-key-hq-reads-as-a-count-of-related-records",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "`name` (prompt key) holding `/` on a Search field without `exclude`, outside a project search, that is one `subcase-count` call (`subcase-count(\"parent\", parent/age > 1)`): HQ compiles `<key> = \"<answer>\"` (`case_search/utils.py::CaseSearchQueryBuilder._get_query`) as a count of related records (`filter_dsl.py::build_filter_from_ast`, `_is_subcase_count`), the answer the whole number the count must equal (`xpath_functions/subcase_functions.py::_extract_subcase_query_parts`)",
+		"surfaceKeys": ["schema:CaseSearchProperty.name"],
+		"valueClass": "related-key-counting-related-records",
+		"disposition": "HELD-NEW",
+		"dispositionCell": "**HELD-NEW**: a Search field whose key HQ compiles as a query of its own, the answer the number of related records it counts",
 		"subject": "search-fields",
 		"owner": "case-search",
 		"platforms": {
@@ -5042,7 +5070,7 @@
 		],
 		"valueClass": "other-value",
 		"disposition": "INERT",
-		"dispositionCell": "**INERT**: no reader on either runtime (with a `receiver_expression` the row above refuses it, and HQ's build drops `receive` for any prompt with an appearance and no itemset)",
+		"dispositionCell": "**INERT**: no reader on either runtime. HQ's build writes no `receive` for any prompt with an appearance and no choice list (`remote_requests.py::build_query_prompts`), so a `receiver_expression` beside it with no choice list is the INERT `receiver-expression-hq-s-build-never-writes`; with a choice list HQ's build writes it, and the receiver's own rows read it",
 		"platforms": {
 			"kind": "not-applicable",
 			"cell": "n/a"
@@ -5063,6 +5091,26 @@
 		"valueClass": "address-beside-another-input",
 		"disposition": "INERT",
 		"dispositionCell": "**INERT**: HQ's build gives the address appearance's prompt `input=\"address\"`, then writes the stored `input_` over it and writes no `appearance` (`remote_requests.py::build_query_prompts`), so the suite holds the prompt the `input_` alone gives and both runtimes show the `input_`'s field. HQ's Case List page shows the `input_`'s type over a `date`, `daterange` or `checkbox` (`case_claim.js::_getAppearance` tests those last), and its save writes no `appearance` (`views/modules.py::_update_search_properties`); over a `select1` or `select` it shows an address field, so only an app's source holds that pair. The field is read by its `input_`'s row: a `receiver_expression` without a choice list is the INERT `receiver-expression-hq-s-build-never-writes`, which HQ's build also leaves out, and one with a choice list the row refusing a receiver on an editor appearance other than text or a lookup refuses",
+		"platforms": {
+			"kind": "not-applicable",
+			"cell": "n/a"
+		},
+		"emission": {
+			"cell": "omit",
+			"markers": ["omit"]
+		},
+		"gates": []
+	},
+	{
+		"id": "case-search/appearance-barcode-scan-beside-an-input-type",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "`appearance: barcode_scan` beside an `input_` of `date`, `daterange`, `checkbox`, `select1` or `select`",
+		"surfaceKeys": ["schema:CaseSearchProperty.appearance"],
+		"valueClass": "barcode-beside-an-input-type",
+		"disposition": "INERT",
+		"dispositionCell": "**INERT**: HQ's build writes the prompt's `input` and `appearance=\"barcode_scan\"` beside it (`remote_requests.py::build_query_prompts`), and no runtime reads that appearance on a prompt with an input type: Android draws its scanner button only on a prompt with no `input` (`QueryRequestUiController.kt::setUpBarCodeScanButton`), and Web Apps receives no appearance for any prompt (Formplayer's `QueryResponseBean` builds each prompt's `DisplayElement` without it). HQ's Case List page shows the input type over it (`case_claim.js::_getAppearance`), and its save writes no `appearance` for it (`views/modules.py::_update_search_properties`), so only an app's source holds the pair. The field is read by its `input_`'s row",
 		"platforms": {
 			"kind": "not-applicable",
 			"cell": "n/a"
