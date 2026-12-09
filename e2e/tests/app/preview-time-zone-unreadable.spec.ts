@@ -12,7 +12,7 @@
  */
 
 import { readFileSync } from "node:fs";
-import { calculatedColumn } from "@/lib/domain";
+import { asUuid, calculatedColumn } from "@/lib/domain";
 import { today } from "@/lib/domain/expression";
 import { expect, seedFor, test } from "../../lib/appFixtures";
 import { FORMS_READ_SEARCH_SEED } from "../../lib/formsReadSearchSeed";
@@ -37,7 +37,11 @@ test("Results name a time zone the server cannot read, with no Try again", {
 				{
 					kind: "addColumn",
 					moduleUuid,
-					column: calculatedColumn(crypto.randomUUID(), "Today", today()),
+					column: calculatedColumn(
+						asUuid(crypto.randomUUID()),
+						"Today",
+						today(),
+					),
 					afterInList: columns.patientName,
 					afterInDetail: columns.patientName,
 				},
