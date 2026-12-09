@@ -817,9 +817,35 @@ def _expression_slot(cls, key, slot):
     required and validation conditions (``post_process/remote_requests.py``, each ``Assertion``'s ``test`` in a
     ``CaseSearchProperty``)."""
     if APP_EXPRESSION_KEYS.get(cls) == key:
+        if cls == "SortElement":
+            return not _replaced_sort_element(slot)
         return not (cls == "DetailColumn" and not slot.owner.get("useXpathExpression"))
     if (cls, key) in (("DetailTab", "nodeset_filter"), ("Assertion", "test")):
         return _interpolated(cls, key, slot)
+    return False
+
+
+def _replaced_sort_element(slot):
+    """Whether a sort element is one HQ's build never writes: ``util.py::get_sort_and_sort_only_columns`` keys a
+    detail's elements by ``field``, or, in a map of its own, by ``sort_calculation`` where the field is blank, a later
+    element replacing an earlier one under the same key, and the suite and its app strings take the elements through
+    it."""
+    detail = slot.nearest("Detail")
+    elements = detail.get("sort_elements") if isinstance(detail, dict) else None
+    if not isinstance(elements, list):
+        return False
+
+    def key(element):
+        if not isinstance(element, dict):
+            return None
+        if element.get("field"):
+            return ("field", element["field"])
+        return ("calculation", element["sort_calculation"]) if element.get("sort_calculation") else None
+
+    for position, element in enumerate(elements):
+        if element is slot.owner:
+            own = key(element)
+            return own is not None and any(key(later) == own for later in elements[position + 1 :])
     return False
 
 
