@@ -72,6 +72,7 @@ import type { ScalarHeld } from "@/lib/domain/expression/typeChecker";
 import type { RelationPath, Term } from "@/lib/domain/expression/types";
 import { datumRefKey } from "@/lib/domain/expression/types";
 import { AbsentWorkerFieldError } from "../errors";
+import { bindOnce } from "./bindOnce";
 import { compileLiteral } from "./compileLiteral";
 import {
 	compileLookupColumnTerm,
@@ -1237,22 +1238,26 @@ function jsonbColumnRead(args: {
 function compileStoredInstant(
 	text: AliasableExpression<unknown>,
 ): AliasableExpression<unknown> {
-	const readable = eb.and([
-		eb(text, "~", eb.val(STORED_INSTANT_TEXT_PATTERN)),
-		eb.fn<boolean>("pg_input_is_valid", [text, eb.val("timestamptz")]),
-	]);
-	const instant = eb
-		.case()
-		.when(eb(text, "~", eb.val(NAIVE_TEMPORAL_TEXT_PATTERN)))
-		.then(eb.fn<Date>("timezone", [eb.val("UTC"), eb.cast(text, "timestamp")]))
-		.else(eb.cast(text, "timestamptz"))
-		.end();
-	return eb
-		.case()
-		.when(readable)
-		.then(instant)
-		.else(eb.cast(eb.val(null), "timestamptz"))
-		.end();
+	return bindOnce("stored_instant_text", text, (stored) => {
+		const readable = eb.and([
+			eb(stored, "~", eb.val(STORED_INSTANT_TEXT_PATTERN)),
+			eb.fn<boolean>("pg_input_is_valid", [stored, eb.val("timestamptz")]),
+		]);
+		const instant = eb
+			.case()
+			.when(eb(stored, "~", eb.val(NAIVE_TEMPORAL_TEXT_PATTERN)))
+			.then(
+				eb.fn<Date>("timezone", [eb.val("UTC"), eb.cast(stored, "timestamp")]),
+			)
+			.else(eb.cast(stored, "timestamptz"))
+			.end();
+		return eb
+			.case()
+			.when(readable)
+			.then(instant)
+			.else(eb.cast(eb.val(null), "timestamptz"))
+			.end();
+	});
 }
 
 /**

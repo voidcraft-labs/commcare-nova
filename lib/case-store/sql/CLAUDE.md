@@ -300,6 +300,22 @@ null condition as the else/fallback branch. Executing arithmetic on invalid
 numeric text still fails, as does division by zero; this is not a general
 null-on-error rule.
 
+A helper that reads its operand more than once binds it first (`bindOnce.ts`):
+the operand is projected once in a private one-row subquery with `OFFSET 0`, and
+the body reads the projection. Compiled operands are SQL text, so a helper that
+names its operand twice doubles it, and nested helpers multiply: before the
+binding, `format-date` over a stored date and time compiled to 350 KB and 4,194
+parameters. The Java zone helpers (`javaZone.ts`), `compilePinnedInstant`,
+`format-date`'s instant, wall clock and `%Z` offset, a stored instant's text,
+`coreSortNumber`'s trimmed text and day, a time-since column's text and elapsed
+days, and a sort key's or a case mapping's value each bind their operand. Bind
+only an operand the body reads on every path, so the subquery, which runs
+wherever the operand stood, evaluates nothing the inline form skipped; a value
+read only under a guard is bound inside that guard. `readOnce` skips a value
+that already is a bound reference. `__tests__/operandBinding.test.ts` holds
+every date operand, in every `format-date` token family, in a filter, a column
+and a sort, to one property read and a size bound.
+
 Selected branch indices and preceding coalesce values use private one-row projections
 with `OFFSET 0` to prevent planner flattening. Guards refer to projected columns,
 so numeric fallback chains do not recursively duplicate parameters and a switch
@@ -344,8 +360,9 @@ Execute value semantics against Postgres: assert returned values and rows, and u
 `pg_typeof` when the SQL type is itself the contract. Parameter counts and SQL
 fragments cannot prove tenant filtering, relation direction, casts, or correlation.
 Keep compile-only tests for preconditions and parameter binding; the large restore
-plan test intentionally inspects the planner because it protects a measured query
-cost regression.
+plan test intentionally inspects the planner, and `operandBinding.test.ts` counts
+the property reads and bytes of compiled date operands, because each protects a
+measured query cost regression.
 
 Adversarial tenant fixtures may explicitly defer only `cases_project_app_tenant_fk`
 inside the rollback harness to test compiler filtering independently of storage

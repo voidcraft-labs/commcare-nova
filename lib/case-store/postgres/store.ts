@@ -47,6 +47,7 @@ import { isDeepStrictEqual } from "node:util";
 import Ajv2020, { type ValidateFunction } from "ajv/dist/2020";
 import addFormats from "ajv-formats";
 import {
+	type AliasableExpression,
 	type Insertable,
 	type InsertObject,
 	type Kysely,
@@ -114,6 +115,7 @@ import {
 	type PredicateCompileContext,
 	type RestoreScopeQuery,
 } from "../sql";
+import { bindOnce } from "../sql/bindOnce";
 import { compileCaseDistance } from "../sql/compileCaseDistance";
 import { coreSortNumber } from "../sql/coreSortNumber";
 import type {
@@ -565,17 +567,41 @@ function compileCaseMapping(
 		key.expression,
 		key.showOwner ? { ...ctx, showColumnOwnerName: true } : ctx,
 	);
-	const value = sql<string>`coalesce((${deviceText})::text,'')`;
-	const padded = sql<string>`(' ' || ${value} || ' ')`;
-	return key.rows.reduceRight<RawBuilder<unknown>>((otherwise, row) => {
-		const matches =
-			row.match === "condition"
-				? compilePredicate(row.when, ctx)
-				: row.match === "exact"
-					? sql<boolean>`${value} = ${row.value}::text`
-					: sql<boolean>`strpos(${padded}, ${` ${row.value} `}::text) > 0`;
-		return sql<unknown>`(case when ${matches} then ${row.result}::text else ${otherwise} end)`;
-	}, sql<unknown>`''::text`);
+	// The value is read once, from the first row that compares it on.
+	const firstRead = key.rows.findIndex((row) => row.match !== "condition");
+	const chain = (
+		rows: readonly (typeof key.rows)[number][],
+		otherwise: RawBuilder<unknown>,
+		value?: AliasableExpression<unknown>,
+	) =>
+		rows.reduceRight<RawBuilder<unknown>>((rest, row) => {
+			const matches =
+				row.match === "condition"
+					? compilePredicate(row.when, ctx)
+					: value === undefined
+						? undefined
+						: row.match === "exact"
+							? sql<boolean>`${value} = ${row.value}::text`
+							: sql<boolean>`strpos(' ' || ${value} || ' ', ${` ${row.value} `}::text) > 0`;
+			if (matches === undefined)
+				throw new Error(
+					compilerBugMessage({
+						where: "case-store.compileCaseMapping",
+						invariant: "a value row compiled without the value it compares",
+					}),
+				);
+			return sql<unknown>`(case when ${matches} then ${row.result}::text else ${rest} end)`;
+		}, otherwise);
+	const fallback = sql<unknown>`''::text`;
+	if (firstRead === -1) return chain(key.rows, fallback);
+	return chain(
+		key.rows.slice(0, firstRead),
+		bindOnce(
+			"mapped_value",
+			sql<string>`coalesce((${deviceText})::text,'')`,
+			(value) => chain(key.rows.slice(firstRead), fallback, value),
+		),
+	);
 }
 
 /**
@@ -633,7 +659,11 @@ function compileSortKey(
 			? compileCaseDistance(rawValue, exprCtx.bindings.viewerLocation)
 			: rawValue;
 	const blanks = {
-		expression: sql<unknown>`((${value}) is null or (${value})::text = '')`,
+		expression: bindOnce(
+			"sort_value",
+			value,
+			(bound) => sql<unknown>`((${bound}) is null or (${bound})::text = '')`,
+		),
 		direction: key.blanks === "first" ? ("desc" as const) : ("asc" as const),
 	};
 	const comparator =
