@@ -1931,8 +1931,10 @@ def test_selected_case_keeps_a_later_rename_after_its_type_changes(
             worker("nova-reopened-zero", row_count=0)
 
 
-def _android_keyed_order(state, app_id, restore, keyed_id, control_id):
-    """Read the installed app's local record and the case HQ receives from the same submission."""
+def _android_keyed_order(state, app_id, restore, keyed_id, control_id, values=False):
+    """Read the installed app's local record and the case HQ receives from the same submission; with ``values``,
+    the name and ``priority_note`` the first row's update block writes before the second row's create of the same
+    case."""
     from proof.android import observe
     from proof.editors.conftest import write_evidence
     from proof.formplayer import hq as formplayer_hq
@@ -1969,6 +1971,14 @@ def _android_keyed_order(state, app_id, restore, keyed_id, control_id):
     assert reused["type"] == "visit" and reused["name"] == "New record"
     assert received["cases"][keyed_id]["type"] == "case"
     assert cases[control_id]["name"] == "Independent record" and control_id not in received["cases"]
+    if values:
+        # The device applies the second row's create after the first row's update: the create's name and the
+        # value its block writes stand there until the worker syncs. HQ applies both creates first, so the
+        # update block's name and value stand at HQ.
+        assert reused["properties"].get("priority_note") == "Value from the create block", reused
+        server = received["cases"][keyed_id]
+        assert server["name"] == "Name from the update block", server
+        assert server["properties"].get("priority_note") == "Value from the update block", server
 
 
 def _formplayer_keyed_order(state, app_id, form_title, runner, restore, keyed_id, control_id, decision_caption):
@@ -2040,6 +2050,8 @@ def _formplayer_keyed_order(state, app_id, form_title, runner, restore, keyed_id
     "same-form-key-native-order-diverges-values",
     pytest.param("same-form-key-native-order-diverges-android", marks=pytest.mark.reader("android"),
                  id="existing-keyed-order-on-installed-android"),
+    pytest.param("same-form-key-native-order-diverges-values-android", marks=pytest.mark.reader("android"),
+                 id="existing-keyed-values-on-installed-android"),
     pytest.param("same-form-key-native-order-diverges-formplayer", marks=pytest.mark.reader("formplayer"),
                  id="existing-keyed-order-in-formplayer"),
 ])
@@ -2063,7 +2075,7 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
     independent_guard_type = guard_shape == "independent-guard-type"
     same_form_key = guard_shape.startswith("same-form-key")
     order_diverges = guard_shape.startswith("same-form-key-native-order-diverges")
-    has_overlapping_values = guard_shape == "same-form-key-native-order-diverges-values"
+    has_overlapping_values = guard_shape.startswith("same-form-key-native-order-diverges-values")
     disjoint_external_id = guard_shape == "same-form-key-disjoint-external-id"
     siblings = guard_shape != "same-form-key-no-sibling" and not order_diverges and not disjoint_external_id
     shared_prefix = guard_shape == "same-form-key-shared-prefix"
@@ -2261,7 +2273,10 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
                         assert unrelated_row.findtext("case_name") == "Independent record"
                         assert observed.case_json["retained_text"] == row.findtext("retained_text") == "Kept from the previous type"
                         if decision == "yes" and guard_shape.endswith("-android"):
-                            _android_keyed_order(state, app_id, etree.tostring(restore), case_id, control_id)
+                            _android_keyed_order(
+                                state, app_id, etree.tostring(restore), case_id, control_id,
+                                values=has_overlapping_values,
+                            )
                         if decision == "yes" and guard_shape.endswith("-formplayer"):
                             _formplayer_keyed_order(
                                 state, app_id, form.name["en"], request.getfixturevalue("formplayer_runner"),

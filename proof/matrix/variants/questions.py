@@ -4045,6 +4045,50 @@ def save_to_case_external_id_beside_own(authoring, app_id):
     )
 
 
+def _positioned_expression_block(authoring, app_id, *, advanced, direct):
+    """A Save to Case block among the form's questions, in a section ``when_needed`` shown unless the chosen answer
+    is ``skip``, that updates the property Case Management also saves (``note`` on hq-case-management's third
+    follow-up, ``notes`` of the member an hq-advanced "Member visits" load updates) of the case an expression names:
+    ``overlap-other`` or ``overlap-different-type`` for those answers and otherwise the case the menu chose; with
+    ``direct``, the chosen case itself, and the block closes it where the answer is ``same``. HQ's build appends
+    Case Management's own update after it (``app_manager/xform.py::XForm._create_casexml``)."""
+    menu, form = (1, 0) if advanced else (0, 2)
+    case_type, property_name = ("member", "notes") if advanced else ("household", "note")
+    choice_path = "/data/notes" if advanced else "/data/new_member"
+    datum = "case_id_load_member1" if advanced else "case_id"
+    selected_id = f"instance('commcaresession')/session/data/{datum}"
+    expression = selected_id if direct else (
+        f"if({choice_path} = 'other', 'overlap-other', if({choice_path} = 'different', 'overlap-different-type',"
+        f" {selected_id}))"
+    )
+    update = f"<update><{property_name}/></update>"
+    binds = [(f"update/{property_name}", f'calculate="concat(\'Authored: \', {choice_path})"')]
+    if direct:
+        update += "<close/>"
+        binds.append(("close", f'relevant="{choice_path} = \'same\'"'))
+    data, binds = _block("earlier", case_type, update, expression, binds, group="/data/when_needed")
+    marker = "<notes />" if advanced else "<new_member />"
+    gate = f"""<bind nodeset="/data/when_needed" relevant="{choice_path} != 'skip'"/>"""
+    _change(
+        authoring, app_id, "position an update inside a relevant section",
+        (marker, f"<when_needed>{data}</when_needed>\n{marker}", 1),
+        ("<itext>", f"{gate}{binds}\n<itext>", 1),
+        ("</instance>\n", f"</instance>\n{SESSION_INSTANCE}\n", 1),
+        ("<h:body>", '<h:body>\n<group ref="/data/when_needed"/>', 1),
+        menu=menu, form=form,
+    )
+
+
+def save_to_case_positioned_expression_beside_own(authoring, app_id):
+    """``_positioned_expression_block`` on hq-case-management's third follow-up, beside Basic Case Management."""
+    _positioned_expression_block(authoring, app_id, advanced=False, direct=False)
+
+
+def save_to_case_positioned_expression_beside_advanced_load(authoring, app_id):
+    """``_positioned_expression_block`` on hq-advanced's "Member visits", beside the member load's update."""
+    _positioned_expression_block(authoring, app_id, advanced=True, direct=False)
+
+
 def save_to_case_own_case_beside_a_fixed_write(authoring, app_id):
     save_to_case_own_case_beside(authoring, app_id, first_value="'fixed'")
 

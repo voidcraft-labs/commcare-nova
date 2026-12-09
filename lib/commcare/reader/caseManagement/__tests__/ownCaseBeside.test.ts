@@ -7,9 +7,12 @@
  * Save to Case block itself (a form of a menu that chooses several cases,
  * or an own write Case Management cannot state), a later block of the case
  * that saves what it saves, `external_id` among them, or closes the case, is
- * held as written too (`placement.ts::ownCaseChangesBesideOwn`), and reads
- * back in the form's order under its HELD entry. On a registration, a block
- * that reaches the case before the form creates it stays refused.
+ * held as written by the gate too (`placement.ts::ownCaseChangesBesideOwn`).
+ * A block beside Case Management's appended block that saves one of its
+ * properties reads back under the HELD entry, the shape both platforms walk;
+ * beside an own Save to Case block, the reading names the form not yet held.
+ * On a registration, a block that reaches the case before the form creates it
+ * stays refused.
  *
  * The plausible failure: the block read as a plain update or close of the
  * session's case, into a document the gate refuses with no finding (the
@@ -461,6 +464,8 @@ describe("a Save to Case change of the form's own case beside the form's own cha
 
 	const BESIDE =
 		"questions/a-savetocase-change-of-the-form-s-own-case-beside-the-form-s-own-change-of-it";
+	const UNWALKED =
+		"questions/a-savetocase-change-of-the-form-s-own-case-s-name-owner-or-close-or-beside-an-own-savetocase-block";
 	const guarded = { property: "outcome", value: answer, condition: onYes };
 	const plain = { property: "outcome", value: answer };
 	it.each([
@@ -468,7 +473,7 @@ describe("a Save to Case change of the form's own case beside the form's own cha
 		["a several-case close form", "close", true, [plain]],
 		["a follow-up whose own write is guarded", "followup", false, [guarded]],
 	] as const)(
-		"reads a later block of the own case beside an own change in a block of its own on %s",
+		"admits a later block of the own case beside an own change in a block of its own on %s, and names it not yet",
 		async (_name, type, severalCases, writes) => {
 			const own = { ...ownWrites, writes: [...writes] } as CaseOperation;
 			const pairs: [CaseOperation, CaseOperation][] = [
@@ -482,25 +487,12 @@ describe("a Save to Case change of the form's own case beside the form's own cha
 			for (const [first, second] of pairs) {
 				const source = app(type, [first, second], severalCases);
 				expect(gateCodes(source)).toEqual([]);
+				// No walk shows an own change that is a Save to Case block of its
+				// own beside another block of the case, on either platform.
 				const outcome = await readBack(source);
-				if (outcome.kind !== "read")
-					throw new Error(JSON.stringify(outcome.findings));
-				expect(outcome.defects).toEqual([]);
-				const read = outcome.draft.doc.forms[FORM].caseOperations ?? [];
-				expect(
-					read.map((one) => [
-						one.action,
-						one.action === "own" ? "own" : one.target.kind,
-						one.placement?.kind,
-					]),
-				).toEqual([
-					["own", "own", "save-to-case"],
-					[second.action, "session", "save-to-case"],
-				]);
-				expect(read[1]?.writes).toEqual(second.writes);
-				expect([...outcome.claims.records()]).toContainEqual(
-					expect.objectContaining({ entry: BESIDE, standing: "held" }),
-				);
+				if (outcome.kind === "read")
+					throw new Error("The reading held a pair no walk shows.");
+				expect(outcome.findings.map((one) => one.code)).toEqual([UNWALKED]);
 			}
 		},
 	);
