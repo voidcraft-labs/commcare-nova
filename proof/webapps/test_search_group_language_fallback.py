@@ -1182,3 +1182,89 @@ def test_search_heading_shapes_as_nova_and_commcare_read_them(
             else:
                 assert headings == [row.get("group_key") for row in stored if row.get("is_group")], kept
     evidence(f"heading-{shape}", record)
+
+
+# The Search group shapes Nova refuses as a layout CommCare HQ can't build or keep, whose Case Search settings open.
+RENAMED_BY_THE_EDITOR = [
+    shape for shape, (_, finding, (commcare, *expected)) in HEADING_SHAPES.items()
+    if finding == LAYOUT and (commcare, *expected) != ("editor", "fails")
+]
+
+
+@pytest.mark.parametrize("shape", RENAMED_BY_THE_EDITOR)
+def test_adding_and_removing_a_search_field_in_hq_renames_an_unreadable_search_group(
+    hq, editor_driver, webapps_documents, evidence, shape,
+):
+    """What the layout finding asks of a person works: in the menu's Case Search settings, a search field added and
+    removed again changes the settings' list, so case_claim.js::search_properties.subscribe names each group
+    group_header_<its row> and gives every field the key of the group above it, and _getProperties saves that (a
+    blank field is left out). Nova's next first read then holds the Search."""
+    from corehq import privileges
+
+    from proof.editors import pages
+    from proof.hq import redis as hq_redis
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import retain
+    from proof.matrix.author import READER
+
+    change, _, _ = HEADING_SHAPES[shape]
+    record = {"shape": shape}
+    document = webapps_documents["search-grouped-prompts"]
+    with webapps_hq.project(document) as project:
+        unit, app_id = project.unit, project.app_id
+        author = Authoring(unit, {}, document.id, operation=unit.operation)
+        rows = [row.to_json() for row in operations.held_app(unit, app_id).get_module(0).search_config.properties]
+        change(rows)
+        ops.set_json(author, app_id, "/modules/0/search_config/properties", rows)
+
+        def first_read(name):
+            with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+                credential = operations.seed_api_user(unit, READER, mobile_access=True)
+                answers = retain.app_reads(author, app_id, credential)
+                project_data, media = retain.project_data_reads(author, app_id, credential)
+                source = retain.reading_input(answers, project_data, media, registry.base("hq-search"), claims="full")
+                [read] = retain.run_bundle([{"id": f"renamed-{shape}-{name}", "mode": "first-read", "input": source}])
+            return read
+
+        before = first_read("before")
+        record["before"] = {"kind": before["kind"], "findings": before.get("findings")}
+        assert [item["code"] for item in before.get("findings") or []] == [LAYOUT], record["before"]
+
+        path, save_path = pages._urls(unit, pages.CASE_SEARCH, app_id, project.module_id(0))
+        editor_steps = pages._steps(pages.CASE_SEARCH, path, save_path)
+        answers = pages.HQAnswers(unit, unit)
+        run = editor_driver.run([
+            *editor_steps[:2],
+            {"eval": """() => {
+                const tbody = document.querySelector('tbody[data-bind^="foreach: search_properties"]');
+                const rows = () => tbody.querySelectorAll(':scope > tr').length;
+                const before = rows();
+                tbody.closest('table').parentElement.querySelector('button[data-bind="click: addProperty"]').click();
+                const added = rows();
+                [...tbody.querySelectorAll('i[data-bind="click: $parent.removeProperty"]')].at(-1).click();
+                return {before, added, after: rows()};
+            }"""},
+            *editor_steps[2:],
+        ], answer=answers, deadline=120)
+        answers.check()
+        counts = run["outcomes"][2]["value"]
+        record["rows"] = counts
+        assert counts["added"] == counts["before"] + 1 and counts["after"] == counts["before"], counts
+        [save] = [e for e in answers.exchanges if e.method == "POST" and e.path == save_path]
+        assert save.status == 200, save.response
+
+        kept = [row.to_json() for row in operations.held_app(unit, app_id).get_module(0).search_config.properties]
+        record["afterEditor"] = kept
+        assert len(kept) == len(rows), kept
+        heading = ""
+        for index, row in enumerate(kept):
+            if row.get("is_group"):
+                heading = f"group_header_{index}"
+                assert row["name"] == heading, kept
+            assert row["group_key"] == heading, kept
+        assert kept[0]["is_group"] and kept[0]["name"] == "group_header_0", kept
+
+        after = first_read("after")
+        record["after"] = {"kind": after["kind"], "findings": after.get("findings")}
+        assert after["kind"] == "read", record["after"]
+    evidence(f"renamed-{shape}", record)

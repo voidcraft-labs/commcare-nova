@@ -570,8 +570,16 @@ export const FIX_IN_HQ_SENTENCES: Readonly<
  * get past it. `findingLine` adds the name itself ("In CommCare HQ: …").
  */
 export const FIX_IN_HQ_ENTRY_SENTENCES: Readonly<Record<string, string>> = {
+	// HQ's Case Search editor never lets a person type a group's name or key:
+	// case_claim.js::search_properties.subscribe names each group
+	// group_header_<its row> and gives every field the key of the group above
+	// it whenever the list of rows changes, and ::_getProperties saves that,
+	// leaving out a field with a blank name. So adding a field and removing it
+	// again renames every group (proof/webapps/
+	// test_search_group_language_fallback.py walks it for each shape whose
+	// settings open; a group with no name stops the settings from opening).
 	"case-search/search-group-layout-unreadable":
-		"CommCare HQ can't build this Search group, or its Case Search editor can't keep it. In CommCare HQ, you can give the group a heading and a name on one line without a # sign, then assign each field to it.",
+		"CommCare HQ can't build this Search group, or its Case Search editor can't keep it. Where this menu's Case Search settings open in CommCare HQ, you can add a search field and remove it again, and CommCare HQ names each group afresh. Save there, then bring the app in again.",
 	"menus-and-case-lists/first-menu-registration-return-without-a-compatible-case":
 		"After the form offered from this case list is sent, CommCare stops with an error, because the return reads the first menu's case and the form never has one. In CommCare HQ, you can give this menu and the registration form the first menu's case type, or move this menu out from under the first menu.",
 	"forms-and-case-writes/typed-hidden-clock-cannot-convert-in-commcare":
