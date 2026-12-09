@@ -29,12 +29,15 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { formCaseSelections } from "@/lib/domain/advancedEntryDatums";
+import { caseCreateNameFields } from "@/lib/domain/caseScalarTextGuard";
 import {
 	formField,
 	literal,
 	term,
 	unowned,
 } from "@/lib/domain/expression/builders";
+import { buildEngineInput } from "@/lib/preview/engine/engineInput";
+import { FormEngine } from "@/lib/preview/engine/formEngine";
 import {
 	advancedFixture,
 	chosen,
@@ -50,6 +53,7 @@ import { planFormCaseWire } from "../../../casePlacementPlan";
 import { expandDoc } from "../../../expander";
 import { planPlacements } from "../../../placement";
 import { targetWireIdentity } from "../../../wireIdentity";
+import { buildXForm } from "../../../xform/builder";
 import { namingFromHqPages } from "../../__tests__/hqPageNames";
 import { matchingResolver } from "../../identity";
 import {
@@ -315,6 +319,37 @@ it("keeps a Date and time registration name in Advanced Case Management", async 
 	expect(emitted.actions.open_cases[0]?.name_update.question_path).toBe(
 		"/data/name",
 	);
+	// HQ's build requires an answer to the question an open action names its
+	// case from (`xform.py::XFormCaseBlock.add_create_block`, which
+	// `_create_casexml_advanced` calls), a day's too, so Nova's export and
+	// Preview require it as well; a Hidden Value takes no `required`.
+	const nameField = Object.values(adopted.fields).find(
+		(field) =>
+			field.id === "name" && adopted.fieldParent[field.uuid] === form.uuid,
+	)?.uuid;
+	if (nameField === undefined) throw new Error("No name question");
+	expect(caseCreateNameFields(adopted, form.uuid).has(nameField)).toBe(true);
+	const menu = Object.keys(adopted.formOrder).find((uuid) =>
+		adopted.formOrder[uuid as Uuid]?.includes(form.uuid),
+	);
+	const moduleCaseType =
+		menu === undefined ? undefined : adopted.modules[menu as Uuid]?.caseType;
+	const nameBind = (doc: BlueprintDoc) =>
+		buildXForm(doc, form.uuid, {
+			xmlns: "urn:advanced-day-name",
+			moduleCaseType,
+		}).match(/<bind\b[^>]*\bnodeset="\/data\/name"[^>]*>/)?.[0];
+	expect(nameBind(adopted)).toContain('required="true()"');
+	const input = buildEngineInput(adopted, form.uuid, null);
+	if (!input) throw new Error("Expected Preview to open the registration");
+	const engine = new FormEngine(input);
+	expect(engine.getState("/data/name").required).toBe(true);
+	expect(engine.validateAll()).toBe(false);
+	const hidden = produce(adopted, (draft) => {
+		draft.fields[nameField] = { uuid: nameField, id: "name", kind: "hidden" };
+	});
+	expect(nameBind(hidden)).toBeDefined();
+	expect(nameBind(hidden)).not.toContain("required=");
 	const declaration = reading.whole.draft.declaration;
 	if (declaration.kind !== "choices")
 		throw new Error("Expected platform choices");

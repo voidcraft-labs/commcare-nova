@@ -3573,7 +3573,7 @@
 		"id": "expressions-and-data/a-form-expression-outside-what-nova-types",
 		"area": "expressions-and-data",
 		"section": "XPath functions and structure",
-		"item": "a form expression CommCare runs and Nova's checker refuses for a reason of its own: a comparison CommCare answers by turning one side into a number or a yes or no (a date with a date and time, a yes or no with text, ordered assembled text), a `*` step, a read of a block CommCare HQ's build adds (`meta`, `case`), a default outside a question's choices, a date and time finer than a millisecond, a read of a case property whose name a worker's XPath reads and Nova's property names leave out (such as one starting with a letter past ASCII)",
+		"item": "a form expression CommCare runs and Nova's checker refuses for a reason of its own: a comparison CommCare answers by turning one side into a number or a yes or no (a date with a date and time, a yes or no with text, ordered assembled text), a `*` step, a read of a block CommCare HQ's build adds (`meta`, `case`), a default outside a question's choices, a date and time finer than a millisecond",
 		"surfaceKeys": [],
 		"noSurfaceKey": "the checker's own narrowing of the form rule set, which no surface item states",
 		"disposition": "HELD-NEW",
@@ -3588,6 +3588,34 @@
 			},
 			"android": {
 				"reading": "runs"
+			}
+		},
+		"emission": {
+			"cell": "—",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "expressions-and-data/case-property-read-by-a-name-outside-nova-s-property-names",
+		"area": "expressions-and-data",
+		"section": "XPath functions and structure",
+		"item": "a read of a case property whose name a worker's XPath reads and Nova's property names leave out (one starting with a letter past ASCII or an underscore, or holding a period), in any expression a form, menu, case list, badge or repeat count holds, or in a case preload",
+		"surfaceKeys": [],
+		"noSurfaceKey": "a relation between a read and the names Nova's case property grammar holds, which no surface item states",
+		"disposition": "HELD-NEW",
+		"dispositionCell": "**HELD-NEW**: Nova's case property names do not hold the name yet. Nothing in CommCare HQ needs changing: Core's lexer reads the name (`Lexer.java::isAlpha`)",
+		"subject": "case-property-names",
+		"owner": "xform",
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS (a name the oldest supported Android's name table holds)",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "runs",
+				"note": "Android API 23 cannot parse a read of a name outside its name table, such as one holding a Georgian letter (`proof/android/lookup_names/runtimes.json`)."
 			}
 		},
 		"emission": {

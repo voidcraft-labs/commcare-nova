@@ -181,8 +181,9 @@ export const UNNAMED_PRELOAD =
  *  (`findings.ts::nameGrammarEntry`); `undefined` for a name Nova holds.
  *  HQ's build reads the property by name in the preload's XPath
  *  (`xform.py::XForm.add_case_preloads`), so a name past ASCII that
- *  Formplayer's lexer does not read, nor Android's narrower API 23 one, is
- *  the read no worker can run. */
+ *  Formplayer's lexer reads is a read CommCare runs, waiting for Nova's
+ *  property names, and one Formplayer's lexer does not read, nor Android's
+ *  narrower API 23 one, is the read no worker can run. */
 export function preloadNameRefusal(
 	name: string | undefined,
 ): typeof UNNAMED_PRELOAD | undefined {
@@ -190,11 +191,11 @@ export function preloadNameRefusal(
 	if (authoredCasePropertyNameSchema.safeParse(name).success) return undefined;
 	for (let index = 0; index < name.length; index++)
 		if (name.charCodeAt(index) > 0x7f)
-			return isPortableName(name, ["web-apps"])
-				? UNNAMED_PRELOAD
-				: EXPRESSION_CLAIMS[
-						"update-key-holding-a-non-ascii-core-name-character"
-					];
+			return EXPRESSION_CLAIMS[
+				isPortableName(name, ["web-apps"])
+					? "case-property-read-by-a-name-outside-nova-s-property-names"
+					: "update-key-holding-a-non-ascii-core-name-character"
+			];
 	return UNNAMED_PRELOAD;
 }
 

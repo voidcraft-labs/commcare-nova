@@ -313,10 +313,13 @@ name with an error and still save the mapping unchanged. The platform gate requi
 Android for Unicode write keys because Formplayer decodes the generated
 submission instance as ASCII. Android's API 23 name table is a subset of
 Formplayer's, so a write key or Advanced connection name holding a letter
-outside it (a Georgian letter, say) runs on no worker, whatever the open
-condition: the reader refuses it for a change in CommCare HQ. A name a
-preload or expression only reads needs a lexer, not the ASCII instance, so
-one only Formplayer's table holds is a Web Apps read.
+outside it (a Georgian letter, say) runs neither in Web Apps nor on the oldest
+supported Android, whatever the open condition: the reader refuses it for a
+change in CommCare HQ. Later Android versions read a wider table and may run
+such a name; the probe records their table sizes, not their letters
+(`proof/android/lookup_names/runtimes.json`). A name a preload or expression
+only reads needs a lexer, not the ASCII instance, so one only Formplayer's
+table holds is a Web Apps read.
 
 Default order can use a column's own value or an independent calculation in
 `caseListConfig.calculatedSorts`. Each calculation has its own UUID, checked

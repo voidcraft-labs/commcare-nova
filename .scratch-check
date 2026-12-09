@@ -3,6 +3,10 @@
 lib/commcare/reader/expressions/__tests__/resultsInListColumn.test.ts lib/commcare/reader/caseList/__tests__
 lib/commcare/reader/__tests__/canon.test.ts -t "search-answer-column-shape|each canonicalization|its own canonical form"
 proof/ci/__tests__/laneWorkflow.test.ts scripts/infra/__tests__/cloudBuild.test.ts
+lib/commcare/reader/expressions/__tests__/propertyNameReads.test.ts lib/commcare/reader/expressions/__tests__/findings.test.ts lib/commcare/reader/caseManagement/__tests__/preloads.test.ts
+lib/commcare/reader/caseManagement/__tests__/advancedActions.hqShapes.test.ts lib/commcare/reader/caseManagement/__tests__/basicActions.hqShapes.test.ts
+lib/commcare/surface/__tests__ lib/publish/__tests__/hqFindingCopy.test.ts
+lib/commcare/reader/__tests__/bases.retained.test.ts lib/commcare/reader/__tests__/onePass.test.ts lib/commcare/reader/__tests__/provisional.test.ts lib/commcare/reader/expressions/__tests__/coreComparison.readBack.test.ts lib/commcare/reader/expressions/__tests__/stageClaims.test.ts lib/commcare/reader/expressions/__tests__/everyFinding.test.ts
 lib/commcare/reader/__tests__/targetedReadBack.test.ts
 lib/preview/engine/__tests__/searchResultReceipt.postgres.test.ts
 lib/commcare/reader/__tests__/canon.test.ts lib/commcare/reader/__tests__/canonicalRowsKeepExport.test.ts lib/commcare/reader/__tests__/assemble.test.ts lib/commcare/reader/xform/__tests__/generated.test.ts

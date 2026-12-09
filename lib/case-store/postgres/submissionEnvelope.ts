@@ -7794,8 +7794,9 @@ async function lockLinkedRecord(
 	// A link can reach the worker's own record, as CommCare's case block
 	// writes whatever case the restored index names. The route check below
 	// admits only the acting worker's open record (`workerRowAvailable`), and
-	// the write keeps the worker record's key rules. A claim or owner-mapping
-	// record decides which cases a worker restores, so no form writes to one.
+	// the write keeps the worker record's key rules. A linked write to a claim
+	// or owner-mapping record stays refused here: Nova does not hold one, as
+	// no native walk has shown what CommCare does with it.
 	const destinationType = normalizeCaseScalarTextValue(
 		signed.destination.case_type,
 	);

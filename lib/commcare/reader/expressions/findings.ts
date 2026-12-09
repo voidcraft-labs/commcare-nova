@@ -953,6 +953,10 @@ export const EXPRESSION_CLAIMS = defineClaims("expressions", {
 		"expressions-and-data/a-form-expression-outside-what-nova-types",
 		null,
 	),
+	"case-property-read-by-a-name-outside-nova-s-property-names": refuse(
+		"expressions-and-data/case-property-read-by-a-name-outside-nova-s-property-names",
+		null,
+	),
 	"a-read-of-a-place-s-location-data-under-a-name-no-location-property-takes":
 		refuse(
 			"expressions-and-data/a-read-of-a-place-s-location-data-under-a-name-no-location-property-takes",
@@ -3460,23 +3464,29 @@ const NAME_REASONS = {
 	index: "name:index-identifier",
 } as const;
 
-/** Whether a name holds a character past ASCII that neither pinned worker's
- *  XPath lexer reads: Android's API 23 name table is a subset of
- *  Formplayer's, so a name outside Formplayer's is outside both. */
-function unreadableNonAscii(name: string): boolean {
+/** Where a case property name outside Nova's readable grammar belongs: a
+ *  name a pinned worker's XPath lexer reads (`Ωprobe`, `first.name`) is a
+ *  read CommCare runs, which waits for Nova's property names in every slot;
+ *  a name past ASCII neither lexer reads claims the entry no worker can run
+ *  (Android's API 23 name table is a subset of Formplayer's, so a name
+ *  outside Formplayer's is outside both); any other name, the slot's
+ *  default. */
+function propertyNameEntry(name: string): string | "slot-default" {
+	if (isPortableName(name, ["web-apps"]) || isPortableName(name, ["android"]))
+		return C["case-property-read-by-a-name-outside-nova-s-property-names"]
+			.entry;
 	for (let index = 0; index < name.length; index++)
 		if (name.charCodeAt(index) > 0x7f)
-			return !isPortableName(name, ["web-apps"]);
-	return false;
+			return C["update-key-holding-a-non-ascii-core-name-character"].entry;
+	return "slot-default";
 }
 
 /** The refusal of a tree that names a case property outside
  *  the readable case property grammar, or a relation's index identifier
  *  outside `XML_ELEMENT_NAME_PATTERN`, the two grammars Nova keeps such names
- *  in unchanged: a property name past ASCII that no worker reads claims the
- *  entry no worker can run (a key or preload holding one), and every other
- *  name, one CommCare reads that Nova's grammar does not hold, the slot's
- *  default. Undefined where every name the tree holds is in its grammar. */
+ *  in unchanged: a property name by `propertyNameEntry`, an index identifier
+ *  the slot's default. Undefined where every name the tree holds is in its
+ *  grammar. */
 export function nameGrammarEntry(
 	tree: Expression,
 	slot?: SlotName,
@@ -3502,9 +3512,7 @@ export function nameGrammarEntry(
 				for (const step of term.via.via) index(step.identifier);
 			if (found === undefined && !isReadableCasePropertyName(term.property))
 				found = {
-					entryId: unreadableNonAscii(term.property)
-						? C["update-key-holding-a-non-ascii-core-name-character"].entry
-						: "slot-default",
+					entryId: propertyNameEntry(term.property),
 					reason: NAME_REASONS.property,
 				};
 		},

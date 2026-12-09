@@ -495,14 +495,17 @@ describe("a name outside a grammar Nova keeps unchanged", () => {
 				"forms-and-case-writes/update-key-holding-a-non-ascii-core-name-character",
 			reason: "name:case-property",
 		});
+		// Core's lexer reads a period inside a name and a Greek initial, which
+		// Nova's grammar leaves out: CommCare runs the read, so it waits for
+		// Nova's property names in every slot.
 		expect(nameGrammarEntry(prop("first.name"))).toEqual({
-			entryId: "slot-default",
+			entryId:
+				"expressions-and-data/case-property-read-by-a-name-outside-nova-s-property-names",
 			reason: "name:case-property",
 		});
-		// Both workers' lexers read a Greek initial, which Nova's grammar does
-		// not start a name with: CommCare runs the read, so it is the slot's.
 		expect(nameGrammarEntry(prop("Ωprobe"))).toEqual({
-			entryId: "slot-default",
+			entryId:
+				"expressions-and-data/case-property-read-by-a-name-outside-nova-s-property-names",
 			reason: "name:case-property",
 		});
 		// A name outside both lexer tables reads on no worker.

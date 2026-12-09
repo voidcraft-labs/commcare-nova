@@ -896,6 +896,22 @@
 		]
 	},
 	{
+		"id": "hq-advanced/first-load-writes-through-a-user-link-to-the-worker-record",
+		"base": "hq-advanced",
+		"entry": "forms-and-case-writes/answer-through-the-selected-records-user-link",
+		"change": {
+			"op": "named",
+			"name": "first_load_writes_through_a_user_link_to_the_worker_record"
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [1, 0] }],
+				"pointer": "/caseOperations/1/writes/1/fromLinkedRecord",
+				"value": true
+			}
+		]
+	},
+	{
 		"id": "hq-advanced/first-load-writes-through-worker-index",
 		"base": "hq-advanced",
 		"entry": "forms-and-case-writes/answer-through-the-selected-records-user-link",
@@ -22957,6 +22973,36 @@
 					"doc_type": "FormActionCondition"
 				}
 			}
+		}
+	},
+	{
+		"id": "hq-case-management/form-condition-reading-a-property-nova-s-names-leave-out",
+		"base": "hq-case-management",
+		"entry": "expressions-and-data/case-property-read-by-a-name-outside-nova-s-property-names",
+		"standing": "not-yet",
+		"place": {
+			"kind": "form",
+			"menu": 1,
+			"form": 0,
+			"menuName": "Members",
+			"name": "Followup Form"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/1/forms/0/form_filter",
+			"value": "count(instance('casedb')/casedb/case[@case_type = 'member'][Ωprobe = 'x']) > 0"
+		}
+	},
+	{
+		"id": "hq-case-lists/filter-reading-a-property-nova-s-names-leave-out",
+		"base": "hq-case-lists",
+		"entry": "expressions-and-data/case-property-read-by-a-name-outside-nova-s-property-names",
+		"standing": "not-yet",
+		"place": { "kind": "case-list", "menu": 0, "name": "Patients" },
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/case_details/short/filter",
+			"value": "Ωprobe = 'x'"
 		}
 	},
 	{
