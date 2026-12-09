@@ -1896,7 +1896,11 @@ function searchDifference(
 				(original?.whole === true && emitted?.whole === true) ||
 				(original?.rule !== undefined &&
 					emitted?.rule !== undefined &&
-					sameXPathValue(original.rule, emitted.rule, true));
+					sameXPathValue(original.rule, emitted.rule, true)) ||
+				(original?.rule !== undefined &&
+					emitted?.whole === true &&
+					field.validation.message === undefined &&
+					identityRule(original.rule));
 			const addedGuard =
 				original === undefined &&
 				((emitted?.whole === true &&
@@ -2080,6 +2084,23 @@ function guardEnding(
 		}),
 		...(!suffix && { guardPositions: positions }),
 	};
+}
+
+/**
+ * Whether `rule`, the conjuncts a stored check holds ahead of Nova's guard, is `true()` alone, in
+ * each conjunct, parenthesized or not: no rule. Core evaluates `true() and G` as `G` (commcare-core
+ * `XPathBoolExpr.evalRaw`: the left side true, the value is the right side's), and Nova's publish of
+ * a check whose rule is `true()` and that has no message of its own prints the guard alone
+ * (`searchPrompts.ts::buildValidation`), so the check holds as written and its publish drops the
+ * `true()` (the lane's spelling rule `search-check-true-before-guard`).
+ */
+function identityRule(rule: string): boolean {
+	const read = readFormSyntax(rule);
+	if (!read.ok || !read.node) return false;
+	return clauses(read.node, "and").every((clause) => {
+		const at = core(clause);
+		return at.kind === "call" && at.name === "true" && at.args.length === 0;
+	});
 }
 
 /** Only missing transport clauses may follow the source's own assertion. */
