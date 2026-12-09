@@ -57511,5 +57511,22 @@
 			"op": "named",
 			"name": "load_writes_a_label_with_a_default_value"
 		}
+	},
+	{
+		"id": "hq-menus/deep-link-through-a-first-menu-choosing-fewer-households",
+		"base": "hq-menus",
+		"entry": "forms-and-case-writes/first-menu-selection-used-for-different-records",
+		"standing": "not-yet",
+		"place": {
+			"kind": "form",
+			"menu": 6,
+			"form": 0,
+			"menuName": "Short group visits",
+			"name": "Followup Form"
+		},
+		"change": {
+			"op": "named",
+			"name": "deep_link_through_a_first_menu_choosing_fewer_households"
+		}
 	}
 ]

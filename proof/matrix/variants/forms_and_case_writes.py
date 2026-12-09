@@ -1164,6 +1164,27 @@ def link_through_a_first_menu_with_different_case_types(authoring, app_id):
     _second_case_type_on_another_command(authoring, app_id)
 
 
+def deep_link_through_a_first_menu_choosing_fewer_households(authoring, app_id):
+    """Two more household menus, "Group visits" and "Short group visits", each keeping only its Followup Form,
+    each a list choosing several households (the case list page's ``multi_select``, the second at most 50 where
+    the first keeps HQ's default 100: ``views/modules.py::edit_module_detail_screens``), and each showing its
+    forms on the first menu (``edit_module_attr``'s ``put_in_root``). HQ builds every frame through the first
+    menu with the first one's ``selected_cases`` ahead of its first command, matched by ID alone
+    (``workflow.py::WorkflowHelper._root_module_datums``, ``WorkflowSessionMeta.__eq__``). The second menu's
+    form takes a deep link (``edit_form_attr``'s ``session_endpoint_id``), which opens through that frame into a
+    form that reads the same ID as at most 50 households."""
+    for name in ("Group visits", "Short group visits"):
+        _pages.new_case_module(authoring, app_id, name=name, case_type="household")
+    for menu in (5, 6):
+        _pages.delete_form(authoring, app_id, menu, 0)
+        ops.set_json(authoring, app_id, f"/modules/{menu}/case_details/short/multi_select", True)
+        ops.set_json(authoring, app_id, f"/modules/{menu}/put_in_root", True)
+    ops.set_json(authoring, app_id, "/modules/6/case_details/short/max_select_value", 50)
+    _pages.save_form_attributes(
+        authoring, app_id, 6, 0, [("session_endpoint_id", "short-group-visit")], "deep link"
+    )
+
+
 def previous_on_a_first_menu_with_no_shared_case(authoring, app_id):
     """Both menus show their forms on the first menu, and the Members follow-up returns with Previous. The first
     menu's forms share no case (the household registration's entry selects none), so Previous carries no case of
