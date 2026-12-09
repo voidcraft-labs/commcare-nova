@@ -534,6 +534,18 @@ def load_writes_a_preloaded_label(authoring, app_id):
     ops.set_json(authoring, app_id, f"{_VISIT_LOADS}/1/preload/~1data~1seen_label", "notes")
 
 
+def load_writes_a_preloaded_confirmation(authoring, app_id):
+    """The selected member's load writes an interactive confirmation that also starts from that record."""
+    load_writes_an_interactive_label(authoring, app_id)
+    ops.set_json(authoring, app_id, f"{_VISIT_LOADS}/1/preload/~1data~1seen_label", "notes")
+
+
+def load_writes_a_preloaded_banner(authoring, app_id):
+    """The selected member's load writes a floating banner that also starts from that record."""
+    load_writes_a_banner(authoring, app_id)
+    ops.set_json(authoring, app_id, f"{_VISIT_LOADS}/1/preload/~1data~1seen_label", "notes")
+
+
 def load_writes_a_label_preloaded_from_an_earlier_case(authoring, app_id):
     """The member saves a label whose starting answer comes from the earlier household."""
     load_writes_a_label(authoring, app_id)
