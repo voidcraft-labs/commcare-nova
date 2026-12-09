@@ -1067,6 +1067,11 @@ HEADING_SHAPES = {
     "heading-name-equals-before-number-sign": (lambda rows: rows[0].update(name="ward=older#x"), OUTSIDE, ("unavailable",)),
     "heading-key-with-line-break": (lambda rows: _rekey(rows, "ward\nolder", name=False), OUTSIDE, ("unavailable",)),
     "heading-key-with-carriage-return": (lambda rows: _rekey(rows, "ward\rolder", name=False), OUTSIDE, ("unavailable",)),
+    # A field's own key outside the membership grammar under a heading HQ builds: no heading carries that key, so
+    # Formplayer answers the search with the field under a key none of its headings has, and Web Apps shows nothing,
+    # as for a field key no heading names (test_hq_build_uses_the_saved_search_group_keys, group-key-with-no-heading).
+    "field-key-with-line-break": (lambda rows: rows[1].update(group_key="ward\nolder"), OUTSIDE, ("unmatched",)),
+    "field-key-with-carriage-return": (lambda rows: rows[1].update(group_key="ward\rolder"), OUTSIDE, ("unmatched",)),
     # Nova's held heading key (search-heading-key-without-wording), the boundary beside the shapes above.
     "heading-key-with-equals-and-number-sign": (lambda rows: _rekey(rows, "ward=older#", name=False), None, ("unavailable",)),
     # HQ builds Python's text of a heading's wording, and Web Apps shows it.
@@ -1160,6 +1165,13 @@ def test_search_heading_shapes_as_nova_and_commcare_read_them(
                 assert visible == {"headings": [expected[0], "Case details"], "prompts": ["Name", "Record name"]}, (
                     record["webApps"]
                 )
+            elif commcare == "unmatched":
+                replies = [exchange.json() for exchange in run.answered("navigate_menu")]
+                [query] = [reply for reply in replies if reply.get("type") == "query"]
+                record["webApps"]["query"] = {"displays": query["displays"], "groupHeaders": query["groupHeaders"]}
+                assert query["displays"][0]["groupKey"] not in query["groupHeaders"], record["webApps"]
+                assert visible == {"headings": [], "prompts": []}, record["webApps"]
+                assert not run.screens[-1].get("query"), record["webApps"]
             else:
                 assert visible == {"headings": [], "prompts": []}, record["webApps"]
                 assert any(LOCALIZER_MISSES in failure for failure in failures), record["webApps"]

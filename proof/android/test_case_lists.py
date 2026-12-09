@@ -737,6 +737,8 @@ ANDROID_HEADING_SHAPES = {
     "heading-name-blank": lambda rows: rows[0].update(name=""),
     "heading-label-number": lambda rows: rows[0].update(label={"en": 5}),
     "heading-label-list": lambda rows: rows[0].update(label={"en": ["Ward"]}),
+    "field-key-with-line-break": lambda rows: rows[1].update(group_key="ward\nolder"),
+    "field-key-with-carriage-return": lambda rows: rows[1].update(group_key="ward\rolder"),
 }
 
 
