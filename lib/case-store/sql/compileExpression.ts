@@ -76,7 +76,7 @@ import type {
 } from "@/lib/domain/expression/types";
 import { isConditionArm, isRelationPath } from "@/lib/domain/expression/types";
 import { CaseSearchUnavailableError } from "../searchRequest";
-import { bindOnce } from "./bindOnce";
+import { bindOnce, sharedOperandRead, sharingScope } from "./bindOnce";
 import { compileTableLookup } from "./compileLookup";
 import {
 	compileRelationPath,
@@ -163,6 +163,15 @@ export function compileExpression(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
+	const sharing = sharingScope(ctx.sharedOperands, expr);
+	if (sharing !== undefined)
+		return sharedOperandRead(
+			sharing,
+			expr,
+			[ctx.anchorAlias, ctx.relationPathDepth ?? 0, ctx.lookupRowScope],
+			(enclosing) =>
+				compileExpression(expr, { ...ctx, sharedOperands: enclosing }),
+		);
 	if (isConditionArm(expr)) {
 		if (ctx.compilePredicate === undefined)
 			throw new Error(
@@ -1066,27 +1075,31 @@ function makeIntervalForUnit(
  * Adapt a numeric calendar quantity to `make_interval`'s integer slot without
  * rounding. The invalid branch depends on the runtime value, so Postgres only
  * evaluates its intentionally invalid text→integer cast when the quantity has
- * a fractional component. This stays entirely on Kysely's typed expression
- * surface; no raw SQL or string interpolation reaches the query.
+ * a fractional component. The quantity is read once (`bindOnce`): every
+ * path reads it first in the whole-number check.
  */
 function calendarQuantityAsInteger(
 	quantityExpr: AliasableExpression<unknown>,
 ): AliasableExpression<unknown> {
-	const numeric = eb.cast(quantityExpr, "numeric");
-	const truncated = eb.fn("trunc", [numeric]);
-	const invalid = eb.cast(
-		eb.fn("concat", [
-			numeric,
-			eb.cast(eb.val(" is not a whole month-or-year quantity"), "text"),
-		]),
-		"integer",
+	return bindOnce(
+		"calendar_quantity",
+		eb.cast(quantityExpr, "numeric"),
+		(numeric) =>
+			eb
+				.case()
+				.when(eb(numeric, "=", eb.fn("trunc", [numeric])))
+				.then(eb.cast(numeric, "integer"))
+				.else(
+					eb.cast(
+						eb.fn("concat", [
+							numeric,
+							eb.cast(eb.val(" is not a whole month-or-year quantity"), "text"),
+						]),
+						"integer",
+					),
+				)
+				.end(),
 	);
-	return eb
-		.case()
-		.when(eb(numeric, "=", truncated))
-		.then(eb.cast(numeric, "integer"))
-		.else(invalid)
-		.end();
 }
 
 /**

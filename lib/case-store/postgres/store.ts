@@ -47,7 +47,6 @@ import { isDeepStrictEqual } from "node:util";
 import Ajv2020, { type ValidateFunction } from "ajv/dist/2020";
 import addFormats from "ajv-formats";
 import {
-	type AliasableExpression,
 	type Insertable,
 	type InsertObject,
 	type Kysely,
@@ -107,7 +106,6 @@ import {
 	buildRestoreScope,
 	compileDeviceTextExpression,
 	compileExpression,
-	compileIntervalText,
 	compilePredicate,
 	compileRecordColumnValue,
 	compileRelationPath,
@@ -115,9 +113,7 @@ import {
 	type PredicateCompileContext,
 	type RestoreScopeQuery,
 } from "../sql";
-import { bindOnce } from "../sql/bindOnce";
 import { compileCaseDistance } from "../sql/compileCaseDistance";
-import { coreSortNumber } from "../sql/coreSortNumber";
 import type {
 	CaseIndicesTable,
 	Database,
@@ -157,7 +153,6 @@ import type {
 	SearchResultInstance,
 	SearchResultsPage,
 	SelectedParentCases,
-	SortKey,
 } from "../store";
 import { CasePropertyRenameStorageConflictError } from "../store";
 import type {
@@ -172,6 +167,7 @@ import {
 	indexedSearchCondition,
 	searchPopulationIds,
 } from "./searchPopulation";
+import { sortedBy } from "./sortKeys";
 import {
 	applyLinkEffect,
 	type DeviceOwner,
@@ -552,143 +548,6 @@ function automationDateCriterionClause(criterion: {
  */
 const GROUP_KEY_ALIAS = "__nova_group_key";
 
-/**
- * The index of the first of `values` that `deviceText` holds as a token, as
- * text, `''` when none: Core's `selected(s1, s2)` is
- * `(" " + s1 + " ").contains(" " + s2.trim() + " ")`
- * (commcare-core `xpath/expr/XPathSelectedFunc`), a blank value reading as
- * `""`. `strpos` compares exactly, with no pattern characters to escape.
- */
-function compileCaseMapping(
-	key: Extract<SortKey, { kind: "case-mapping" }>,
-	ctx: ExpressionCompileContext,
-): RawBuilder<unknown> {
-	const deviceText = compileDeviceTextExpression(
-		key.expression,
-		key.showOwner ? { ...ctx, showColumnOwnerName: true } : ctx,
-	);
-	// The value is read once, from the first row that compares it on.
-	const firstRead = key.rows.findIndex((row) => row.match !== "condition");
-	const chain = (
-		rows: readonly (typeof key.rows)[number][],
-		otherwise: RawBuilder<unknown>,
-		value?: AliasableExpression<unknown>,
-	) =>
-		rows.reduceRight<RawBuilder<unknown>>((rest, row) => {
-			const matches =
-				row.match === "condition"
-					? compilePredicate(row.when, ctx)
-					: value === undefined
-						? undefined
-						: row.match === "exact"
-							? sql<boolean>`${value} = ${row.value}::text`
-							: sql<boolean>`strpos(' ' || ${value} || ' ', ${` ${row.value} `}::text) > 0`;
-			if (matches === undefined)
-				throw new Error(
-					compilerBugMessage({
-						where: "case-store.compileCaseMapping",
-						invariant: "a value row compiled without the value it compares",
-					}),
-				);
-			return sql<unknown>`(case when ${matches} then ${row.result}::text else ${rest} end)`;
-		}, otherwise);
-	const fallback = sql<unknown>`''::text`;
-	if (firstRead === -1) return chain(key.rows, fallback);
-	return chain(
-		key.rows.slice(0, firstRead),
-		bindOnce(
-			"mapped_value",
-			sql<string>`coalesce((${deviceText})::text,'')`,
-			(value) => chain(key.rows.slice(firstRead), fallback, value),
-		),
-	);
-}
-
-/**
- * One sort key as `ORDER BY` terms, in order, each with its direction. The
- * value is the text a device reads (`compileDeviceTextExpression`: a multi
- * select's tokens joined by one space):
- *
- *   1. the blanks term, `(<value> is null or (<value>)::text = '')`, which
- *      puts a blank or missing value first or last as the key says, whatever
- *      the direction (Core places a blank by `blanks` alone,
- *      `cases/entity/EntitySorter.getCmp`);
- *   2. for `text`, the value lowercased with Unicode case mapping and then
- *      compared by code point, a missing value as `""` (Core compares
- *      `toLowerCase()` strings), so `"10"` sorts before `"2"` as on a
- *      device; `pg_c_utf8` is Postgres's built-in Unicode collation, which
- *      needs no ICU;
- *   3. for `integer` and `decimal`, whether the trimmed text is no number,
- *      then the number, truncated toward zero for `integer`, and under
- *      `integer` whether the untruncated number is at least zero, which puts
- *      `-0.5` before `0` ascending as Core's negative zero sorts.
- *
- * Every term but the blanks term takes the key's direction.
- */
-function compileSortKey(
-	key: SortKey,
-	exprCtx: ExpressionCompileContext,
-	caseType: string,
-): {
-	readonly expression: RawBuilder<unknown>;
-	readonly direction: "asc" | "desc";
-}[] {
-	const context = key.showOwner
-		? { ...exprCtx, showColumnOwnerName: true }
-		: exprCtx;
-	const rawValue =
-		key.kind === "case-mapping"
-			? compileCaseMapping(key, exprCtx)
-			: key.kind === "interval-text"
-				? compileIntervalText(
-						{
-							caseType,
-							readFrom: key.readFrom,
-							...(key.relation !== undefined && { via: key.relation.via }),
-							property: key.property,
-							display: key.display,
-							thresholdDays: key.thresholdDays,
-							divisorDays: key.divisorDays,
-							text: key.text,
-						},
-						context,
-					)
-				: compileDeviceTextExpression(key.expression, context);
-	const value =
-		key.kind === "distance"
-			? compileCaseDistance(rawValue, exprCtx.bindings.viewerLocation)
-			: rawValue;
-	const blanks = {
-		expression: bindOnce(
-			"sort_value",
-			value,
-			(bound) => sql<unknown>`((${bound}) is null or (${bound})::text = '')`,
-		),
-		direction: key.blanks === "first" ? ("desc" as const) : ("asc" as const),
-	};
-	const comparator =
-		key.kind === "expression" || key.kind === "distance"
-			? key.comparator
-			: "text";
-	if (comparator === "text") {
-		return [
-			blanks,
-			{
-				expression: sql<unknown>`lower(coalesce((${value})::text, '') collate "pg_c_utf8") collate "C"`,
-				direction: key.direction,
-			},
-		];
-	}
-	const terms = coreSortNumber(
-		value,
-		comparator,
-		exprCtx.bindings.viewerTimeZone,
-	);
-	return [
-		blanks,
-		...terms.map((expression) => ({ expression, direction: key.direction })),
-	];
-}
 const ROW_ORDINAL_ALIAS = "__nova_row_ordinal";
 const GROUP_FIRST_ALIAS = "__nova_group_first";
 const GROUP_ORDINAL_ALIAS = "__nova_group_ordinal";
@@ -1680,11 +1539,10 @@ export class PostgresCaseStore implements CaseStore {
 		// cycle break for the predicate-bearing arms (`if.cond`,
 		// `count.where`).
 		if (args.sort !== undefined) {
-			for (const key of args.sort) {
-				for (const part of compileSortKey(key, exprCtx, args.caseType)) {
-					qb = qb.orderBy(part.expression, part.direction);
-				}
-			}
+			const sorted = sortedBy(qb, args.sort, exprCtx, args.caseType);
+			qb = sorted.query;
+			for (const part of sorted.terms)
+				qb = qb.orderBy(part.expression, part.direction);
 		} else if (!args.datumOrder || !args.searchPopulation?.request) {
 			// The durable default ordering fact: creation time, then the
 			// id purely as a deterministic total-order key. Authored
@@ -2299,18 +2157,20 @@ export class PostgresCaseStore implements CaseStore {
 		// rather than shared with `query` because the two express it in
 		// different syntax (an `orderBy` chain there, a window clause
 		// here); `__tests__` pin that they agree.
-		const orderBy =
+		const sorted =
 			args.sort === undefined || args.sort.length === 0
+				? undefined
+				: sortedBy(base, args.sort, exprCtx, args.caseType);
+		const orderBy =
+			sorted === undefined
 				? [sql`c.opened_on asc`, sql`c.case_id asc`]
-				: args.sort.flatMap((key) =>
-						compileSortKey(key, exprCtx, args.caseType).map(
-							(part) =>
-								sql`${part.expression} ${part.direction === "desc" ? sql`desc` : sql`asc`}`,
-						),
+				: sorted.terms.map(
+						(part) =>
+							sql`${part.expression} ${part.direction === "desc" ? sql`desc` : sql`asc`}`,
 					);
 		const rowOrdinal = sql<number>`row_number() over (order by ${sql.join(orderBy, sql`, `)})`;
 
-		const matched = base
+		const matched = (sorted?.query ?? base)
 			.select(groupKey.as(GROUP_KEY_ALIAS))
 			.select(rowOrdinal.as(ROW_ORDINAL_ALIAS));
 

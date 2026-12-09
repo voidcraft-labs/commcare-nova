@@ -72,7 +72,7 @@ import type { ScalarHeld } from "@/lib/domain/expression/typeChecker";
 import type { RelationPath, Term } from "@/lib/domain/expression/types";
 import { datumRefKey } from "@/lib/domain/expression/types";
 import { AbsentWorkerFieldError } from "../errors";
-import { bindOnce } from "./bindOnce";
+import { bindOnce, type SharedOperandScope } from "./bindOnce";
 import { compileLiteral } from "./compileLiteral";
 import {
 	compileLookupColumnTerm,
@@ -325,6 +325,9 @@ export interface TermCompileContext {
 	 * `table-column` terms are legal nowhere else.
 	 */
 	lookupRowScope?: LookupRowScope;
+	/** Operands an enclosing predicate compiles once for all its arms
+	 *  (`bindOnce.ts::SharedOperandScope`). */
+	sharedOperands?: SharedOperandScope;
 	bindings: TermBindings;
 }
 

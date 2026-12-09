@@ -17,14 +17,18 @@ import {
 	sql,
 } from "kysely";
 import { afterAll, describe, expect, it } from "vitest";
+import { sortedBy } from "@/lib/case-store/postgres/sortKeys";
+import type { SortKey } from "@/lib/case-store/store";
 import type { CaseType } from "@/lib/domain";
 import type { Expression } from "@/lib/domain/expression";
 import {
+	between,
 	dateAdd,
 	dateCoerce,
 	datetimeCoerce,
 	eq,
 	formatDate,
+	isIn,
 	literal,
 	now,
 	prop,
@@ -34,6 +38,7 @@ import {
 import { proseText } from "@/lib/domain/prose";
 import {
 	compileDeviceTextExpression,
+	compileExpression,
 	type ExpressionCompileContext,
 } from "../compileExpression";
 import { compileIntervalText } from "../compileIntervalText";
@@ -113,6 +118,18 @@ const OPERANDS: readonly [string, Expression, number, number][] = [
 		1,
 		1,
 	],
+	[
+		"a date plus a property's months",
+		dateAdd(dateCoerce(read("visited")), "months", read("count")),
+		2,
+		2,
+	],
+	[
+		"a date plus a property's years",
+		dateAdd(dateCoerce(read("visited")), "years", read("count")),
+		2,
+		2,
+	],
 	["now()", now(), 0, 0],
 	["today()", today(), 0, 0],
 ];
@@ -135,19 +152,54 @@ const PATTERNS = [
 /** How many times one property read names its key: the JSON reads and the
  *  declared-type lookup of the text a worker reads. */
 const KEY_NAMES_PER_READ = 4;
-const MAX_BYTES = 12_000;
-const MAX_PARAMETERS = 250;
+/** One comparison or sort term over one operand: the largest, every token
+ *  formatted from a date plus a property's months and compared with a
+ *  number, is about 13 KB. Each further comparison of the same operand (an
+ *  `in` item, a second bound, Core's second number term) adds what it
+ *  compares the operand with, never the operand again. */
+const MAX_BYTES = 14_000;
+const MAX_PARAMETERS = 300;
+const FURTHER_COMPARISON_BYTES = 3_000;
+const FURTHER_COMPARISON_PARAMETERS = 60;
 
-function compiled(expression: SqlExpression<unknown>) {
+type CompiledSql = {
+	readonly sql: string;
+	readonly parameters: readonly unknown[];
+};
+
+function compiled(expression: SqlExpression<unknown>): CompiledSql {
 	return db.selectNoFrom(sql`${expression}`.as("v")).compile();
+}
+
+/** How many times `operand`'s own SQL stands in `query`, parameters aside. */
+function embeddings(query: CompiledSql, operand: CompiledSql): number {
+	const text = (of: CompiledSql) =>
+		of.sql
+			.replace(/\$\d+/g, "$")
+			.replace(/^select /, "")
+			.replace(/ as "v"$/, "");
+	return text(query).split(text(operand)).length - 1;
 }
 
 function expectBounded(
 	expression: SqlExpression<unknown>,
 	reads: number,
 	label: string,
+	comparisons = 1,
+	operand?: CompiledSql,
 ) {
-	const query = compiled(expression);
+	expectQueryBounded(compiled(expression), reads, label, comparisons, operand);
+}
+
+function expectQueryBounded(
+	query: CompiledSql,
+	reads: number,
+	label: string,
+	comparisons = 1,
+	operand?: CompiledSql,
+) {
+	if (operand !== undefined)
+		expect(embeddings(query, operand), `${label}: operand embedded`).toBe(1);
 	const keyNames =
 		PROPERTIES.reduce(
 			(total, property) => total + query.sql.split(`'${property}'`).length - 1,
@@ -160,11 +212,89 @@ function expectBounded(
 		reads * KEY_NAMES_PER_READ,
 	);
 	expect(query.sql.length, `${label}: SQL bytes`).toBeLessThanOrEqual(
-		MAX_BYTES,
+		MAX_BYTES + (comparisons - 1) * FURTHER_COMPARISON_BYTES,
 	);
 	expect(query.parameters.length, `${label}: parameters`).toBeLessThanOrEqual(
-		MAX_PARAMETERS,
+		MAX_PARAMETERS + (comparisons - 1) * FURTHER_COMPARISON_PARAMETERS,
 	);
+}
+
+/** A formatted value as each filter shape reads it: compared with text and
+ *  with a number (a year, a day of the month), in a list of each, and
+ *  between two bounds. */
+function filtersOver(
+	value: Expression,
+): readonly [Expression, string, number][] {
+	return [
+		[eq(value, term(literal("2026-03-01"))), "= text", 1],
+		[eq(value, term(literal(2026))), "= a year", 1],
+		[eq(value, term(literal(5))), "= a day", 1],
+		[
+			isIn(
+				value,
+				literal("01"),
+				literal("02"),
+				literal("03"),
+				literal("04"),
+				literal("05"),
+				literal("06"),
+			),
+			"in six texts",
+			6,
+		],
+		[isIn(value, literal(1), literal(2), literal(3)), "in three numbers", 3],
+		[
+			between(value, {
+				lower: term(literal("2026-01-01")),
+				upper: term(literal("2026-03-31")),
+			}),
+			"between two texts",
+			2,
+		],
+	];
+}
+
+/** A value as every kind of sort key that orders by it. */
+function sortKeysOver(value: Expression): readonly SortKey[] {
+	const order = { direction: "asc", blanks: "last" } as const;
+	return [
+		...(["text", "integer", "decimal"] as const).map(
+			(comparator): SortKey => ({
+				kind: "expression",
+				expression: value,
+				comparator,
+				...order,
+			}),
+		),
+		{
+			kind: "case-mapping",
+			expression: value,
+			rows: [
+				{
+					match: "condition",
+					when: eq(read("note"), term(literal("urgent"))),
+					result: "0",
+				},
+				{ match: "exact", value: "2026-03-01", result: "1" },
+				{ match: "selected", value: "2026", result: "2" },
+			],
+			...order,
+		},
+	];
+}
+
+/** A list's read ordered by `key`, as the store composes it. */
+function orderedBy(key: SortKey, ctx: ExpressionCompileContext) {
+	const sorted = sortedBy(
+		db.selectFrom("cases as c").selectAll("c"),
+		[key],
+		ctx,
+		"patient",
+	);
+	let query = sorted.query;
+	for (const part of sorted.terms)
+		query = query.orderBy(part.expression, part.direction);
+	return query.compile();
 }
 
 describe.each(["Asia/Kolkata", "America/New_York", "UTC"])(
@@ -177,11 +307,15 @@ describe.each(["Asia/Kolkata", "America/New_York", "UTC"])(
 				for (const pattern of PATTERNS) {
 					const formatted = formatDate(operand, pattern);
 					const label = `${name} as ${pattern}`;
-					expectBounded(
-						compilePredicate(eq(formatted, term(literal("2026-03-01"))), ctx),
-						reads,
-						`${label} in a filter`,
-					);
+					const value = compiled(compileExpression(formatted, ctx));
+					for (const [filter, shape, comparisons] of filtersOver(formatted))
+						expectBounded(
+							compilePredicate(filter, ctx),
+							reads,
+							`${label} in a filter ${shape}`,
+							comparisons,
+							value,
+						);
 					const column = compileDeviceTextExpression(formatted, ctx);
 					expectBounded(column, reads, `${label} in a column`);
 					const [number, positiveZero] = coreSortNumber(
@@ -198,6 +332,45 @@ describe.each(["Asia/Kolkata", "America/New_York", "UTC"])(
 				expectBounded(number, columnReads, `${name} in a sort`);
 			},
 		);
+
+		it.each(OPERANDS)(
+			"reads %s once in a list's whole order",
+			(name, operand, reads, columnReads) => {
+				for (const [value, valueReads, label] of [
+					[operand, columnReads, name],
+					[formatDate(operand, "%Y-%m-%d"), reads, `${name} formatted`],
+				] as const)
+					for (const key of sortKeysOver(value))
+						expectQueryBounded(
+							orderedBy(key, ctx),
+							valueReads + (key.kind === "case-mapping" ? 1 : 0),
+							`${label} sorted as ${key.kind === "expression" ? key.comparator : key.kind}`,
+							key.kind === "expression" && key.comparator !== "text" ? 2 : 1,
+							compiled(compileDeviceTextExpression(value, ctx)),
+						);
+			},
+		);
+
+		it("reads a text property once where a number is compared with it", () => {
+			for (const number of [5, 2026, 1.5])
+				expectBounded(
+					compilePredicate(eq(read("note"), term(literal(number))), ctx),
+					1,
+					`note = ${number}`,
+				);
+		});
+
+		it("reads each of two formatted operands once where they are compared", () => {
+			const left = formatDate(datetimeCoerce(read("visited")), "%Y-%m-%d");
+			const right = formatDate(dateCoerce(read("born")), "%Y-%m-%d");
+			const filter = compiled(compilePredicate(eq(left, right), ctx));
+			expectQueryBounded(filter, 2, "two formatted operands", 2);
+			for (const operand of [left, right])
+				expect(
+					embeddings(filter, compiled(compileExpression(operand, ctx))),
+					"each formatted operand embedded",
+				).toBe(1);
+		});
 
 		it("reads a time-since column's property once", () => {
 			for (const display of ["always", "flag"] as const)

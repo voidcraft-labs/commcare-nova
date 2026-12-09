@@ -308,13 +308,31 @@ binding, `format-date` over a stored date and time compiled to 350 KB and 4,194
 parameters. The Java zone helpers (`javaZone.ts`), `compilePinnedInstant`,
 `format-date`'s instant, wall clock and `%Z` offset, a stored instant's text,
 `coreSortNumber`'s trimmed text and day, a time-since column's text and elapsed
-days, and a sort key's or a case mapping's value each bind their operand. Bind
-only an operand the body reads on every path, so the subquery, which runs
-wherever the operand stood, evaluates nothing the inline form skipped; a value
-read only under a guard is bound inside that guard. `readOnce` skips a value
-that already is a bound reference. `__tests__/operandBinding.test.ts` holds
-every date operand, in every `format-date` token family, in a filter, a column
-and a sort, to one property read and a size bound.
+days, text compared with a number (`compileTextAsNumberEquality`), a month or
+year quantity, and a case mapping's value each bind their operand. Bind only an
+operand the body reads on every path, so the subquery, which runs wherever the
+operand stood, evaluates nothing the inline form skipped; a value read only
+under a guard is bound inside that guard. `readOnce` skips a value that already
+is a bound reference.
+
+A predicate whose arms each read one operand (`in`'s equalities, `between`'s
+two bounds, the typed and both-blank arms of a two-operand `=`) compiles it
+once for all of them (`compilePredicate.ts::compileSharingOperands`,
+`bindOnce.ts::SharedOperandScope`): `compileExpression` hands each arm a
+reference and records what the operand compiled to, and the predicate binds it
+around the arms only where every arm compiled it to one same SQL at the same
+row; otherwise the arms compile again without it. A term is never shared: it
+reads a column, a stored property bare where its index applies, or a value
+decided before the query runs. A list's sort key projects its value once per
+row in a lateral one-row subquery the read joins
+(`postgres/sortKeys.ts::sortedBy`), and every `ORDER BY` term of the key reads
+that projection.
+
+`__tests__/operandBinding.test.ts` holds every date operand, in every
+`format-date` token family, in each filter shape (compared with text and with a
+number, in a list, between two bounds), a column, and a list's whole order as
+the store composes it, to one property read, one embedding of the operand's
+SQL, and a size bound.
 
 Selected branch indices and preceding coalesce values use private one-row projections
 with `OFFSET 0` to prevent planner flattening. Guards refer to projected columns,

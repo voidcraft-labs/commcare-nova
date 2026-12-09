@@ -47,3 +47,95 @@ export function readOnce<T>(
 		? body(value)
 		: bindOnce(alias, value, body);
 }
+
+/**
+ * Operands a predicate reads in each of several arms (`in`'s equalities,
+ * `between`'s two bounds, both arms of a two-operand `=`), each compiled
+ * once for the whole predicate. Every arm compiles its operand as it always
+ * does; the compiler hands each arm the scope's reference in its place
+ * (`sharedOperandRead`) and records what the operand compiled to. The
+ * predicate binds an operand around its arms only where every arm compiled
+ * it, to one same SQL, at the scope's own row: then the first arm already
+ * evaluated it wherever the inline form did, and the binding evaluates
+ * nothing new. Otherwise the arms compile again without it.
+ */
+export interface SharedOperandScope {
+	readonly parent: SharedOperandScope | undefined;
+	/** The scope's operands, by node identity, each with its alias. */
+	readonly aliases: ReadonlyMap<object, string>;
+	/** The row the arms read (the anchor's alias, relation depth and lookup
+	 *  row): an operand compiled at another row is not shared. */
+	readonly row: readonly unknown[];
+	/** Operands compiled at another row. */
+	readonly elsewhere: Set<object>;
+	/** The arm compiling now. */
+	arm: number;
+	/** What each operand compiled to, by its SQL, and the arms that read it. */
+	readonly reads: Map<
+		object,
+		Map<
+			string,
+			{ readonly value: AliasableExpression<unknown>; arms: Set<number> }
+		>
+	>;
+}
+
+/** The scope that shares `operand`, if any encloses it. */
+export function sharingScope(
+	scope: SharedOperandScope | undefined,
+	operand: object,
+): SharedOperandScope | undefined {
+	for (let at = scope; at !== undefined; at = at.parent)
+		if (at.aliases.has(operand)) return at;
+	return undefined;
+}
+
+/**
+ * The shared reference to `operand`, recording what `compile` gives for it
+ * at `row`. `compile` runs with the scope's own enclosing scopes only, since
+ * an operand never holds itself.
+ */
+export function sharedOperandRead(
+	scope: SharedOperandScope,
+	operand: object,
+	row: readonly unknown[],
+	compile: (
+		enclosing: SharedOperandScope | undefined,
+	) => AliasableExpression<unknown>,
+): AliasableExpression<unknown> {
+	const value = compile(scope.parent);
+	if (
+		row.length !== scope.row.length ||
+		row.some((part, index) => part !== scope.row[index])
+	) {
+		scope.elsewhere.add(operand);
+		return value;
+	}
+	const key = JSON.stringify(value.toOperationNode(), (_, part) =>
+		typeof part === "bigint" ? `${part}n` : part,
+	);
+	let forms = scope.reads.get(operand);
+	if (forms === undefined) {
+		forms = new Map();
+		scope.reads.set(operand, forms);
+	}
+	const form = forms.get(key);
+	if (form === undefined) forms.set(key, { value, arms: new Set([scope.arm]) });
+	else form.arms.add(scope.arm);
+	return sql.ref(`${scope.aliases.get(operand)}.value`);
+}
+
+/**
+ * The one value `operand` took in every one of the scope's `arms` arms, or
+ * `undefined` where it cannot be shared.
+ */
+export function sharedOperandValue(
+	scope: SharedOperandScope,
+	operand: object,
+	arms: number,
+): AliasableExpression<unknown> | undefined {
+	const forms = scope.reads.get(operand);
+	if (scope.elsewhere.has(operand) || forms?.size !== 1) return undefined;
+	const [form] = forms.values();
+	return form.arms.size === arms ? form.value : undefined;
+}
