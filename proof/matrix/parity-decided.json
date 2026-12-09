@@ -491,6 +491,7 @@
 		"hq-menus/case-list-optimizations",
 		"hq-menus/case-list-optimizations-on-a-menu-with-no-case-list",
 		"hq-menus/child-menu-before-its-parent",
+		"hq-menus/child-menu-reading-a-grouped-root-case",
 		"hq-menus/clickable-icon",
 		"hq-menus/custom-assertion",
 		"hq-menus/deep-link-ignoring-display-conditions",

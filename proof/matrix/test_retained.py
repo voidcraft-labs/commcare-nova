@@ -275,6 +275,7 @@ def python_parity(outcomes):
             "menus-and-case-lists/lookup-extra-reads-unloaded-session",
             "menus-and-case-lists/lookup-extras-worker-context",
             "case-search/choice-projection-fixture-is-not-loaded",
+            "menus-and-case-lists/child-menu-reading-a-grouped-root-case-its-root-never-asks-for",
         }.intersection(entries):
             suites = tuple(
                 etree.fromstring(answer.body.encode("utf-8"))

@@ -3101,7 +3101,7 @@ def child_menu_separated_from_its_parent(use, manifest):
     return False
 
 
-def _session_reads(text, instances):
+def _computed_session_reads(text, instances):
     """The session data ids a computed datum's function reads, by Core's parse of it (``core_xpath_tree``): a path
     from the session instance through ``session/data/<id>``, and a selected cases instance (an instance datum's
     own id, ``CommCareInstanceInitializer.setupSelectedEntitiesInstance``); None where the text does not parse."""
@@ -3133,7 +3133,7 @@ def _computed_reads(holder):
         child.get("id"): child.get("src") for child in _children(holder) if _local(child) == "instance"
     }
     return {
-        datum_id: (datum.get("function"), _session_reads(datum.get("function"), instances))
+        datum_id: (datum.get("function"), _computed_session_reads(datum.get("function"), instances))
         for datum_id, datum in _session_ids(holder)
         if _local(datum) == "datum" and datum.get("function")
     }
