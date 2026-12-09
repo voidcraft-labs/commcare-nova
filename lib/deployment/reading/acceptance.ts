@@ -26,7 +26,6 @@
  * `unrecognized`. Each difference's `detail` holds the app's words for a
  * developer and a test; its signature holds none.
  */
-import { knownFormEntryChoicesOf } from "@/lib/domain/formEntryCases";
 import "server-only";
 
 import { Immer } from "immer";
@@ -34,9 +33,7 @@ import type { HqAlignedModule } from "@/lib/commcare/hq/appReading";
 import type { HqAppSource } from "@/lib/commcare/hq/appSource";
 import { publishedCaseBlocks } from "@/lib/commcare/hq/publishedCaseBlocks";
 import {
-	knownCaseTypesOf,
-	knownLanguageCodesOf,
-	knownPositionedCaseOperationIdsOf,
+	heldAppOf,
 	type ReadDraft,
 	type ReaderInput,
 	type ReadOutcome,
@@ -45,12 +42,7 @@ import {
 import { placementsAsRead } from "@/lib/commcare/reader/assemble";
 import type { HeldExpansions } from "@/lib/commcare/reader/heldExpansions";
 import { matchingResolver } from "@/lib/commcare/reader/identity";
-import {
-	externalIdentityMap,
-	knownAddressDefaultsOf,
-	knownExplicitSearchRowsOf,
-	knownParentPathSearchNamesOf,
-} from "@/lib/commcare/reader/identityMap";
+import { externalIdentityMap } from "@/lib/commcare/reader/identityMap";
 import { placeOrder } from "@/lib/commcare/reader/place";
 import type {
 	ValidationError,
@@ -890,21 +882,13 @@ function* fixedPointCheck(
 					...(input.reader.advancedCaseSearchApplied !== undefined && {
 						advancedCaseSearchApplied: input.reader.advancedCaseSearchApplied,
 					}),
-					knownCaseTypes: knownCaseTypesOf(doc),
-					knownPositionedCaseOperationIds:
-						knownPositionedCaseOperationIdsOf(doc),
 					knownSharedCaseKeys: input.reader.knownSharedCaseKeys,
 					knownKeyedCaseOrigins: input.reader.knownKeyedCaseOrigins,
 					occupiedCaseKeyOrigins: input.reader.occupiedCaseKeyOrigins,
 					knownKeyedCaseMembership: input.reader.knownKeyedCaseMembership,
 					knownNewCaseNamespaces: input.reader.knownNewCaseNamespaces,
 					knownKeyedCaseAnchors: input.reader.knownKeyedCaseAnchors,
-					knownFormEntryChoices: knownFormEntryChoicesOf(doc),
-					knownAddressDefaults: knownAddressDefaultsOf(doc),
-					knownExplicitSearchRows: knownExplicitSearchRowsOf(doc),
-					knownParentPathSearchNames: knownParentPathSearchNamesOf(doc),
-					knownProjectSearchNames: doc.appSettings.projectSearches,
-					knownLanguageCodes: knownLanguageCodesOf(doc),
+					held: heldAppOf(doc),
 				},
 				input.heldExpansions === undefined
 					? {}

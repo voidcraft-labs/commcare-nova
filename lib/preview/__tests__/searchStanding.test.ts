@@ -858,7 +858,7 @@ describe("the answers a search history gives back runs with", () => {
 		answers: { patient_name: "Kofi", "visit:from": "2026-01-01", region: "n" },
 		matchCount: 3,
 		// The values the device worked out for those answers go with them.
-		deviceValues: { value: undefined },
+		deviceValues: { value: undefined, source: "the Search's rows" },
 	};
 
 	it("answers every prompt from the latest answers, hidden values included, and runs again", () => {

@@ -24,6 +24,8 @@
 // the field initializer. Same pattern Better Auth and Vercel's AI
 // SDK use.
 
+import { unknownDeviceTimeZoneMessage } from "@/lib/domain/deviceTimeZone";
+
 const INDENT = "    ";
 
 /** CommCare expects the selected tile connection to yield one value. */
@@ -553,5 +555,24 @@ export class AbsentWorkerFieldError extends Error {
 			].join("\n"),
 		);
 		this.field = field;
+	}
+}
+
+/**
+ * Thrown while a read or a submission compiles a read in the worker's time
+ * zone, when the id their browser reported is no zone Nova can read
+ * (`lib/domain/deviceTimeZone.ts::resolveDeviceTimeZone`). Preview refuses the
+ * same id with the same words, so a list or Search never reads the worker's
+ * dates in a zone the form would not. The caller shows the message as is.
+ */
+export class ViewerTimeZoneUnreadableError extends Error {
+	/** Stable error name for log filters and instanceof-style checks. */
+	readonly name = "ViewerTimeZoneUnreadableError";
+	/** The id the browser reported. */
+	readonly reported: string;
+
+	constructor(reported: string) {
+		super(unknownDeviceTimeZoneMessage(reported));
+		this.reported = reported;
 	}
 }

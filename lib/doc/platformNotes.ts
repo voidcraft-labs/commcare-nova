@@ -97,8 +97,8 @@ export function platformFeaturesOf(
 /**
  * Whether a question's own rules read a Search field (`#search/…`) in a form
  * of a menu whose forms read the search: where `forms-read-search`'s Web Apps
- * note (a form opened from a link or an entry point reads each Search field's
- * starting value) changes what the read gives.
+ * note (a form opened from a link, an entry point or the menu a registration
+ * returns to reads each Search field's starting value) changes what the read gives.
  */
 export function readsSearchFieldInFormsReadSearchForm(
 	doc: BlueprintDoc,

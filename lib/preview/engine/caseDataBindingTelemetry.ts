@@ -25,6 +25,7 @@ import {
 	ParkedValueNotFoundError,
 	SchemaNotSyncedError,
 	SubmissionRejectedError,
+	ViewerTimeZoneUnreadableError,
 } from "@/lib/case-store";
 import { log } from "@/lib/logger";
 
@@ -50,6 +51,7 @@ export const TYPED_USER_DOMAIN_ERRORS = [
 	ParkedValueNotFoundError,
 	SchemaNotSyncedError,
 	SubmissionRejectedError,
+	ViewerTimeZoneUnreadableError,
 ] as const;
 
 /** Context attached to an unexpected-error report. */

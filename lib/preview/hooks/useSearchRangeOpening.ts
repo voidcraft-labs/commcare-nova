@@ -123,11 +123,14 @@ export function useSearchRangeOpening(
 		pending: key !== undefined && !result,
 		// A live edit can reach the running screen ahead of autosave. Reopening
 		// after the edit is saved resolves the same sources the worker sees.
+		// A time zone the server cannot read stops the opening for good: the
+		// message says what to change, and trying again finds the same.
 		retry:
-			result?.kind === "unavailable" ||
+			(result?.kind === "unavailable" && !("timeZone" in result)) ||
 			(result?.kind === "opened" && opened?.size !== sources.length)
 				? () => setRetry((value) => value + 1)
 				: undefined,
+		stopped: result?.kind === "unavailable" && "timeZone" in result,
 		message: result?.kind === "unavailable" ? result.message : undefined,
 		refusal: result?.kind === "refused" ? result.reason : undefined,
 		opened,

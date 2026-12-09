@@ -69,6 +69,7 @@ const SEARCH: Exclude<PreviewSearchState, { kind: "not-searched" }> = {
 	registeredCaseId: "registered-case",
 	deviceValues: {
 		value: { segments: { value: "device-value" }, choices: {} },
+		source: "the Search's rows",
 	},
 };
 

@@ -2211,8 +2211,10 @@ export function runStoreContract(options: RunStoreContractOptions): void {
 			// Both cases visible again — the restore released the hold.
 			expect(rows).toHaveLength(2);
 			expect(byId.get(PATIENT_ALICE_ID)?.properties).toEqual({ score: 11.82 });
-			// The existing Integer submission still restores the text "42".
-			expect(byId.get(PATIENT_BOB_ID)?.properties).toEqual({ score: "42" });
+			// The decimal's 42, which the worker read as 42.0, read 42.0 as a
+			// whole number's text and is the decimal's 42 again: no retype
+			// changes what the worker reads.
+			expect(byId.get(PATIENT_BOB_ID)?.properties).toEqual({ score: 42 });
 		});
 
 		it("conversionImpact stays in lockstep with the domain's castCanFail matrix — every ordered type pair", async () => {

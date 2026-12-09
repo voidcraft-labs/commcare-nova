@@ -222,10 +222,14 @@ export type PreviewSearchFailure =
  * device evaluates them once, as it sends the request, and keeps that query
  * for the session's query step, so Results and the module's forms read this
  * one value: a claim or a lookup that changes later reads nothing again.
- * `value` is `undefined` for a search with no row to fold.
+ * `value` is `undefined` for a search with no row to fold. `source` is what
+ * they were worked out from (`searchCsqlRuntime.ts::searchDeviceValuesSource`),
+ * so a Search run again for an edited app carries them only where the edit
+ * left that unchanged (`standingSearchRunAgain.ts`).
  */
 export interface PreviewSearchDeviceValues {
 	readonly value: SearchCsqlRuntimeWire | undefined;
+	readonly source: string;
 }
 
 /**
@@ -309,6 +313,46 @@ export type PreviewSearchState =
 			readonly matchCount: number;
 			readonly resultReceipt?: string;
 			readonly resultDetailReceipt?: string;
+			/** The document `resultReceipt` was kept for
+			 *  (`searchResultReceipt.ts::searchDocumentDigest`). A form opens on
+			 *  a response only for the document it ran on, so after an edit the
+			 *  Search runs again for the edited app
+			 *  (`lib/preview/standingSearchRunAgain.ts`). */
+			readonly resultDocument?: string;
+			/** The response that served the list the worker chose from, once
+			 *  history ran the query again past it with other answers
+			 *  (`previewSearchState.ts::searchRunPastItsList`): what keeps the
+			 *  chosen case selected in the new run. */
+			readonly previousResultReceipt?: string;
+			/** The document `previousResultReceipt` was kept for. */
+			readonly previousResultDocument?: string;
+			/** The answers and device values the list `previousResultReceipt`
+			 *  served ran with, which running that response again for an
+			 *  edited app repeats. */
+			readonly listed?: {
+				readonly answers: PreviewSearchAnswers;
+				readonly deviceValues?: PreviewSearchDeviceValues;
+			};
+			/** `matchCount` is what the Search found run again for an edited
+			 *  app (`previewSearchState.ts::searchRanAgain`), not what the
+			 *  worker's own Search found. The registration that Search offered
+			 *  when it found nothing stays admitted: an entry already open
+			 *  keeps the opening it has, and a new opening takes the server's
+			 *  answer (`finds-cases`, with Back to results). */
+			readonly ranAgain?: true;
+			/** The edited app this Search could not run again for, and what
+			 *  the worker is told about it. */
+			readonly runAgainRefused?: {
+				readonly document: string;
+				readonly message: string;
+			};
+			/** Set beside `registeredCaseId` in Web Apps where the return frame
+			 *  goes on past this search and chooses the registered case: Web
+			 *  Apps clears the search's answers as it renders that screen, so a
+			 *  form the worker opens here runs the search again from the Search
+			 *  screen's starting values (`useRegistrationReturnSearch.ts`) and
+			 *  looks the case up in what that run finds. */
+			readonly searchesFromStart?: true;
 			readonly deviceValues?: PreviewSearchDeviceValues;
 			/** Set once the no-matches form registers a case: Results then
 			 * shows that one case, as the wire's return frame does. */

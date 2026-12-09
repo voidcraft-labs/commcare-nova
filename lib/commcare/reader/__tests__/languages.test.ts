@@ -37,9 +37,10 @@ import { resolvedLanguageDisplayLabel } from "@/lib/domain/languageRegistry/name
 import { automaticTranslationLaunchLanguage } from "@/lib/translation/capabilityPolicy";
 import { mintLanguageWireCode } from "../../languageWire";
 import { DERIVED_WIRE_IDENTITY } from "../../wireIdentity";
+import { heldAppOf } from "../held";
 import { matchingResolver } from "../identity";
 import { externalIdentityMap } from "../identityMap";
-import { knownLanguageCodesOf, readHqApp } from "../index";
+import { readHqApp } from "../index";
 import { languageIdentityForHqCode, readLanguages } from "../languages";
 import type { ReaderInput, ReadOutcome } from "../types";
 import { exportedBody, inputFor } from "./novaExport";
@@ -274,9 +275,7 @@ describe("readLanguages", () => {
 		const raw = exportedBody(doc);
 		const strings = raw.translations as Record<string, Record<string, string>>;
 		for (const texts of Object.values(strings)) texts[code] = "Field language";
-		const outcome = readHqApp(
-			await inputFor(raw, { knownLanguageCodes: knownLanguageCodesOf(doc) }),
-		);
+		const outcome = readHqApp(await inputFor(raw, { held: heldAppOf(doc) }));
 		expect(
 			outcome.kind === "read" && outcome.draft.doc.localization?.wireCodes,
 		).toEqual({ eng: "en", [languageTag(bound)]: code });
@@ -358,10 +357,7 @@ describe("a re-read of an app Nova holds", () => {
 			"eng-GB": "eng-gba",
 		};
 		expect(doc.localization?.wireCodes).toEqual(expected);
-		for (const hints of [
-			{},
-			{ knownLanguageCodes: knownLanguageCodesOf(doc) },
-		]) {
+		for (const hints of [{}, { held: heldAppOf(doc) }]) {
 			const read = await readExport(doc, hints);
 			expect(read.draft.doc.localization?.wireCodes).toEqual(expected);
 			const tagsByCode = new Map(
@@ -411,7 +407,7 @@ describe("a re-read of an app Nova holds", () => {
 			]);
 		});
 		const read = await readExport(withBoth, {
-			knownLanguageCodes: knownLanguageCodesOf(incumbent),
+			held: heldAppOf(incumbent),
 		});
 		expect(read.draft.doc.localization).toMatchObject({
 			languageOrder: ["project:en", "eng"],
@@ -435,7 +431,7 @@ describe("a re-read of an app Nova holds", () => {
 			});
 			expect(doc.localization?.wireCodes[tag]).toBe(code);
 			const told = await readExport(doc, {
-				knownLanguageCodes: knownLanguageCodesOf(doc),
+				held: heldAppOf(doc),
 			});
 			expect(told.draft.doc.localization?.wireCodes).toEqual({
 				eng: "en",

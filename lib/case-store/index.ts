@@ -51,6 +51,7 @@ export {
 	ParkedValueNotFoundError,
 	SchemaNotSyncedError,
 	SubmissionRejectedError,
+	ViewerTimeZoneUnreadableError,
 } from "./errors";
 export { withProjectContext, withSchemaContext } from "./projectContext";
 export { isInvalidCaseLocationError } from "./sql/compileCaseDistance";

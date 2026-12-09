@@ -1,5 +1,7 @@
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
-import { moduleFormsReadSearch } from "@/lib/domain";
+import { moduleFormsReadSearch, searchInputExpressions } from "@/lib/domain";
+import { walkExpressionNodes } from "@/lib/domain/expression/walk";
+import { FUNCTION_REGISTRY } from "@/lib/domain/expressionFunctions";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import {
 	isCaseListRegistrationForm,
@@ -26,11 +28,15 @@ export function formNeedsStartingSearchAnswers(
 }
 
 /** A direct opening has the query manager’s starting and hidden answers.
- * Read those values over the same restored objects as the running form. */
+ * Read those values over the same restored objects as the running form.
+ * `startingFor` names a menu whose Search the form runs again from its
+ * starting values past a registration's return: its answers are read
+ * whatever the form reads of them. */
 export function openingSearchAnswers(args: {
 	readonly doc: BlueprintDoc;
 	readonly form: Uuid;
 	readonly module: Uuid;
+	readonly startingFor?: Uuid;
 	readonly device: PreviewDevice;
 	readonly viewerTimeZone?: string;
 	readonly identity: ResolvedPreviewIdentity;
@@ -38,9 +44,15 @@ export function openingSearchAnswers(args: {
 	readonly cases: CaseDatabaseSnapshot;
 	readonly parentChoices?: Readonly<Record<string, readonly string[]>>;
 }) {
-	const { doc, form, module, device, identity, lookup, cases } = args;
+	const { doc, form, device, identity, lookup, cases } = args;
+	const module = args.startingFor ?? args.module;
 	const menu = menuWithInheritedCaseSettings(doc, module);
-	if (!menu || !formNeedsStartingSearchAnswers(doc, form, module))
+	if (
+		!menu ||
+		(args.startingFor === undefined
+			? !formNeedsStartingSearchAnswers(doc, form, module)
+			: !moduleFormsReadSearch(menu))
+	)
 		return undefined;
 	const session = previewSessionValues(identity, device);
 	const rows = new Map(cases.rows.map((row) => [row.case_id, row.case_name]));
@@ -86,4 +98,39 @@ export function openingSearchAnswers(args: {
 	});
 	if (read.kind === "refused") throw read.refusal;
 	return read.value;
+}
+
+/** Whether a rerun's kept answers are the starting answers the opening works
+ * out for its menu. A field whose starting or hidden value reads the clock,
+ * chance or the device's place is worked out again on every request, as
+ * Formplayer works it out for the query it runs, so its answer is the
+ * rerun's own. */
+export function holdsStartingSearchAnswers(
+	doc: BlueprintDoc,
+	menu: Uuid,
+	kept: readonly (readonly [string, string])[],
+	starting: Iterable<readonly [string, unknown]>,
+): boolean {
+	const perRequest = new Set<string>();
+	for (const input of menuWithInheritedCaseSettings(doc, menu)?.caseListConfig
+		?.searchInputs ?? []) {
+		let varies = false;
+		for (const expression of searchInputExpressions(input))
+			walkExpressionNodes(expression, (node) => {
+				if (
+					node.kind === "here" ||
+					(node.kind === "call" && FUNCTION_REGISTRY.get(node.fn)?.volatile)
+				)
+					varies = true;
+			});
+		if (varies) perRequest.add(input.name);
+	}
+	const varies = (key: string) =>
+		perRequest.has(key) || perRequest.has(key.split(":")[0]);
+	const held = new Map(kept.filter(([key]) => !varies(key)));
+	const expected = [...starting].filter(([key]) => !varies(key));
+	return (
+		held.size === expected.length &&
+		expected.every(([key, value]) => held.get(key) === value)
+	);
 }
