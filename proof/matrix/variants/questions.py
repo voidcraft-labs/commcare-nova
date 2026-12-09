@@ -1986,6 +1986,74 @@ def save_to_case_label_without_type(authoring, app_id):
     _save_to_case(authoring, app_id, "save-to-case-label-without-type", (STC_TYPE_BIND, "", 1))
 
 
+def save_to_case_label_beside_unparsed_type(authoring, app_id):
+    """The create's saved label ``household`` beside a type calculation no XPath grammar reads (an unclosed
+    ``concat(``), from which Nova reads no type."""
+    _save_to_case(
+        authoring,
+        app_id,
+        "save-to-case-label-beside-unparsed-type",
+        (STC_TYPE_BIND, f'<bind nodeset="{MAKE}/create/case_type" calculate="concat(&apos;house&apos;, "/>', 1),
+    )
+
+
+TOUCH = f"{OPS}/touch_household/case"
+
+
+def save_to_case_refused_type_choice(authoring, app_id):
+    """The create choosing ``household`` or ``visit`` by an answer, with Nova's guard that restores
+    ``household`` at the end, and a later Save to Case update of the case it creates: Nova holds a choice of
+    two types only where no later change assumes the new case's type (``CASE_OPERATION_TYPE_CHOICE_INVALID``)."""
+    touch = (
+        '<touch_household vellum:role="SaveToCase" vellum:case_type="household">'
+        f'<case case_id="" date_modified="" user_id="" {CASE_XMLNS}><update><head/></update></case>'
+        "</touch_household>"
+    )
+    touch_binds = (
+        f'<bind nodeset="{TOUCH}/update/head" calculate="/data/full_name"/>'
+        f'<bind type="xsd:dateTime" nodeset="{TOUCH}/@date_modified" calculate="/data/meta/timeEnd"/>'
+        f'<bind nodeset="{TOUCH}/@user_id" calculate="/data/meta/userID"/>'
+        f'<bind nodeset="{TOUCH}/@case_id" calculate="current()/../../../make_household/case/@case_id"/>'
+    )
+    _save_to_case(
+        authoring,
+        app_id,
+        "save-to-case-refused-type-choice",
+        ('make_household vellum:role="SaveToCase" vellum:case_type="household"',
+         'make_household vellum:role="SaveToCase" vellum:case_type=""', 1),
+        (STC_TYPE_BIND,
+         f'<bind nodeset="{MAKE}/create/case_type" calculate="if(/data/age &gt; 5, &apos;household&apos;, &apos;visit&apos;)"/>',
+         1),
+        ("</nova_guard_make_household_text></nova_operations>",
+         f"</nova_guard_make_household_text>{touch}</nova_operations>", 1),
+        (STC_ID_SETVALUE, touch_binds + STC_ID_SETVALUE, 1),
+    )
+    # The source upload and the reference rows together reproduce a Vellum save.
+    ops.set_json(authoring, app_id, "/modules/0/forms/0/case_references_data/save", {
+        f"{OPS}/make_household": {
+            "doc_type": "CaseSaveReference",
+            "case_type": "",
+            "properties": ["head", "case_type", "case_name", "owner_id"],
+            "create": True,
+            "close": False,
+        },
+        f"{OPS}/nova_guard_make_household_text": {
+            "doc_type": "CaseSaveReference",
+            "case_type": "household",
+            "properties": ["case_type"],
+            "create": False,
+            "close": False,
+        },
+        f"{OPS}/touch_household": {
+            "doc_type": "CaseSaveReference",
+            "case_type": "household",
+            "properties": ["head"],
+            "create": False,
+            "close": False,
+        },
+    })
+
+
 def _computed_type_references(authoring, app_id, *, guard_type):
     # The source upload and the reference rows together reproduce a Vellum save.
     ops.set_json(authoring, app_id, "/modules/0/forms/0/case_references_data/save", {

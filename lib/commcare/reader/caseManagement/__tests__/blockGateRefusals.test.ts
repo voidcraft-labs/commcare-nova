@@ -1963,6 +1963,59 @@ describe("a Save to Case create's calculated type", () => {
 		expect(forms.some((xml) => xml.includes(OTHER_LABEL))).toBe(false);
 	});
 
+	// The three shapes the reader files under the entry of a create's type it
+	// cannot hold: a saved label with no type calculation, a saved label beside
+	// a calculation Nova cannot parse, and a choice between two types the gate
+	// refuses (`CASE_OPERATION_TYPE_CHOICE_INVALID`, `index.ts::settleCaseChanges`).
+	const CASE_TYPE_XPATH = "questions/savetocase-case-type-given-as-an-xpath";
+
+	it("leaves a saved label beside a calculation Nova cannot parse to its entry", async () => {
+		const outcome = await readBack(doc, {
+			xml: (xml) =>
+				replaceOnce(
+					xml,
+					TYPE_BIND,
+					'nodeset="/data/nova_operations/mk/case/create/case_type" calculate="concat(&apos;vi&apos;, "',
+				),
+		});
+		if (outcome.kind !== "account")
+			throw new Error("An unparsed type calculation was read as a type.");
+		expect(outcome.findings.map((one) => one.code)).toEqual([CASE_TYPE_XPATH]);
+		expect(outcome.findings[0]?.place).toMatchObject({
+			kind: "question",
+			path: "nova_operations/mk",
+		});
+	});
+
+	it("leaves a choice between two case types the gate refuses to its entry", async () => {
+		// A choice that restores its first type at the end, whose new case a
+		// later change of the form updates: the gate holds a choice only where
+		// no later change assumes the new case's type.
+		const chosen = survey([
+			visitCreate({
+				typeChoice: {
+					condition: onYes,
+					otherwise: "patient",
+					reapplyPrimaryAtEnd: true,
+				},
+			}),
+			update({
+				caseType: "visit",
+				target: { kind: "op", opUuid: VISIT },
+				writes: [{ property: "outcome", value: answer }],
+			}),
+		]);
+		expect(gateCodes(chosen)).toEqual(["CASE_OPERATION_TYPE_CHOICE_INVALID"]);
+		const outcome = await readBack(chosen);
+		if (outcome.kind !== "account")
+			throw new Error("A refused type choice was read without a finding.");
+		expect(outcome.findings.map((one) => one.code)).toEqual([CASE_TYPE_XPATH]);
+		expect(outcome.findings[0]?.place).toMatchObject({
+			kind: "question",
+			path: "nova_operations/mk",
+		});
+	});
+
 	it("leaves a saved label with no calculation of the create's type to its entry", async () => {
 		const outcome = await readBack(doc, {
 			xml: (xml) => {
@@ -1976,7 +2029,7 @@ describe("a Save to Case create's calculated type", () => {
 		expect(outcome.kind).toBe("account");
 		expect(
 			outcome.kind === "account" ? outcome.findings.map((one) => one.code) : [],
-		).toContain("questions/savetocase-case-type-given-as-an-xpath");
+		).toContain(CASE_TYPE_XPATH);
 	});
 
 	it("holds a calculation depending on a form answer at its case change", async () => {

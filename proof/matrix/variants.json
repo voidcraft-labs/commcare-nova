@@ -42328,6 +42328,42 @@
 		}
 	},
 	{
+		"id": "hq-questions/save-to-case-label-beside-unparsed-type",
+		"base": "hq-questions",
+		"entry": "questions/savetocase-case-type-given-as-an-xpath",
+		"standing": "not-yet",
+		"place": {
+			"kind": "question",
+			"menu": 0,
+			"form": 0,
+			"menuName": "Questions",
+			"formName": "Survey",
+			"path": "nova_operations/make_household"
+		},
+		"change": {
+			"op": "named",
+			"name": "save_to_case_label_beside_unparsed_type"
+		}
+	},
+	{
+		"id": "hq-questions/save-to-case-refused-type-choice",
+		"base": "hq-questions",
+		"entry": "questions/savetocase-case-type-given-as-an-xpath",
+		"standing": "not-yet",
+		"place": {
+			"kind": "question",
+			"menu": 0,
+			"form": 0,
+			"menuName": "Questions",
+			"formName": "Survey",
+			"path": "nova_operations/make_household"
+		},
+		"change": {
+			"op": "named",
+			"name": "save_to_case_refused_type_choice"
+		}
+	},
+	{
 		"id": "hq-questions/save-to-case-type-outside-grammar",
 		"base": "hq-questions",
 		"entry": "questions/a-savetocase-case-type-outside-the-case-type-grammar-or-longer-than-255-characters",
