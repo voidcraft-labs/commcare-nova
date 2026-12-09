@@ -1661,11 +1661,19 @@ export class EngineController {
 	}
 
 	/** Freeze the entry the Android save used. Context belongs to its original
-	 * restore, while a later mutation still uses current write authorization. */
+	 * restore, while a later mutation still uses current write authorization.
+	 * A completed save freezes the entry Submit's whole-form pass found valid
+	 * and changes no answer, so that pass stays current through the freeze's
+	 * own revision: the submission it precedes still stands on it. */
 	async snapshotAndroidSave(
 		entryKey: string,
-		kind: "incomplete" | "completed",
+		...save:
+			| readonly [kind: "incomplete"]
+			| readonly [kind: "completed", validation?: EngineValidationCompletion]
 	) {
+		const [kind, validation] = save;
+		if (validation !== undefined && !this.isValidationCurrent(validation))
+			return;
 		if (!(await this.awaitSettled(entryKey)) || !this.entryReady) return;
 		const engine = this.engine;
 		const formUuid = this.activeFormUuid;
@@ -1699,11 +1707,15 @@ export class EngineController {
 			};
 		};
 		if (!this.xpathRuntime) return freeze();
+		const fence =
+			validation === undefined
+				? undefined
+				: this.validationCompletions.get(validation);
 		return this.runAsyncRevision(
 			"validation",
 			formUuid,
-			(revision, generation, signal) =>
-				freeze(
+			async (revision, generation, signal) => {
+				const frozen = await freeze(
 					this.evaluatorFor(engine, entryKey, revision, generation, signal),
 					this.evaluatorFor(
 						engine,
@@ -1713,7 +1725,22 @@ export class EngineController {
 						signal,
 						true,
 					),
-				),
+				);
+				/* The pass carries over only when this freeze is the one revision
+				 * since it and left the runtime as the pass saw it. */
+				if (
+					frozen !== undefined &&
+					validation !== undefined &&
+					fence !== undefined &&
+					this.validationCompletions.get(validation) === fence &&
+					fence.revision + 1 === revision &&
+					revision === this.runtimeRevision &&
+					fence.runtimeState === this.store.getState() &&
+					this.validationScopeIsCurrent(fence)
+				)
+					this.validationCompletions.set(validation, { ...fence, revision });
+				return frozen;
+			},
 			undefined,
 			{ atomic: true },
 		);

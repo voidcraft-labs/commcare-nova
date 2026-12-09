@@ -3257,6 +3257,7 @@ function ReadyFormScreen({
 					const saved = await controller.snapshotAndroidSave(
 						submittedEntryKey,
 						"completed",
+						validation,
 					);
 					if (!saved || !isCurrent()) return "stale";
 					savedDescriptor = saved.descriptor;

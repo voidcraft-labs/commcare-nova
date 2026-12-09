@@ -481,6 +481,46 @@ describe("validation completion ownership", () => {
 			}
 		},
 	);
+
+	/* An Android device home keeps a completed form in Saved forms: Submit
+	 * freezes the validated entry, then sends it on that validation. */
+	it("keeps a valid pass current through the completed save it freezes", async () => {
+		const { ctrl, barrier, form, name } = validationFixture();
+		try {
+			ctrl.setPreviewDevice(androidDevice());
+			expect(await ctrl.activateFormAsync(form)).toBe(true);
+			expect(await ctrl.onValueChangeAsync(name, "Ready")).toBe(true);
+			const entryKey = ctrl.entryKey;
+			if (!entryKey) throw new Error("Expected an active form entry");
+			const valid = await ctrl.validateAllAsync();
+			expect(valid).toEqual({ kind: "valid" });
+			const saved = await ctrl.snapshotAndroidSave(
+				entryKey,
+				"completed",
+				valid,
+			);
+			expect(saved?.checkpoint).toBeDefined();
+			expect(ctrl.isValidationCurrent(valid)).toBe(true);
+			const submission = await ctrl.computeSubmissionMutationAsync(
+				{},
+				entryKey,
+				valid,
+			);
+			expect(submission?.mutation).toMatchObject({ kind: "survey", entryKey });
+
+			/* An answer after the pass retires it, and no completed save
+			 * stands on it. */
+			expect(await ctrl.onValueChangeAsync(name, "Ready now")).toBe(true);
+			expect(ctrl.isValidationCurrent(valid)).toBe(false);
+			await expect(
+				ctrl.snapshotAndroidSave(entryKey, "completed", valid),
+			).resolves.toBeUndefined();
+		} finally {
+			ctrl.dispose();
+			barrier.close();
+			await ctrl.awaitSettled();
+		}
+	});
 });
 
 describe("same-entry runtime publication", () => {
