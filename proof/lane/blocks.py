@@ -718,11 +718,3 @@ def comparable(directory: Path, record: dict) -> dict[str, bytes]:
                 view[file.relative_to(directory).as_posix()] = file.read_bytes()
     return view
 
-
-def failing_items(record: dict) -> list[str]:
-    return sorted(
-        f"{node_id} ({outcome})"
-        for group in record["groups"]
-        for node_id, outcome in group["outcomes"].items()
-        if outcome in FAILING
-    )
