@@ -1,2 +1,2 @@
 # Removed before the PR heads.
-full
+e2e/tests/app/autosave-departure.spec.ts
