@@ -292,7 +292,34 @@ def app_reads(authoring, app_id, credential):
     with authoring.step("reads", b"source-factories"):
         for path, answer in operations.source_factory_answers(state, app_id, credential, found["source"]):
             found[f"factory:{path}"] = answer
+        # The lane's own check of a grouped menu with a child menu reads HQ's built suite
+        # (``manifest_value_classes.child_menu_reading_an_unchosen_grouped_root_case``), which Nova's reader never
+        # asks for, so ``keep_answers`` keeps it nowhere.
+        path = f"/a/{state.domain}/apps/download/{app_id}/suite.xml"
+        if f"factory:{path}" not in found and grouped_menu_with_a_child(found["source"]):
+            found[f"factory:{path}"] = operations.client_request(state, "GET", path, credential=credential)
     return found
+
+
+def grouped_menu_with_a_child(source) -> bool:
+    """Whether an app source answer holds a module whose case list groups its tiles
+    (``models/modules.py::ModuleBase.has_grouped_tiles``: a tile template and an ``index_identifier``) and a module
+    whose ``root_module_id`` names it, which HQ's build gives the root's first form's datums
+    (``entries.py::EntriesHelper.add_parent_datums``)."""
+    if source.status != 200:
+        return False
+    supplied = json.loads(source.body)
+    if supplied.get("use_custom_suite"):
+        return False
+    modules = [module for module in supplied.get("modules") or [] if isinstance(module, dict)]
+    grouped = set()
+    for module in modules:
+        short = (module.get("case_details") or {}).get("short") or {}
+        group = short.get("case_tile_group") or {}
+        if short.get("case_tile_template") and isinstance(group, dict) and group.get("index_identifier"):
+            grouped.add(module.get("unique_id"))
+    grouped.discard(None)
+    return any(module.get("root_module_id") in grouped for module in modules)
 
 
 def project_data_reads(authoring, app_id, credential):

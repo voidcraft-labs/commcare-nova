@@ -33051,6 +33051,21 @@
 		}
 	},
 	{
+		"id": "hq-menus/child-menu-reading-a-grouped-root-case",
+		"base": "hq-menus",
+		"entry": "menus-and-case-lists/child-menu-reading-a-grouped-root-case-its-root-never-asks-for",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "menu",
+			"menu": 3,
+			"name": "Tools"
+		},
+		"change": {
+			"op": "named",
+			"name": "child_menu_reading_a_grouped_root_case"
+		}
+	},
+	{
 		"id": "hq-menus/child-mirror-menu",
 		"base": "hq-menus",
 		"entry": "menus-and-case-lists/shadowmodule-v2-under-a-v2-shadow-menu-mirroring-a-non-shadow",

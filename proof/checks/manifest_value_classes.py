@@ -3101,6 +3101,160 @@ def child_menu_separated_from_its_parent(use, manifest):
     return False
 
 
+def _computed_session_reads(text, instances):
+    """The session data ids a computed datum's function reads, by Core's parse of it (``core_xpath_tree``): a path
+    from the session instance through ``session/data/<id>``, and a selected cases instance (an instance datum's
+    own id, ``CommCareInstanceInitializer.setupSelectedEntitiesInstance``); None where the text does not parse."""
+    parsed = core_xpath_tree(text)
+    if parsed is None:
+        return None
+    reads, pending = set(), [parsed]
+    while pending:
+        node = pending.pop()
+        if not isinstance(node, tuple):
+            continue
+        pending.extend(node)
+        if len(node) != 4 or node[0] != "path" or not isinstance(node[2], tuple):
+            continue
+        match node[2]:
+            case ("call", "instance", (("str", identity),)):
+                src = instances.get(identity) or ""
+                names = [step[2] for step in node[3] if isinstance(step, tuple) and step[:2] == ("step", "child")]
+                if src == "jr://instance/session" and names[:2] == ["session", "data"] and len(names) > 2:
+                    reads.add(names[2])
+                elif src.startswith("jr://instance/selected-entities"):
+                    reads.add(identity)
+    return reads
+
+
+def _computed_reads(holder):
+    """Each computed datum of an entry, by id: its function and the ids it reads (None where they do not parse)."""
+    instances = {
+        child.get("id"): child.get("src") for child in _children(holder) if _local(child) == "instance"
+    }
+    return {
+        datum_id: (datum.get("function"), _computed_session_reads(datum.get("function"), instances))
+        for datum_id, datum in _session_ids(holder)
+        if _local(datum) == "datum" and datum.get("function")
+    }
+
+
+def _menu_held(root, menu_id, seen=frozenset()):
+    """The ids the session holds once a menu's items show (``_menu_supplied``), where Core stops at an agreed
+    computed datum that reads an id the session does not hold, since computing it there throws. None where a
+    function does not parse."""
+    if menu_id == "root":
+        return []
+    holders = _entries_under(root, menu_id)
+    if not holders or menu_id in seen:
+        return []
+    bases = []
+    for menu in _children(root):
+        if _local(menu) == "menu" and menu.get("id") == menu_id:
+            base = _menu_held(root, menu.get("root") or "root", seen | {menu_id})
+            if base is None:
+                return None
+            bases.append(base)
+    collected = [datum_id for datum_id in bases[0] if all(datum_id in base for base in bases[1:])] if bases else []
+    lists = [([datum_id for datum_id, _ in _session_ids(holder)], _computed_reads(holder)) for holder in holders]
+    while True:
+        firsts = {next((datum_id for datum_id in ids if datum_id not in collected), None) for ids, _ in lists}
+        if len(firsts) != 1 or None in firsts:
+            return collected
+        first = firsts.pop()
+        for _, computed in lists:
+            if first in computed:
+                reads = computed[first][1]
+                if reads is None:
+                    return None
+                if not reads <= set(collected):
+                    return collected
+        collected.append(first)
+
+
+def _grouped_root_child_unread(root, position, children):
+    """Whether an entry of a child menu (``children``, module positions) carries the root's (``position``) first
+    form's computed datum and reaches it before the session holds what it reads: walked as Core walks it, from what
+    the session holds once each menu listing the entry shows its items (``_menu_held``) through the entry's own
+    datums in order. None where a function does not parse."""
+    first = next(
+        (holder for holder in _children(root)
+         if _local(holder) == "entry" and _command_id(holder) == f"m{position}-f0"),
+        None,
+    )
+    if first is None:
+        return False
+    carried = {
+        (datum_id, function): reads
+        for datum_id, (function, reads) in _computed_reads(first).items()
+    }
+    if any(reads is None for reads in carried.values()):
+        return None
+    carried = {key: reads for key, reads in carried.items() if reads}
+    if not carried:
+        return False
+    undecided = False
+    for holder in _children(root):
+        command = _command_id(holder) or ""
+        if _local(holder) not in ("entry", "remote-request") or not any(
+            command.startswith(f"m{child}-") for child in children
+        ):
+            continue
+        computed = _computed_reads(holder)
+        for menu in _children(root):
+            if _local(menu) != "menu" or not any(
+                _local(child) == "command" and child.get("id") == command for child in _children(menu)
+            ):
+                continue
+            held = _menu_held(root, menu.get("root") or "root")
+            if held is None:
+                undecided = True
+                continue
+            collected = set(held)
+            for datum_id, _ in _session_ids(holder):
+                if datum_id in collected:
+                    continue
+                function = computed.get(datum_id, (None, None))[0]
+                reads = carried.get((datum_id, function))
+                if reads is not None:
+                    if not reads <= collected:
+                        return True
+                    break
+                collected.add(datum_id)
+    return None if undecided else False
+
+
+def child_menu_reading_an_unchosen_grouped_root_case(use, manifest):
+    """``menus-and-case-lists/child-menu-reading-a-grouped-root-case-its-root-never-asks-for``: a module whose case
+    list groups its tiles (the use, its ``index_identifier``) with a child menu (``root_module_id``) whose entry
+    computes the group of parents HQ's build carries from the module's first form
+    (``entries.py::EntriesHelper.add_parent_datums``, ``get_extra_case_id_datums``) before the session holds the
+    case or cases it reads, judged in each suite built beside the app (``_grouped_root_child_unread``); None where
+    no suite is at hand or a function does not parse."""
+    at = _json(use)
+    if at is None:
+        return None
+    module = at.nearest(*MODULES)
+    detail, pair = at.nearest("Detail"), at.nearest("DetailPair")
+    if module is None or detail is None or pair is None or pair.get("short") is not detail:
+        return False
+    modules = at.app.modules
+    position = next((index for index, one in enumerate(modules) if one is module), None)
+    unique_id = module.get("unique_id")
+    if position is None or not unique_id:
+        return None
+    children = [index for index, one in enumerate(modules) if one.get("root_module_id") == unique_id]
+    if not children:
+        return False
+    suites = _app_suites(at.app)
+    if not suites:
+        return None
+    verdicts = {_grouped_root_child_unread(suite.root, position, children) for suite in suites}
+    if True in verdicts:
+        return True
+    return None if None in verdicts else False
+
+
 def missing_module_id(use, manifest):
     """``menus-and-case-lists/module-unique-id-missing``: a module with no ``unique_id``."""
     return _scope_reader(MODULES, lambda at, module: not module.get("unique_id"))(use, manifest)
@@ -18559,6 +18713,9 @@ VALUE_CLASSES = {
     ),
     "menus-and-case-lists/case-tile-group-header-rows-outside-core-integer": tile_group_header_rows_outside_core_integer,
     "menus-and-case-lists/column-reading-an-unknown-hash-property": column_hash_property,
+    "menus-and-case-lists/child-menu-reading-a-grouped-root-case-its-root-never-asks-for": (
+        child_menu_reading_an_unchosen_grouped_root_case
+    ),
     "questions/submitted-node-consumed-as-case": submitted_case_answer,
     "questions/question-lock-the-designer-cannot-represent": unsupported_question_lock,
     "questions/ordinary-answer-in-stock-namespace": ordinary_stock_answer,

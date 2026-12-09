@@ -714,6 +714,32 @@
 		"gates": []
 	},
 	{
+		"id": "menus-and-case-lists/child-menu-reading-a-grouped-root-case-its-root-never-asks-for",
+		"area": "menus-and-case-lists",
+		"section": "Module types",
+		"item": "a child menu under a menu whose case list groups its cases and whose first form opens a chosen case, where no menu on the way asks for that case",
+		"surfaceKeys": ["schema:CaseTileGroupConfig.index_identifier"],
+		"valueClass": "child-menu-reading-an-unchosen-grouped-root-case",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: broken at runtime: HQ's build carries the root's first form's group datum `<case datum>_parent_ids` into every entry of the child menu (`entries.py::EntriesHelper.add_parent_datums`, `get_extra_case_id_datums`), which reads the root's chosen case or cases; where an entry of the root's screen asks first for anything else (a form that opens without a chosen case, or a menu showing its forms there whose entries need the group first), the root menu asks for no case (`CommCareSession.getDataNeededByAllEntries`), and Web Apps and Android stop as the worker chooses the child menu, or one of its forms where it shows them in the root's screen (`TileGroupingRuntimeTest`)",
+		"subject": "menu-structure",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "HQ's build carries the root's first form's group datum `<case datum>_parent_ids` into every entry of the child menu (`entries.py::EntriesHelper.add_parent_datums`, `get_extra_case_id_datums`), which reads the root's chosen case or cases; where an entry of the root's screen asks first for anything else (a form that opens without a chosen case, or a menu showing its forms there whose entries need the group first), the root menu asks for no case (`CommCareSession.getDataNeededByAllEntries`), and Web Apps and Android stop as the worker chooses the child menu, or one of its forms where it shows them in the root's screen (`TileGroupingRuntimeTest`)"
+			}
+		],
+		"platforms": {
+			"kind": "none",
+			"cell": "—"
+		},
+		"emission": {
+			"cell": "—",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "menus-and-case-lists/menu-order-that-separates-a-child-from-its-parent",
 		"area": "menus-and-case-lists",
 		"section": "Module types",
