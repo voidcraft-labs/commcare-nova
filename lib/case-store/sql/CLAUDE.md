@@ -384,7 +384,12 @@ written in the expression (`count-selected(5)`, `selected-at('a b', 5)`).
 Postgres folds a call it can decide before the query runs, a bound parameter
 included, unless the function is `VOLATILE`, so every device function a value
 can make fail is `VOLATILE` and every other one `IMMUTABLE` (the parent
-`CLAUDE.md`, "Device functions that fail run per row"). A new device function that raises
+`CLAUDE.md`, "Device functions that fail run per row"). Volatility does not
+reach a filter condition that reads nothing of the listed case: Postgres runs
+it once before the first row, with every uncorrelated subquery inside it (the
+date parser is read through one), so `compileListFilter` evaluates each such
+top-level conjunct of a casedb list filter inside a subquery over the row,
+and leaves a conjunct that reads the row as it compiles. A new device function that raises
 on any value an author can write joins `RAISING_DEVICE_FUNCTIONS` through a
 new migration. Two list shapes part from this. A list with faster loading
 (in Web Apps a detail with `lazy_loading`, `EntityScreenHelper.java::initEntities`;

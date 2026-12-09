@@ -596,14 +596,18 @@ length the compiler never passes, except `nova_device_utf16_text` given
 U+0000 (a `\u0000` escape `json-property` decodes), which Postgres text cannot
 hold: there Core answers and the case store fails whatever the rows, which no
 volatility settles.
+A list filter condition that reads nothing of the listed case runs once
+before the first row whatever its functions' volatility, so the list and count
+reads compile the filter through `sql/compilePredicate.ts::compileListFilter`,
+which evaluates such a condition per row.
 None of the volatile functions may back an index, a constraint or a generated
 column, which Postgres requires to be `IMMUTABLE`: a function that must back
 one keeps an `IMMUTABLE` body that answers every value, and the failure
 moves to a `VOLATILE` function that calls it.
 `postgres/__tests__/raisingFunctions.postgres.test.ts` holds the three
 classes to what each does, every failing family to an empty list and a
-failing one, the catalog's volatility to this list, and the list read's index
-scans with the functions evaluated per row to those with them folded.
+failing one, the catalog's volatility to this list, and the list read to its
+tenant index with the functions evaluated per row as with them folded.
 
 ### Ordered Preview selections
 

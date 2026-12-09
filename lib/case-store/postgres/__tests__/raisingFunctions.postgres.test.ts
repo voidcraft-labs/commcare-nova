@@ -623,16 +623,18 @@ describe("the store's list read with every failing device function evaluated per
 		);
 		expect(perRow.rows).toBe(50);
 		expect(folded.rows).toBe(50);
-		const indexScans = (outline: readonly string[]) =>
-			outline
-				.map((line) => line.trim())
-				.filter((line) => /Index|Bitmap/.test(line))
-				.sort();
-		const sequentialScansOfCases = (outline: readonly string[]) =>
-			outline.filter((line) => /Seq Scan on cases/.test(line)).length;
-		expect(indexScans(perRow.outline)).toEqual(indexScans(folded.outline));
-		expect(sequentialScansOfCases(perRow.outline)).toBeLessThanOrEqual(
-			sequentialScansOfCases(folded.outline),
-		);
+		// The cases table holds every tenant's rows: the read reaches the
+		// listed tenant's cases through its tenant index and never scans the
+		// table. A per-row function inside `exists` keeps the relation from
+		// becoming a semi-join, so the related cases are reached per listed
+		// case through the primary key; the small side tables may change scan.
+		const scansOfCases = (outline: readonly string[]) =>
+			outline.filter((line) => /^\s*Seq Scan\b.* on cases$/.test(line)).length;
+		const tenantIndexReads = (outline: readonly string[]) =>
+			outline.some((line) => /cases_project_app_\w*idx/.test(line));
+		expect(scansOfCases(folded.outline)).toBe(0);
+		expect(tenantIndexReads(folded.outline)).toBe(true);
+		expect(scansOfCases(perRow.outline)).toBe(0);
+		expect(tenantIndexReads(perRow.outline)).toBe(true);
 	});
 });

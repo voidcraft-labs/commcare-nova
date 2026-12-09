@@ -48,6 +48,7 @@ export type {
 } from "./compileLookup";
 export type { PredicateCompileContext } from "./compilePredicate";
 export {
+	compileListFilter,
 	compilePredicate,
 	expressionContextFor,
 } from "./compilePredicate";
