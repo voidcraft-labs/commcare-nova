@@ -1838,6 +1838,49 @@ describe("a Save to Case create's calculated type", () => {
 		);
 	});
 
+	// HQ's form builder opens a bare quoted type in its named-case-type control
+	// and keeps a grouped one in its expression mode
+	// (`saveToCase.js::parseBindElement`), so each spelling is written back as
+	// it was saved, and the builder's next save changes neither.
+	it("reads a bare quoted type saved with a blank label as that type, and writes both back", async () => {
+		const edits = source("&apos;visit&apos;");
+		const outcome = await readBack(doc, edits);
+		expect(outcome.defects).toEqual([]);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		const saved = outcome.draft.doc;
+		const operation = saved.forms[FORM].caseOperations?.find(
+			(op) => op.id === "mk",
+		);
+		expect(operation).toMatchObject({
+			action: "create",
+			caseType: "visit",
+			placement: { kind: "save-to-case", editorCaseType: "" },
+		});
+		expect(operation).not.toHaveProperty("typeExpression");
+		expect(gateCodes(saved)).toEqual([]);
+		const exported = exportedBody(saved);
+		const original = exportedBody(doc, edits);
+		expect(exported._attachments).toEqual(original._attachments);
+		expect(exported.modules).toEqual(original.modules);
+	});
+
+	it("writes a quoted type expression grouped, which the builder keeps in its expression mode", () => {
+		const grouped = produce(doc, (draft) => {
+			const create = draft.forms[FORM].caseOperations?.[0];
+			if (create?.action !== "create") throw new Error("Missing the create.");
+			create.caseType = "";
+			create.typeExpression = term(literal("visit"));
+		});
+		const xml = Object.values(
+			exportedBody(grouped)._attachments as Record<string, string>,
+		).find((attachment) => attachment.includes("/mk/case/create/case_type"));
+		expect(xml).toContain('<mk vellum:role="SaveToCase" vellum:case_type="">');
+		expect(xml).toContain(
+			'nodeset="/data/nova_operations/mk/case/create/case_type" calculate="(&apos;visit&apos;)"',
+		);
+	});
+
 	// HQ's form builder reads a create's type from its calculation in place of
 	// the label the block was saved with (`saveToCase.js::parseBindElement`),
 	// and neither runtime reads the label: the type is the calculation's, and

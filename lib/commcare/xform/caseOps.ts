@@ -1656,14 +1656,18 @@ export function buildCaseOperations(
 							nodeset: typePath.toWire(),
 							calculate:
 								// Group recognizable calculated forms so the reader
-								// keeps their typed expression. Vellum itself opens a
-								// raw quoted literal in its named-case-type control.
+								// keeps their typed expression and HQ's form builder
+								// keeps them in its expression mode: it opens a raw
+								// quoted literal in its named-case-type control. A
+								// fixed type the builder saved with a blank label is
+								// a `caseType` with its `editorCaseType`, not this.
+								(createType?.k === "str" ||
 								(createType?.k === "call" &&
-								((createType.fn === "concat" &&
-									createType.args.every(({ k }) => k === "str")) ||
-									(createType.fn === "if" &&
-										createType.args[1]?.k === "str" &&
-										createType.args[2]?.k === "str"))
+									((createType.fn === "concat" &&
+										createType.args.every(({ k }) => k === "str")) ||
+										(createType.fn === "if" &&
+											createType.args[1]?.k === "str" &&
+											createType.args[2]?.k === "str")))
 									? w.paren(createType)
 									: createType) ??
 								(typeChoice !== undefined

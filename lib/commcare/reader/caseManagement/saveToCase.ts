@@ -747,15 +747,24 @@ function literalOf(text: string | undefined): string | undefined {
  * parse, the saved label stands. Neither runtime reads the label, so a saved
  * label a calculation overrides is the editor's alone, which its next save
  * writes as this one (`proof/editors/test_save_to_case_type_expression.py`).
- * A blank saved label is returned as saved: a quoted type written in the
- * editor's expression mode stays a calculation there.
+ * A blank saved label beside one bare quoted type is that type too: the
+ * builder routes a bare quoted calculation to its named-type dropdown
+ * whatever label it was saved with, and keeps a grouped one, `('visit')`, in
+ * its expression mode. A quoted name outside the case type grammar, or one of
+ * the reserved types, stays a calculation.
  */
 export function createTypeLabel(
 	saved: string | undefined,
 	calculate: string | undefined,
 ): string | undefined {
-	if (saved === undefined || saved === "") return saved;
+	if (saved === undefined) return saved;
 	const node = parse(calculate);
+	if (saved === "")
+		return node?.kind === "string" &&
+			!RESERVED_CASE_OPERATION_TYPES.has(node.value) &&
+			caseOperationCaseTypeNameProblem(node.value) === undefined
+			? node.value
+			: saved;
 	if (node === undefined) return saved;
 	if (node.kind !== "string") return "";
 	return node.value === "" ? saved : node.value;
@@ -2228,11 +2237,14 @@ function readBlock(
 	// A create's saved label its own calculation overrides is the editor's
 	// alone: read the type the calculation gives, and keep the label to write
 	// back as it was saved.
+	const syntax = parse(createTypeText);
+	// A bare quoted type saved with a blank label is a fixed type HQ's form
+	// builder first saved in its expression mode: the worker creates the
+	// named type, and the blank label is written back as it was saved.
 	const declaredType = creates
 		? createTypeLabel(savedLabel, createTypeText)
 		: savedLabel;
 	const editorLabel = declaredType !== savedLabel ? savedLabel : undefined;
-	const syntax = parse(createTypeText);
 	const branches =
 		syntax?.kind === "call" && syntax.name === "if" && syntax.args.length === 3
 			? syntax.args
@@ -2339,6 +2351,7 @@ function readBlock(
 			caseType !== "" &&
 			caseOperationCaseTypeNameProblem(caseType) !== undefined) ||
 		(editorLabel !== undefined &&
+			editorLabel !== "" &&
 			caseOperationCaseTypeNameProblem(editorLabel) !== undefined)
 	)
 		return fail(SAVE_TO_CASE_CLAIMS.caseTypeName);
