@@ -3,7 +3,9 @@
 Contract: a survey made in HQ's pages, its form saved in HQ's form builder, updates the worker's record
 (``visits``, ``<outer row>-<inner row>``) in each row of a counted repeat inside a repeat of two rows
 (``proof/editors/test_save_to_case_worker_condition.py::nested_worker_survey``), and in its ``before-basic``
-shape a Basic ``usercase_update`` then saves ``final_note`` to the same property. On Formplayer's own
+shape a Basic ``usercase_update`` then saves ``final_note`` to the same property. The outer repeat is also one
+whose rows the worker adds (two of them) and a model iteration over the worker's two household cases, each row of
+which holds the counted repeat (``NESTED_OUTER``). On Formplayer's own
 application, served by HQ's views, the worker answers the inner count and submits: the instance holds one block
 of the worker's own record per live inner row of every outer row, in form order, then the Basic block, and HQ's
 case processing keeps the last value sent. With no inner row the form sends no authored block, and the worker's
@@ -30,27 +32,42 @@ from proof.hq.check import hq_check
 from proof.hq.configuration import Configuration
 from proof.matrix.bases import _pages
 from proof.matrix.bases.hq_case_management import BASE as CASE_MANAGEMENT
-from proof.observe.casedata import CaseDatabase
+from proof.observe.casedata import CaseDatabase, CaseRecord
 
 CASE = "{http://commcarehq.org/case/transaction/v2}"
+STAMP = "2025-12-01T08:00:00.000Z"
 
 
-@pytest.mark.parametrize("managed", [False, True], ids=["authored-only", "before-basic"])
+def nested_worker_database(user_id, username, outer):
+    """The worker's cases: two households, the rows of a model-iteration outer repeat, where ``outer`` is one."""
+    households = tuple(
+        CaseRecord(case_id, "household", case_id, user_id, STAMP, STAMP, None, ())
+        for case_id in ("nested-household-a", "nested-household-b")
+    ) if outer == "model" else ()
+    return CaseDatabase(user_id, username, (), households)
+
+
+@pytest.mark.parametrize(("managed", "outer"), [
+    pytest.param(False, "counted", id="authored-only"),
+    pytest.param(True, "counted", id="before-basic"),
+    pytest.param(True, "added", id="before-basic-added-outer-rows"),
+    pytest.param(True, "model", id="before-basic-model-iteration-outer"),
+])
 def test_web_apps_submits_each_nested_worker_update_in_form_order(
-    hq, formplayer_runner, editor_driver, evidence, managed,
+    hq, formplayer_runner, editor_driver, evidence, managed, outer,
 ):
     from corehq.form_processor.models import CommCareCase
 
     config = Configuration(privileges={"CLOUDCARE", "VELLUM_SAVE_TO_CASE", "USERCASE"})
     base = replace(CASE_MANAGEMENT, configuration=config, declaration=None)
-    journey = f"web-apps-nested-worker-{managed}"
+    journey = f"web-apps-nested-worker-{managed}-{outer}"
     with hq_check(config) as (state, _):
-        author, app_id, _form = nested_worker_survey(state, editor_driver, base, managed)
+        author, app_id, _form = nested_worker_survey(state, editor_driver, base, managed, outer)
 
         _pages.turn_web_apps_on(author, app_id)
 
         def checked(stage):
-            database = CaseDatabase("nested-worker", "nested-worker", (), ())
+            database = nested_worker_database("nested-worker", "nested-worker", outer)
             observed = {}
             with formplayer.serve(
                 state, None, app_id, runner=formplayer_runner, database=database, label=stage,
@@ -64,6 +81,12 @@ def test_web_apps_submits_each_nested_worker_update_in_form_order(
                         count_ix = fields["/data/count"]["ix"]
                         answered = web.answer(screen["session_id"], count_ix, str(count))
                         assert answered["status"] == "accepted", answered
+                        for _row in range(2 if outer == "added" else 0):
+                            add = next(
+                                node for node in questions(answered["tree"])
+                                if node.get("exists") == "false" and node.get("repeatable") == "true"
+                            )
+                            answered = web.form_request("new-repeat", screen["session_id"], ix=add["ix"])
                         answers = {count_ix: str(count)}
                         if managed and final_note:
                             answers[fields["/data/final_note"]["ix"]] = final_note
@@ -72,7 +95,7 @@ def test_web_apps_submits_each_nested_worker_update_in_form_order(
                         assert reply["status"] == "success", reply
                         submission, = served.hq.submissions[sent:]
                         blocks = list(etree.fromstring(submission.instance).iter(f"{CASE}case"))
-                        expected = [f"{outer}-{inner}" for outer in range(2) for inner in range(count)]
+                        expected = [f"{row}-{inner}" for row in range(2) for inner in range(count)]
                         if managed:
                             expected.append(final_note)
                         observed[branch] = {

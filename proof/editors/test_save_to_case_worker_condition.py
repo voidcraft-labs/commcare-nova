@@ -920,29 +920,69 @@ def test_a_root_case_change_reads_the_filtered_generated_case_in_a_repeat(
         later_review()
 
 
-def nested_worker_survey(state, driver, base, managed):
+# The outer repeat of ``nested_worker_survey``: two counted rows, rows the worker adds, or a model iteration over
+# the case list's households (``NESTED_OUTER_QUERY``), whose rows the form builder counts itself.
+NESTED_OUTER = ("counted", "added", "model")
+NESTED_OUTER_QUERY = "instance('casedb')/casedb/case[@case_type = 'household']/@case_id"
+
+
+def nested_worker_survey(state, driver, base, managed, outer="counted"):
     """A survey made in HQ's pages whose form, saved in HQ's form builder, updates the worker's record
-    (``visits``, the outer and inner row positions) in each row of a counted repeat inside a repeat of two rows,
-    the inner count asked as ``/data/count``; with ``managed``, a Basic ``usercase_update`` saving
-    ``/data/final_note`` to ``visits`` after them. The author, the app's id and the form."""
+    (``visits``, the outer and inner row positions) in each row of a counted repeat inside an outer repeat, the
+    inner count asked as ``/data/count``; with ``managed``, a Basic ``usercase_update`` saving
+    ``/data/final_note`` to ``visits`` after them. The outer repeat (``NESTED_OUTER``) is ``households`` of two
+    counted rows, ``households`` of the rows the worker adds, or the model iteration ``households`` whose rows
+    ``item`` are the household cases the worker holds (``Vellum/src/modeliteration.js``, as
+    ``proof/matrix/bases/hq_questions.py::_model_iteration`` writes one). The author, the app's id and the form."""
     from corehq.apps.app_manager.models import ConditionalCaseUpdate, FormActionCondition, UpdateCaseAction
 
     from proof.editors import pages
 
+    assert outer in NESTED_OUTER, outer
     author, app_id = _new_worker_survey(state, driver, base)
     form = operations.held_app(state, app_id).modules[0].forms[0]
     source = _repeated_worker_form_source(form.xmlns, counted=True, last_answer="present", guarded=False)
-    source = source.replace("/data/members", "/data/households/members")
-    source = source.replace("<count/>", "<count/><outer_count/>")
-    source = source.replace('<bind nodeset="/data/count"', '<bind nodeset="/data/outer_count" type="xsd:int" calculate="2"/><bind nodeset="/data/count"')
-    source = source.replace('<members jr:template="">', '<households jr:template=""><members jr:template="">')
-    source = source.replace("</members>\n", "</members></households>\n")
-    source = source.replace(
-        '<group ref="/data/households/members">',
-        '<group ref="/data/households"><label ref="jr:itext(\'households-label\')"/>'
-        '<repeat nodeset="/data/households" jr:count="/data/outer_count" jr:noAddRemove="true()">'
-        '<group ref="/data/households/members">',
-    )
+    if outer == "model":
+        rows = "/data/households/item"
+        source = source.replace("/data/members", f"{rows}/members")
+        source = source.replace(
+            '<members jr:template="">',
+            '<households ids="" count="" current_index="" vellum:role="Repeat">'
+            '<item id="" index="" jr:template=""><members jr:template="">',
+        )
+        source = source.replace("</members>\n", "</members></item></households>\n")
+        source = source.replace('<bind nodeset="/data/count"', (
+            '<bind nodeset="/data/households/@current_index" calculate="count(/data/households/item)"/>'
+            f'<bind nodeset="{rows}"/>'
+            '<setvalue event="xforms-ready" ref="/data/households/@ids"'
+            f' value="join(\' \', {NESTED_OUTER_QUERY})"/>'
+            '<setvalue event="xforms-ready" ref="/data/households/@count"'
+            ' value="count-selected(/data/households/@ids)"/>'
+            f'<setvalue event="jr-insert" ref="{rows}/@index" value="int(/data/households/@current_index)"/>'
+            f'<setvalue event="jr-insert" ref="{rows}/@id" value="selected-at(/data/households/@ids, ../@index)"/>'
+            '<bind nodeset="/data/count"'
+        ))
+        source = source.replace(
+            f'<group ref="{rows}/members">',
+            '<group><label ref="jr:itext(\'households-label\')"/>'
+            f'<repeat nodeset="{rows}" jr:count="/data/households/@count" jr:noAddRemove="true()">'
+            f'<group ref="{rows}/members">',
+        )
+    else:
+        source = source.replace("/data/members", "/data/households/members")
+        counted = outer == "counted"
+        if counted:
+            source = source.replace("<count/>", "<count/><outer_count/>")
+            source = source.replace('<bind nodeset="/data/count"', '<bind nodeset="/data/outer_count" type="xsd:int" calculate="2"/><bind nodeset="/data/count"')
+        source = source.replace('<members jr:template="">', '<households jr:template=""><members jr:template="">')
+        source = source.replace("</members>\n", "</members></households>\n")
+        outer_count = ' jr:count="/data/outer_count" jr:noAddRemove="true()"' if counted else ""
+        source = source.replace(
+            '<group ref="/data/households/members">',
+            '<group ref="/data/households"><label ref="jr:itext(\'households-label\')"/>'
+            f'<repeat nodeset="/data/households"{outer_count}>'
+            '<group ref="/data/households/members">',
+        )
     source = source.replace("</repeat></group></h:body>", "</repeat></group></repeat></group></h:body>")
     source = source.replace("concat('member-', position(..))", "concat(position(../..), '-', position(..))")
     source = source.replace('<text id="members-label">', '<text id="households-label"><value>Households</value></text><text id="members-label">')
