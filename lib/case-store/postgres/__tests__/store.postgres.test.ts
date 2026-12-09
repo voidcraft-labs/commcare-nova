@@ -1145,7 +1145,9 @@ describe("PostgresCaseStore — atomic case schema changes", () => {
 			" 7 ",
 		]);
 
-		// A selection list holds that text as its one choice.
+		// A selection list holds the choices the device reads in that text,
+		// which it trims before splitting at spaces
+		// (`caseScalarText.ts::caseChoiceValueTokens`).
 		await install("decimal");
 		const lifted = await install("multi_select");
 		expect(lifted.parkedIds).toEqual([]);
@@ -1156,7 +1158,7 @@ describe("PostgresCaseStore — atomic case schema changes", () => {
 			.orderBy("case_name")
 			.execute();
 		expect(listed.map(({ properties }) => properties.weight)).toEqual(
-			["43.0", "1.0E7", "1.0E21", "7.25", "7", "007", " 7 "].map((text) => [
+			["43.0", "1.0E7", "1.0E21", "7.25", "7", "007", "7"].map((text) => [
 				text,
 			]),
 		);

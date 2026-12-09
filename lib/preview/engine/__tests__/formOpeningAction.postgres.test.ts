@@ -4359,10 +4359,10 @@ it.each([
 				"SELECT properties->>'score' AS score FROM cases WHERE app_id = $1 AND case_name = 'Visit'",
 				[app],
 			);
-		// A blank write saves no value, as the device's does.
-		expect(saved.rows.map((row) => row.score)).toEqual([
-			currentScore === "" ? null : currentScore,
-		]);
+		// A blank write saves a present empty value, as the device's empty
+		// leaf does and HQ stores it (lib/case-store/CLAUDE.md: an emitted
+		// blank custom-property leaf stays present).
+		expect(saved.rows.map((row) => row.score)).toEqual([currentScore]);
 	},
 	20_000,
 );
