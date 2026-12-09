@@ -1109,6 +1109,9 @@ A change that holds one removes its line.
   (`CaseXmlParser.updateCase`, `update_strategy.py::_apply_update_action`). The gate holds it with
   every type the case may hold there (`directTargetTypes`), each property it writes declared alike
   on each, or as text on one and a number on another, where a text answer stays its text.
+  Case Management's change of the form's own case after such a create is not among them: the gate
+  admits it whatever kind the other type holds its properties as, and the reading claims neither
+  entry for it (`caseManagement/__tests__/typeChangeMet.test.ts`). No row names that shape yet.
 - **A Save to Case update, close or link that names its case by a type the case does not hold**,
   with no change of its type before it (a link's `case_type` other than the menu's case type, an
   update of a case a create of the form makes as another type): one finding at the block under

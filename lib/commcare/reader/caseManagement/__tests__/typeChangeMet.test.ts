@@ -21,12 +21,15 @@
  * meaning differs on the two types beyond text and a number, which Preview
  * would save as a value the case's type cannot read.
  */
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { validateCaseOperations } from "@/lib/commcare/validator/rules/caseOperations";
+import { addCaseOperationAfterMutations } from "@/lib/doc/caseOperationMutations";
 import { analyzeCaseOperationTargetOrder } from "@/lib/doc/caseOperationOrder";
 import { caseChangeOrderNotes } from "@/lib/doc/casePlacements";
+import { applyMutations } from "@/lib/doc/mutations";
 import type {
 	BlueprintDoc,
 	CaseOperation,
@@ -61,7 +64,7 @@ function app(
 	visitOutcome: {
 		readonly data_type?: CasePropertyDataType;
 		readonly options?: readonly { value: string; label: string }[];
-	} = {},
+	} | null = {},
 ): BlueprintDoc {
 	return buildDoc(
 		{
@@ -73,9 +76,16 @@ function app(
 				},
 				{
 					name: "visit",
-					properties: [
-						{ name: "outcome", label: "Outcome", ...visitOutcome } as never,
-					],
+					properties:
+						visitOutcome === null
+							? [{ name: "seen", label: "Seen" }]
+							: [
+									{
+										name: "outcome",
+										label: "Outcome",
+										...visitOutcome,
+									} as never,
+								],
 				},
 			],
 			modules: [
@@ -288,6 +298,84 @@ describe("a change of the chosen case after a create that may name it as another
 				expect.objectContaining({ entry: MET, standing: "held" }),
 			);
 			expect(records.map((one) => one.entry)).not.toContain(TYPE_CHANGE);
+		},
+	);
+
+	// A conditional retype makes a later write meet two types: the type the
+	// case holds and the type the change may give it. Text beside a number
+	// is held (the 2026-12-08 retype ruling), and a type that declares the
+	// property nowhere takes the write's own declaration in the catalog
+	// (`caseOperationMutations.ts::caseOperationCatalogMutations`,
+	// `catalog.ts::readCaseCatalog`).
+	it.each([
+		["declares it a number", { data_type: "int" }, "int"],
+		["declares it nowhere", null, "text"],
+	] as const)(
+		"holds a text write beside a conditional retype to a type that %s",
+		async (_, declared, visitType) => {
+			const base = app([own], declared);
+			const retyping = later({
+				retype: "visit",
+				retypeCondition: eq(answer, literal("retype")),
+			});
+			const doc = produce(base, (draft) => {
+				applyMutations(
+					draft,
+					addCaseOperationAfterMutations(base, FORM, retyping),
+				);
+			});
+			expect(findings(doc)).toEqual([]);
+			const declaredOn = (one: BlueprintDoc) =>
+				Object.fromEntries(
+					(one.caseTypes ?? []).map((type) => [
+						type.name,
+						type.properties.find(({ name }) => name === "outcome")?.data_type ??
+							"text",
+					]),
+				);
+			expect(declaredOn(doc)).toEqual({ patient: "text", visit: visitType });
+			const outcome = await readBack(doc);
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
+			expect(outcome.defects).toEqual([]);
+			expect(
+				outcome.draft.doc.forms[FORM].caseOperations?.find(
+					(one) => one.action === "update",
+				),
+			).toMatchObject({
+				retype: "visit",
+				retypeCondition: retyping.retypeCondition,
+				writes: retyping.writes,
+			});
+			// HQ's app holds no data types, so the reading declares the
+			// property on both types as text.
+			expect(Object.keys(declaredOn(outcome.draft.doc)).sort()).toEqual([
+				"patient",
+				"visit",
+			]);
+		},
+	);
+
+	// Case Management's change of the form's own case after a keyed create of
+	// another type that may name the chosen case: the gate admits it
+	// whatever kind the other type holds the property as, and the reading
+	// claims neither the held nor the not-yet type entry.
+	it.each([
+		["text", {}],
+		["a number", { data_type: "int" }],
+		["a date", { data_type: "date" }],
+	] as const)(
+		"admits the own change after a keyed create that holds the property as %s",
+		async (_, declared) => {
+			const doc = app([own, create("keyed")], declared);
+			expect(findings(doc)).toEqual([]);
+			expect(met(doc).size).toBe(0);
+			const outcome = await readBack(doc);
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
+			const entries = [...outcome.claims.records()].map((one) => one.entry);
+			expect(entries).not.toContain(MET);
+			expect(entries).not.toContain(TYPE_CHANGE);
 		},
 	);
 });

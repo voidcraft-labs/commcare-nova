@@ -3810,7 +3810,7 @@
 		"id": "questions/a-savetocase-change-of-a-case-s-type-another-change-of-the-form-may-read-as-its-earlier-type",
 		"area": "questions",
 		"section": "Question types",
-		"item": "a SaveToCase block that gives a case another type, a create keyed by an answer (`nova-case-v1:`) of a type other than the case's a later change reads, or a `case_type` row, where another of the form's changes reads a case Nova cannot prove is another one as its earlier type and that change asserts the type: a link to such a case, a later block whose case id selects its case by type (`[@case_type = …]`), or Case Management's change of the form's own case where the form's own change has no block of its own; where a later change that names its case directly writes a property the types hold as different kinds other than text and a number (a choice, a date, choices that differ); or where the row is in a repeat on a case other than the one its row creates",
+		"item": "a SaveToCase block that gives a case another type, a create keyed by an answer (`nova-case-v1:`) of a type other than the case's a later change reads, or a `case_type` row, where another of the form's changes reads a case Nova cannot prove is another one as its earlier type and that change asserts the type: a link to such a case, or a later block whose case id selects its case by type (`[@case_type = …]`); where a later change that names its case directly writes a property the types hold as different kinds other than text and a number (a choice, a date, choices that differ); or where the row is in a repeat on a case other than the one its row creates",
 		"surfaceKeys": ["mug:SaveToCase"],
 		"valueClass": "type-change-a-later-change-may-read-as-the-earlier-type",
 		"disposition": "HELD-NEW",
