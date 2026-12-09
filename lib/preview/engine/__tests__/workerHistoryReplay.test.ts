@@ -1147,6 +1147,114 @@ it("records no click on a row a queued removal took away", async () => {
 	expect((await submitted(device, mutation, repeatDoc)).program).toBeDefined();
 }, 30_000);
 
+/* A worker adds a row only where the form offers Add: a repeat the form
+ * hides offers none. A recorded add the worker had no Add to press replays
+ * as nothing, so a submission holding that row does not match its replay. */
+it("replays no row added to a repeat the form hid at that step", async () => {
+	const device = webAppsDevice();
+	const hiddenForm = testUuid("replay-hidden-form");
+	const show = testUuid("replay-hidden-show");
+	const rows = testUuid("replay-hidden-rows");
+	const rowCount = testUuid("replay-hidden-count");
+	const hiddenDoc = buildDoc(
+		{
+			appId: "worker-history-hidden-rows",
+			caseTypes: [
+				{
+					name: "patient",
+					properties: [{ name: "score", label: "Score", data_type: "int" }],
+				},
+			],
+			modules: [
+				{
+					name: "Visits",
+					forms: [
+						{
+							uuid: hiddenForm,
+							name: "Household",
+							type: "survey",
+							fields: [
+								{ uuid: show, kind: "text", id: "show", label: "Show rows" },
+								{
+									kind: "repeat",
+									uuid: rows,
+									id: "rows",
+									repeat_mode: "user_controlled",
+									relevant: eq(term(formField(show)), literal("yes")),
+									children: [{ kind: "text", id: "note", label: "Note" }],
+								},
+								{
+									uuid: rowCount,
+									kind: "hidden",
+									id: "score",
+									calculate: count(term(formField(rows))),
+								},
+							],
+						},
+					],
+				},
+			],
+		},
+		(draft) => {
+			draft.forms[hiddenForm].caseOperations = [
+				{
+					uuid: testUuid("replay-hidden-create"),
+					id: "hidden_visit",
+					action: "create",
+					caseType: "patient",
+					target: { kind: "new" },
+					name: term(literal("Household")),
+					writes: [{ property: "score", value: term(formField(rowCount)) }],
+				},
+			];
+		},
+	);
+	expect(runValidation(hiddenDoc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+	const mutation = await recordEntry(
+		device,
+		async (controller) => {
+			expect(await controller.onValueChangeAsync(show, "yes")).toBe(true);
+			expect(await controller.addRepeatAsync(rows)).toBe(0);
+		},
+		hiddenDoc,
+		hiddenForm,
+	);
+	expect((await submitted(device, mutation, hiddenDoc)).program).toBeDefined();
+	/* The same submission, its add recorded before the answer that showed
+	 * the repeat. */
+	const forged = withHistory(mutation, (history) => {
+		const added = history.actions.findIndex(
+			(action) => action.kind === "repeat-added",
+		);
+		const shown = history.actions.findIndex(
+			(action) =>
+				action.kind === "answers" &&
+				action.answers.some((answer) => answer.path === "/data/show"),
+		);
+		expect(shown).toBeGreaterThanOrEqual(0);
+		expect(added).toBeGreaterThan(shown);
+		const taken = (entry: { step: number }) => entry.step === added + 1;
+		expect(history.reads.some(taken)).toBe(false);
+		expect(history.widgetClocks?.some(taken) ?? false).toBe(false);
+		const reordered = [...history.actions];
+		const [add] = reordered.splice(added, 1);
+		reordered.splice(shown, 0, add);
+		const step = <T extends { step: number }>(entry: T): T =>
+			entry.step > shown && entry.step <= added
+				? { ...entry, step: entry.step + 1 }
+				: entry;
+		return {
+			...history,
+			actions: reordered,
+			reads: history.reads.map(step),
+			widgetClocks: history.widgetClocks?.map(step),
+		};
+	});
+	await expect(submitted(device, forged, hiddenDoc)).rejects.toThrow(
+		CaptureSubmissionRejectedError,
+	);
+}, 30_000);
+
 /* The browser evaluates in the zone it reports, whatever its spelling: a
  * name with no slash, an `Area/Location` name, or a fixed offset. The replay
  * reads the same zone, so a value whose calendar day or hour depends on it
