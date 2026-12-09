@@ -11370,6 +11370,7 @@ KNOWN_GAPS = frozenset(
         "questions/a-savetocase-case-type-outside-the-case-type-grammar-or-longer-than-255-characters",
         "questions/a-savetocase-change-a-device-refuses-a-blank-case-id-or-a-link-of-its-case-to-itself",
         "questions/a-savetocase-change-that-reads-the-case-a-menu-chooses-on-a-form-whose-menu-chooses-none",
+        "questions/a-savetocase-create-with-no-case-type-or-no-case-name",
         "questions/a-savetocase-link-name-longer-than-commcare-hq-stores",
         "questions/bare-repeat-with-no-group-wrapper",
         "questions/send-submission",

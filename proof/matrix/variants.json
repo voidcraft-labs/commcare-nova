@@ -41548,7 +41548,7 @@
 	{
 		"id": "hq-questions/save-to-case-create-without-a-name",
 		"base": "hq-questions",
-		"entry": "questions/a-savetocase-change-a-device-refuses-a-blank-case-id-or-a-link-of-its-case-to-itself",
+		"entry": "questions/a-savetocase-create-with-no-case-type-or-no-case-name",
 		"standing": "fix-in-hq",
 		"place": {
 			"kind": "question",
@@ -41566,7 +41566,7 @@
 	{
 		"id": "hq-questions/save-to-case-create-without-a-type",
 		"base": "hq-questions",
-		"entry": "questions/a-savetocase-change-a-device-refuses-a-blank-case-id-or-a-link-of-its-case-to-itself",
+		"entry": "questions/a-savetocase-create-with-no-case-type-or-no-case-name",
 		"standing": "fix-in-hq",
 		"place": {
 			"kind": "question",

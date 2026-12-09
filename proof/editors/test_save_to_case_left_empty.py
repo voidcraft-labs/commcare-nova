@@ -3,7 +3,8 @@
 Contract: each such question in ``hq-questions``' survey (``proof/matrix/variants/questions.py``) is what HQ holds and
 builds, and Core refuses every submission of the form that includes it, with the reason Nova's reader names
 (``saveToCase.ts::deviceRefusedStructure``, under
-``questions/a-savetocase-change-a-device-refuses-a-blank-case-id-or-a-link-of-its-case-to-itself``). HQ's form builder
+``questions/a-savetocase-change-a-device-refuses-a-blank-case-id-or-a-link-of-its-case-to-itself``, and a create with no
+Case Name or Case Type under ``questions/a-savetocase-create-with-no-case-type-or-no-case-name``). HQ's form builder
 opens and saves each again: it keeps every question left empty as it was, and its save leaves the same refusal, but
 for a create with no Case Name or Case Type, whose saved properties HQ's build then refuses
 (``helpers/validators.py::IndexedFormBaseValidator.check_save_to_case_references``); and it moves a create's element

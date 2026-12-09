@@ -83,6 +83,8 @@ import { readHqApp } from "./heldReading";
 
 const DEVICE =
 	"questions/a-savetocase-change-a-device-refuses-a-blank-case-id-or-a-link-of-its-case-to-itself";
+const CREATE_WITHOUT_TYPE_OR_NAME =
+	"questions/a-savetocase-create-with-no-case-type-or-no-case-name";
 const LINK_NAME = "questions/savetocase-link-name-changes-actions-on-save";
 const AUTHORED_ID =
 	"questions/savetocase-create-with-an-authored-non-uuid-case-id-xpath-inside";
@@ -880,7 +882,11 @@ function unbound(xml: string, nodeset: string): string {
 	return replaceOnce(xml, bindAt(xml, nodeset), "");
 }
 
-const leftEmpty: readonly (readonly [string, (xml: string) => string])[] = [
+const leftEmpty: readonly (readonly [
+	string,
+	(xml: string) => string,
+	string?,
+])[] = [
 	[
 		"an update whose Case ID is left empty",
 		(xml) => emptied(xml, `${SAVE_OUTCOME}/@case_id`),
@@ -920,6 +926,7 @@ const leftEmpty: readonly (readonly [string, (xml: string) => string])[] = [
 				),
 				`${MAKE_VISIT}/create/case_name`,
 			),
+		CREATE_WITHOUT_TYPE_OR_NAME,
 	],
 	[
 		"a create whose Case Type is left empty",
@@ -936,6 +943,7 @@ const leftEmpty: readonly (readonly [string, (xml: string) => string])[] = [
 				),
 				`${MAKE_VISIT}/create/case_type`,
 			),
+		CREATE_WITHOUT_TYPE_OR_NAME,
 	],
 	[
 		"a create with no Owner ID whose User ID is left empty",
@@ -983,15 +991,18 @@ describe("Save to Case questions saved with a required field left empty", () => 
 			throw new Error(JSON.stringify(outcome.findings));
 	});
 
-	for (const [name, xml] of leftEmpty)
+	// A create with no Case Type or Case Name has an entry of its own, since
+	// HQ's build also refuses it once HQ's form builder has saved its form; the
+	// other shapes are the device's refusal alone, which HQ builds.
+	for (const [name, xml, entry = DEVICE] of leftEmpty)
 		it(`reads ${name} as the device's refusal at its question`, async () => {
 			const outcome = await readBack(rootChanges(), { xml });
 			expect(outcome.defects).toEqual([]);
 			if (outcome.kind !== "account")
 				throw new Error(`${name}, which a device refuses, was read.`);
-			expect(outcome.findings.map((one) => one.code)).toEqual([DEVICE]);
+			expect(outcome.findings.map((one) => one.code)).toEqual([entry]);
 			expect(
-				outcome.findings.find((one) => one.code === DEVICE)?.place,
+				outcome.findings.find((one) => one.code === entry)?.place,
 			).toMatchObject({ kind: "question" });
 		});
 
