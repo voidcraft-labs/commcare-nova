@@ -112,6 +112,7 @@
 		"hq-bounded-flat-close/max-101-with-a-case-list-filter",
 		"hq-bounded-flat-close/ordinary-close-is-inert"
 	],
+	"hq-calculated-sort-wording": [],
 	"hq-case-lists": [
 		"hq-case-lists/address-column",
 		"hq-case-lists/address-in-a-web-apps-grouped-tile-body",
@@ -157,6 +158,7 @@
 		"hq-case-lists/distance-column",
 		"hq-case-lists/distance-on-a-translated-calculated-field",
 		"hq-case-lists/distance-sort-without-a-location-field",
+		"hq-case-lists/dormant-registration-carries-menu-icon",
 		"hq-case-lists/empty-list-text",
 		"hq-case-lists/filter-column",
 		"hq-case-lists/filter-reading-the-host",
@@ -210,6 +212,7 @@
 		"hq-case-lists/named-tile-field-assignment",
 		"hq-case-lists/notes-carrying-an-endpoint-on-the-detail",
 		"hq-case-lists/notes-filter-after-the-sorted-columns",
+		"hq-case-lists/null-among-the-columns",
 		"hq-case-lists/obsolete-detail-type-metadata",
 		"hq-case-lists/optimized-column",
 		"hq-case-lists/order-by-clinic-label",
@@ -246,6 +249,7 @@
 		"hq-case-lists/tile-grouped-by-a-dotted-index",
 		"hq-case-lists/tile-grouped-by-a-hyphenated-index",
 		"hq-case-lists/tile-grouped-by-a-hyphenated-index-with-a-body",
+		"hq-case-lists/tile-grouped-by-a-parent-step-after-the-index",
 		"hq-case-lists/tile-grouped-by-a-spaced-index",
 		"hq-case-lists/tile-grouped-by-a-wildcard-index",
 		"hq-case-lists/tile-grouped-by-an-index-attribute",
