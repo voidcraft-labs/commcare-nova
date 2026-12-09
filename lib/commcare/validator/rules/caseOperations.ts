@@ -2647,8 +2647,8 @@ function typesWrittenBy(
  * The changes of `formUuid` the gate holds by every type their case may hold
  * where they run although those types do not declare alike a property they
  * write, beyond the walked shapes: a change of a case an earlier conditional
- * or calculated type change of the form may have retyped, or whose own type
- * change chooses between types, or of a menu's several types (a change
+ * or calculated type change of the form may have retyped, or of a menu's
+ * several types (a change
  * `analyzeCaseOperationTargetOrder` names in `directTargetTypes` but not in
  * `typeChangesMet`), whose writes fit those types only as `writesFitCaseTypes`
  * holds possible types; a change a keyed create's met type reaches, where two

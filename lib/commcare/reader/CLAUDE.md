@@ -1123,8 +1123,8 @@ A change that holds one removes its line.
   Management's own change), from `validator/rules/caseOperations.ts::
   changesHeldAcrossUnlikeDeclarations`: a met change where two of its types declare a property it
   writes unlike (text beside a number); a change the gate holds by `writesFitCaseTypes`'
-  `possibleTypes` beyond the met types (after a conditional or calculated type change, a type
-  change of its own that chooses, a menu's several types); and Case Management's own change after
+  `possibleTypes` beyond the met types (after a conditional or calculated type change, or a
+  menu's several types); and Case Management's own change after
   a keyed create of another type that declares a property the own change writes as another kind.
   The gate holds each as the 2026-12-08 retype ruling asks (`caseManagement/__tests__/
   typeChangeMet.test.ts`).
@@ -1212,15 +1212,21 @@ A change that holds one removes its line.
   that an earlier block updates or closes is kept out of Case Management
   (`case-changed-before-create`).
   A positioned block that sets something of a case an HQ case action may set
-  too, in an order a device and HQ's server both keep, is held as written
-  under `questions/a-positioned-case-change-coupled-to-an-hq-case-action`
-  (`operationOrder.ts::positionedChangesBesideCaseManagement`, `same-order`):
-  both keep the later block's value, and the builder names it
-  (`lib/doc/casePlacements.ts::caseChangeOrderNotes`). A form two of whose
-  blocks a device and HQ's server apply to one case in opposite orders
-  (`operationOrder.ts::readingOrderDifferences`, `after-sync`: the device
-  keeps its result until sync and HQ's server its create-first result after)
-  reads under
+  too is held as written under
+  `questions/a-positioned-case-change-coupled-to-an-hq-case-action`
+  (`operationOrder.ts::positionedChangesBesideCaseManagement`): where both
+  updates keep one order, both runtimes keep the later block's value
+  (`same-order`), and the builder names it
+  (`lib/doc/casePlacements.ts::caseChangeOrderNotes`). A change ahead of a
+  create whose case id may name an existing case (`after-sync`: the device
+  keeps the create's result until sync and HQ's server the earlier change's
+  after it) is held as written, the shape CommCare Core's runtime and HQ's
+  case processing walk (`proof/editors/test_remaining_save_to_case.py::
+  test_case_name_written_before_a_repeat_create_depends_on_native_order`). A
+  form two of whose blocks a device and HQ's server apply to one case in
+  opposite orders where neither is a create (a link-only block ahead of a
+  later update that sets the same link; `operationOrder.ts::
+  afterSyncUnwalked`) reads under
   `questions/a-savetocase-change-a-device-and-hq-s-server-apply-in-opposite-orders`
   at the form (`ORDER_CLAIMS.afterSync`): the gate holds it, and no walk yet
   shows both results. A block of the case a follow-up or close form loads

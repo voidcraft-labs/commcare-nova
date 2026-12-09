@@ -47,16 +47,16 @@ export const ORDER_CLAIMS = defineClaims("caseManagement.operationOrder", {
 		"mug:SaveToCase",
 	),
 	/** A form two of whose case blocks a device and CommCare HQ's server
-	 *  apply to one case in opposite orders, so the case may keep one value
-	 *  on the device until sync and another at HQ (`readingOrderDifferences`,
-	 *  `after-sync`; `index.ts::settleCaseChanges`). */
+	 *  apply to one case in opposite orders, neither a create, so the case
+	 *  may keep one value on the device until sync and another at HQ
+	 *  (`readingOrderDifferences`, `afterSyncUnwalked`;
+	 *  `index.ts::settleCaseChanges`). */
 	afterSync: refuse(
 		"questions/a-savetocase-change-a-device-and-hq-s-server-apply-in-opposite-orders",
 		"mug:SaveToCase",
 	),
 	/** A Save to Case block among the form's questions that sets something
-	 *  of a case a Case Management action of the form may set too, in an
-	 *  order a device and HQ's server both keep
+	 *  of a case a Case Management action of the form may set too
 	 *  (`positionedChangesBesideCaseManagement`). */
 	mixedPosition: take(
 		"questions/a-positioned-case-change-coupled-to-an-hq-case-action",
@@ -446,13 +446,39 @@ export function readingOrderDifferences(
 }
 
 /**
+ * Whether `difference` is a pair a device and HQ's server apply in opposite
+ * orders where the block HQ applies first is no create: a block that only
+ * links a case ahead of a later block of that case that sets the same link.
+ * A change ahead of a create whose case id may name an existing case is the
+ * walked shape: CommCare Core's runtime keeps the later create's result on
+ * the device and HQ's case processing the earlier change's
+ * (`proof/editors/test_remaining_save_to_case.py::
+ * test_case_name_written_before_a_repeat_create_depends_on_native_order`).
+ */
+export function afterSyncUnwalked(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	difference: CaseEffectOrderDifference,
+): boolean {
+	if (difference.kind !== "after-sync") return false;
+	const form = doc.forms[formUuid];
+	const later = form?.caseOperations?.find(
+		({ uuid }) => uuid === difference.later,
+	);
+	return !(
+		later?.action === "create" ||
+		(later?.action === "own" && form?.type === "registration")
+	);
+}
+
+/**
  * The Save to Case blocks among `formUuid`'s questions whose effect on a case
  * depends on their order beside a change Case Management makes of the same
- * case, in an order a device and HQ's server both keep: both set one of its
- * properties, its name, owner, type or a link, and both keep the later
- * block's value (`readingOrderDifferences`, `same-order`). A pair the two
- * apply in opposite orders (`after-sync`) is the form's `ORDER_CLAIMS.
- * afterSync`.
+ * case: both set one of its properties, its name, owner, type or a link
+ * (`readingOrderDifferences`), in an order a device and HQ's server both keep
+ * (`same-order`), or ahead of a create HQ applies first, the walked
+ * `after-sync` shape. Any other pair the two apply in opposite orders is the
+ * form's `ORDER_CLAIMS.afterSync` (`afterSyncUnwalked`).
  */
 export function positionedChangesBesideCaseManagement(
 	doc: BlueprintDoc,
@@ -479,7 +505,11 @@ export function positionedChangesBesideCaseManagement(
 	};
 	const coupled = new Set<Uuid>();
 	for (const difference of differences) {
-		if (difference.kind !== "same-order") continue;
+		if (
+			difference.kind === "device-refuses" ||
+			afterSyncUnwalked(doc, formUuid, difference)
+		)
+			continue;
 		for (const [one, other] of [
 			[difference.earlier, difference.later],
 			[difference.later, difference.earlier],

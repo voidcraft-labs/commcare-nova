@@ -902,7 +902,23 @@ describe("a Save to Case update of the worker's record beside another update of 
 			},
 		],
 	];
-	for (const [name, app] of cases)
+	// Beside an Advanced action of the form itself on the worker's record, no
+	// walk shows the two updates yet: the gate keeps both, and the reading
+	// names the block not yet held.
+	it("names a block beside the form's own Advanced load of the worker's record not yet held", async () => {
+		const [, app] = cases[cases.length - 1] as (typeof cases)[number];
+		const doc = app();
+		const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+		expect(verdict.ok ? [] : verdict.findings).toEqual([]);
+		const outcome = await readWith(doc, WRITTEN);
+		expect(outcome.defects).toEqual([]);
+		if (outcome.kind === "read")
+			throw Error("The reading held a pair no walk shows.");
+		expect(outcome.findings.map(({ code }) => code)).toEqual([
+			"questions/a-savetocase-update-of-commcare-user-beside-an-advanced-action-of-the-form-on-the-worker-s-record",
+		]);
+	});
+	for (const [name, app] of cases.slice(0, -1))
 		it(`keeps both updates of the same property for ${name}`, async () => {
 			const doc = app();
 			const formUuid = Object.values(doc.forms).find((form) =>

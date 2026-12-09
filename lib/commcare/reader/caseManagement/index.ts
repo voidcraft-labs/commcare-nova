@@ -121,6 +121,7 @@ import {
 } from "./conditions";
 import { retainOpeningDestinations } from "./openingAssignments";
 import {
+	afterSyncUnwalked,
 	inWireScopeOrder,
 	ORDER_CLAIMS,
 	orderBasicWorkerWrites,
@@ -1117,27 +1118,12 @@ function settleCaseChanges(
 		refuseBlock(uuid, SAVE_TO_CASE_CLAIMS.ownCaseBesideUnwalked);
 	for (const uuid of besideWorker.besideAdvanced)
 		refuseBlock(uuid, SAVE_TO_CASE_CLAIMS.workerBesideAdvanced);
-	// A change held by every type its case may hold, where those types do not
-	// declare alike a property it writes, in a shape no walk shows: not yet
-	// held.
-	for (const uuid of changesHeldAcrossUnlikeDeclarations(
-		doc,
-		form.uuid,
-		moduleUuid,
-	)) {
-		const operation = operations.find((one) => one.uuid === uuid);
-		if (operation?.placement?.kind === "save-to-case")
-			refuseBlock(uuid, ORDER_CLAIMS.unlikeDeclarations);
-		else {
-			named = uuid;
-			atForm.add(ORDER_CLAIMS.unlikeDeclarations);
-		}
-	}
 	// Two blocks a device and HQ's server apply to one case in opposite
-	// orders, so the case may keep one value on the device until the worker
-	// syncs and another at HQ: not yet held, since no walk shows both results.
+	// orders, neither a create, so the case may keep one value on the device
+	// until the worker syncs and another at HQ: not yet held, since no walk
+	// shows both results.
 	for (const difference of orderDifferences)
-		if (difference.kind === "after-sync")
+		if (afterSyncUnwalked(doc, form.uuid, difference))
 			for (const uuid of [difference.earlier, difference.later]) {
 				named = uuid;
 				atForm.add(ORDER_CLAIMS.afterSync);
@@ -1314,6 +1300,38 @@ function* settleCaseManagementForms(
 	yield;
 	settleWriterTypes(ctx, app, ctx.doc ?? doc);
 	claimParentIndicesAgainstSelections(ctx, ctx.doc ?? doc);
+	claimUnlikeDeclarations(ctx, app, ctx.doc ?? doc);
+}
+
+/**
+ * A change held by every type its case may hold, where those types do not
+ * declare alike a property it writes, in a shape no walk shows: not yet held,
+ * at the block, or at the form for Case Management's own change
+ * (`validator/rules/caseOperations.ts::changesHeldAcrossUnlikeDeclarations`).
+ * Judged once the writers' types have settled the catalog
+ * (`catalog.ts::settleWriterTypes`), since a reading learns a property's kind
+ * from the answers written to it.
+ */
+function claimUnlikeDeclarations(
+	ctx: ReadContext,
+	app: DraftApp,
+	doc: BlueprintDoc,
+): void {
+	for (const module of app.modules)
+		for (const form of module.forms) {
+			if (doc.forms[form.uuid] === undefined) continue;
+			const moduleUuid = moduleUuidOfForm(doc, form.uuid);
+			if (moduleUuid === undefined) continue;
+			for (const uuid of changesHeldAcrossUnlikeDeclarations(
+				doc,
+				form.uuid,
+				moduleUuid,
+			)) {
+				const place = saveToCaseBlockPlace(form, uuid) ?? form.place;
+				if (!ctx.accounting.hasFindingAt(place))
+					ctx.accounting.finding(ORDER_CLAIMS.unlikeDeclarations, place);
+			}
+		}
 }
 
 // ── The entry facts ─────────────────────────────────────────────────────

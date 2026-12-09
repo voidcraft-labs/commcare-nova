@@ -22596,7 +22596,7 @@
 					}
 				],
 				"pointer": "/caseOperations/3/target/expr/kind",
-				"value": "if"
+				"value": "switch"
 			}
 		],
 		"change": {
@@ -22647,7 +22647,7 @@
 					}
 				],
 				"pointer": "/caseOperations/2/target/expr/kind",
-				"value": "if"
+				"value": "switch"
 			}
 		],
 		"change": {
