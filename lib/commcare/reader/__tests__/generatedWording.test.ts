@@ -44,6 +44,7 @@ import {
 	effectiveCaseSearchConfig,
 	localizeTranslationUnit,
 	makeTranslationUnitId,
+	searchInputGroupLabelUnitId,
 	snapshotTranslationUnits,
 } from "@/lib/domain";
 import {
@@ -613,6 +614,61 @@ it("moves each live heading through a key swap and keeps sparse named and profil
 	expect(installed?.caseListConfig?.searchInputGroups?.[0].label).toBe(
 		"Información local",
 	);
+});
+
+// A Search heading's label in a language that holds no translation is written
+// there as the heading's own text, so a heading saved with that text in another
+// language reads as untranslated there, and a publish writes the label as it was
+// saved: the read is a fixed point. A language the label leaves out keeps
+// falling back, and text of its own stays a translation.
+it("reads a Search heading saved with its own text in another language as untranslated there", async () => {
+	const body = exportedBody(searchEmissionFixture("grouped-prompts"));
+	const menus = body.modules as ReturnType<typeof expandDoc>["modules"];
+	const [first, , second] = menus[0].search_config.properties;
+	body.langs = ["en", "fr", "es"];
+	body.build_langs = ["en", "fr", "es"];
+	first.label = { en: "Local details", fr: "Local details" };
+	second.label = {
+		en: "Case details",
+		fr: "Détails du dossier",
+		es: "Case details",
+	};
+	const read = async (app: Record<string, unknown>) => {
+		const result = readHqApp(
+			await inputFor(app, {
+				appStrings: (doc) => localAppStringTable(doc, []),
+			}),
+			{ claims: "full" },
+		);
+		if (result.kind !== "read") throw Error(JSON.stringify(result.findings));
+		return result.draft.doc;
+	};
+	/* Each heading's translation in French and Spanish and its fallbacks. */
+	const wording = (doc: BlueprintDoc) => {
+		const groups =
+			doc.modules[doc.moduleOrder[0]].caseListConfig?.searchInputGroups ?? [];
+		const [, ...others] = doc.localization?.languageOrder ?? [];
+		return groups.map((group) => ({
+			translated: others.map(
+				(tag) =>
+					doc.localization?.translations[tag]?.[
+						searchInputGroupLabelUnitId(group.uuid)
+					]?.value,
+			),
+			fallbacks: Object.values(group.labelFallbacks ?? {}),
+		}));
+	};
+	const doc = await read(body);
+	expect(wording(doc)).toEqual([
+		{ translated: [undefined, undefined], fallbacks: ["inherit"] },
+		{ translated: ["Détails du dossier", undefined], fallbacks: [] },
+	]);
+	const emitted = expandDoc(doc, { runtimeTarget: TEST_RUNTIME_TARGET });
+	const labels = emitted.modules[0].search_config.properties
+		.filter((row) => row.is_group)
+		.map((row) => row.label);
+	expect(labels).toEqual([first.label, second.label]);
+	expect(wording(await read(exportedBody(doc)))).toEqual(wording(doc));
 });
 
 it("moves an out-of-range positional Search heading to its own row", async () => {

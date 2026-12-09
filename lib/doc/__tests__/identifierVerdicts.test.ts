@@ -26,6 +26,7 @@ import { availableLookupContext } from "@/lib/__tests__/lookupFixtures";
 import {
 	type BlueprintDoc,
 	type Field,
+	FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES,
 	type Form,
 	type Module,
 	NEW_APP_SETTINGS,
@@ -525,6 +526,35 @@ describe("case-operation names HQ's form builder can't keep", () => {
 			ok: true,
 		});
 	});
+
+	// What the reader holds in a Save to Case change, its author can write
+	// there too (`isSavedFormReservedCaseUpdateProperty`); any other change
+	// still refuses the names, and every change refuses its own facets.
+	it.each(
+		[...FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES].filter(
+			(name) => !["case_type", "case_name", "owner_id"].includes(name),
+		),
+	)(
+		"admits a Save to Case write to %s and refuses it on another change",
+		(name) => {
+			expect(
+				caseOperationWritePropertyVerdict(name, new Set(), false, true),
+			).toEqual({ ok: true });
+			expect(caseOperationWritePropertyVerdict(name, new Set())).toMatchObject({
+				ok: false,
+				code: "reserved",
+			});
+		},
+	);
+
+	it.each(["case_type", "case_name", "owner_id"])(
+		"refuses a Save to Case write to its own facet %s",
+		(name) => {
+			expect(
+				caseOperationWritePropertyVerdict(name, new Set(), false, true),
+			).toMatchObject({ ok: false, code: "reserved" });
+		},
+	);
 
 	it("refuses a written property close, which closes the case in the form builder", () => {
 		expect(caseOperationWritePropertyVerdict("close", new Set())).toEqual({

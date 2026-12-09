@@ -4,8 +4,8 @@ import re
 
 # The names a SaveToCase block's ``update`` row may hold that Nova reserves for a case's own facts or as a word in
 # ``case-reserved-words.json`` (``lib/domain/standardCaseProperties.ts::FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES``,
-# less the block's own rows ``case_type``, ``case_name`` and ``owner_id``); ``proof/ci/__tests__/manifestReaders.test.ts``
-# holds it to that set.
+# less the block's own rows ``case_type``, ``case_name`` and ``owner_id``), each of which a block saves as its leaf is
+# written; ``proof/ci/__tests__/manifestReaders.test.ts`` holds it to that set.
 SAVE_TO_CASE_RESERVED_UPDATE_KEYS = frozenset(
     {
         "actions",

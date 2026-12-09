@@ -1338,6 +1338,12 @@
 				"artifact": "suite.xml",
 				"path": "/suite/detail[@id=*]/field[*]/sort[*]/@blanks",
 				"kind": "added"
+			},
+			{
+				"check": "proof2",
+				"artifact": "suite.xml",
+				"path": "/suite/detail[@id=*]/field[*]/sort[*]/@order",
+				"kind": "changed"
 			}
 		]
 	},

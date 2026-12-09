@@ -14,6 +14,7 @@ import {
 	fieldCaseWriteViews,
 } from "@/lib/domain";
 import { formField, term } from "@/lib/domain/expression";
+import { FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES } from "@/lib/domain/standardCaseProperties";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import type { ClaimRecord } from "../../accounting";
@@ -232,14 +233,54 @@ it("keeps the empty relationship action Vellum saves beside a property named ind
 });
 
 describe("claims for Save to Case blocks", () => {
-	it.each(["status", "last_modified"])(
-		"claims the bind and the saved %s leaf without a reserved-key finding",
+	// Every name the gate reserves for an operation's write but the block's own
+	// facets: the native proof (`proof/editors/test_save_to_case_type_expression.py::
+	// test_saved_case_keys_can_hold_properties_beside_case_metadata`) saves each
+	// one in a block, and Core and CommCare HQ both apply it.
+	const reservedRows = [...FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES].filter(
+		(key) => !["case_type", "case_name", "owner_id"].includes(key),
+	);
+	it.each(reservedRows)(
+		"holds the saved %s leaf under the reserved-key entry, at the leaf alone, and prints it again",
 		async (key) => {
 			const outcome = await readWith(key);
 			expect(outcome.defects).toEqual([]);
 			if (outcome.kind !== "read")
 				throw new Error(JSON.stringify(outcome.findings));
+			expect(placesOf(outcome, RESERVED)).toEqual([
+				`xform:model/instance//* ${key}[1]`,
+			]);
+			expect(
+				[...outcome.claims.records()]
+					.filter((one) => one.entry === RESERVED)
+					.map((one) => one.standing),
+			).toEqual(["held"]);
+			const again = exportedBody(outcome.draft.doc);
+			const forms = Object.values(again._attachments as Record<string, string>);
+			expect(forms.some((xml) => xml.includes(`<${key}/>`))).toBe(true);
+			expect(
+				forms.some((xml) => xml.includes(`/photo/case/update/${key}"`)),
+			).toBe(true);
+		},
+	);
+
+	it.each(["date_opened", "name", WRITTEN])(
+		"claims no saved %s leaf under the reserved-key entry",
+		async (key) => {
+			const outcome = await readWith(key);
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
 			expect(placesOf(outcome, RESERVED)).toEqual([]);
+		},
+	);
+
+	it.each(["status", "last_modified"])(
+		"claims the bind and the saved %s leaf",
+		async (key) => {
+			const outcome = await readWith(key);
+			expect(outcome.defects).toEqual([]);
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
 			const claims = [...outcome.claims.records()];
 			expect(
 				claims.some(

@@ -53,6 +53,7 @@ export function WritePropertyPicker({
 	onChoose,
 	triggerRef,
 	inMenu,
+	savedForm = false,
 }: {
 	/** Where focus lands when the last saved value is removed. */
 	readonly triggerRef?: React.Ref<HTMLButtonElement>;
@@ -65,6 +66,9 @@ export function WritePropertyPicker({
 		property: string,
 		value: Expression,
 	) => string | undefined;
+	/** The change is a Save to Case change, which saves the names the gate
+	 *  reserves for a case's own facts as written. */
+	readonly savedForm?: boolean;
 }) {
 	const caseTypes = useEffectiveCaseTypes();
 	const workerCase = caseTypeName === USERCASE_CASE_TYPE;
@@ -85,8 +89,9 @@ export function WritePropertyPicker({
 				workerType ??
 					caseTypes.find((candidate) => candidate.name === caseTypeName),
 				workerCase,
+				savedForm,
 			),
-		[caseTypes, caseTypeName, workerCase, workerType],
+		[caseTypes, caseTypeName, workerCase, workerType, savedForm],
 	);
 	const available = useMemo(() => {
 		return declaredProperties
@@ -105,7 +110,12 @@ export function WritePropertyPicker({
 	}, [declaredProperties, alreadyWritten, formFields]);
 
 	const candidate = workerCase ? draft.trim() : slugifyId(draft, "");
-	const verdict = caseOperationWritePropertyVerdict(candidate, alreadyWritten);
+	const verdict = caseOperationWritePropertyVerdict(
+		candidate,
+		alreadyWritten,
+		false,
+		savedForm,
+	);
 	const showError = draft.trim().length > 0 && !verdict.ok;
 
 	/* Typing the name of a property that ALREADY EXISTS is not "something new".

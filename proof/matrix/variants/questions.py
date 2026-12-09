@@ -2173,11 +2173,23 @@ def save_to_case_type_outside_grammar(authoring, app_id):
 
 
 def save_to_case_reserved_key(authoring, app_id):
-    """The create's update row ``head`` renamed ``date_opened``, a word a case keeps for its own facts."""
+    """The create's update row ``head`` renamed ``status``, a word a case keeps for its own facts, which HQ's server
+    keeps as a property of that name and Core as the leaf."""
     _save_to_case(
         authoring,
         app_id,
         "save-to-case-reserved-key",
+        ("<update><head/></update>", "<update><status/></update>", 1),
+        (f"{MAKE}/update/head", f"{MAKE}/update/status", 1),
+    )
+
+
+def save_to_case_opened_date_key(authoring, app_id):
+    """The create's update row ``head`` renamed ``date_opened``, the case's opening day."""
+    _save_to_case(
+        authoring,
+        app_id,
+        "save-to-case-opened-date-key",
         ("<update><head/></update>", "<update><date_opened/></update>", 1),
         (f"{MAKE}/update/head", f"{MAKE}/update/date_opened", 1),
     )

@@ -139,4 +139,53 @@ public class TileGroupingRuntimeTest {
   assertEquals(inCaseOrder, ExprEvalUtils.xpathEval(context,
     "join(' ', distinct-values(" + cases + "[selected('compound id', @case_id)]/index/parent))"));
  }
+
+ /** A menu of another case type placed under a grouped root menu: its entry carries the root's computed
+  * case_id_parent_ids, which reads the root's chosen case (session/data/case_id), a datum the entry itself
+  * never asks for. Formplayer (MenuSession.computeDatum) and Android (SessionNavigator.handleCompute) both
+  * compute it through CommCareSession.setComputedDatum, as here. */
+ private CommCareSession groupedRootChild(String scenario)throws Exception{
+  Suite suite;String resource="/tile/grouped-root-child-"+scenario+".suite.xml";
+  try(InputStream in=getClass().getResourceAsStream(resource)){assertNotNull(resource,in);suite=new Parser(in).parse();}
+  CommCarePlatform platform=new CommCarePlatform(2,53,0);platform.registerSuite(suite);
+  CommCareSession session=new CommCareSession(platform);session.setCommand("m0");return session;
+ }
+
+ @Test public void aChildMenuOfAnotherTypeOpensWhereEveryRootFormAsksForTheRootCaseFirst()throws Exception{
+  CommCareSession session=groupedRootChild("one-form");Runtime runtime=new Runtime(session);
+  // The root's one entry needs the chosen case and then the parent ids it carries, so the root menu collects
+  // both before it lists anything.
+  assertEquals(SessionFrame.STATE_DATUM_VAL,session.getNeededData(session.getEvaluationContext(runtime)));
+  assertEquals("case_id",session.getNeededDatum().getDataId());
+  session.setEntityDatum("case_id","p1");
+  assertEquals(SessionFrame.STATE_DATUM_COMPUTED,session.getNeededData(session.getEvaluationContext(runtime)));
+  assertEquals("case_id_parent_ids",session.getNeededDatum().getDataId());
+  session.setComputedDatum(session.getEvaluationContext(runtime));
+  assertEquals("h1",ExprEvalUtils.xpathEval(session.getEvaluationContext(runtime),"string(instance('commcaresession')/session/data/case_id_parent_ids)"));
+  assertEquals(SessionFrame.STATE_COMMAND_ID,session.getNeededData(session.getEvaluationContext(runtime)));
+  // The child menu's entry finds its carried parent ids already set and asks for its own case.
+  session.setCommand("m1");
+  assertEquals(SessionFrame.STATE_DATUM_VAL,session.getNeededData(session.getEvaluationContext(runtime)));
+  assertEquals("case_id_household",session.getNeededDatum().getDataId());
+  session.setEntityDatum("case_id_household","h1");
+  assertEquals(SessionFrame.STATE_COMMAND_ID,session.getNeededData(session.getEvaluationContext(runtime)));
+  session.setCommand("m1-f0");
+  assertNull("The child menu's form opens",session.getNeededData(session.getEvaluationContext(runtime)));
+ }
+
+ @Test public void aChildMenuOfAnotherTypeCannotOpenWhereTheRootMenuAsksForNoCase()throws Exception{
+  CommCareSession session=groupedRootChild("two-forms");Runtime runtime=new Runtime(session);
+  // A registration beside the follow-up: the root's entries need different first datums, so the root menu
+  // lists its forms and the child menu with no case chosen.
+  assertEquals(SessionFrame.STATE_COMMAND_ID,session.getNeededData(session.getEvaluationContext(runtime)));
+  session.setCommand("m1");
+  assertEquals(SessionFrame.STATE_DATUM_COMPUTED,session.getNeededData(session.getEvaluationContext(runtime)));
+  assertEquals("case_id_parent_ids",session.getNeededDatum().getDataId());
+  try{
+   session.setComputedDatum(session.getEvaluationContext(runtime));
+   fail("The carried parent ids read a root selection no step of this session made");
+  }catch(XPathException expected){
+   assertTrue(expected.getMessage(),expected.getMessage().contains("/session/data/case_id which is not a valid question or value"));
+  }
+ }
 }

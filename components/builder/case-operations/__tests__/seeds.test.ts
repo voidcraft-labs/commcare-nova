@@ -40,6 +40,7 @@ import {
 	seedCaseOperationWrite,
 	seedWriteValue,
 	takenOperationIds,
+	writePickerProperties,
 	writeSeedUnavailableReason,
 } from "../seeds";
 
@@ -621,5 +622,25 @@ describe("updating the worker's record", () => {
 				}),
 			]),
 		);
+	});
+});
+
+describe("the properties the write picker offers", () => {
+	const caseType = {
+		properties: ["status", "closed", "case_type", "village"].map((name) => ({
+			name,
+			label: proseText(name),
+			data_type: "text" as const,
+		})),
+	};
+	const names = (savedForm: boolean) =>
+		writePickerProperties(caseType, false, savedForm).map(({ name }) => name);
+
+	it("offers a Save to Case change the reserved names it saves as written, but not its own facets", () => {
+		expect(names(true)).toEqual(["status", "closed", "village", "date_opened"]);
+	});
+
+	it("leaves the reserved names out of any other change", () => {
+		expect(names(false)).toEqual(["village", "date_opened"]);
 	});
 });

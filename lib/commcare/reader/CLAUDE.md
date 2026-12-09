@@ -175,7 +175,7 @@ Four rules hold everywhere here:
   tabs and its tile's cells and template, an empty case list's details, a key a search's request
   carries twice and a name a default filter shares with a Search field). A subtree refused for
   one node in it records its refusal at that node (`XmlCursor.refuseSubtreeAt`: a Save to Case
-  block's attachment or reserved row and a case element no role marks, and a guard under its
+  block's attachment and a case element no role marks, and a guard under its
   block's), an object refused under a narrower class is recorded under the wider one it is in
   too (`JsonCursor.alsoOfClass`: a mirror under a mirror menu is a version 2 mirror), an entry
   that names no surface key records none, its slot standing under the slot's allowing entry

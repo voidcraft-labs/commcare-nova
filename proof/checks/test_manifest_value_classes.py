@@ -7349,6 +7349,44 @@ SESSION_LAUNCH_SUITE = b"""<suite version="1">
   <endpoint id="visit"><argument id="case_id"/>
     <stack><push><datum id="case_id" value="$case_id"/><command value="'claim_command.visit.case_id'"/></push></stack>
   </endpoint></suite>"""
+# A menu of another case type placed under a root menu whose tiles are grouped by parent: the child's entry carries
+# the root's computed ``case_id_parent_ids``, which reads the root's chosen ``case_id``, an id the entry never asks
+# for (HQ's ``EntriesHelper.add_parent_datums``). Where every entry of the root asks for that case first, Core
+# collects it before the root lists the child menu (``CommCareSession.getDataNeededByAllEntries``), so the read is
+# supplied (``TileGroupingRuntimeTest.aChildMenuOfAnotherTypeOpensWhereEveryRootFormAsksForTheRootCaseFirst``);
+# where the root also holds a registration it asks for nothing, and the read stops the form
+# (``aChildMenuOfAnotherTypeCannotOpenWhereTheRootMenuAsksForNoCase``).
+def _grouped_root_child_suite(registration):
+    parent_ids = (
+        "join(' ', distinct-values(instance('casedb')/casedb/case[@case_id = "
+        "instance('commcaresession')/session/data/case_id]/index/parent))"
+    )
+    instances = '<instance id="casedb" src="jr://instance/casedb"/><instance id="commcaresession" src="jr://instance/session"/>'
+    register = (
+        '<entry><form>http://example.org/r</form><command id="m0-f1"><text><locale id="r"/></text></command>'
+        '<session><datum id="case_id_new_visit_0" function="uuid()"/></session></entry>'
+        if registration
+        else ""
+    )
+    return f"""<suite version="1">
+  <entry><form>http://example.org/f</form><command id="m0-f0"><text><locale id="f"/></text></command>{instances}
+    <session><datum id="case_id" value="./@case_id" nodeset="instance('casedb')/casedb/case[@case_type = 'visit']"/>
+      <datum id="case_id_parent_ids" function={quoteattr(parent_ids)}/></session></entry>
+  {register}
+  <entry><form>http://example.org/h</form><command id="m1-f0"><text><locale id="h"/></text></command>{instances}
+    <session><datum id="case_id_parent_ids" function={quoteattr(parent_ids)}/>
+      <datum id="case_id_household" value="./@case_id"
+        nodeset="instance('casedb')/casedb/case[@case_type = 'household']"/></session>
+    <stack><create><command value="'m0'"/>
+      <datum id="case_id" value="instance('commcaresession')/session/data/case_id"/>
+      <command value="'m1'"/></create></stack></entry>
+  <menu id="m0"><text><locale id="m0"/></text><command id="m0-f0"/>{'<command id="m0-f1"/>' if registration else ''}</menu>
+  <menu id="m1" root="m0"><text><locale id="m1"/></text><command id="m1-f0"/></menu>
+</suite>""".encode()
+
+
+GROUPED_ROOT_CHILD_SUITE = _grouped_root_child_suite(registration=False)
+GROUPED_ROOT_CHILD_BESIDE_REGISTRATION_SUITE = _grouped_root_child_suite(registration=True)
 # A suite expression reading a variable (a menu's display condition).
 VARIABLES_SUITE = b"""<suite version="1"><menu id="m0" relevant="$v = 1"><text><locale id="m"/></text></menu></suite>"""
 # A case's system date read by name, ordered against a date, which is never a time of day; and another property
@@ -8047,10 +8085,11 @@ def _data_binds_and_itext():
         ),
         "questions/savetocase-update-key-nova-reserves-for-a-case-s-own-facts": (
             refused("form", reserved, node, f"{update_row}status[1]"),
-            accepted("form", reserved, node, f"{update_row}size[1]"),  # a name Nova holds
-            accepted("form", reserved, node, hand_row),  # a hand-written case block's
-            accepted("form", worker_block, node, f"{worker_row}status[1]"),  # the worker's record's class
-            accepted("form", reserved, node, f"{data}plain[1]/{data}status[1]"),  # a question's node
+            accepted("form", reserved, node, f"{update_row}size[1]", standing=manifest_usage.HELD),  # another name
+            accepted("form", reserved, node, hand_row, standing=manifest_usage.HELD),  # a hand-written case block's
+            # the worker's record's class
+            accepted("form", worker_block, node, f"{worker_row}status[1]", standing=manifest_usage.HELD),
+            accepted("form", reserved, node, f"{data}plain[1]/{data}status[1]", standing=manifest_usage.HELD),
         ),
         "questions/authored-data-meta-block": (
             refused("form", nodes, root_child, f"{data}meta[1]"),
@@ -8571,6 +8610,34 @@ def _data_binds_and_itext():
                 SESSION_LAUNCH_SUITE,
                 "session-path:session/data/*",
                 "entry[2]/stack[1]/create[3]/datum[1]/@value",
+                readings=True,
+            ),
+            accepted(
+                "suite",
+                GROUPED_ROOT_CHILD_SUITE,
+                "session-path:session/data/*",
+                "entry[2]/session[1]/datum[1]/@function",
+                readings=True,
+            ),
+            accepted(
+                "suite",
+                GROUPED_ROOT_CHILD_SUITE,
+                "session-path:session/data/*",
+                "entry[2]/stack[1]/create[1]/datum[1]/@value",
+                readings=True,
+            ),
+            refused(
+                "suite",
+                GROUPED_ROOT_CHILD_BESIDE_REGISTRATION_SUITE,
+                "session-path:session/data/*",
+                "entry[3]/session[1]/datum[1]/@function",
+                readings=True,
+            ),
+            refused(
+                "suite",
+                GROUPED_ROOT_CHILD_BESIDE_REGISTRATION_SUITE,
+                "session-path:session/data/*",
+                "entry[3]/stack[1]/create[1]/datum[1]/@value",
                 readings=True,
             ),
         ),

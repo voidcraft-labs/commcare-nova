@@ -1210,6 +1210,7 @@ function readSearchGroups(
 			ctx,
 			row.peek("label"),
 			copy,
+			label,
 			codes,
 			searchInputGroupLabelUnitId(uuid),
 		);
@@ -1224,6 +1225,7 @@ function readSearchGroups(
 						ctx,
 						row.peek("hint"),
 						hint,
+						sourceText(ctx, hint.texts),
 						codes,
 						searchInputGroupHintUnitId(uuid),
 					);
@@ -1300,10 +1302,17 @@ function readSearchGroups(
 	};
 }
 
+/** A Search heading's label or hint in each language: a language the stored
+ *  map leaves out or saves blank is a fallback, and a language other than the
+ *  source that saves other text than the heading's own (`own`) a translation.
+ *  One that saves the heading's own text reads as no translation, since the
+ *  heading shows that text there either way, and an export writes it there
+ *  for a language that holds none. */
 function readGroupWording(
 	ctx: ReadContext,
 	value: unknown,
 	copy: PromptText,
+	own: string,
 	codes: readonly string[],
 	unit: TranslationUnitId,
 ): SearchInputGroup["labelFallbacks"] {
@@ -1320,7 +1329,7 @@ function readGroupWording(
 			fallbacks[tag] = raw === "" ? "blank" : "inherit";
 		} else if (code !== original) {
 			const text = copy.texts[code];
-			if (text !== undefined) explicit.set(tag, text);
+			if (text !== undefined && text !== own) explicit.set(tag, text);
 		}
 	}
 	ctx.translations.set(unit, "text", explicit);

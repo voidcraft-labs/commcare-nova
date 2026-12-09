@@ -152,7 +152,7 @@ it("names an entry by its id when its refused class has no reader, and not one t
 // The lane reads a SaveToCase block's update row as Nova's reserved-key class by a list of its own
 // (proof/checks/case_property_names.py::SAVE_TO_CASE_RESERVED_UPDATE_KEYS), since the lane imports nothing of
 // Nova's. The plausible failure held here: a name the gate comes to reserve, or stops reserving, that the lane's
-// list does not follow, so the lane holds an export's row the reader refuses, or refuses one it reads.
+// list does not follow, so the lane holds a row under that class the reader holds under another, or the reverse.
 it("reads a SaveToCase block's reserved update keys as the commit gate reserves them", async () => {
 	const lane = await pythonNames(
 		"case_property_names.py",

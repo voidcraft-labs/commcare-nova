@@ -355,6 +355,41 @@ describe("CommCare HQ's sort elements", () => {
 		expect(registers(reading)).toContain("list-settings-respelled");
 	});
 
+	// Leaving the earlier row out moves the later one up a position, so the
+	// first publish writes nothing where the stored list keeps it: the change
+	// stands at the moved row as well as at the row left out.
+	it("records the row a left-out earlier row moves up, and no row before it", async () => {
+		const doc = patients([plainColumn(uuid(1), "case_name", "Name")]);
+		const reading = await readLists(doc, {
+			edit: (app) => {
+				const short = app.modules[0]?.case_details.short;
+				if (short !== undefined)
+					short.sort_elements = [
+						element("notes"),
+						element("name"),
+						element("name", { direction: "descending" }),
+					];
+			},
+		});
+		expect(codes(reading)).toEqual([]);
+		expect(
+			reading.ctx.facts.sameStateRewrites
+				.filter((fact) =>
+					fact.entry.endsWith("/sort-elements-sharing-a-join-text"),
+				)
+				.map((fact) => [fact.path, fact.register]),
+		).toEqual([
+			[
+				"/modules/0/case_details/short/sort_elements/1",
+				"list-settings-respelled",
+			],
+			[
+				"/modules/0/case_details/short/sort_elements/2",
+				"list-settings-respelled",
+			],
+		]);
+	});
+
 	it("reads `type: string` as Nova's derived word and records it", async () => {
 		const doc = patients([
 			plainColumn(uuid(1), "case_name", "Name", { sort: columnSort("asc", 0) }),

@@ -4607,28 +4607,29 @@
 		"id": "questions/savetocase-update-key-nova-reserves-for-a-case-s-own-facts",
 		"area": "questions",
 		"section": "Question types",
-		"item": "a SaveToCase block's `update/<key>` whose key Nova reserves for a case's own facts or as a word in `case-reserved-words.json` (`name`, `date_opened`, `user_id`, `status`, `closed`, …), other than the block's own `case_type`, `case_name` and `owner_id` rows (a retype, a rename and the owner) and `location_id` and `hq_user_id` (`update-keys-location-id-hq-user-id`), in a block of a case other than the worker's record (`a-write-of-the-worker-s-record-to-a-key-no-worker-property-takes`)",
+		"item": "a SaveToCase block's `update/<key>` whose key Nova reserves for a case's own facts or as a word in `case-reserved-words.json` (`standardCaseProperties.ts::FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES`: `status`, `closed`, `userid`, `user_id`, `case_id`, `last_modified`, …), other than the block's own `case_type`, `case_name` and `owner_id` rows (a retype, a rename and the owner), its `date_opened` and `name` rows (the opening day and the case's name), and `location_id` and `hq_user_id` (`update-keys-location-id-hq-user-id`), in a block of a case other than the worker's record (`a-write-of-the-worker-s-record-to-a-key-no-worker-property-takes`)",
 		"surfaceKeys": ["xform:model/instance//*"],
 		"valueClass": "savetocase-reserved-update-key",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: unrepresentable identity: Nova reserves the name for a case's own facts or as one of CommCare HQ's reserved words (`standardCaseProperties.ts::FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES`), and no worker property takes it (`validator/userPropertySlug.ts`), so no write of Nova's names it; CommCare HQ's form builder takes it (`saveToCase.js::validatePropertyNameChars` checks no reserved word), HQ's build checks no block's keys (`helpers/validators.py::IndexedFormBaseValidator.check_case_properties` reads only the actions'), and HQ's server applies the block as written (`update_strategy.py::SqlCaseUpdateStrategy._apply_update_action`): `name` renames the case, `date_opened` and `user_id` set its own fields, `case_id` and `date_modified` are dropped, and the rest, `status` and `closed` among them, are kept as properties of those names",
-		"subject": "case-property-names",
-		"reasons": [
-			{
-				"kind": "unrepresentable-identity",
-				"named": "Nova reserves the name for a case's own facts or as one of CommCare HQ's reserved words (`standardCaseProperties.ts::FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES`), and no worker property takes it (`validator/userPropertySlug.ts`), so no write of Nova's names it; CommCare HQ's form builder takes it (`saveToCase.js::validatePropertyNameChars` checks no reserved word), HQ's build checks no block's keys (`helpers/validators.py::IndexedFormBaseValidator.check_case_properties` reads only the actions'), and HQ's server applies the block as written (`update_strategy.py::SqlCaseUpdateStrategy._apply_update_action`): `name` renames the case, `date_opened` and `user_id` set its own fields, `case_id` and `date_modified` are dropped, and the rest, `status` and `closed` among them, are kept as properties of those names"
-			}
-		],
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: `writes[].property`, saved as the leaf is written: CommCare HQ's form builder keeps the row (`saveToCase.js::validatePropertyNameChars` checks no reserved word) and HQ's build checks no block's keys (`helpers/validators.py::IndexedFormBaseValidator.check_case_properties` reads only the actions'); HQ's server keeps `status`, `last_modified`, `closed`, `userid` and every other such name as a case property of that name and gives it back in the restore, takes the worker and the case id from the block's header in place of a `user_id` leaf and drops a `case_id` and a `date_modified` leaf (`update_strategy.py::SqlCaseUpdateStrategy._apply_update_action`), and Core keeps each leaf as written, a `userid` leaf also as the device's owner until the next sync (`CaseXmlParser.updateCase`), as `proof/editors/test_save_to_case_type_expression.py::test_saved_case_keys_can_hold_properties_beside_case_metadata` shows on HQ and Core for every one of these names",
+		"slotChanges": [],
 		"platforms": {
-			"kind": "none",
-			"cell": "—"
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "runs"
+			}
 		},
 		"emission": {
-			"cell": "—",
+			"cell": "verbatim",
 			"markers": []
 		},
 		"gates": []
 	},
+
 	{
 		"id": "questions/savetocase-open-case-condition",
 		"area": "questions",

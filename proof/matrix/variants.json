@@ -42226,19 +42226,33 @@
 		"id": "hq-questions/save-to-case-reserved-key",
 		"base": "hq-questions",
 		"entry": "questions/savetocase-update-key-nova-reserves-for-a-case-s-own-facts",
-		"standing": "never",
-		"place": {
-			"kind": "question",
-			"menu": 0,
-			"form": 0,
-			"menuName": "Questions",
-			"formName": "Survey",
-			"path": "nova_operations/make_household"
-		},
 		"change": {
 			"op": "named",
 			"name": "save_to_case_reserved_key"
-		}
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/writes/0/property",
+				"value": "status"
+			}
+		]
+	},
+	{
+		"id": "hq-questions/save-to-case-opened-date-key",
+		"base": "hq-questions",
+		"entry": "questions/savetocase-create-case-type-literal-case-name-owner-id-uuid-case",
+		"change": {
+			"op": "named",
+			"name": "save_to_case_opened_date_key"
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/writes/0/property",
+				"value": "date_opened"
+			}
+		]
 	},
 	{
 		"id": "hq-questions/save-to-case-date-as-text",
