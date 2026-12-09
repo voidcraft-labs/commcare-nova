@@ -90,7 +90,10 @@ import {
 	usercaseChangedFields,
 } from "@/lib/domain";
 import { isReadableCasePropertyName } from "@/lib/domain/casePropertyName";
-import { acceptsRetainedCaseText } from "@/lib/domain/casePropertyTypes";
+import {
+	acceptsRetainedCaseText,
+	casePropertyDataTypeSchema,
+} from "@/lib/domain/casePropertyTypes";
 import { needsCaseDatumNodeTest } from "@/lib/domain/expression/caseDatumNodeTest";
 import { createCasePropertyValidator } from "@/lib/domain/expression/casePropertyValidator";
 import {
@@ -354,7 +357,14 @@ function isParkedRetainedCaseText(
 	);
 }
 
-/** AJV checks the numeric value of a known submitted decimal. Keep the
+/** Whether a data type is a number Nova validates new answers against. */
+function isNumericDataType(
+	type: CasePropertyDataType | undefined,
+): type is "int" | "decimal" {
+	return type === "int" || type === "decimal";
+}
+
+/** AJV checks the numeric value of a known submitted number. Keep the
  * string itself wherever it is stored, including when a parked value returns. */
 function submittedDecimalValidationValue(value: unknown): unknown {
 	if (typeof value !== "string") return value;
@@ -362,6 +372,38 @@ function submittedDecimalValidationValue(value: unknown): unknown {
 	return Number.isFinite(number) && numericAnswerText(number) === value
 		? number
 		: value;
+}
+
+/**
+ * The value a parked entry goes back as under its property's current
+ * declaration, or `undefined` where that declaration rejects it. Under the
+ * declaration it was parked from it goes back as it was stored, retained
+ * text included (`isParkedRetainedCaseText`). Under another it
+ * goes back as converting the one to the other writes it (`tryCastValue`),
+ * so a restore never reads differently from the direct conversion: a whole
+ * number's `7` restored under a decimal stays the text `7` the worker read,
+ * and a decimal's `7` restored under a whole number the text `7.0`.
+ */
+function parkedValueRestoredAs(
+	value: unknown,
+	fromType: string,
+	currentType: CasePropertyDataType | undefined,
+	validate: ValidateFunction<unknown>,
+): { readonly value: unknown } | undefined {
+	const parkedFrom = casePropertyDataTypeSchema.safeParse(fromType);
+	if (
+		currentType !== undefined &&
+		parkedFrom.success &&
+		parkedFrom.data !== currentType
+	) {
+		const cast = tryCastValue(value, currentType, parkedFrom.data);
+		return cast.ok ? { value: cast.value } : undefined;
+	}
+	if (isParkedRetainedCaseText(value, fromType, currentType)) return { value };
+	const candidate = isNumericDataType(currentType)
+		? submittedDecimalValidationValue(value)
+		: value;
+	return validate(candidate) === true ? { value } : undefined;
 }
 
 /** HQ resolves `parent/...` through every live `parent` identifier, regardless
@@ -7150,34 +7192,38 @@ export class PostgresCaseStore implements CaseStore {
 
 		const ajv = createCasePropertyValidator();
 		const validators = new Map<string, ValidateFunction<unknown> | null>();
-		const types = decodeStoredCaseSchema(
+		const { dataTypes } = decodeStoredCaseSchema(
 			args.appId,
 			args.caseType,
 			args.schema,
-		).dataTypes;
-		const conforms = (
+		);
+		const restoredAs = (
 			property: string,
 			value: unknown,
 			fromType: string,
-		): boolean => {
+		): { readonly value: unknown } | undefined => {
 			let validate = validators.get(property);
 			if (validate === undefined) {
 				const propSchema = args.schema.properties[property];
 				validate = propSchema !== undefined ? ajv.compile(propSchema) : null;
 				validators.set(property, validate);
 			}
-			if (validate === null) return false;
-			const toType = types.get(property);
-			return (
-				isParkedRetainedCaseText(value, fromType, toType) ||
-				validate(
-					toType === "decimal" ? submittedDecimalValidationValue(value) : value,
-				) === true
+			if (validate === null) return undefined;
+			return parkedValueRestoredAs(
+				value,
+				fromType,
+				dataTypes.get(property),
+				validate,
 			);
 		};
-		const candidates = entries.filter((entry) =>
-			conforms(entry.property, entry.original_value, entry.from_type),
-		);
+		const candidates = entries.flatMap((entry) => {
+			const restored = restoredAs(
+				entry.property,
+				entry.original_value,
+				entry.from_type,
+			);
+			return restored === undefined ? [] : [{ entry, value: restored.value }];
+		});
 		if (candidates.length === 0) return 0;
 
 		const rows = await trx
@@ -7187,14 +7233,14 @@ export class PostgresCaseStore implements CaseStore {
 			.where(
 				"c.case_id",
 				"in",
-				candidates.map((entry) => entry.case_id),
+				candidates.map(({ entry }) => entry.case_id),
 			)
 			.forUpdate()
 			.execute();
 		const rowByCaseId = new Map(rows.map((row) => [row.case_id, row]));
 		const nextByCaseId = new Map<string, RestoringProperties>();
 		const restoredIds: string[] = [];
-		for (const entry of candidates) {
+		for (const { entry, value } of candidates) {
 			const row = rowByCaseId.get(entry.case_id);
 			if (row === undefined) continue;
 			const next = nextByCaseId.get(entry.case_id) ?? {
@@ -7208,7 +7254,10 @@ export class PostgresCaseStore implements CaseStore {
 			) {
 				continue; // a real value occupies the key — the entry stays
 			}
-			nextByCaseId.set(entry.case_id, restoreParkedProperty(next, entry));
+			nextByCaseId.set(
+				entry.case_id,
+				restoreParkedProperty(next, entry, value),
+			);
 			restoredIds.push(entry.id);
 		}
 
@@ -7307,7 +7356,7 @@ export class PostgresCaseStore implements CaseStore {
 		entries: ReadonlyArray<Selectable<ParkedCaseValuesTable>>,
 		opts: { overwriteExisting: boolean },
 	): Promise<{ restored: number; kept: number; displaced: number }> {
-		const { classify, currentTypeOf } = await this.parkedValueFitClassifier(
+		const { restoredAs, currentTypeOf } = await this.parkedValueFitClassifier(
 			trx,
 			appId,
 			new Set(entries.map((entry) => entry.case_type)),
@@ -7361,14 +7410,13 @@ export class PostgresCaseStore implements CaseStore {
 				kept++;
 				continue;
 			}
-			if (
-				classify(
-					entry.case_type,
-					entry.property,
-					entry.original_value,
-					entry.from_type,
-				) !== "fits"
-			) {
+			const restored = restoredAs(
+				entry.case_type,
+				entry.property,
+				entry.original_value,
+				entry.from_type,
+			);
+			if (restored === undefined) {
 				kept++;
 				continue;
 			}
@@ -7386,7 +7434,10 @@ export class PostgresCaseStore implements CaseStore {
 					legacyTimeTag,
 				});
 			}
-			nextByCaseId.set(entry.case_id, restoreParkedProperty(next, entry));
+			nextByCaseId.set(
+				entry.case_id,
+				restoreParkedProperty(next, entry, restored.value),
+			);
 			restoredIds.push(entry.id);
 		}
 
@@ -7650,6 +7701,14 @@ export class PostgresCaseStore implements CaseStore {
 			value: unknown,
 			fromType: string,
 		) => "fits" | "blocked" | "undeclared";
+		/** What a restore writes for a value that fits (`classify`'s
+		 *  `"fits"`), else `undefined` (`parkedValueRestoredAs`). */
+		restoredAs: (
+			caseType: string,
+			property: string,
+			value: unknown,
+			fromType: string,
+		) => { readonly value: unknown } | undefined;
 		/** The CURRENT declared type token for a property, from the same
 		 *  stored schema the classifier validates against — `undefined`
 		 *  only for an undeclared property or absent schema row. */
@@ -7676,24 +7735,39 @@ export class PostgresCaseStore implements CaseStore {
 		}
 		const ajv = createCasePropertyValidator();
 		const cache = new Map<string, ValidateFunction<unknown> | null>();
+		const fitOf = (
+			caseType: string,
+			property: string,
+			value: unknown,
+			fromType: string,
+		):
+			| { readonly kind: "fits"; readonly value: unknown }
+			| { readonly kind: "blocked" | "undeclared" } => {
+			const key = `${caseType}\u0000${property}`;
+			let validate = cache.get(key);
+			if (validate === undefined) {
+				const propSchema =
+					schemasByType.get(caseType)?.schema.properties[property];
+				validate = propSchema === undefined ? null : ajv.compile(propSchema);
+				cache.set(key, validate);
+			}
+			if (validate === null) return { kind: "undeclared" };
+			const restored = parkedValueRestoredAs(
+				value,
+				fromType,
+				schemasByType.get(caseType)?.dataTypes.get(property),
+				validate,
+			);
+			return restored === undefined
+				? { kind: "blocked" }
+				: { kind: "fits", value: restored.value };
+		};
 		return {
-			classify: (caseType, property, value, fromType) => {
-				const key = `${caseType}\u0000${property}`;
-				let validate = cache.get(key);
-				if (validate === undefined) {
-					const propSchema =
-						schemasByType.get(caseType)?.schema.properties[property];
-					validate = propSchema === undefined ? null : ajv.compile(propSchema);
-					cache.set(key, validate);
-				}
-				if (validate === null) return "undeclared";
-				const dataType = schemasByType.get(caseType)?.dataTypes.get(property);
-				if (isParkedRetainedCaseText(value, fromType, dataType)) return "fits";
-				const candidate =
-					dataType === "decimal"
-						? submittedDecimalValidationValue(value)
-						: value;
-				return validate(candidate) === true ? "fits" : "blocked";
+			classify: (caseType, property, value, fromType) =>
+				fitOf(caseType, property, value, fromType).kind,
+			restoredAs: (caseType, property, value, fromType) => {
+				const fitted = fitOf(caseType, property, value, fromType);
+				return fitted.kind === "fits" ? { value: fitted.value } : undefined;
 			},
 			currentTypeOf: (caseType, property) =>
 				schemasByType.get(caseType)?.dataTypes.get(property),
@@ -8568,9 +8642,12 @@ function occupantRedundant(occupant: unknown, original: unknown): boolean {
 
 /**
  * A transition every stored value ALREADY satisfies — the destination
- * schema is a superset of the source's, so rows need no rewrite and
- * detection skips it: every temporal/geopoint value is a plain string,
- * as are text and single-choice values in each other's declarations.
+ * schema is a superset of the source's and reads each value as the same
+ * text, so rows need no rewrite and detection skips it: every
+ * temporal/geopoint value is a plain string, as are text and single-choice
+ * values in each other's declarations. A whole number to a decimal is no
+ * such widening: the decimal declaration reads a stored `7` as `7.0`, so
+ * that retype keeps each number as the text it read (`normalizeValueForType`).
  */
 function castIsIdentityWidening(
 	fromType: CasePropertyDataType,
@@ -8715,16 +8792,23 @@ function restoreParkedProperty(
 		Selectable<ParkedCaseValuesTable>,
 		"property" | "original_value" | "legacy_time_tag"
 	>,
+	value: unknown,
 ): RestoringProperties {
 	const { property, original_value, legacy_time_tag } = entry;
 	const legacyTimeTags = { ...next.legacyTimeTags };
-	if (legacy_time_tag && typeof original_value === "string") {
+	// The tag names the clock of the text it was parked with, so it returns
+	// only with that same text.
+	if (
+		legacy_time_tag &&
+		typeof original_value === "string" &&
+		value === original_value
+	) {
 		legacyTimeTags[property] = original_value;
 	} else {
 		delete legacyTimeTags[property];
 	}
 	return {
-		newProperties: { ...next.newProperties, [property]: original_value },
+		newProperties: { ...next.newProperties, [property]: value as JsonValue },
 		legacyTimeTags,
 	};
 }
@@ -8800,20 +8884,56 @@ function tryCastValue(
 	toType: CasePropertyDataType,
 	fromType?: CasePropertyDataType,
 ): CastResult {
-	// The stored integer had an untyped case leaf such as "21". A legacy
-	// JSON number in a decimal property would be restored as "21.0".
-	const candidate =
-		fromType === "int" && toType === "decimal" && typeof value === "number"
-			? { ok: true as const, value: String(value) }
-			: normalizeValueForType(value, toType, fromType);
+	// Text a whole-number declaration already held (a retained or copied
+	// case value) is text CommCare kept, and a decimal declaration holds it
+	// as the whole-number one did: this retype never sets a value aside
+	// (`casePropertyTypes.ts::castCanFail`).
+	if (typeof value === "string" && fromType === "int" && toType === "decimal")
+		return { ok: true, value: numberReadAs(value, toType) ?? value };
+	const candidate = normalizeValueForType(value, toType, fromType);
 	if (!candidate.ok) return candidate;
-	if (!castConformance(toType)(candidate.value)) {
+	// A number kept as the text the device read is held for the number it
+	// spells, as a submitted or retained number leaf is
+	// (`assertValidProperties`): a whole number's text for a whole number
+	// within the declaration's range.
+	const conforming =
+		typeof candidate.value !== "string"
+			? candidate.value
+			: toType === "decimal"
+				? Number(candidate.value.trim())
+				: toType === "int"
+					? exactWholeDecimal(candidate.value.trim())
+					: candidate.value;
+	if (!castConformance(toType)(conforming)) {
 		return {
 			ok: false,
 			reason: `value ${JSON.stringify(value)} normalized to ${JSON.stringify(candidate.value)}, which the \`${toType}\` schema still rejects`,
 		};
 	}
 	return candidate;
+}
+
+/**
+ * The number a whole-number or decimal declaration stores for `text`, when
+ * the device reads that number back as exactly `text`
+ * (`restoredCasePropertyText`): `30` for `30` under either declaration's
+ * whole-number reading, `42` for a decimal's `42.0`. Text it would read
+ * otherwise (`007`, ` 7 `, a whole number's `7.0`, a decimal's `-0.0`, which
+ * the row's JSON keeps as `0`) has no such number.
+ */
+function numberReadAs(
+	text: string,
+	type: "int" | "decimal",
+): number | undefined {
+	const trimmed = text.trim();
+	if (trimmed === "" || trimmed !== text) return undefined;
+	const number = Number(trimmed);
+	if (!Number.isFinite(number)) return undefined;
+	if (type === "int" && !Number.isInteger(number)) return undefined;
+	/* The number the row holds is the one its JSON keeps: JSON has no
+	 * negative zero, so `-0.0` would come back as `0` and read `0.0`. */
+	const kept = JSON.parse(JSON.stringify(number)) as number;
+	return restoredCasePropertyText(kept, type) === text ? kept : undefined;
 }
 
 /**
@@ -8832,14 +8952,16 @@ function normalizeValueForType(
 	if (value === "" || (Array.isArray(value) && value.length === 0)) {
 		return { ok: true, value: toType === "multi_select" ? [] : "" };
 	}
-	// A multi-select value is a JSONB array of selected option values; its
-	// string projection is the XForms wire convention — space-separated —
-	// not JS's default comma join. Every string-target arm below reads this.
-	const stringValue = Array.isArray(value)
-		? value.join(" ")
-		: typeof value === "string"
+	// The text the worker's device reads for the stored value under its
+	// current declaration (`restoredCasePropertyText`): a multi-select's
+	// choices joined by spaces, and a number under a decimal declaration in
+	// Java's double spelling (`7.0`, `1.0E7`). CommCare keeps a case property
+	// as that text whatever Nova declares, so every string-target arm below
+	// keeps it, and a retype never changes what a worker reads.
+	const stringValue =
+		typeof value === "string"
 			? value
-			: String(value);
+			: restoredCasePropertyText(value as JsonValue, fromType);
 
 	if (stringValue === "")
 		return { ok: true, value: toType === "multi_select" ? [] : "" };
@@ -8851,22 +8973,21 @@ function normalizeValueForType(
 		case "geopoint":
 			return { ok: true, value: stringValue.trim() };
 		case "int": {
-			const trimmed = stringValue.trim();
-			const whole =
-				fromType === "decimal"
-					? exactWholeDecimal(trimmed)
-					: /^-?\d+$/.test(trimmed)
-						? Number.parseInt(trimmed, 10)
-						: undefined;
-			if (whole === undefined) {
+			if (exactWholeDecimal(stringValue.trim()) === undefined) {
 				return {
 					ok: false,
 					reason: `value ${JSON.stringify(stringValue)} is not a whole number`,
 				};
 			}
-			// int4 range enforcement is the conformance check's job —
-			// `schemaForDataType` bounds the integer schema to int4.
-			return { ok: true, value: whole };
+			// The number the whole-number declaration reads as the same text
+			// is stored as that number (`30` for text `30`). Any other value
+			// keeps the text the worker read: a decimal's `7` read `7.0`, and a
+			// text `007` read `007`. int4 range enforcement is the conformance
+			// check's job — `schemaForDataType` bounds the integer schema to int4.
+			return {
+				ok: true,
+				value: numberReadAs(stringValue, toType) ?? stringValue,
+			};
 		}
 		case "decimal": {
 			const trimmed = stringValue.trim();
@@ -8877,7 +8998,14 @@ function normalizeValueForType(
 					reason: `value ${JSON.stringify(stringValue)} is not a number`,
 				};
 			}
-			return { ok: true, value: parsed };
+			// The number the decimal declaration reads as the same text is
+			// stored as that number (`42` for `42.0`). Any other value keeps its
+			// spelling: a whole number's `7` stored as a JSON number would read
+			// in Java's double spelling (`7.0`), not as the worker read it.
+			return {
+				ok: true,
+				value: numberReadAs(stringValue, toType) ?? stringValue,
+			};
 		}
 		case "date": {
 			// A canonical datetime truncates to its calendar date — the

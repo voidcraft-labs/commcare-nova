@@ -785,9 +785,15 @@ function writtenFrames(doc: BlueprintDoc): {
 // A frame may hold the first menu's shared case ahead of its first command
 // (`workflow.py::_root_module_datums`); Android then keeps that case for
 // every command that reads its datum (`CommCareSession.syncState`), so the
-// An external form launch ends on submit or exit. Its selection is consumed
-// by the destination alone. Frames that continue in the session must also
-// keep the selection compatible with subsequent commands.
+// gate admits such a frame only where no command reads that datum as another
+// type or number of records. Web Apps rebuilds only the destination a worker
+// chose (`proof/formplayer/test_end_of_form.py`, a fresh case choice on the
+// first menu after a deep-linked form), so an app that runs on Web Apps alone
+// holds it to the destination's own commands, as the gate does
+// (`formsInMenuAbove.ts::entryPointSharesFirstMenuCase`).
+// An external form launch ends on submit or exit, so its selection is consumed
+// by the destination alone, as on Web Apps. Frames that continue in the
+// session must also keep the selection compatible with subsequent commands.
 it("writes no frame whose case ahead of its first command another command reads otherwise, and no Register return carrying the new case that names an id twice, over the menu-screens corpus", {
 	timeout: 60_000,
 }, () => {
@@ -808,7 +814,10 @@ it("writes no frame whose case ahead of its first command another command reads 
 						frame.children,
 					).values(),
 				].filter((row) =>
-					frame.externalForm ? row.destinationConflict : row.conflict,
+					frame.externalForm ||
+					written.emitted.appSettings.runsOnlyOn === "web-apps"
+						? row.destinationConflict
+						: row.conflict,
 				);
 				expect(
 					conflicts,

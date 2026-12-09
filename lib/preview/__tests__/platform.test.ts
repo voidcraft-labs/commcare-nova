@@ -44,6 +44,11 @@ describe("the rule table", () => {
 		expect(previewPlatformRules("web-apps").formScreens).toBe("one-screen");
 		expect(previewPlatformRules("android").recalculation).toBe("on-change");
 	});
+
+	it("runs a form's Search again as it opens in Web Apps, and keeps the step's response on Android", () => {
+		expect(previewPlatformRules("web-apps").formSearchRerun).toBe(true);
+		expect(previewPlatformRules("android").formSearchRerun).toBe(false);
+	});
 });
 
 describe("the list filter and the required mark", () => {

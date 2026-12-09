@@ -28,10 +28,8 @@ import type { HqAlignedModule } from "@/lib/commcare/hq/appReading";
 import type { HqAppSource } from "@/lib/commcare/hq/appSource";
 import { lookupWireNaming } from "@/lib/commcare/lookup/naming";
 import {
-	knownCaseTypesOf,
+	heldAppOf,
 	knownFormOpenings,
-	knownLanguageCodesOf,
-	knownPositionedCaseOperationIdsOf,
 	knownUnwrittenSearchIndexingOf,
 	type ReadDraft,
 	type ReaderInput,
@@ -41,12 +39,7 @@ import {
 } from "@/lib/commcare/reader";
 import type { HeldExpansions } from "@/lib/commcare/reader/heldExpansions";
 import { matchingResolver } from "@/lib/commcare/reader/identity";
-import {
-	externalIdentityMap,
-	knownAddressDefaultsOf,
-	knownExplicitSearchRowsOf,
-	knownParentPathSearchNamesOf,
-} from "@/lib/commcare/reader/identityMap";
+import { externalIdentityMap } from "@/lib/commcare/reader/identityMap";
 import {
 	baselineSearchBindings,
 	projectSearchLineage,
@@ -58,7 +51,6 @@ import {
 import type { FormParseIssueCode } from "@/lib/commcare/xpath/formParseIssues";
 import type { Uuid } from "@/lib/domain";
 import type { CheckErrorCode } from "@/lib/domain/expression/typeChecker";
-import { knownFormEntryChoicesOf } from "@/lib/domain/formEntryCases";
 import { effectiveCaseSearchConfig } from "@/lib/domain/modules";
 import { isMediaKind } from "@/lib/domain/multimedia";
 import type { KeyedCaseScope } from "@/lib/domain/placements";
@@ -456,19 +448,10 @@ export function* makeHqChangeReadingsSteps(
 		sourceProjectFactories: data.sourceProjectFactories,
 		appStrings: readingAppStrings(lookup),
 		recordDialect: recordDialectRoundTrip,
-		knownCaseTypes: knownCaseTypesOf(reference.doc),
-		knownPositionedCaseOperationIds: knownPositionedCaseOperationIdsOf(
-			reference.doc,
-		),
-		knownFormEntryChoices: knownFormEntryChoicesOf(reference.doc),
-		knownAddressDefaults: knownAddressDefaultsOf(reference.doc),
-		knownExplicitSearchRows: knownExplicitSearchRowsOf(reference.doc),
-		knownParentPathSearchNames: knownParentPathSearchNamesOf(reference.doc),
-		knownLanguageCodes: knownLanguageCodesOf(reference.doc),
-		knownProjectSearchNames: reference.doc.appSettings.projectSearches,
 		...(unwrittenSearchIndexing !== undefined && {
 			knownUnwrittenSearchIndexing: unwrittenSearchIndexing,
 		}),
+		held: heldAppOf(reference.doc),
 		...(input.saveOnlyEditedApplied !== undefined && {
 			saveOnlyEditedApplied: input.saveOnlyEditedApplied,
 		}),

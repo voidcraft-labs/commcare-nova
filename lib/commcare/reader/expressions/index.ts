@@ -171,7 +171,7 @@ export interface ExpressionReadEnv {
 	/** Per advanced form: the ids its computed datums give
 	 *  (`arbitrary_datums`), which a session read may name. */
 	readonly computedDatums: ReadonlyMap<Uuid, ReadonlySet<string>>;
-	/** `ReaderInput.knownCaseTypes`: the type the document Nova holds declares for each
+	/** `ReaderInput.held.caseTypes`: the type the document Nova holds declares for each
 	 *  property step 1 declares (`noteProperty`). */
 	readonly knownCaseTypes?: ReaderKnownCaseTypes;
 	/** The properties the search stage typed `date` only for a date range field over them

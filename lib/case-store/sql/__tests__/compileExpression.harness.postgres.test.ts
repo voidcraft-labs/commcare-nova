@@ -7,6 +7,7 @@ import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import { toWire } from "@/lib/commcare/xpath/wire/fromExpression";
 import { serializeWire } from "@/lib/commcare/xpath/wire/serialize";
 import type { CaseType } from "@/lib/domain";
+import { unknownDeviceTimeZoneMessage } from "@/lib/domain/deviceTimeZone";
 import {
 	ancestorPath,
 	anyRelationPath,
@@ -745,16 +746,15 @@ describe("compileExpression — round-trip — today / now", () => {
 			const instant = clock[0].instant;
 			// These two viewer zones are 25 hours apart, so at least one
 			// disagrees with UTC at every time of day, without a clock mock.
+			// A fixed offset is the worker's zone too; no zone is UTC. A zone
+			// no reader can read refuses (`viewerTimeZone.postgres.test.ts`).
 			for (const viewerZone of [
 				"Pacific/Kiritimati",
 				"Pacific/Pago_Pago",
 				undefined,
-				"Not/AZone",
 				"+05:30",
 			]) {
-				const validZone = viewerZone?.startsWith("Pacific/")
-					? viewerZone
-					: "UTC";
+				const validZone = viewerZone ?? "UTC";
 				const parts = new Intl.DateTimeFormat("en-US", {
 					timeZone: validZone,
 					year: "numeric",
@@ -1674,28 +1674,22 @@ describe("compileExpression — round-trip — format-date arm", () => {
 		expect(rows[0].v).toBe("12:00 Z");
 	});
 
-	test("format-date treats an unrecognized viewer timezone as UTC", async ({
+	test("format-date refuses a viewer time zone Preview cannot read, with Preview's words", ({
 		db,
 	}) => {
-		const expr = compileExpression(
-			formatDate(datetimeCoerce(term(literal(FIXTURE_DATETIME))), "%H:%M"),
-			makeCtx(db, { bindings: { viewerTimeZone: "Not/AZone" } }),
-		);
-		const rows = await db
-			.selectFrom(sql`(values (1))`.as("v"))
-			.select(sql<string>`${expr}`.as("v"))
-			.execute();
-		expect(rows[0].v).toBe("12:00");
+		expect(() =>
+			compileExpression(
+				formatDate(datetimeCoerce(term(literal(FIXTURE_DATETIME))), "%H:%M"),
+				makeCtx(db, { bindings: { viewerTimeZone: "Not/AZone" } }),
+			),
+		).toThrow(unknownDeviceTimeZoneMessage("Not/AZone"));
 	});
 
-	test("format-date rejects an offset-style viewer timezone (UTC fallback, never sign-inverted)", async ({
+	test("format-date reads an offset viewer time zone east of UTC, as Preview does", async ({
 		db,
 	}) => {
-		// ICU accepts bare offset spellings like "+05:30", but Postgres
-		// `timezone(...)` reads them with the POSIX-inverted sign (5½ hours
-		// WEST). Passing the Intl-validated string through would render
-		// 06:30; honoring it as IANA-east would render 17:30. The gate must
-		// do neither — the shape check rejects it and falls back to UTC.
+		// Postgres `timezone(...)` reads a bare "+05:30" with the POSIX sign
+		// (5½ hours WEST, 06:30). The worker's browser means 5½ hours east.
 		const expr = compileExpression(
 			formatDate(datetimeCoerce(term(literal(FIXTURE_DATETIME))), "%H:%M %Z"),
 			makeCtx(db, { bindings: { viewerTimeZone: "+05:30" } }),
@@ -1704,7 +1698,7 @@ describe("compileExpression — round-trip — format-date arm", () => {
 			.selectFrom(sql`(values (1))`.as("v"))
 			.select(sql<string>`${expr}`.as("v"))
 			.execute();
-		expect(rows[0].v).toBe("12:00 Z");
+		expect(rows[0].v).toBe("17:30 +05:30");
 	});
 
 	test("format-date renders a half-hour viewer zone with the paired %Z offset", async ({

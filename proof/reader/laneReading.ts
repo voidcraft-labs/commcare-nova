@@ -39,9 +39,7 @@ import {
 import { lookupWireNaming } from "@/lib/commcare/lookup/naming";
 import { wirePathFor } from "@/lib/commcare/multimedia/assetWirePath";
 import {
-	knownCaseTypesOf,
-	knownLanguageCodesOf,
-	knownPositionedCaseOperationIdsOf,
+	heldAppOf,
 	knownUnwrittenSearchIndexingOf,
 	type ReadDraft,
 	type ReaderInput,
@@ -52,12 +50,7 @@ import {
 } from "@/lib/commcare/reader";
 import { serializeClaimLog } from "@/lib/commcare/reader/accounting";
 import { matchingResolver } from "@/lib/commcare/reader/identity";
-import {
-	externalIdentityMap,
-	knownAddressDefaultsOf,
-	knownExplicitSearchRowsOf,
-	knownParentPathSearchNamesOf,
-} from "@/lib/commcare/reader/identityMap";
+import { externalIdentityMap } from "@/lib/commcare/reader/identityMap";
 import { levelsAsPublished } from "@/lib/commcare/reader/worldEntities";
 import { COMMCARE_SERVERS } from "@/lib/commcare/servers";
 import {
@@ -105,7 +98,6 @@ import {
 	blueprintDocSchema,
 	type MediaKind,
 } from "@/lib/domain";
-import { knownFormEntryChoicesOf } from "@/lib/domain/formEntryCases";
 import type { LookupRowId } from "@/lib/domain/lookupIds";
 import { collectAssetRefs } from "@/lib/domain/mediaRefs";
 import { lookupRevisionSchema } from "@/lib/lookup/schema";
@@ -881,12 +873,13 @@ export function servedFiles(
  * CommCare HQ, or at the document's top level (`identity`), which proof 6
  * gives the document a bring-in of a person's saves left
  * (`proof/checks/proof6.py`, `BroughtIn.identities`); the top level's stand
- * where both are given. Every read back is told the document's own case
- * types and language codes (`knownCaseTypesOf`, `knownLanguageCodesOf`), as
- * production's re-read of an app Nova holds is, a brought-in one too
- * (`lib/deployment/hqChanges/readings.ts`, and acceptance's own re-read of a
- * reading), so a type Nova's edit of an app made in CommCare HQ declares
- * reads back declared.
+ * where both are given. Every read back is told all the document holds that
+ * no export carries (`heldAppOf`: its case types, language codes, the
+ * platforms it runs on and the rest), as production's re-read of an app Nova
+ * holds is, a brought-in one too (`lib/deployment/hqChanges/readings.ts`, and
+ * acceptance's own re-read of a reading), so a type Nova's edit of an app made
+ * in CommCare HQ declares reads back declared, and a first menu an app held on
+ * Web Apps alone shares reads back as Web Apps runs it.
  *
  * The files are those Nova's publish of the document sent: each uploaded
  * asset at the path it was sent at (`publishedFiles`), and each built-in icon
@@ -1097,16 +1090,10 @@ async function readBack(
 		...(advancedCaseSearchApplied !== undefined && {
 			advancedCaseSearchApplied,
 		}),
-		knownCaseTypes: knownCaseTypesOf(doc),
-		knownFormEntryChoices: knownFormEntryChoicesOf(doc),
-		knownAddressDefaults: knownAddressDefaultsOf(doc),
-		knownExplicitSearchRows: knownExplicitSearchRowsOf(doc),
-		knownParentPathSearchNames: knownParentPathSearchNamesOf(doc),
-		knownPositionedCaseOperationIds: knownPositionedCaseOperationIdsOf(doc),
-		knownLanguageCodes: knownLanguageCodesOf(doc),
 		...(unwrittenSearchIndexing !== undefined && {
 			knownUnwrittenSearchIndexing: unwrittenSearchIndexing,
 		}),
+		held: heldAppOf(doc),
 	};
 	const discovery = sourceFactoryReads({
 		creds,

@@ -1,35 +1,50 @@
-/**
- * IANA `Area/Location` shape — at least one `/`-joined segment. Bare
- * numeric-offset spellings, abbreviations, and single-word names never
- * match.
- */
-const IANA_AREA_LOCATION_RE =
-	/^[A-Za-z_][A-Za-z0-9_+-]*(?:\/[A-Za-z0-9_+-]+)+$/;
+import {
+	fixedOffsetZone,
+	resolveDeviceTimeZone,
+} from "@/lib/domain/deviceTimeZone";
+import { ViewerTimeZoneUnreadableError } from "../errors";
 
 /**
- * Resolve the viewer timezone binding to a zone name safe to hand to
- * Postgres `timezone(...)`. The value is client-supplied; anything but a
- * recognized IANA `Area/Location` name (or literal `UTC`) falls back to
- * UTC — deterministic, never the unpinned session zone.
+ * The worker's time zone, read exactly as Preview reads it
+ * (`lib/domain/deviceTimeZone.ts::resolveDeviceTimeZone`): an
+ * `Area/Location` name, `UTC`, or a fixed offset such as `+05:30`. No id
+ * means UTC. An id Preview cannot read refuses with Preview's own message
+ * (`ViewerTimeZoneUnreadableError`) instead of reading the worker's dates in
+ * some other zone.
  *
- * Intl acceptance alone is NOT sufficient: ICU also accepts bare offset
- * spellings like `+05:30`, which Postgres `timezone(...)` reads with the
- * POSIX-inverted sign (5½ hours WEST), silently flipping every rendered
- * time. The shape gate rejects those before the Intl check. A shaped name
- * ICU knows but the server's Postgres tzdata doesn't would still error the
- * query — the two catalogs are independent — but browsers report canonical
- * IANA names, and Postgres tracks the same tzdata releases, so the shape +
- * Intl pair is the practical gate.
+ * The result is the zone a JavaScript reader passes to `Intl`. A SQL reader
+ * takes `sqlViewerTimeZone`, the same zone as Postgres spells it.
  */
 export function resolveViewerTimeZone(
 	viewerTimeZone: string | undefined,
 ): string {
-	if (viewerTimeZone === undefined || viewerTimeZone === "UTC") return "UTC";
-	if (!IANA_AREA_LOCATION_RE.test(viewerTimeZone)) return "UTC";
-	try {
-		new Intl.DateTimeFormat("en-US", { timeZone: viewerTimeZone });
-		return viewerTimeZone;
-	} catch {
-		return "UTC";
-	}
+	const zone = resolveDeviceTimeZone(viewerTimeZone);
+	if (zone === undefined)
+		throw new ViewerTimeZoneUnreadableError(viewerTimeZone ?? "");
+	return zone;
+}
+
+/**
+ * The worker's time zone as Postgres's `timezone(zone, …)` reads it, for
+ * every zone `resolveViewerTimeZone` reads.
+ *
+ * - An `Area/Location` name and `UTC` are the same tzdb zones in Postgres.
+ *   `Intl` has already replaced a slashless name (`CET`, `EST5EDT`, `GMT`)
+ *   with its `Area/Location` zone or `UTC`, which matters: Postgres reads a
+ *   name in its abbreviation table first, so a bare `CET` there would be a
+ *   fixed +01:00 all summer.
+ * - A fixed offset is written as a POSIX zone, whose sign is the opposite of
+ *   ISO 8601's (positive is west of Greenwich): `+05:30` becomes
+ *   `<+0530>-05:30`.
+ */
+export function postgresTimeZone(zone: string): string {
+	const offset = fixedOffsetZone(zone);
+	if (offset === undefined) return zone;
+	const west = offset.sign === "+" ? "-" : "+";
+	return `<${offset.sign}${offset.hours}${offset.minutes}>${west}${offset.hours}:${offset.minutes}`;
+}
+
+/** The worker's time zone, read as Preview reads it, spelled for Postgres. */
+export function sqlViewerTimeZone(viewerTimeZone: string | undefined): string {
+	return postgresTimeZone(resolveViewerTimeZone(viewerTimeZone));
 }

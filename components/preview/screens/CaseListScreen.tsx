@@ -148,6 +148,7 @@ import type { CalloutCommand } from "@/lib/domain/calloutCommand";
 import { resolveCaseFormContext } from "@/lib/domain/caseFormContext";
 import { STANDARD_CASE_SELECTION_MAXIMUM } from "@/lib/domain/caseSelectionLimits";
 import { hasSearchRecordTabs } from "@/lib/domain/detailTabs";
+import { UNREADABLE_VIEWER_TIME_ZONE_TITLE } from "@/lib/domain/deviceTimeZone";
 import { effectiveFilterForEmission } from "@/lib/domain/expression/simplify";
 import type { Expression } from "@/lib/domain/expression/types";
 import { walkExpressionNodes } from "@/lib/domain/expression/walk";
@@ -4529,7 +4530,7 @@ export function CaseListScreen({
 								>
 									{message("retrySearchStartingDates")}
 								</Button>
-							) : (
+							) : searchRun.openingStopped ? null : (
 								message("searchGettingReady")
 							)}
 						</p>
@@ -4727,6 +4728,12 @@ export function CaseListScreen({
 						headingLevel={1}
 						title={message("caseUnavailable")}
 						description={message("chooseAnotherCase")}
+					/>
+				) : routeCaseState.kind === "error" &&
+					routeCaseState.timeZone !== undefined ? (
+					<TimeZoneUnreadableNotice
+						headingLevel={1}
+						message={routeCaseState.message}
 					/>
 				) : routeCaseState.kind === "error" ? (
 					<CaseListEmptyNotice
@@ -5169,7 +5176,7 @@ export function CaseListScreen({
 							>
 								{message("retrySearchStartingDates")}
 							</Button>
-						) : (
+						) : searchRun.openingStopped ? null : (
 							message("searchGettingReady")
 						)}
 					</p>
@@ -5744,6 +5751,11 @@ function ResultsContent({
 		return <CasesLoading />;
 	}
 
+	/* The server cannot read the worker's time zone, which the list's dates
+	 * are read in: reading again finds the same, so it says what to change
+	 * and offers no Try again. */
+	if (state.kind === "error" && state.timeZone !== undefined)
+		return <TimeZoneUnreadableNotice message={state.message} />;
 	if (state.kind === "error") {
 		return (
 			<CasesLoadFailureNotice
@@ -6279,6 +6291,26 @@ function CasesLoadFailureNotice({
 			)}
 			tone="error"
 			action={{ label: message("tryAgain"), onClick: () => void onRetry() }}
+		/>
+	);
+}
+
+/** A read the worker's time zone decides, which the server cannot read
+ * (`caseDataBindingTypes.ts::ReadErrorResult`): what to change, with no Try
+ * again, since reading again finds the same. */
+function TimeZoneUnreadableNotice({
+	message,
+	headingLevel,
+}: {
+	readonly message: string;
+	readonly headingLevel?: 1 | 2;
+}) {
+	return (
+		<CaseListEmptyNotice
+			{...(headingLevel !== undefined && { headingLevel })}
+			title={UNREADABLE_VIEWER_TIME_ZONE_TITLE}
+			description={message}
+			tone="error"
 		/>
 	);
 }

@@ -15,11 +15,9 @@ import {
 	readLists,
 	searchOf,
 } from "../../caseList/__tests__/listReading";
+import { heldAppOf } from "../../held";
 import { matchingResolver } from "../../identity";
-import {
-	externalIdentityMap,
-	knownExplicitSearchRowsOf,
-} from "../../identityMap";
+import { externalIdentityMap } from "../../identityMap";
 
 it.each([
 	["commcare_sort", "result-order"],
@@ -75,7 +73,7 @@ it.each([
 					doc.appId,
 					externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
 				),
-				knownExplicitSearchRows: knownExplicitSearchRowsOf(doc),
+				held: heldAppOf(doc),
 			}),
 		});
 		expect(closedCodes(reading), JSON.stringify(reading.findings)).toEqual([]);
@@ -340,7 +338,7 @@ it("retains every explicit match-all row and its identity across same-app reread
 		const result = await readLists(doc, {
 			input: (base) => ({
 				...base,
-				knownExplicitSearchRows: knownExplicitSearchRowsOf(doc),
+				held: heldAppOf(doc),
 				resolver: matchingResolver(
 					doc.appId,
 					externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),

@@ -23,6 +23,8 @@
  */
 
 import { v7 as uuidv7 } from "uuid";
+import type { Platform } from "@/lib/domain/platforms";
+import { registrationReturnSearchesFromStart } from "@/lib/preview/registrationReturnSearch";
 import type {
 	PreviewSearchAnswers,
 	PreviewSearchDeviceValues,
@@ -38,6 +40,8 @@ export type PreviewSearchOutcome =
 			readonly matchCount: number;
 			readonly resultReceipt?: string;
 			readonly resultDetailReceipt?: string;
+			/** The document `resultReceipt` was kept for. */
+			readonly resultDocument?: string;
 	  }
 	| { readonly kind: "failed"; readonly reason: PreviewSearchFailure };
 
@@ -157,6 +161,10 @@ export function settleSearch(
 				...(outcome.resultDetailReceipt !== undefined && {
 					resultDetailReceipt: outcome.resultDetailReceipt,
 				}),
+				...(outcome.resultReceipt !== undefined &&
+					outcome.resultDocument !== undefined && {
+						resultDocument: outcome.resultDocument,
+					}),
 				...kept,
 			}
 		: {
@@ -179,13 +187,13 @@ export function settleSearch(
 export function recordSearchDeviceValues(
 	state: PreviewSearchState | undefined,
 	submission: string,
-	value: PreviewSearchDeviceValues["value"],
+	values: PreviewSearchDeviceValues,
 ): PreviewSearchState | undefined {
 	const attempt = searchAttemptOf(state);
 	if (attempt === undefined) return state;
 	if (attempt.submission !== submission || attempt.deviceValues !== undefined)
 		return state;
-	return { ...attempt, deviceValues: { value } };
+	return { ...attempt, deviceValues: values };
 }
 
 /** A search the device has yet to work out values for. */
@@ -224,12 +232,21 @@ export function searchesAwaitingDeviceValues(
  * off the device, since the query then finds no case of that id. Where the
  * frame ends on that search (`listed` false), its list shows no row all the
  * same (`PreviewSearchState`'s `listsNoRow`).
+ *
+ * Where the frame goes on past the search and chooses the case, on the
+ * `platform` the form was submitted on
+ * (`registrationReturnSearch.ts::registrationReturnSearchesFromStart`: Web
+ * Apps), that keyed query serves the landing alone: Web Apps
+ * clears the query's answers as it renders the menu, so a form the worker
+ * opens there runs the search again from the Search screen's starting values
+ * (`PreviewSearchState`'s `searchesFromStart`).
  */
 export function recordRegisteredCase(
 	state: PreviewSearchState | undefined,
 	caseId: string,
 	created = true,
 	listed = true,
+	platform?: Platform,
 ): PreviewSearchState {
 	const held = searchAttemptOf(state);
 	const base =
@@ -249,6 +266,10 @@ export function recordRegisteredCase(
 		...base,
 		matchCount: created ? 1 : 0,
 		registeredCaseId: caseId,
+		...(platform !== undefined &&
+			registrationReturnSearchesFromStart({ platform, created, listed }) && {
+				searchesFromStart: true as const,
+			}),
 		...(!listed && { listsNoRow: true as const }),
 	};
 }
@@ -367,14 +388,143 @@ export function searchRunPastItsList<
 	if (search.kind !== "completed") return search;
 	const answers = latestPromptAnswers(search, latest, promptKeys);
 	if (answers === undefined) return search;
+	/* The response that served the list, with the document it was kept for
+	 * and the answers it ran with, the first time history runs past it. */
+	const served =
+		search.resultReceipt !== undefined
+			? {
+					previousResultReceipt: search.resultReceipt,
+					...(search.resultDocument !== undefined && {
+						previousResultDocument: search.resultDocument,
+					}),
+					listed: {
+						answers: search.answers,
+						...(search.deviceValues !== undefined && {
+							deviceValues: search.deviceValues,
+						}),
+					},
+				}
+			: {
+					...(search.previousResultReceipt !== undefined && {
+						previousResultReceipt: search.previousResultReceipt,
+					}),
+					...(search.previousResultDocument !== undefined && {
+						previousResultDocument: search.previousResultDocument,
+					}),
+					...(search.listed !== undefined && { listed: search.listed }),
+				};
 	return {
 		kind: "completed",
 		attempt: search.attempt,
 		submission: search.submission,
 		answers,
 		matchCount: search.matchCount,
+		...served,
 		rerunPastList: true,
 	};
+}
+
+/** Which kept response of a completed search a run for an edited app
+ *  replaces: the one its forms open on (`results`), or, once history ran the
+ *  query again past its list, the one that served that list (`listed`). */
+export type StandingSearchResponse = "results" | "listed";
+
+/** One run of a standing search again for an edited app: the search, the
+ *  response it replaces and the answers that response ran with. */
+export interface StandingSearchRunAgain {
+	readonly submission: string;
+	readonly response: StandingSearchResponse;
+	readonly answers: PreviewSearchAnswers;
+}
+
+function sameAnswers(
+	left: PreviewSearchAnswers,
+	right: PreviewSearchAnswers,
+): boolean {
+	const keys = Object.keys(left);
+	return (
+		keys.length === Object.keys(right).length &&
+		keys.every((key) => Object.hasOwn(right, key) && right[key] === left[key])
+	);
+}
+
+/** The completed search `run` ran again for, as it still stands: the same
+ *  search, holding the response `run` replaces, with the answers that
+ *  response ran with. A run that settles after the search moved on (a new
+ *  Search, history running it past its list) changes nothing. */
+function searchRunAgainFor(
+	state: PreviewSearchState | undefined,
+	run: StandingSearchRunAgain,
+): Extract<PreviewSearchState, { kind: "completed" }> | undefined {
+	if (state?.kind !== "completed" || state.submission !== run.submission)
+		return undefined;
+	if (run.response === "results")
+		return !state.rerunPastList &&
+			state.resultReceipt !== undefined &&
+			sameAnswers(state.answers, run.answers)
+			? state
+			: undefined;
+	return state.rerunPastList &&
+		state.previousResultReceipt !== undefined &&
+		state.listed !== undefined &&
+		sameAnswers(state.listed.answers, run.answers)
+		? state
+		: undefined;
+}
+
+/**
+ * The search ran again for the edited app `kept.document` with the answers
+ * it stands on, and its response was kept there: the response `run` names
+ * becomes that one, and the search counts what it found. The list on show
+ * reads the same Search for the same document, so a Register action offered
+ * after an empty Search is offered exactly where this run found nothing.
+ */
+export function searchRanAgain(
+	state: PreviewSearchState | undefined,
+	run: StandingSearchRunAgain,
+	kept: {
+		readonly document: string;
+		readonly resultReceipt: string;
+		readonly matchCount: number;
+	},
+): PreviewSearchState | undefined {
+	const search = searchRunAgainFor(state, run);
+	if (search === undefined) return state;
+	const { runAgainRefused: _refused, ...rest } = search;
+	return run.response === "results"
+		? {
+				...rest,
+				resultReceipt: kept.resultReceipt,
+				resultDocument: kept.document,
+				matchCount: kept.matchCount,
+				ranAgain: true,
+			}
+		: {
+				...rest,
+				previousResultReceipt: kept.resultReceipt,
+				previousResultDocument: kept.document,
+				matchCount: kept.matchCount,
+				ranAgain: true,
+			};
+}
+
+/** The search could not run again for the edited app `document`: a form
+ *  that stands on it says `message`, with Search again, until another edit
+ *  or a new Search. */
+export function searchRunAgainRefused(
+	state: PreviewSearchState | undefined,
+	run: StandingSearchRunAgain,
+	document: string,
+	message: string,
+): PreviewSearchState | undefined {
+	const search = searchRunAgainFor(state, run);
+	if (
+		search === undefined ||
+		(search.runAgainRefused?.document === document &&
+			search.runAgainRefused.message === message)
+	)
+		return state;
+	return { ...search, runAgainRefused: { document, message } };
 }
 
 /** The answers Web Apps answers a search's query with on a step back through

@@ -1,0 +1,155 @@
+{
+	"about": [
+		"Which arguments Core evaluates: `if()` and `cond()` evaluate only the arms they select (XPathIfFunc and XPathCondFunc pass evaluateArgsFirst false to XPathFuncExpr, and their evalBody evaluates arms one at a time), `and` and `or` stop at a left operand that decides them (XPathBoolExpr.evalRaw), and every other function evaluates all its arguments first (XPathFuncExpr.evaluateArguments); `coalesce()` then evaluates its arms again while it selects one (XpathCoalesceFunc.evalBody).",
+		"`date('nope')` throws XPathTypeMismatchException wherever Core evaluates it (FunctionUtils.toDate). A row with `throws` names the exception Core's evaluation throws; any other row's `expect` is Core's result as text, a number compared within 1e-9.",
+		"`draws` is how many times the evaluation called random(), which here answers 0.25: the readings a worker's history records for the expression.",
+		"proof/native/core/BranchEvaluationRuntimeTest.java fails where Core answers otherwise; Preview's two evaluators are held to the same file (lib/preview/xpath/__tests__/branchEvaluation.test.ts)."
+	],
+	"random": 0.25,
+	"rows": [
+		{
+			"id": "if-skips-then",
+			"xpath": "if(false(), date('nope'), 'ok')",
+			"expect": "ok",
+			"draws": 0
+		},
+		{
+			"id": "if-skips-else",
+			"xpath": "if(true(), 'ok', date('nope'))",
+			"expect": "ok",
+			"draws": 0
+		},
+		{
+			"id": "if-runs-then",
+			"xpath": "if(true(), date('nope'), 'ok')",
+			"throws": "XPathTypeMismatchException",
+			"draws": 0
+		},
+		{
+			"id": "if-runs-else",
+			"xpath": "if(false(), 'ok', date('nope'))",
+			"throws": "XPathTypeMismatchException",
+			"draws": 0
+		},
+		{
+			"id": "if-draws-none-untaken",
+			"xpath": "if(false(), random(), 'ok')",
+			"expect": "ok",
+			"draws": 0
+		},
+		{
+			"id": "if-draws-taken",
+			"xpath": "if(true(), random(), 'ok')",
+			"expect": "0.25",
+			"draws": 1
+		},
+		{
+			"id": "if-nested-untaken",
+			"xpath": "if(false(), if(true(), random(), date('nope')), 'ok')",
+			"expect": "ok",
+			"draws": 0
+		},
+		{
+			"id": "cond-skips-arms",
+			"xpath": "cond(false(), date('nope'), true(), 'ok', date('nope'))",
+			"expect": "ok",
+			"draws": 0
+		},
+		{
+			"id": "cond-skips-later-predicates",
+			"xpath": "cond(true(), 'ok', date('nope') = 1, 'no', 'no')",
+			"expect": "ok",
+			"draws": 0
+		},
+		{
+			"id": "cond-runs-fallback",
+			"xpath": "cond(false(), 'no', date('nope'))",
+			"throws": "XPathTypeMismatchException",
+			"draws": 0
+		},
+		{
+			"id": "cond-runs-predicate",
+			"xpath": "cond(false(), 'no', date('nope') = 1, 'no', 'no')",
+			"throws": "XPathTypeMismatchException",
+			"draws": 0
+		},
+		{
+			"id": "cond-draws-selected",
+			"xpath": "cond(false(), random(), true(), random(), random())",
+			"expect": "0.25",
+			"draws": 1
+		},
+		{
+			"id": "and-skips-right",
+			"xpath": "string(false() and date('nope') = 1)",
+			"expect": "false",
+			"draws": 0
+		},
+		{
+			"id": "or-skips-right",
+			"xpath": "string(true() or date('nope') = 1)",
+			"expect": "true",
+			"draws": 0
+		},
+		{
+			"id": "and-runs-right",
+			"xpath": "string(true() and date('nope') = 1)",
+			"throws": "XPathTypeMismatchException",
+			"draws": 0
+		},
+		{
+			"id": "and-draws-none",
+			"xpath": "string(false() and random() < 2)",
+			"expect": "false",
+			"draws": 0
+		},
+		{
+			"id": "or-draws-right",
+			"xpath": "string(false() or random() < 2)",
+			"expect": "true",
+			"draws": 1
+		},
+		{
+			"id": "coalesce-runs-every-arm",
+			"xpath": "coalesce('first', date('nope'))",
+			"throws": "XPathTypeMismatchException",
+			"draws": 0
+		},
+		{
+			"id": "coalesce-draws-first-twice",
+			"xpath": "coalesce(random(), 'x')",
+			"expect": "0.25",
+			"draws": 2
+		},
+		{
+			"id": "coalesce-draws-later-once",
+			"xpath": "coalesce('a', random())",
+			"expect": "a",
+			"draws": 1
+		},
+		{
+			"id": "coalesce-draws-fallback-twice",
+			"xpath": "coalesce('', random())",
+			"expect": "0.25",
+			"draws": 2
+		},
+		{
+			"id": "checklist-runs-every-argument",
+			"xpath": "checklist(-1, -1, true(), date('nope'))",
+			"throws": "XPathTypeMismatchException",
+			"draws": 0
+		},
+		{
+			"id": "depend-runs-every-argument",
+			"xpath": "depend('ok', date('nope'))",
+			"throws": "XPathTypeMismatchException",
+			"draws": 0
+		},
+		{
+			"id": "concat-draws-every-argument",
+			"xpath": "string-length(concat(random(), random()))",
+			"expect": "8",
+			"draws": 2
+		}
+	]
+}

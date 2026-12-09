@@ -127,9 +127,9 @@ async function ownedProject(
  *
  * The stored CommCare HQ key is decrypted at the Cloud KMS client, the one
  * boundary of the read that is no CommCare HQ request. The seed has no KMS,
- * so for the length of this call that client's `decrypt` answers the key
- * itself, as the create tests' controlled `decrypt` does, and nothing leaves
- * the process.
+ * so for the length of this call that client initializes without credentials
+ * and its `decrypt` answers the key itself, as the create tests' controlled
+ * `decrypt` does, and nothing leaves the process.
  */
 async function bringInFixtureApp(input: {
 	readonly projectId: string;
@@ -154,7 +154,8 @@ async function bringInFixtureApp(input: {
 		id: remoteAppId,
 	}));
 	const kms = KeyManagementServiceClient.prototype;
-	const decrypt = kms.decrypt;
+	const { decrypt, initialize } = kms;
+	kms.initialize = (async () => ({})) as typeof initialize;
 	kms.decrypt = (async () => [
 		{ plaintext: Buffer.from("bring-in-seed-key", "utf8") },
 	]) as unknown as typeof decrypt;
@@ -196,6 +197,7 @@ async function bringInFixtureApp(input: {
 		});
 	} finally {
 		kms.decrypt = decrypt;
+		kms.initialize = initialize;
 	}
 }
 

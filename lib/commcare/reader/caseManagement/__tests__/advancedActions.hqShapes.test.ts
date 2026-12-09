@@ -55,6 +55,7 @@ import { planPlacements } from "../../../placement";
 import { targetWireIdentity } from "../../../wireIdentity";
 import { buildXForm } from "../../../xform/builder";
 import { namingFromHqPages } from "../../__tests__/hqPageNames";
+import { heldAppOf } from "../../held";
 import { matchingResolver } from "../../identity";
 import {
 	codesOf,
@@ -2035,7 +2036,7 @@ describe("an advanced form's loads and open actions", () => {
 			relationship: "child",
 		});
 		const outcome = await readCases(doc, {
-			input: (input) => ({ ...input, knownCaseTypes: known }),
+			input: (input) => ({ ...input, held: heldAppOf(doc) }),
 		});
 		if (outcome.whole?.kind !== "read")
 			throw new Error(JSON.stringify(findingCodes(outcome)));

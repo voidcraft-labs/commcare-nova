@@ -82,10 +82,8 @@ import {
 import { finishForms } from "./xform/afterBinding";
 import { finishText } from "./xform/prose";
 
-export { knownCaseTypesOf } from "./caseManagement/knownCaseTypes";
 export { knownFormOpenings } from "./caseManagement/openingAssignments";
-export { knownPositionedCaseOperationIdsOf } from "./caseManagement/operationOrder";
-export { knownLanguageCodesOf } from "./languages";
+export { heldAppOf } from "./held";
 export { knownUnwrittenSearchIndexingOf } from "./searchResultMode";
 export type * from "./types";
 
