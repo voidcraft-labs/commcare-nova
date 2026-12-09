@@ -1,25 +1,28 @@
-"""Load the last streamed fixture row with the pinned Core installer and XPath engine."""
+"""Load the last streamed fixture row with the pinned Core installer and XPath engine.
 
-from pathlib import Path
+Nova's archive is the ``large-device-lookup`` family
+(``proof/native/producers/emit-large-device-lookup.ts``), read from the
+products the lane's corpus carries, since a CI shard runs none of Nova's
+TypeScript.
+"""
+
 from zipfile import ZipFile
 
 from proof.core.artifacts import form_xmlns
 from proof.core.test_evaluate import restore64
+from proof.native import produce
 from proof.observe.sessions import admitted
-from proof.processes import run
+
+FAMILY = "large-device-lookup"
 
 
 def test_core_installs_a_lookup_beyond_the_former_nova_aggregate_limits(core_runner, tmp_path):
-    archive = tmp_path / "large-device-lookup.ccz"
-    log = tmp_path / "large-device-lookup.log"
-    root = Path(__file__).resolve().parents[2]
-    with log.open("wb") as output:
-        result = run(
-            ["node", "--conditions=react-server", "--import", "tsx",
-             "proof/native/producers/emit-large-device-lookup.ts", str(archive)],
-            timeout=120, cwd=root, stdout=output, stderr=output,
-        )
-    assert result == 0, log.read_text()
+    products = tmp_path / FAMILY
+    log = tmp_path / f"{FAMILY}.log"
+    failure = produce.family_product(FAMILY, products, log)
+    output = log.read_text(errors="replace")[-4000:] if log.is_file() else ""
+    assert failure is None, f"Nova's large lookup archive {failure}. Its output ({log}) ends:\n{output}"
+    archive = products / "large-device-lookup.ccz"
     with ZipFile(archive) as zipped:
         assert zipped.getinfo("suite.xml").file_size > 16 * 1024 * 1024
         name, = [name for name in zipped.namelist() if name.endswith("/forms-0.xml")]

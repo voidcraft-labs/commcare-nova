@@ -5467,7 +5467,14 @@ A family is one corpus, and each runs as one chain:
    (`python3 -m proof.native.produce`, `proof/native/produce.py`) and the
    corpus carries what they wrote as `native/`, which the session copies in
    place of producing (`NativeSession.family`), a producer's failure with its
-   output.
+   output. A test outside `proof/native` reads a family the same way
+   (`produce.family_product`), and no test starts Nova's TypeScript or a
+   `scripts/` file itself (`proof/native/test_produce.py` holds it): Nova's
+   code a test runs on what HQ made is a family that bundles it for the
+   image's Node, as `lookup-workbooks`
+   (`proof/native/producers/build-lookup-workbook-tools.mjs`) bundles the
+   assignment workbook writer, the selected-workbook reader and the Office
+   parser that `proof/hq/test_assigned_lookup_runtime.py` runs.
 2. **The HQ step** (`proof/native/steps/`) imports each export into HQ
    (`Application.from_source`) and runs the HQ classes the proof names,
    writing each regenerated artifact beside its input: `<scenario>.hq.xml`,

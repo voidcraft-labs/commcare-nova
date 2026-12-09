@@ -1,4 +1,5 @@
 # One line of `vitest run` arguments per selection. Removed before the PR heads.
+proof/corpus/__tests__/vitestWriters.test.ts proof/ci/__tests__/laneWorkflow.test.ts
 lib/commcare/reader/__tests__/targetedReadBack.test.ts
 lib/commcare/reader/__tests__/canon.test.ts lib/commcare/reader/__tests__/canonicalRowsKeepExport.test.ts lib/commcare/reader/__tests__/assemble.test.ts lib/commcare/reader/xform/__tests__/generated.test.ts
 lib/commcare/reader/caseManagement/__tests__/advancedActions.hqShapes.test.ts lib/commcare/reader/caseManagement/__tests__/operationOrder.test.ts lib/commcare/reader/caseManagement/__tests__/operationReadBack.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts

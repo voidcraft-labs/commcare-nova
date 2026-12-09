@@ -121,9 +121,15 @@ FAMILIES = {
         # The function vectors Core's answers are recorded for (FunctionVectorRuntimeTest), the golden Preview and
         # the case store are held to.
         _script("function-vectors", "emit-function-vectors.ts"),
+        # A lookup beyond the former aggregate limits in Nova's own archive, which
+        # proof/core/test_large_device_lookup.py installs in Core.
+        _script("large-device-lookup", "emit-large-device-lookup.ts"),
         _script("localization", "emit-localization-evidence.ts"),
         _script("location", "emit-location-evidence.ts"),
         _script("lookup", "emit-lookup-evidence.ts"),
+        # Nova's lookup workbook writer and readers bundled for the image's Node, which
+        # proof/hq/test_assigned_lookup_runtime.py runs on the rows and workbooks HQ makes.
+        Family("lookup-workbooks", ("node", "proof/native/producers/build-lookup-workbook-tools.mjs")),
         _script("media", "emit-media-evidence.ts"),
         _script("menu-screens", "emit-menu-screens-evidence.ts"),
         _script("navigation", "emit-navigation-evidence.ts"),
