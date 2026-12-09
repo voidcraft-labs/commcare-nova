@@ -6160,6 +6160,113 @@ describe("engine → builder → executor acceptance", () => {
 		expect(row?.properties).not.toHaveProperty("external_id");
 	});
 
+	// The own change's write through the selected case's `parent` link is a
+	// block of its own under `/data/parents`, which HQ's build appends after
+	// the authored content (`app_manager/xform.py::XForm._add_case_updates`).
+	// A Save to Case update of that parent among the questions stands before
+	// it; both are updates, which a device and HQ's server apply in submitted
+	// order (`casexml/apps/case/xform.py::order_updates`), so the parent
+	// keeps the own change's value.
+	it("keeps the own change's write through its link after a positioned update of the case the link reaches", async () => {
+		const HOUSEHOLD = "50000000-0000-0000-0000-000000000003";
+		const POSITION = testUuid("parent-positioned-update");
+		const built = acceptanceDoc(() => [
+			{
+				uuid: OP_ROOT,
+				id: "household_status",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "expression", expr: term(literal(HOUSEHOLD)) },
+				writes: [
+					{
+						property: "op_status",
+						value: term(literal("From the positioned block")),
+					},
+				],
+			} satisfies CaseOperation,
+		]);
+		const { formUuid } = built;
+		const form = built.doc.forms[formUuid];
+		const doc: BlueprintDoc = {
+			...built.doc,
+			caseTypes: (built.doc.caseTypes ?? []).map((caseType) =>
+				caseType.name === "patient"
+					? { ...caseType, parent_type: "patient" }
+					: caseType,
+			),
+			fields: {
+				...built.doc.fields,
+				[POSITION]: {
+					kind: "case_change",
+					id: "save_household",
+					uuid: POSITION,
+					operationUuid: OP_ROOT,
+				},
+			},
+			fieldParent: { ...built.doc.fieldParent, [POSITION]: formUuid },
+			fieldOrder: {
+				...built.doc.fieldOrder,
+				[formUuid]: [POSITION, ...(built.doc.fieldOrder[formUuid] ?? [])],
+			},
+			forms: {
+				...built.doc.forms,
+				[formUuid]: {
+					...form,
+					caseOperations: form.caseOperations?.map((operation) =>
+						operation.action === "own"
+							? {
+									...operation,
+									writes: [
+										...(operation.writes ?? []),
+										{
+											property: "op_status",
+											value: term(formField(built.uuids.note)),
+											via: [{ identifier: "parent" }],
+										},
+									],
+								}
+							: operation,
+					),
+				},
+			},
+		};
+		expect(
+			[...planPlacements(doc, formUuid).placements.values()].map(
+				({ placement }) => placement.kind,
+			),
+		).toEqual(["basic", "save-to-case"]);
+		const store = makeStore();
+		await store.applySchemaChange({
+			appId: APP_ID,
+			caseType: "patient",
+			caseTypeSchemas: buildCaseTypeMap(doc),
+		});
+		for (const row of [
+			{ case_id: HOUSEHOLD, case_name: "Household" },
+			{ case_id: SESSION_CASE, case_name: "Ada", parent_case_id: HOUSEHOLD },
+		])
+			await store.insert({
+				appId: APP_ID,
+				row: { ...row, case_type: "patient", status: "open", properties: {} },
+			});
+
+		const engine = engineFor(doc, formUuid);
+		engine.setValue("/data/note", "From the own change");
+		const result = await submit(doc, engine, store);
+		expect(
+			result.operations.map(({ action, executed }) => [action, executed]),
+		).toEqual([
+			["update", true],
+			["own", true],
+		]);
+		expect((await loadCase(store, HOUSEHOLD))?.properties.op_status).toBe(
+			"From the own change",
+		);
+		expect(
+			(await loadCase(store, SESSION_CASE))?.properties,
+		).not.toHaveProperty("op_status");
+	});
+
 	it.each([
 		["number", "6.25"],
 		["calendar", "2025-04-05"],
@@ -6524,6 +6631,73 @@ describe("engine → builder → executor acceptance", () => {
 					dbHandle.db,
 				);
 			expect(stored.rows).toEqual([{ case_type: finalType, status: "007" }]);
+		},
+	);
+
+	// A conditional type change to a type that declares the written property
+	// a number: the gate holds the text answer beside it (the retype ruling),
+	// and a device and HQ's server save a case change's text as written
+	// whatever the case's type (Core's `CaseXmlParser.updateCase`, HQ's
+	// `update_strategy.py::_apply_update_action`).
+	it.each(["007", "blue"])(
+		"saves the text answer %s as written beside a conditional change to a type that holds it as a number",
+		async (answer) => {
+			const built = acceptanceDoc(({ note, extra }) => [
+				{
+					uuid: OP_ROOT,
+					id: "record_outreach",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					retype: "outreach",
+					retypeCondition: eq(formField(extra), literal("change type")),
+					writes: [{ property: "op_status", value: term(formField(note)) }],
+				},
+			]);
+			const { formUuid } = built;
+			const form = built.doc.forms[formUuid];
+			const doc: BlueprintDoc = {
+				...built.doc,
+				caseTypes: [
+					...(built.doc.caseTypes ?? []),
+					{
+						name: "outreach",
+						properties: [
+							{
+								name: "op_status",
+								label: proseText("Op status"),
+								data_type: "int",
+							},
+						],
+					},
+				],
+				forms: {
+					...built.doc.forms,
+					[formUuid]: {
+						...form,
+						caseOperations: form.caseOperations?.map((operation) =>
+							operation.action === "own"
+								? { ...operation, writes: [] }
+								: operation,
+						),
+					},
+				},
+			};
+			expect(
+				runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).map(({ code }) => code),
+			).toEqual([]);
+			const store = makeStore();
+			await seedSessionCase(store, doc);
+			const engine = engineFor(doc, formUuid);
+			engine.setValue("/data/note", answer);
+			engine.setValue("/data/extra", "change type");
+			await submit(doc, engine, store);
+			const stored =
+				await sql`SELECT case_type, properties->>'op_status' AS status
+			FROM cases WHERE app_id=${APP_ID} AND case_id=${SESSION_CASE}`.execute(
+					dbHandle.db,
+				);
+			expect(stored.rows).toEqual([{ case_type: "outreach", status: answer }]);
 		},
 	);
 
