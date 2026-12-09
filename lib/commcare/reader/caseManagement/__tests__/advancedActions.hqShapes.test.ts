@@ -599,14 +599,14 @@ describe("an advanced form's loads and open actions", () => {
 		["აprobe", RUNS],
 		["ʰparent", RUNS],
 		["*", NO_WORKER],
-		["my/parent", RUNS],
+		["my/parent", NO_WORKER],
 	])(
 		"reads the chosen load's connection %j as %s, once",
 		async (identifier, entry) => {
 			// HQ's build writes the name only into the load's case list filter,
-			// `[index/<name>=…]`, which Core parses while it reads the suite: a
-			// filter no worker parses stops both installs, `*` stops both lists,
-			// and every other one runs on Web Apps.
+			// `[index/<name>=…]`: Web Apps runs a name its lexer reads as one
+			// name, and no worker runs any other (the filter does not parse, `*`
+			// stops Core's case index lookup, a longer path stops the list).
 			const { doc } = advancedFixture({
 				formType: "registration",
 				heldKind: true,

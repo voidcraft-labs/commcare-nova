@@ -86,7 +86,6 @@ import {
 	generatedBaseName,
 	planGeneratedNodes,
 } from "../../xform/generatedNodes";
-import { visitSyntax } from "../../xpath/formSyntax";
 import type { Admitted } from "../accounting";
 import { withCandidate } from "../candidate";
 import { type Claim, defineClaims, drop, refuse, take } from "../claims";
@@ -104,7 +103,6 @@ import { whereText } from "../place";
 import { readProjectionInputs } from "../projectionInputs";
 import { provisionalDocument } from "../provisional";
 import { sameXPathText } from "../syntaxCompare";
-import { readFormSyntax } from "../syntaxRead";
 import { holdsWorkerActionKey } from "../worldEntities";
 import type { DraftField } from "../xform";
 import { isAllocatedName } from "../xform/generated";
@@ -299,7 +297,7 @@ export const ADVANCED_CLAIMS = defineClaims("caseManagement.advancedActions", {
 		"schema:LoadUpdateAction.case_index",
 	),
 	/** A chosen load's index name no worker runs in the list filter HQ's build writes for it. */
-	caseIndexNameUnparsed: refuse(
+	caseIndexNameNoWorker: refuse(
 		`${F}/load-index-name-no-worker-runs-in-the-list-filter`,
 		"schema:LoadUpdateAction.case_index",
 	),
@@ -3387,15 +3385,14 @@ function readAutoSelectLoad(
  * for one it holds (`isAdvancedCaseIndexIdentifier`) and for a stored value
  * that is no text. HQ's build writes the name only into the load's list
  * filter, `[index/<reference_id>=…]`, as stored, a blank name included
- * (`entries.py::EntriesHelper.get_parent_filter_by_ref_id`), and Core parses
- * that filter when it reads the suite, before any menu shows
- * (`EntityDatum`'s constructor, `XPathReference.getPathExpr`). So no worker
- * runs a name the filter cannot parse (neither installs the app), nor `*`
- * (both stop loading the list: Core's case index lookup reads the step's name,
- * `CaseInstanceTreeElement.translateFilterExpr`). Every other name runs on
- * Web Apps: a letter only Formplayer's lexer reads, or a name the filter reads
- * as a longer path. The filter is read as HQ writes it, with the grammar on
- * Web Apps' table, which holds Android's; Core has no hashtag.
+ * (`entries.py::EntriesHelper.get_parent_filter_by_ref_id`). Core parses the
+ * filter while it reads the suite (`EntityDatum`'s constructor,
+ * `XPathReference.getPathExpr`) and runs it through its case index lookup
+ * only where the name is one name step
+ * (`CaseInstanceTreeElement.translateFilterExpr`). So Web Apps runs a name
+ * its lexer reads as one name, and no worker runs any other: a filter that
+ * does not parse stops the install, `*` stops the lookup, and a longer path
+ * stops the list at a node no case holds.
  */
 function loadIndexNameClaim(
 	index: Readonly<Record<string, unknown>>,
@@ -3403,17 +3400,9 @@ function loadIndexNameClaim(
 	const name = index.reference_id;
 	if (typeof name !== "string" || isAdvancedCaseIndexIdentifier(name))
 		return undefined;
-	const filter = readFormSyntax(
-		`instance('casedb')/casedb/case[index/${name}=instance('commcaresession')/session/data/case_id]`,
-	);
-	let runs = name !== "*" && filter.ok && filter.node !== undefined;
-	if (filter.ok && filter.node !== undefined)
-		visitSyntax(filter.node, (node) => {
-			if (node.kind === "hashtag") runs = false;
-		});
-	return runs
+	return isPortableName(name, ["web-apps"])
 		? ADVANCED_CLAIMS.caseIndexNameNotHeld
-		: ADVANCED_CLAIMS.caseIndexNameUnparsed;
+		: ADVANCED_CLAIMS.caseIndexNameNoWorker;
 }
 
 /** The index name a load's `case_index` gives the case it chooses: its

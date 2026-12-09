@@ -3024,8 +3024,8 @@
 	{
 		"id": "hq-advanced/load-index-named-with-a-longer-path",
 		"base": "hq-advanced",
-		"entry": "forms-and-case-writes/load-index-name-a-worker-runs-that-nova-does-not-hold",
-		"standing": "not-yet",
+		"entry": "forms-and-case-writes/load-index-name-no-worker-runs-in-the-list-filter",
+		"standing": "fix-in-hq",
 		"place": {
 			"kind": "form",
 			"menu": 1,

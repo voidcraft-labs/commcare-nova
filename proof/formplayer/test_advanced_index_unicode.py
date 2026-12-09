@@ -206,17 +206,18 @@ def test_web_only_georgian_advanced_connection_resolves_the_signed_worker_route(
 # writes a blank name as it is), and Core parses that filter when it reads the suite, before any menu shows
 # (``EntityDatum``'s constructor, ``XPathReference.getPathExpr``). A name the filter cannot parse stops the
 # install on both workers. ``*`` parses, and both workers stop loading the list: Core's case index lookup reads the
-# step's name, which a wildcard has none of (``CaseInstanceTreeElement.translateFilterExpr``). A name the filter
-# reads as a longer path runs, and names no connection a case holds.
+# step's name, which a wildcard has none of (``CaseInstanceTreeElement.translateFilterExpr``). A longer path is
+# evaluated case by case, and the list stops at a node no case holds.
 LOAD_INDEX_NAMES = (
     pytest.param("me\u0301trique", "install-stops", id="decomposed-accent"),
     pytest.param("1parent", "install-stops", id="digit-first"),
     pytest.param("", "install-stops", id="blank"),
-    pytest.param("*", "list-fails", id="any-connection"),
-    pytest.param("my/parent", "lists-none", id="longer-path"),
+    pytest.param("*", "lookup-stops", id="any-connection"),
+    pytest.param("my/parent", "list-stops", id="longer-path"),
 )
 LINKED_REQUISITION = "linked-requisition"
 WILDCARD_LOOKUP = 'Cannot read field "name" because "matchingExpr.steps[1].name" is null'
+MISSING_NODE = "Logic references index/my/parent which is not a valid question or value"
 
 
 def _load_index_app(state, name, *, web_apps):
@@ -243,7 +244,7 @@ def _load_index_database():
 
 @pytest.mark.reader("formplayer")
 @pytest.mark.parametrize(("name", "outcome"), LOAD_INDEX_NAMES)
-def test_formplayer_reads_a_load_index_name_only_where_its_list_filter_parses(
+def test_formplayer_stops_a_load_index_name_that_is_not_one_name(
     hq, formplayer_runner, evidence, name, outcome,
 ):
     from proof.formplayer.webapps import FormplayerRefused
@@ -270,17 +271,14 @@ def test_formplayer_reads_a_load_index_name_only_where_its_list_filter_parses(
             assert screen_kind(clinic) == "entities", clinic
             requisition = web.navigate([*map(str, clinic["selections"]), PARENT])
             evidence("load-index-name-list", {"name": name, "reply": requisition})
-            if outcome == "list-fails":
-                assert requisition.get("status") == "error", requisition
-                assert WILDCARD_LOOKUP in requisition.get("exception", ""), requisition
-                return
-            assert screen_kind(requisition) == "entities", requisition
-            assert requisition["entities"] == [], requisition
+            assert requisition.get("status") == "error", requisition
+            stopped = WILDCARD_LOOKUP if outcome == "lookup-stops" else MISSING_NODE
+            assert stopped in requisition.get("exception", ""), requisition
 
 
 @pytest.mark.reader("android")
 @pytest.mark.parametrize(("name", "outcome"), LOAD_INDEX_NAMES)
-def test_installed_android_reads_a_load_index_name_only_where_its_list_filter_parses(hq, evidence, name, outcome):
+def test_installed_android_stops_a_load_index_name_that_is_not_one_name(hq, evidence, name, outcome):
     from proof.android import observe
     from proof.android.client import AndroidReaderError
     from proof.observe.record import Blobs
@@ -298,7 +296,7 @@ def test_installed_android_reads_a_load_index_name_only_where_its_list_filter_pa
             except AndroidReaderError as stopped:
                 # The device's list loader runs off the main thread, and a failure there ends the reader's JVM.
                 evidence("load-index-name-android-stopped", {"name": name, "error": str(stopped)[-4000:]})
-                assert outcome == "list-fails", stopped
+                assert outcome == "lookup-stops", stopped
                 assert "Loading entities failed" in str(stopped), stopped
                 assert WILDCARD_LOOKUP in str(stopped), stopped
                 return
@@ -307,9 +305,13 @@ def test_installed_android_reads_a_load_index_name_only_where_its_list_filter_pa
                 "name": name, "install": observed.get("install"), "invalidResource": observed.get("invalidResource"),
                 "walk": observed.get("walks", {}).get("m1-f2"),
             })
-            assert outcome != "list-fails", observed
-            if outcome == "lists-none":
+            assert outcome != "lookup-stops", observed
+            if outcome == "list-stops":
                 assert observed["install"] == "Installed", observed
+                alerts = [step["alert"] for step in observed["walks"]["m1-f2"]["steps"] if step.get("alert")]
+                assert any(
+                    alert["title"] == "List failed to load" and MISSING_NODE in alert["msg"] for alert in alerts
+                ), alerts
                 return
             assert observed["install"] == "InvalidResource", observed
             message = observed["invalidResource"]["message"]

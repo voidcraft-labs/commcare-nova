@@ -6559,14 +6559,14 @@
 		"id": "forms-and-case-writes/load-index-name-no-worker-runs-in-the-list-filter",
 		"area": "forms-and-case-writes",
 		"section": "Advanced form actions",
-		"item": "`LoadUpdateAction.case_index.reference_id` on a chosen load linked to the load before it, where no worker runs the case list filter HQ's build writes for it, `[index/<reference_id>=…]`: a name the filter cannot parse (a blank name, one starting with a digit or holding a space, or a letter neither worker's XPath lexer reads, such as a decomposed accent), or `*`",
+		"item": "`LoadUpdateAction.case_index.reference_id` on a chosen load linked to the load before it that Formplayer's XPath lexer does not read as one name, so no worker runs the case list filter HQ's build writes for it, `[index/<reference_id>=…]`: a blank name, one starting with a digit or holding a space, a letter neither worker's lexer reads such as a decomposed accent, `*`, or a path such as `my/parent`",
 		"surfaceKeys": [
 			"schema:LoadUpdateAction.case_index",
 			"schema:CaseIndex.reference_id"
 		],
 		"valueClass": "load-index-name-no-worker-runs-in-the-list-filter",
 		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: broken at runtime. HQ's build writes the name only into the load's case list filter, as stored, a blank name included (`entries.py::EntriesHelper.get_parent_filter_by_ref_id`), and Core parses that filter while it reads the suite, before any menu shows (`EntityDatum`, `XPathReference.getPathExpr`): with a name the filter cannot parse, neither Web Apps nor Android installs the app. With `*`, both install it and stop loading the list, because Core's case index lookup reads the step's name, which a wildcard does not have (`CaseInstanceTreeElement.translateFilterExpr`). Walked on both (`proof/formplayer/test_advanced_index_unicode.py::test_formplayer_reads_a_load_index_name_only_where_its_list_filter_parses`, `::test_installed_android_reads_a_load_index_name_only_where_its_list_filter_parses`).",
+		"dispositionCell": "**REFUSED**: broken at runtime. HQ's build writes the name only into the load's case list filter, as stored, a blank name included (`entries.py::EntriesHelper.get_parent_filter_by_ref_id`). Core parses that filter while it reads the suite (`EntityDatum`, `XPathReference.getPathExpr`) and takes it through its case index lookup only where the name is one name step (`CaseInstanceTreeElement.translateFilterExpr`). A filter that does not parse stops the install on Web Apps and Android; `*` stops that lookup on both, since a wildcard step has no name; a longer path is read case by case and stops the list on both at a node no case holds (`proof/formplayer/test_advanced_index_unicode.py::test_formplayer_stops_a_load_index_name_that_is_not_one_name`, `::test_installed_android_stops_a_load_index_name_that_is_not_one_name`).",
 		"subject": "advanced-forms",
 		"reasons": [
 			{
@@ -6588,14 +6588,14 @@
 		"id": "forms-and-case-writes/load-index-name-a-worker-runs-that-nova-does-not-hold",
 		"area": "forms-and-case-writes",
 		"section": "Advanced form actions",
-		"item": "`LoadUpdateAction.case_index.reference_id` on a chosen load linked to the load before it, outside the name alphabet both workers read, where Web Apps runs the case list filter HQ's build writes for it: a letter only Formplayer's lexer reads, such as `აprobe`, or a name the filter reads as a longer path, such as `my/parent`",
+		"item": "`LoadUpdateAction.case_index.reference_id` on a chosen load linked to the load before it that Formplayer's XPath lexer reads as one name and Nova does not hold: a letter only Formplayer's lexer reads, such as `აprobe`",
 		"surfaceKeys": [
 			"schema:LoadUpdateAction.case_index",
 			"schema:CaseIndex.reference_id"
 		],
 		"valueClass": "load-index-name-a-worker-runs-that-nova-does-not-hold",
 		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: Web Apps lists the cases the filter names: the chosen case's children through a Georgian name (`proof/formplayer/test_advanced_index_unicode.py::test_web_only_georgian_advanced_connection_resolves_the_signed_worker_route`), and none through `my/parent`, a path no connection holds (`::test_formplayer_reads_a_load_index_name_only_where_its_list_filter_parses`). Android installs a filter whose letters its lexer reads (`::test_installed_android_reads_a_load_index_name_only_where_its_list_filter_parses` for `my/parent`); at the supported floor, API 23, its lexer lacks letters Formplayer's reads (`proof/android/lookup_names/runtimes.json`), and Core parses the filter while it reads the suite, so such an app does not install there. Nova's connection names hold only the alphabet both workers read (`caseOperationIdentifiers.ts::isAdvancedCaseIndexIdentifier`).",
+		"dispositionCell": "**HELD-NEW**: Web Apps lists the chosen case's children through the name (`proof/formplayer/test_advanced_index_unicode.py::test_web_only_georgian_advanced_connection_resolves_the_signed_worker_route`). Android at the supported floor, API 23, has a lexer that lacks letters Formplayer's reads (`proof/android/lookup_names/runtimes.json`), and Core parses the filter while it reads the suite (`EntityDatum`, `XPathReference.getPathExpr`), so such an app does not install there. Nova's connection names hold only the alphabet both workers read (`caseOperationIdentifiers.ts::isAdvancedCaseIndexIdentifier`).",
 		"subject": "advanced-forms",
 		"owner": "forms-and-case-management",
 		"platforms": {

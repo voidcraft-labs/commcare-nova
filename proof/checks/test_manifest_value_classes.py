@@ -9413,9 +9413,9 @@ def _held_new():
             accepted("app", opened("my-parent"), reference, f"{opens}/0/case_indices/0/reference_id"),
             accepted("app", load_indexed("mét·rique"), reference, f"{loads}/1/case_index/reference_id"),
         ),
-        # A chosen load's name reaches only its list filter, ``[index/<name>=…]``, which Core parses as it reads
-        # the suite: a filter that is no expression stops both installs, ``*`` stops both lists, and every other
-        # one runs on Web Apps.
+        # A chosen load's name reaches only its list filter, ``[index/<name>=…]``: Web Apps runs a name its lexer
+        # reads as one name, and no worker runs any other (the filter does not parse, ``*`` stops Core's case index
+        # lookup, a longer path stops the list).
         "forms-and-case-writes/load-index-name-no-worker-runs-in-the-list-filter": (
             refused("app", load_indexed("me\u0301trique"), reference, load_reference),
             refused("app", load_indexed("mét·rique"), reference, load_reference),
@@ -9423,21 +9423,21 @@ def _held_new():
             refused("app", load_indexed(""), reference, load_reference),
             refused("app", load_indexed("my parent"), reference, load_reference),
             refused("app", load_indexed("*"), reference, load_reference),
+            refused("app", load_indexed("my/parent"), reference, load_reference),
             accepted("app", load_indexed("my-parent"), reference, load_reference),
             accepted("app", load_indexed("métrique"), reference, load_reference),
             accepted("app", load_indexed("აprobe"), reference, load_reference),
-            accepted("app", load_indexed("my/parent"), reference, load_reference),
             accepted("app", opened("me\u0301trique"), reference, f"{opens}/0/case_indices/0/reference_id"),
         ),
         "forms-and-case-writes/load-index-name-a-worker-runs-that-nova-does-not-hold": (
             refused("app", load_indexed("აprobe"), reference, load_reference),
             refused("app", load_indexed("ʰparent"), reference, load_reference),
-            refused("app", load_indexed("my/parent"), reference, load_reference),
-            accepted("app", load_indexed("*"), reference, load_reference),
             accepted("app", load_indexed("my-parent"), reference, load_reference),
             accepted("app", load_indexed("Ωprobe"), reference, load_reference),
             accepted("app", load_indexed("1parent"), reference, load_reference),
             accepted("app", load_indexed("me\u0301trique"), reference, load_reference),
+            accepted("app", load_indexed("*"), reference, load_reference),
+            accepted("app", load_indexed("my/parent"), reference, load_reference),
             accepted("app", opened("აprobe", index_tag="open_other"), reference, f"{opens}/0/case_indices/0/reference_id"),
         ),
         "case-search/prompt-key-outside-nova-s-name-grammar": (
