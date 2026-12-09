@@ -829,11 +829,13 @@ describe("PostgresCaseStore — atomic case schema changes", () => {
 			.where("app_id", "=", APP_ID)
 			.orderBy("case_name")
 			.execute();
+		// Back under a decimal, text that spells a number as the decimal reads
+		// it is that number again; other text keeps its spelling.
 		expect(rows.map(({ properties }) => properties.weight)).toEqual([
-			"43.0",
-			"1.0E7",
-			"1.0E21",
-			"7.25",
+			43,
+			10_000_000,
+			1e21,
+			7.25,
 			"7",
 			"007",
 			" 7 ",

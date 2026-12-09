@@ -14,6 +14,7 @@ import {
 	resolveDeviceTimeZone,
 	unknownDeviceTimeZoneMessage,
 } from "@/lib/domain/deviceTimeZone";
+import type { Expression } from "@/lib/domain/expression";
 import {
 	datetimeCoerce,
 	eq,
@@ -83,6 +84,18 @@ function previewText(zone: string, instant: string, pattern: string): unknown {
 		datetimeCoerce(term(literal(instant))),
 		pattern,
 	);
+	const key = `${instant}|${pattern}`;
+	const xpath = printedForDevice.get(key) ?? printForDevice(expression);
+	printedForDevice.set(key, xpath);
+	return evaluateInDeviceZone(device, () =>
+		evaluate(xpath, EMPTY_PREVIEW_CONTEXT),
+	);
+}
+
+const printedForDevice = new Map<string, string>();
+
+/** `expression` printed as a device reads a Hidden Value's calculation. */
+function printForDevice(expression: Expression): string {
 	const uuid = testUuid("viewer-zone-shown");
 	const doc = buildDoc({
 		modules: [
@@ -107,13 +120,10 @@ function previewText(zone: string, instant: string, pattern: string): unknown {
 	);
 	if (types === undefined)
 		throw new Error("The Hidden Value fixture has no calculation slot.");
-	const xpath = serializeWire(toWire(expression, { target: "xform", types }), {
+	return serializeWire(toWire(expression, { target: "xform", types }), {
 		target: "xform",
 		constraint: false,
 	}).text;
-	return evaluateInDeviceZone(device, () =>
-		evaluate(xpath, EMPTY_PREVIEW_CONTEXT),
-	);
 }
 
 const WINTER = "2026-03-01T02:30:00Z";
@@ -203,6 +213,9 @@ describe("the worker's time zone in SQL", () => {
 				).toEqual([caseId]);
 			}
 		},
+		// Each zone writes two cases and reads them back through two SQL
+		// filters, on the shared database the other suites use.
+		30_000,
 	);
 
 	test("refuses a zone Preview cannot read, with Preview's words", ({ db }) => {
