@@ -32,18 +32,17 @@ export function resolveDeviceTimeZone(
 		: undefined;
 }
 
-/** A fixed-offset zone id as `Intl` names it, `+05:30` or `-03:00`: the
- * sign (east of UTC is `+`, as ISO 8601 writes it) and the offset in hours
- * and minutes. Anything else is no fixed offset. */
-export function fixedOffsetZone(
-	zone: string,
-):
-	| {
-			readonly sign: "+" | "-";
-			readonly hours: string;
-			readonly minutes: string;
-	  }
-	| undefined {
+/** A fixed offset's parts: the sign (east of UTC is `+`, as ISO 8601
+ * writes it) and the offset in hours and minutes. */
+export interface FixedOffset {
+	readonly sign: "+" | "-";
+	readonly hours: string;
+	readonly minutes: string;
+}
+
+/** A fixed-offset zone id as `Intl` names it, `+05:30` or `-03:00`.
+ * Anything else is no fixed offset. */
+export function fixedOffsetZone(zone: string): FixedOffset | undefined {
 	if (zone.length !== 6 || zone[3] !== ":") return undefined;
 	const sign = zone[0];
 	if (sign !== "+" && sign !== "-") return undefined;

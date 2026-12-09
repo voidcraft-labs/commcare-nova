@@ -692,16 +692,15 @@ describe("compileExpression — round-trip — today / now", () => {
 			const instant = clock[0].instant;
 			// These two viewer zones are 25 hours apart, so at least one
 			// disagrees with UTC at every time of day, without a clock mock.
+			// A fixed offset is the worker's zone too; no zone is UTC. A zone
+			// no reader can read refuses (`viewerTimeZone.postgres.test.ts`).
 			for (const viewerZone of [
 				"Pacific/Kiritimati",
 				"Pacific/Pago_Pago",
 				undefined,
-				"Not/AZone",
 				"+05:30",
 			]) {
-				const validZone = viewerZone?.startsWith("Pacific/")
-					? viewerZone
-					: "UTC";
+				const validZone = viewerZone ?? "UTC";
 				const parts = new Intl.DateTimeFormat("en-US", {
 					timeZone: validZone,
 					year: "numeric",

@@ -5,6 +5,10 @@
 // with the wrong sign, as a fixed abbreviation, or as UTC gives another day.
 import { sql } from "kysely";
 import { describe } from "vitest";
+import { testUuid } from "@/__tests__/helpers/uuid";
+import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { toWire } from "@/lib/commcare/xpath/wire/fromExpression";
+import { serializeWire } from "@/lib/commcare/xpath/wire/serialize";
 import type { CaseType } from "@/lib/domain";
 import {
 	resolveDeviceTimeZone,
@@ -18,6 +22,7 @@ import {
 	prop,
 	term,
 } from "@/lib/domain/expression/builders";
+import { slotContext } from "@/lib/domain/expression/context";
 import { proseText } from "@/lib/domain/prose";
 import { evaluateInDeviceZone } from "@/lib/preview/xpath/coreDays";
 import { evaluate } from "@/lib/preview/xpath/evaluator";
@@ -68,13 +73,46 @@ const EMPTY_PREVIEW_CONTEXT: EvalContext = {
 	position: 1,
 };
 
-/** What Preview's form engine gives `format-date(instant, pattern)` in the
- * zone the browser reports. */
+/** What Preview's form engine gives the same `format-date` of `instant`, in
+ * the zone the browser reports: the expression printed as a device reads it
+ * (a Hidden Value's calculation), evaluated by Preview's XPath engine. */
 function previewText(zone: string, instant: string, pattern: string): unknown {
 	const device = resolveDeviceTimeZone(zone);
 	if (device === undefined) throw new Error(`Preview cannot read ${zone}.`);
+	const expression = formatDate(
+		datetimeCoerce(term(literal(instant))),
+		pattern,
+	);
+	const uuid = testUuid("viewer-zone-shown");
+	const doc = buildDoc({
+		modules: [
+			{
+				name: "Records",
+				forms: [
+					{
+						name: "Collect",
+						type: "survey",
+						fields: [
+							f({ uuid, id: "shown", kind: "hidden", calculate: expression }),
+						],
+					},
+				],
+			},
+		],
+	});
+	const types = slotContext(
+		doc,
+		{ entity: "field", uuid, slot: "calculate" },
+		new Map(),
+	);
+	if (types === undefined)
+		throw new Error("The Hidden Value fixture has no calculation slot.");
+	const xpath = serializeWire(toWire(expression, { target: "xform", types }), {
+		target: "xform",
+		constraint: false,
+	}).text;
 	return evaluateInDeviceZone(device, () =>
-		evaluate(`format-date('${instant}', '${pattern}')`, EMPTY_PREVIEW_CONTEXT),
+		evaluate(xpath, EMPTY_PREVIEW_CONTEXT),
 	);
 }
 
