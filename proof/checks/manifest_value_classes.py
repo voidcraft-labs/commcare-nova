@@ -10941,7 +10941,8 @@ def worker_record_key(use, manifest):
     ``usercase_update``'s ``update``, or of a load auto-selected by ``usercase``'s ``case_properties``, that HQ's
     build writes and the worker's case keeps as no property of its own (``case_property_grammar.py::
     worker_action_key_refused``), and a row of a ``commcare-user`` SaveToCase node's own ``case/update`` the same
-    holds of (``worker_block_row_refused``; HQ's build checks no block's keys)."""
+    holds of (``worker_block_row_refused``; HQ's build checks no block's keys), except the block's ``case_type`` row
+    (``worker_record_retype``)."""
     at = _json(use)
     if at is not None:
         form = at.nearest(*FORMS)
@@ -10957,6 +10958,13 @@ def worker_record_key(use, manifest):
         else:
             return False
         return any("/" not in key and worker_action_key_refused(key) for key in (keys or {}))
+    name = _worker_block_row_name(use)
+    return name if name is None or name is False else name != "case_type" and worker_block_row_refused(name)
+
+
+def _worker_block_row_name(use):
+    """The name of the row ``use`` is of a ``commcare-user`` SaveToCase node's own ``case/update``; False where it is
+    no such row, None where the form says nothing of it."""
     form, element = _data_node(use)
     if form is None:
         return None
@@ -10971,7 +10979,15 @@ def worker_record_key(use, manifest):
         return False
     if held[1].get(f"{{{VELLUM}}}case_type") != "commcare-user":
         return False
-    return worker_block_row_refused(_local(element))
+    return _local(element)
+
+
+def worker_record_retype(use, manifest):
+    """``questions/a-savetocase-retype-of-the-worker-s-record``: the ``case_type`` row of a ``commcare-user``
+    SaveToCase node's own ``case/update``. HQ's next save of the mobile worker finds no ``commcare-user`` record for
+    them and makes a second one (``sync_usercase.py::_get_sync_usercase_helper``)."""
+    name = _worker_block_row_name(use)
+    return name if name is None or name is False else name == "case_type"
 
 
 def authored_meta_block(use, manifest):
@@ -18077,6 +18093,7 @@ VALUE_CLASSES = {
     "questions/constraint-on-savetocase-case-leaves": constraint_in_save_to_case,
     "questions/create-case-id-live-calculate-outside-a-repeat": live_create_id,
     "questions/close-the-worker-record-in-save-to-case": save_to_case_closes_worker_record,
+    "questions/a-savetocase-retype-of-the-worker-s-record": worker_record_retype,
     "questions/savetocase-create-close-or-link-of-commcare-user-or-type-user": reserved_save_to_case_type,
     "questions/bind-calculate-on-a-visible-question": calculate_on_shown_question,
     "questions/bind-on-an-attribute-path-not-owned-by-a-plugin-savetocase-model": attribute_bind_no_plugin_owns,

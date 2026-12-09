@@ -580,6 +580,8 @@ export const FIX_IN_HQ_ENTRY_SENTENCES: Readonly<Record<string, string>> = {
 	// settings open; a group with no name stops the settings from opening).
 	"case-search/search-group-layout-unreadable":
 		"CommCare HQ can't build this Search group, or its Case Search editor can't keep it. Where this menu's Case Search settings open in CommCare HQ, you can add a search field and remove it again, and CommCare HQ names each group afresh. Save there, then bring the app in again.",
+	"questions/a-savetocase-retype-of-the-worker-s-record":
+		"A Save to Case question here gives the worker's own record a new case type. The next time the mobile worker is saved, CommCare HQ makes them a new, empty record, and what this form saved stays on the old one. In CommCare HQ, you can remove the case_type update from this Save to Case question.",
 	"menus-and-case-lists/first-menu-registration-return-without-a-compatible-case":
 		"After the form offered from this case list is sent, CommCare stops with an error, because the return reads the first menu's case and the form never has one. In CommCare HQ, you can give this menu and the registration form the first menu's case type, or move this menu out from under the first menu.",
 	"forms-and-case-writes/typed-hidden-clock-cannot-convert-in-commcare":

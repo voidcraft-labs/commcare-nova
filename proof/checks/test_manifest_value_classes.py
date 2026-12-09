@@ -8032,7 +8032,7 @@ def _data_binds_and_itext():
         ),
         "forms-and-case-writes/a-write-of-the-worker-s-record-to-a-key-no-worker-property-takes": (
             accepted("form", worker_block, node, f"{worker_row}external_id[1]"),
-            refused("form", worker_block, node, f"{worker_row}case_type[1]"),  # the sync writes the case's type
+            accepted("form", worker_block, node, f"{worker_row}case_type[1]"),  # the retype's own class
             # HQ's server and Core keep the status leaf as a value of the case (eab3f92a).
             accepted("form", worker_block, node, f"{worker_row}status[1]"),
             accepted("form", worker_block, node, f"{worker_row}date_opened[1]"),  # Core's opening day (03a16f7e)
@@ -8057,6 +8057,12 @@ def _data_binds_and_itext():
             accepted("app", worker_update("status"), "schema:UpdateCaseAction.update", usercase_map),  # the bar's
             accepted("app", worker_load("user_type"), "schema:LoadUpdateAction.case_properties", load_map),
             accepted("app", worker_load("team"), "schema:LoadUpdateAction.case_properties", load_map),
+        ),
+        "questions/a-savetocase-retype-of-the-worker-s-record": (
+            refused("form", worker_block, node, f"{worker_row}case_type[1]"),  # the next user sync makes a second
+            accepted("form", worker_block, node, f"{worker_row}name[1]"),
+            accepted("form", worker_block, node, f"{worker_row}closed[1]"),
+            accepted("form", worker_block, node, patient_row),  # another case's block
         ),
         "questions/savetocase-update-key-nova-reserves-for-a-case-s-own-facts": (
             refused("form", reserved, node, f"{update_row}status[1]"),
