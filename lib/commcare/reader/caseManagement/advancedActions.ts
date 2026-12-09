@@ -43,7 +43,6 @@ import {
 	advancedKindBlockers,
 	advancedMenuChainIndex,
 } from "@/lib/domain/advancedModule";
-import { caseTypesWithRelations } from "@/lib/domain/appCaseRelations";
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
 import { advancedCasePropertyNeedsAndroid } from "@/lib/domain/casePropertyName";
 import {
@@ -3893,9 +3892,11 @@ export function writeAdvancedChains(ctx: ReadContext): void {
  * cannot change the selector of an app made in CommCare HQ, and it returns the menu holding it.
  *
  * The link is read off the print of the menu's forms (`advancedFormLoads`: each form's own load
- * and the index it follows from the load before it), as the reader reads it. The row takes a
- * menu only where holding the link leaves the case relations the app's catalog gives each type
- * (`caseTypesWithRelations`) as they were, so the checker reads both members alike.
+ * and the index it follows from the load before it), as the reader reads it. Holding it leaves
+ * the relation the menu gives the app's catalog as it was, so the checker reads both members
+ * alike: an emitted advanced menu names the index its loads follow either way, and a held
+ * advanced menu something keeps basic names its link, so the row takes one only where that is
+ * the `parent` it named without one.
  */
 export function advancedParentLinksAsRead(doc: BlueprintDoc): BlueprintDoc {
 	let next = doc;
@@ -3913,12 +3914,10 @@ export function advancedParentLinksAsRead(doc: BlueprintDoc): BlueprintDoc {
 		if (parentType === undefined) continue;
 		let identifier: string | undefined;
 		let agree = true;
+		let emitted = false;
 		try {
-			if (
-				module.heldKind !== "advanced" &&
-				emittedModuleKind(next, moduleUuid) !== "advanced"
-			)
-				continue;
+			emitted = emittedModuleKind(next, moduleUuid) === "advanced";
+			if (module.heldKind !== "advanced" && !emitted) continue;
 			for (const formUuid of next.formOrder[moduleUuid] ?? []) {
 				const chain = advancedFormLoads(next, formUuid).filter(
 					(load) => !load.worker,
@@ -3950,17 +3949,16 @@ export function advancedParentLinksAsRead(doc: BlueprintDoc): BlueprintDoc {
 			parentType,
 		);
 		if (derived.kind !== "one" || derived.identifier !== identifier) continue;
+		// The menu's relation names the index its loads follow where it is
+		// emitted advanced, held link or not (`appCaseRelations.ts`
+		// `parentSelectionIndex`); a held advanced menu something keeps basic
+		// names its held link, which here is the `parent` it named before.
+		if (!emitted && identifier !== "parent") continue;
 		const link = { parentUuid, identifier };
-		const candidate = withCandidate(next, (draft) => {
+		next = withCandidate(next, (draft) => {
 			const menu = draft.modules[moduleUuid];
 			if (menu !== undefined) menu.parentCaseLink = link;
 		});
-		if (
-			JSON.stringify(caseTypesWithRelations(candidate)) !==
-			JSON.stringify(caseTypesWithRelations(next))
-		)
-			continue;
-		next = candidate;
 	}
 	return next;
 }
