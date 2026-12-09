@@ -23,6 +23,11 @@ export type Expectation =
 			 * and a choice alone, never the text of a number or a date
 			 * (`ruleSets.ts::isWriteAssignable`'s allowance into text). */
 			readonly identifierText?: true;
+			/** A write in a block whose own type change may leave its case
+			 * under a type that declares the property a number beside one
+			 * that holds it as text (`caseTypeFormula.ts::
+			 * textHeldBesideNumber`): a text value keeps its text on each. */
+			readonly textBesideNumber?: true;
 	  }
 	/** A repeat's count: a whole number, `int` or a read of a single select
 	 * whose inline choices are whole numbers (`typeChecker.ts::repeatCountErrors`). */

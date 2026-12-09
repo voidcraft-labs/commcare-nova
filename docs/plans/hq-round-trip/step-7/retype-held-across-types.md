@@ -74,5 +74,5 @@ Unit and Postgres tests: `lib/commcare/reader/caseManagement/__tests__/typeChang
 The changes held across types today (`changesHeldAcrossUnlikeDeclarations`, under
 `questions/a-change-of-a-case-that-may-hold-several-types-writing-a-property-they-declare-unlike`)
 need their own walks before that row closes: a change after a conditional or calculated type change,
-a met type's text beside a number, and Case Management's own change where the other type declares the
+a text write in such a type change's own block (held since 2026-12-10), a met type's text beside a number, and Case Management's own change where the other type declares the
 property as another kind.

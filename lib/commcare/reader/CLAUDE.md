@@ -1131,7 +1131,11 @@ A change that holds one removes its line.
   changesHeldAcrossUnlikeDeclarations`: a met change where two of its types declare a property it
   writes unlike (text beside a number); a change the gate holds by `writesFitCaseTypes`'
   `possibleTypes` beyond the met types (after a conditional or calculated type change, or a
-  menu's several types); and Case Management's own change after
+  menu's several types); a text write in the block of a conditional or calculated type change
+  itself, to a property a type it may give declares a number (`lib/domain/caseTypeFormula.ts::
+  textHeldBesideNumber`, which the write's own slot and the field-kind rule both read; a reading
+  relearns types from writers and joins the block's text answer with any number writer as text,
+  so it meets this one only in a Nova document's declarations); and Case Management's own change after
   a keyed create of another type that declares a property the own change writes as another kind.
   The gate holds each as the 2026-12-08 retype ruling asks (`caseManagement/__tests__/
   typeChangeMet.test.ts`).

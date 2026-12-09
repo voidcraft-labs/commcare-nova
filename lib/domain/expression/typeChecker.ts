@@ -15,6 +15,7 @@ import {
 import {
 	CASTING_PROPERTY_TYPES,
 	type CasePropertyDataType,
+	NUMERIC_DATA_TYPES,
 } from "../casePropertyTypes";
 import { caseDataTypeForFieldKind } from "../caseTypes";
 import { reachedPropertyType } from "../columnRelation";
@@ -1262,6 +1263,7 @@ export function checkExpression(
 			expectation.destinations,
 			errors,
 			expectation.identifierText === true,
+			expectation.textBesideNumber === true,
 		);
 	const capture = captureAnswerRefusal(expression, ctx);
 	if (capture !== undefined) errors.push(capture);
@@ -5676,6 +5678,7 @@ function assignmentErrors(
 	destinations: readonly CasePropertyDataType[],
 	errors: CheckError[],
 	identifierText: boolean,
+	textBesideNumber: boolean,
 ): void {
 	const nullPath = assignmentNullLiteralPath(expression, []);
 	if (nullPath !== undefined)
@@ -5712,7 +5715,15 @@ function assignmentErrors(
 			answerKind === undefined || answerKind === "hidden"
 				? undefined
 				: caseDataTypeForFieldKind(answerKind);
-		for (const destination of new Set(destinations))
+		for (const destination of new Set(destinations)) {
+			// Text beside a number keeps its text on each type
+			// (`caseTypeFormula.ts::textHeldBesideNumber`).
+			if (
+				textBesideNumber &&
+				type === "text" &&
+				NUMERIC_DATA_TYPES.has(destination)
+			)
+				continue;
 			if (
 				identifierText
 					? !isValueStorageAssignable(type, destination)
@@ -5729,6 +5740,7 @@ function assignmentErrors(
 					code: "expected-value",
 					message: `Value branch resolves to '${describe(type)}', which cannot be stored as '${destination}'. Assignment compatibility follows storage representation, not comparison compatibility.`,
 				});
+		}
 	});
 }
 

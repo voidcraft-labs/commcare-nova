@@ -356,9 +356,10 @@ describe("a change of the chosen case after a create that may name it as another
 	// types). A type that declares the property nowhere takes the write's
 	// own declaration in the catalog
 	// (`caseOperationMutations.ts::caseOperationCatalogMutations`), and the
-	// whole gate admits it. A type that declares it a number refuses a text
-	// answer in the retyping block itself, as it does without a retype
-	// (`FIELD_KIND_PROPERTY_TYPE_MISMATCH`); see the same-block note below.
+	// whole gate admits it. A type that declares it a number beside one that
+	// holds it as text keeps the block's text answer as written, as a later
+	// change's (`caseTypeFormula.ts::textHeldBesideNumber`); see the
+	// same-block note below.
 	function retyped(declared: Parameters<typeof app>[1]) {
 		const base = app([own], declared);
 		const retyping = later({
@@ -404,8 +405,16 @@ describe("a change of the chosen case after a create that may name it as another
 		});
 	});
 
-	it("refuses a text write beside a conditional retype to a type that declares the property a number", () => {
-		const { doc } = retyped({ data_type: "int" });
+	it("holds a text write beside a conditional retype to a type that declares the property a number, and names it not yet", () => {
+		const { doc, retyping } = retyped({ data_type: "int" });
+		expect(
+			runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).map(({ code }) => code),
+		).toEqual([]);
+		expect(unlike(doc)).toEqual([retyping.uuid]);
+	});
+
+	it("still refuses a text write beside a conditional retype to a type that declares the property a date", () => {
+		const { doc } = retyped({ data_type: "date" });
 		expect(
 			runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).map(({ code }) => code),
 		).toEqual(["FIELD_KIND_PROPERTY_TYPE_MISMATCH"]);
@@ -597,20 +606,91 @@ describe("a change of a case that may hold several types, beyond the met types",
 		expect(unlike(doc)).toEqual([]);
 	});
 
-	// Today's gate: a write in the same block as a type change that may give
-	// a type declaring the property a number is typed by that type, so the
-	// operation's own expression check refuses a text answer, as the field's
-	// own rule does for the conditional spelling
-	// (`FIELD_KIND_PROPERTY_TYPE_MISMATCH`, above), while a later change of a
-	// case a conditional type change may have retyped is held (the describe
-	// above). Both leave the case under either type with the text as written.
-	// Whether the 2026-12-08 retype ruling holds a write in the retyping
-	// block itself is not decided; these two tests record the gate as it is,
-	// not a refusal the ruling asks for.
-	it("refuses a text write whose type change may choose a type that declares the property a number", () => {
+	// A text write in the same block as a type change that may leave the
+	// case under a type declaring the property a number, beside one that
+	// holds it as text, is held as the 2026-12-08 retype ruling holds a later
+	// change's (decided 2026-12-10): the operation's own expression check
+	// (`CASE_OPERATION_EXPRESSION_TYPE`) and the field's rule for the
+	// conditional spelling (`FIELD_KIND_PROPERTY_TYPE_MISMATCH`, above) both
+	// let its text through (`caseTypeFormula.ts::textHeldBesideNumber`), and
+	// the gate names the block among the changes no walk shows.
+	it("holds a text write whose type change may choose a type that declares the property a number, and names it not yet", () => {
 		const doc = app([own, chosen], { data_type: "int" });
-		expect(findings(doc)).toEqual([
-			{ code: "CASE_OPERATION_EXPRESSION_TYPE", reason: undefined },
-		]);
+		expect(findings(doc)).toEqual([]);
+		expect(
+			runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).map(({ code }) => code),
+		).toEqual([]);
+		expect(unlike(doc)).toEqual([LATER]);
 	});
+
+	it("names no block whose own write in a several-type type change is a number answer", () => {
+		const counted = later({
+			...chosen,
+			writes: [{ property: "outcome", value: term(formField(COUNT)) }],
+		});
+		const doc = app([own, counted], { data_type: "int" });
+		expect(findings(doc)).toEqual([]);
+		expect(unlike(doc)).toEqual([]);
+	});
+
+	it("still refuses a text write whose type change may choose a type that declares the property a date", () => {
+		const doc = app([own, chosen], { data_type: "date" });
+		expect(findings(doc).map(({ code }) => code)).toContain(
+			"CASE_OPERATION_EXPRESSION_TYPE",
+		);
+	});
+
+	// A reading relearns each property's type from its writers, and a text
+	// answer the block saves joins any number writer of the same property as
+	// text (`effectiveCaseTypes.ts`), so a reading meets no number beside the
+	// block's text: it reads the block back as written, under types that
+	// hold the property alike, and the gate admits what it reads
+	// (`heldReading.ts`).
+	it.each([
+		["a calculated", "calculated"],
+		["a conditional", "conditional"],
+	] as const)(
+		"reads %s type change's text write back as written beside a create that saves a number there",
+		async (_, spelling) => {
+			const fresh = {
+				uuid: testUuid("type-met-fresh") as Uuid,
+				id: "fresh",
+				action: "create",
+				caseType: "visit",
+				name: answer,
+				target: { kind: "new" },
+				writes: [{ property: "outcome", value: term(formField(COUNT)) }],
+			} as CaseOperation;
+			const block =
+				spelling === "calculated"
+					? chosen
+					: later({
+							retype: "visit",
+							retypeCondition: eq(answer, literal("retype")),
+						});
+			const doc = app([own, block, fresh], {});
+			expect(
+				runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).map(({ code }) => code),
+			).toEqual([]);
+			const outcome = await readBack(doc);
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
+			const read = outcome.draft.doc.forms[FORM].caseOperations?.find(
+				(one) => one.id === "later",
+			);
+			expect(read).toMatchObject({
+				writes: block.writes,
+				...(spelling === "calculated"
+					? { retypeExpression: chosen.retypeExpression }
+					: { retype: "visit", retypeCondition: block.retypeCondition }),
+			});
+			expect(
+				changesHeldAcrossUnlikeDeclarations(outcome.draft.doc, FORM, MODULE)
+					.size,
+			).toBe(0);
+			expect(
+				[...outcome.claims.records()].map((one) => one.entry),
+			).not.toContain(UNLIKE);
+		},
+	);
 });
