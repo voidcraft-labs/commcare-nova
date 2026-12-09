@@ -6188,8 +6188,13 @@ existing jobs:
   they are there when it starts, since the plan waited for them, and where
   the emission failed it finds the failure marker in their place and the
   shard runs the early queue alone. `proof/ci/drained.mjs` ends a shard
-  that starts after every block is claimed. A shard fails only when it cannot
-  run its blocks; whether the proofs hold is the gate's. Its deadline, twice
+  that starts after every block is claimed. A shard fails when it cannot
+  run its blocks, and, after its output is uploaded, when an item it ran
+  failed or a group it claimed was not run (the lane's exit 1): its last step
+  names each failed item its run recorded (`serve.json`'s `failing`). Whether
+  the proofs hold as a whole is the gate's, which reads every shard's output
+  whatever each shard's result, and names every failing item of the run once.
+  Its deadline, twice
   what the plan expects the longest shard to take and never under twenty
   minutes, ends only a stuck shard, which fails the lane ("Timings and what the lane is expected to take").
   Both hosted shard workflows start that clock before checkout. At the work
