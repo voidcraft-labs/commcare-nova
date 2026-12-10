@@ -817,6 +817,7 @@ describe("a page's display columns, computed only for the cases the page holds",
 				pool: {
 					connect: () => (database.pool as unknown as PostgresPool).connect(),
 					end: async () => {},
+					options: (database.pool as unknown as PostgresPool).options,
 				},
 			}),
 			log: (event) => {
