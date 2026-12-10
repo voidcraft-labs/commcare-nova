@@ -1,1 +1,2 @@
 # `full` runs the whole smoke suite in CI's lanes; otherwise one line of `npm run test:smoke` arguments per selection. Removed before the PR heads.
+e2e/tests/app/managed-project-data.spec.ts e2e/tests/browser/builder-data.spec.ts
