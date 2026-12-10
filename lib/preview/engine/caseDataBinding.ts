@@ -1823,7 +1823,7 @@ export async function loadCasesAction(
 		const listedModule =
 			moduleUuid === undefined || doc === undefined
 				? undefined
-				: menuWithInheritedCaseSettings(doc, moduleUuid);
+				: menuWithInheritedCaseSettings(doc, moduleUuid as Uuid);
 		let formulaResult:
 			| {
 					lookup: CaseListDeviceLookup;

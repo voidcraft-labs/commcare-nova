@@ -58,7 +58,7 @@ export function openingSearchAnswers(args: {
 	const rows = new Map(cases.rows.map((row) => [row.case_id, row.case_name]));
 	const menuSelections = Object.fromEntries(
 		Object.entries(args.parentChoices ?? {}).flatMap(([id, ids]) => {
-			const caseType = menuWithInheritedCaseSettings(doc, id)?.caseType;
+			const caseType = menuWithInheritedCaseSettings(doc, id as Uuid)?.caseType;
 			return caseType
 				? [
 						[
