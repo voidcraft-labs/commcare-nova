@@ -19,6 +19,7 @@ import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { parseFormExpressionForSlot } from "@/lib/doc/expressionText";
 import type { LookupValidationContext } from "@/lib/doc/lookupReferences";
 import { type BlueprintDoc, proseText } from "@/lib/domain";
+import { parseLookupRevision } from "@/lib/lookup/schema";
 import { wireTable } from "../../lookup/__tests__/lookupWireCorpus";
 import { lookupWireNaming } from "../../lookup/naming";
 import { runValidation } from "../../validator/runner";
@@ -33,9 +34,9 @@ const naming = lookupWireNaming([table]);
 const tables: LookupValidationContext = {
 	kind: "available",
 	projectId: "project-1",
-	projectRevision: "0",
+	projectRevision: parseLookupRevision("0"),
 	definitions: [table],
-} as LookupValidationContext;
+};
 const lookup = {
 	definitions: new Map([[table.id, table]]),
 	table: (name: string) =>
