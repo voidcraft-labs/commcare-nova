@@ -1097,6 +1097,16 @@ A change that holds one removes its line.
   links its case), so `CASE_OPERATION_EXECUTION_ORDER` on a reading names no entry: where no other
   finding stands anywhere in the form it is the reader's defect `gate-refusal-unplaced`, and beside
   such a finding it is that finding's (`__tests__/executionOrderGuard.test.ts`).
+- **A menu's kind.** A reading never holds a menu Nova would send back with a kind other than the
+  one CommCare HQ holds. The entry facts compare `moduleKind` as they compare every fact
+  (`caseManagement/index.ts::compareEntryFactsSteps`): a difference no finding at the place or in
+  the menu explains is `unrecognized` `entry-fact:moduleKind`. No source CommCare HQ holds reaches
+  one: every kind blocker a reading meets on an advanced menu is refused under its own entry first
+  (`caseManagement/__tests__/advancedModuleKind.retained.test.ts`), and every trigger an ordinary
+  menu could carry reads under its own entry or keeps the menu ordinary
+  (`caseManagement/__tests__/basicMenuWrittenAdvanced.retained.test.ts`). So no manifest entry
+  names a changed kind, and an advanced menu the settled document still blocks, with no finding in
+  the menu, is the reader's defect `advanced-kind-unplaced` (`advancedActions.ts::guardAdvancedKind`).
 - **Names of profile or place information that differ only in capitalization**: a
   `location_data` read of another such name, or one the gate refuses for a location property, under
   `expressions-and-data/a-read-of-a-place-s-location-data-under-a-name-no-location-property-takes`

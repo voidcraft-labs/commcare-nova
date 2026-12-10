@@ -10,6 +10,7 @@
  */
 
 import type { core } from "zod";
+import type { AdvancedKindBlocker } from "@/lib/domain/advancedModule";
 import { blueprintDocSchema } from "@/lib/domain/blueprint";
 import {
 	type TranslationUnitRole,
@@ -43,6 +44,7 @@ export const READER_DEFECT_CODES = [
 	"generated-string-unworded",
 	"lookup-filter-unbound",
 	"gate-refusal-unplaced",
+	"advanced-kind-unplaced",
 ] as const;
 export type ReaderDefectCode = (typeof READER_DEFECT_CODES)[number];
 
@@ -96,6 +98,19 @@ export const PLACED_GATE_REFUSALS = [
 	"CASE_OPERATION_CLOSES_OWN_CASE",
 	"CASE_OPERATION_EXECUTION_ORDER",
 ] as const;
+
+/** Each kind of `lib/domain/advancedModule.ts::advancedKindBlockers` blocker, as the
+ *  `advancedKindUnplaced` line writes it: every kind, and only those. */
+export const ADVANCED_KIND_BLOCKERS = Object.keys({
+	"several-cases": true,
+	"forms-read-search": true,
+	"individual-grid": true,
+	"case-list-menu-item-narrowed": true,
+	"chain-index": true,
+} satisfies Record<
+	AdvancedKindBlocker["kind"],
+	true
+>) as readonly AdvancedKindBlocker["kind"][];
 
 /** The emitters a reader stage runs over what it read, by name. */
 export const EMITTERS = [
@@ -330,6 +345,14 @@ export const readerDefect = {
 			`Nova's commit gate refuses a case change Nova read from CommCare HQ under ${oneOf(code, PLACED_GATE_REFUSALS, "another-code")}, at ${placeKey(place)}, and the reading names no entry for it. Check the case the reading reached in \`caseManagement/index.ts::settleCaseChanges\`, which names each such refusal's entry by the change the gate names, and the order the reading holds its changes in (\`holdWireScopeOrder\`, \`saveToCase.ts::withTargetOrder\`).`,
 		);
 	},
+	/** An advanced menu CommCare HQ holds that the document the reading holds would send back
+	 *  basic, `blocker` one of `ADVANCED_KIND_BLOCKERS`, with no finding anywhere in the menu:
+	 *  the reading would change the menu's kind with nothing said. */
+	advancedKindUnplaced(place: HqPlace, blocker: string): ReaderDefectWhy {
+		return why(
+			`Nova read an advanced menu from CommCare HQ that its writer would send back as an ordinary menu, because ${oneOf(blocker, ADVANCED_KIND_BLOCKERS, "another-blocker")} keeps it from being advanced, at ${placeKey(place)}, and the reading names no entry for it. Each blocker a reading meets is refused under its own entry first; check which stage gave the document this blocker after that entry's reading (\`caseManagement/advancedActions.ts::guardAdvancedKind\`, \`lib/domain/advancedModule.ts::advancedKindBlockers\`).`,
+		);
+	},
 } as const;
 
 /** The code each constructor of `readerDefect` makes, in `READER_DEFECT_CODES` order. */
@@ -350,4 +373,5 @@ export const READER_DEFECT_CONSTRUCTORS = {
 	"generated-string-unworded": "generatedStringUnworded",
 	"lookup-filter-unbound": "lookupFilterUnbound",
 	"gate-refusal-unplaced": "gateRefusalUnplaced",
+	"advanced-kind-unplaced": "advancedKindUnplaced",
 } as const satisfies Record<ReaderDefectCode, keyof typeof readerDefect>;

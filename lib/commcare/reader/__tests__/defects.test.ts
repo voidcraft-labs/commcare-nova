@@ -29,6 +29,7 @@ import { inventoryIndex } from "../../surface/inventory";
 import { Accounting } from "../accounting";
 import { defineClaims, drop, take } from "../claims";
 import {
+	ADVANCED_KIND_BLOCKERS,
 	PLACED_GATE_REFUSALS,
 	READER_DEFECT_CODES,
 	readerDefect,
@@ -175,6 +176,10 @@ describe("each line is its template, from closed slots", () => {
 				`Nova's commit gate refuses a case change Nova read from CommCare HQ under another-code, at ${key}, and the reading names no entry for it. Check the case the reading reached in \`caseManagement/index.ts::settleCaseChanges\`, which names each such refusal's entry by the change the gate names, and the order the reading holds its changes in (\`holdWireScopeOrder\`, \`saveToCase.ts::withTargetOrder\`).`,
 			],
 			[
+				readerDefect.advancedKindUnplaced(place, MARKER),
+				`Nova read an advanced menu from CommCare HQ that its writer would send back as an ordinary menu, because another-blocker keeps it from being advanced, at ${key}, and the reading names no entry for it. Each blocker a reading meets is refused under its own entry first; check which stage gave the document this blocker after that entry's reading (\`caseManagement/advancedActions.ts::guardAdvancedKind\`, \`lib/domain/advancedModule.ts::advancedKindBlockers\`).`,
+			],
+			[
 				readerDefect.emissionThrew(place, MARKER),
 				`Nova read part of an app from CommCare HQ and its own writer could not write that part back, at ${key}: another-emitter threw. The reader built something Nova's documents never hold; check what the stages before it made of this place.`,
 			],
@@ -242,8 +247,22 @@ describe("each line is its template, from closed slots", () => {
 			);
 	});
 
-	it("names sixteen codes", () => {
-		expect(READER_DEFECT_CODES).toHaveLength(16);
+	it("names a kind blocker only from the domain's blocker kinds", () => {
+		expect(ADVANCED_KIND_BLOCKERS).toEqual([
+			"several-cases",
+			"forms-read-search",
+			"individual-grid",
+			"case-list-menu-item-narrowed",
+			"chain-index",
+		]);
+		for (const blocker of ADVANCED_KIND_BLOCKERS)
+			expect(readerDefect.advancedKindUnplaced(appPlace(), blocker)).toContain(
+				`because ${blocker} keeps it`,
+			);
+	});
+
+	it("names seventeen codes", () => {
+		expect(READER_DEFECT_CODES).toHaveLength(17);
 	});
 });
 

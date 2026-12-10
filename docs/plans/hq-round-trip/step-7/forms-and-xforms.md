@@ -903,7 +903,7 @@ above keep explicit negative controls. The parent plan owns the shared release r
 | `forms-and-case-writes` | `case-preload-into-a-question-that-holds-no-default` | F3 |
 | `forms-and-case-writes` | `update-mode-edit-off-a-follow-up-form-s-own-update` | F3 |
 | `forms-and-case-writes` | `index-path-through-a-case-type-the-app-does-not-fix` | F3 |
-| `menus-and-case-lists` | `advanced-module-nova-would-write-as-a-basic-one` | F1 |
+| `menus-and-case-lists` | `advanced-module-nova-would-write-as-a-basic-one`, retired: no source CommCare HQ holds reads to a menu Nova would send back with another kind, and a reading that did would be `unrecognized` at the menu or raise a reader defect | F1 |
 | `menus-and-case-lists` | `case-type-commcare-user-on-an-advancedmodule` | F1 |
 | `menus-and-case-lists` | `auto-select-case-on-an-advanced-module` | F1 |
 | `questions` | `a-keyed-savetocase-create-in-no-order-nova-holds-beside-the-form-s-other-changes`, retired: no source CommCare HQ holds reads into an order the gate refuses, and a reading that did would raise a reader defect | F4 |

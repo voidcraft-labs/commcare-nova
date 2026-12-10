@@ -4,27 +4,28 @@
  * advanced menus Member visits and Member reviews, each choosing a household
  * and then a member linked to it by `parent`).
  *
- * Contract: `menus-and-case-lists/advanced-module-nova-would-write-as-a-basic-one`
- * is raised at two sites: `settleAdvancedMenu`, for any `advancedKindBlockers`
- * blocker, and `compareEntryFactsSteps`, for a `moduleKind` difference with no
- * finding at the place. For an advanced menu HQ holds, Nova's emission writes
- * it basic only where a blocker holds (`menuEmittedAdvanced`), so the second
- * site adds nothing there. The blockers a reading can meet are the chain
- * link's and several cases chosen at once: `readAdvancedMenu` holds every
- * advanced menu as advanced, and reads no grid. The chain blocker needs a
- * parent link `writeAdvancedChains` does not pin while the app's writers give
- * the pair of case types several link names: here a second writer, a
- * Households subcase linking each member to its household by `household`,
- * stands beside every shape. Each shape is one way the link could be left
- * unpinned, and the test holds the findings each reads with. The plausible
- * failure: a shape that reaches the entry, which a reading would then raise.
+ * Contract: a reading never holds an advanced menu Nova would send back
+ * basic. Two guards stand: `compareEntryFactsSteps` gives a `moduleKind`
+ * difference no finding explains as `unrecognized` `entry-fact:moduleKind`,
+ * and `guardAdvancedKind` makes an `advancedKindBlockers` blocker on the
+ * settled document, with no finding in the menu, the reader's defect
+ * `advanced-kind-unplaced`. No manifest entry names a changed kind: every
+ * shape below reads under its own entry first or keeps the menu advanced. The
+ * blockers a reading can meet are the chain link's and several cases chosen
+ * at once: `readAdvancedMenu` holds every advanced menu as advanced, and
+ * reads no grid. The chain blocker needs a parent link `writeAdvancedChains`
+ * does not pin while the app's writers give the pair of case types several
+ * link names: here a second writer, a Households subcase linking each member
+ * to its household by `household`, stands beside every shape. Each shape is
+ * one way the link could be left unpinned, and the test holds the exact
+ * findings each reads with, so a kind difference or a defect (each an
+ * `unrecognized` finding) fails it. The plausible failure: a shape that
+ * reaches a blocker no entry refuses.
  */
 import { describe, expect, it } from "vitest";
 import { laneInputOf, retainedBase } from "@/__tests__/helpers/retainedHqApps";
 import { readForLane } from "@/proof/reader/laneReading";
 
-const KIND =
-	"menus-and-case-lists/advanced-module-nova-would-write-as-a-basic-one";
 const F = "forms-and-case-writes";
 const NO_WORKER = `${F}/load-index-name-no-worker-runs-in-the-list-filter`;
 const NOT_HELD = `${F}/load-index-name-a-worker-runs-that-nova-does-not-hold`;
@@ -222,11 +223,10 @@ const SHAPES: Record<string, readonly [Change, readonly string[]]> = {
 
 describe("an advanced menu beside a second writer of its link", () => {
 	it.each(Object.keys(SHAPES))(
-		"reads %s without the advanced-module entry",
+		"reads %s under its own entries, with no kind difference or defect",
 		async (name) => {
 			const [change, findings] = SHAPES[name] ?? [{ source: () => {} }, []];
 			const codes = await codesOf(change);
-			expect(codes).not.toContain(KIND);
 			expect(codes).toEqual(findings);
 		},
 		180_000,

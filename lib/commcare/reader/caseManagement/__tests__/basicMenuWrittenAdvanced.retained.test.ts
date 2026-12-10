@@ -1,11 +1,11 @@
 /**
  * Where an ordinary menu CommCare HQ holds reads when Nova's emission would
- * write it advanced: the other reach of
- * `menus-and-case-lists/advanced-module-nova-would-write-as-a-basic-one`
+ * write it advanced: the other way a reading could change a menu's kind,
  * beside the blockers `advancedModuleKind.retained.test.ts` probes.
  *
- * Contract: `compareEntryFactsSteps` raises the entry for a `moduleKind`
- * difference with no finding at the menu's place. For an ordinary menu HQ
+ * Contract: `compareEntryFactsSteps` gives a `moduleKind` difference no
+ * finding explains as `unrecognized` `entry-fact:moduleKind`, and no manifest
+ * entry names a changed kind. For an ordinary menu HQ
  * holds, Nova's emission writes it advanced only where an
  * `advancedEntryDatums.ts::advancedKindTriggers` trigger holds and no blocker
  * does. Each trigger an ordinary menu could carry is set here, and the test
@@ -64,8 +64,10 @@
  *   carried value or a condition that reads the subcase's session value. The
  *   same link with no subcase reads under the empty-target entry.
  *
- * None reaches the entry. The plausible failure: a trigger that does, which
- * a reading would raise with wording about a blocker the menu does not have.
+ * None changes the menu's kind: each test holds the exact findings, so a
+ * kind difference (an `unrecognized` finding) fails it. The plausible
+ * failure: a trigger that does, which a reading would refuse with no entry
+ * to say why.
  */
 import { describe, expect, it } from "vitest";
 import { laneInputOf, retainedBase } from "@/__tests__/helpers/retainedHqApps";
@@ -89,8 +91,6 @@ import { externalIdentityMap } from "../../identityMap";
 import { readHqApp as readHqAppUnheld } from "../../index";
 import { readHqApp } from "./heldReading";
 
-const KIND =
-	"menus-and-case-lists/advanced-module-nova-would-write-as-a-basic-one";
 const UNHANDED =
 	"forms-and-case-writes/automatic-form-link-matching-a-created-case-hq-hands-on-to-nothing";
 const EMPTY_TARGET =
@@ -538,7 +538,6 @@ describe("an ordinary menu Nova's emission would write advanced", () => {
 		"reads %s under its own entries",
 		async (_shape, change, findings) => {
 			const found = await retainedFindings(change);
-			expect(found.map(([code]) => code)).not.toContain(KIND);
 			expect(found).toEqual(findings);
 		},
 		180_000,
@@ -547,7 +546,6 @@ describe("an ordinary menu Nova's emission would write advanced", () => {
 	it("refuses an automatic link HQ's build hands a Save to Case create on to nothing, never under the entry", async () => {
 		expect(await photoFindings(false)).toEqual([]);
 		const found = await photoFindings(true);
-		expect(found.map(([code]) => code)).not.toContain(KIND);
 		// The follow-up's session holds the case_id the target's selection
 		// reads: Web Apps lists photos and Android opens Look on the patient.
 		expect(found).toEqual([[UNHANDED, "form", 0, 0]]);
@@ -569,7 +567,6 @@ describe("an ordinary menu Nova's emission would write advanced", () => {
 		});
 		expect(await photoFindings(false, "followup", true)).toEqual([]);
 		const found = await photoFindings(true, "followup", true);
-		expect(found.map(([code]) => code)).not.toContain(KIND);
 		expect(found).toEqual([[UNHANDED, "form", 0, 0]]);
 	}, 180_000);
 
@@ -949,7 +946,8 @@ describe("a link of a several-case form HQ made that reads its subcase", () => {
 		"refuses %s under the entry for a subcase no case is created under",
 		async (_shape, change) => {
 			const found = await retainedFindings(severalHouseholds(change));
-			expect(found.map(([code]) => code)).not.toContain(KIND);
+			// No kind difference and no defect: each would be `unrecognized`.
+			expect(found.filter(([code]) => code === "unrecognized")).toEqual([]);
 			expect(found.filter(([, , m, f]) => m === 0 && f === 2)).toEqual([
 				[NEVER_CREATED, "form", 0, 2],
 			]);
