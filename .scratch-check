@@ -1,2 +1,4 @@
-lib/commcare/surface/__tests__/entryCoverage.test.ts lib/publish/__tests__/hqFindingCopy.test.ts lib/commcare/reader/__tests__/rewrites.test.ts lib/commcare/reader/search/__tests__/promptRefusals.test.ts lib/commcare/reader/caseManagement/__tests__/operationOrder.test.ts
-lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts
+lib/commcare/reader/__tests__/rewrites.test.ts lib/commcare/reader/caseList/__tests__/order.hqShapes.test.ts lib/commcare/reader/__tests__/searchAnswersOutsideResultsDetail.retained.test.ts lib/commcare/reader/caseManagement/__tests__/basicMenuWrittenAdvanced.retained.test.ts lib/commcare/reader/caseManagement/__tests__/advancedModuleKind.retained.test.ts
+lib/deployment/reading/__tests__/firstPublishChanges.test.ts -t "sort|list setting|lists the ids"
+lib/commcare/reader/expressions/__tests__ lib/commcare/reader/search/__tests__ lib/commcare/reader/caseList/__tests__
+lib/commcare/reader/__tests__
