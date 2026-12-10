@@ -4899,7 +4899,7 @@ describe("a Details tab shown while now() is after a moment", () => {
 		expect(detail.kind).toBe("row");
 		if (detail.kind !== "row") return;
 		expect(detail.row.calculated[passed]).toBe(true);
-		expect(detail.row.calculated[coming]).not.toBe(true);
+		expect(detail.row.calculated[coming]).toBe(false);
 		expect(
 			availableDetailTabs(config, config.columns, detail.row.calculated)?.map(
 				({ tab }) => tab.uuid,
