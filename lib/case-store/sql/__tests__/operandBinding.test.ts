@@ -37,11 +37,13 @@ import {
 	ifExpr,
 	isIn,
 	literal,
+	lte,
 	match,
 	matchAll,
 	matchNone,
 	now,
 	prop,
+	subcasePath,
 	switchCase,
 	switchExpr,
 	tableColumn,
@@ -121,6 +123,7 @@ const SCHEMAS = new Map<string, CaseType>([
 			],
 		},
 	],
+	["visit", { name: "visit", parent_type: "patient", properties: [] }],
 ]);
 
 function contextIn(zone: string): ExpressionCompileContext {
@@ -707,6 +710,47 @@ const CONDITION_SHAPES: readonly [
 	[
 		"a case name equal to its number",
 		(operand) => eq(read("case_name"), double(operand)),
+		["search"],
+	],
+	...(["eq", "gt", "lte"] as const).flatMap(
+		(
+			operator,
+		): [string, (operand: Expression) => Expression, CaseReading[]][] => {
+			const compare = { eq, gt, lte }[operator];
+			return [
+				[
+					`a date and time ${operator} its date and time`,
+					(operand) => compare(read("visited"), datetimeCoerce(operand)),
+					["casedb", "results", "search"],
+				],
+				[
+					`a date ${operator} its date`,
+					(operand) => compare(read("born"), dateCoerce(operand)),
+					["casedb", "results", "search"],
+				],
+				[
+					`a system date ${operator} its date`,
+					(operand) =>
+						compare(term(prop("patient", "date_opened")), dateCoerce(operand)),
+					["casedb", "results", "search"],
+				],
+			];
+		},
+	),
+	[
+		"a subcase count above its number",
+		(operand) => gt(count(subcasePath("parent", "visit")), double(operand)),
+		["search"],
+	],
+	[
+		"a fuzzy match against its double",
+		(operand) => match(prop("patient", "note"), double(operand), "fuzzy"),
+		["search"],
+		2,
+	],
+	[
+		"a phonetic match of a case name against it",
+		(operand) => match(prop("patient", "case_name"), operand, "phonetic"),
 		["search"],
 	],
 ];
