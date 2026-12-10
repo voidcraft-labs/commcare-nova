@@ -2227,7 +2227,7 @@ export class PostgresCaseStore implements CaseStore {
 
 	private async readCaseGroups(
 		args: GroupedQueryArgs,
-		{ qb: base, exprCtx, calcAliases }: CaseSelect,
+		{ qb: base, exprCtx, calcAliases, display }: CaseSelect,
 		db: Kysely<Database>,
 	): Promise<GroupedQueryResult> {
 		// The group key, as the device computes it. `string(./index/<id>)`
@@ -2261,7 +2261,12 @@ export class PostgresCaseStore implements CaseStore {
 		// rather than shared with `query` because the two express it in
 		// different syntax (an `orderBy` chain there, a window clause
 		// here); `__tests__` pin that they agree.
-		const filtered = base.select(groupKey.as(GROUP_KEY_ALIAS));
+		// The rows are chosen, ordered, clustered and windowed with no display
+		// column; the statement computes those for the page's rows alone.
+		const filtered = base
+			.clearSelect()
+			.selectAll("c")
+			.select(groupKey.as(GROUP_KEY_ALIAS));
 		const sorted = args.sort?.length
 			? sortedBy(args.sort, exprCtx, args.caseType)
 			: undefined;
@@ -2283,13 +2288,17 @@ export class PostgresCaseStore implements CaseStore {
 					)
 				: exprCtx.db
 						.selectFrom(
-							filtered
-								.select(sorted.columns)
-								.offset(sql.lit(0))
-								.as(SORTED_ROWS),
+							withoutCtes(
+								filtered.select(sorted.columns).offset(sql.lit(0)),
+							).as(SORTED_ROWS),
 						)
 						.selectAll(SORTED_ROWS)
 						.select(windowOrder(sorted.terms));
+		// The statement declares the restore's CTEs, which the rows and the
+		// display columns read by name (`withoutCtes`).
+		const ctes = base.toOperationNode().with;
+		const withCtes =
+			ctes === undefined ? sql`with` : sql`${{ toOperationNode: () => ctes }},`;
 
 		// One statement, four window levels:
 		//
@@ -2304,7 +2313,7 @@ export class PostgresCaseStore implements CaseStore {
 		// `max(group ordinal)` is the group count precisely because the
 		// rank is dense; Postgres has no `count(distinct …) over ()`.
 		const paged = await sql<Record<string, unknown>>`
-	with matched as (${matched}),
+	${withCtes} matched as (${withoutCtes(matched)}),
 	clustered as (
 		select *, min(${sql.ref(ROW_ORDINAL_ALIAS)}) over (partition by ${sql.ref(GROUP_KEY_ALIAS)}) as ${sql.ref(GROUP_FIRST_ALIAS)}
 		from matched
@@ -2319,7 +2328,8 @@ export class PostgresCaseStore implements CaseStore {
 			count(*) over () as ${sql.ref(TOTAL_ROWS_ALIAS)}
 		from ordinal
 	)
-	select * from totals
+	select ${sql.ref(PAGE_ROWS)}.*${display.length > 0 ? sql`, ${sql.join(display)}` : sql``}
+	from totals as ${sql.ref(PAGE_ROWS)}
 	where ${sql.ref(GROUP_ORDINAL_ALIAS)} > ${args.groupOffset}
 		and ${sql.ref(GROUP_ORDINAL_ALIAS)} <= ${args.groupOffset + args.groupLimit}
 	order by ${sql.ref(GROUP_FIRST_ALIAS)}, ${sql.ref(ROW_ORDINAL_ALIAS)}
@@ -2337,7 +2347,7 @@ export class PostgresCaseStore implements CaseStore {
 				total_groups: string | number | null;
 				total_rows: string | number | null;
 			}>`
-		with matched as (${matched})
+		${withCtes} matched as (${withoutCtes(matched)})
 		select count(distinct ${sql.ref(GROUP_KEY_ALIAS)}) as total_groups, count(*) as total_rows
 		from matched
 	`.execute(db);

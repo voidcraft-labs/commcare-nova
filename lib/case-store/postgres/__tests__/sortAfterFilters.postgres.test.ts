@@ -279,6 +279,46 @@ describe("a page computes its display columns only for the rows it holds", () =>
 		},
 	);
 
+	it("leaves a failing column to the groups past a grouped page", async () => {
+		// Two villages: the larger households in one, the smaller and the
+		// empty household in the other, which the page leaves out.
+		await h.pool.query(
+			`INSERT INTO case_indices (case_id, ancestor_id, target_case_type, identifier, relationship, depth)
+			 SELECT id, village, 'village', 'parent', 'child', 1
+			 FROM (VALUES ('eights', 'big'), ('quarters', 'big'), ('halves', 'small'), ('empty', 'small'))
+			   AS edge(id, village)`,
+		);
+		const grouped = (groupOffset: number) =>
+			store().queryGrouped({
+				...list,
+				sort: LARGEST_FIRST,
+				calculated,
+				indexIdentifier: "parent",
+				groupOffset,
+				groupLimit: 1,
+			});
+		const page = await grouped(0);
+		expect(
+			page.groups.map((group) => ({
+				key: group.key,
+				rows: group.rows.map((row) => [
+					row.case_id,
+					Number(row.calculated[PER_PERSON]),
+				]),
+			})),
+		).toEqual([
+			{
+				key: "big",
+				rows: [
+					["eights", 0.125],
+					["quarters", 0.25],
+				],
+			},
+		]);
+		expect([page.totalGroups, page.totalRows]).toEqual([2, 4]);
+		await expect(grouped(1)).rejects.toThrow(/division by zero/);
+	});
+
 	it("still fails a page that holds the failing row", async () => {
 		await expect(
 			store().query({

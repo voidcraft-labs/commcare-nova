@@ -336,13 +336,14 @@ so one that fails fails every read of the list. The read is wrapped with
 `OFFSET 0` and the query around it orders, windows and pages by terms that read
 those columns (`postgres/sortKeys.ts::sortedBy`). A datum's own order, where a
 completed Search gives one, is the first such column. A page of a list
-(`postgres/store.ts::readCasePage` with a limit or an offset) chooses, orders
-and windows its rows with no display column, then computes the calculated,
-related-case, count, distance and held-on-device columns in a query around
-those rows alone, ordering them again there: a display column costs only what
-the page holds, and one that fails for a row outside the page cannot fail it.
-That outer query declares the restore's CTEs; the page beneath it reads them by
-name (`withoutCtes`), so the closure is computed once.
+(`postgres/store.ts::readCasePage` with a limit or an offset, and every grouped
+read, `readCaseGroups`) chooses, orders, clusters and windows its rows with no
+display column, then computes the calculated, related-case, count, distance and
+held-on-device columns in a query around those rows alone, ordering them again
+there: a display column costs only what the page holds, and one that fails for
+a row outside the page cannot fail it. That outer statement declares the
+restore's CTEs; the reads beneath it name them (`withoutCtes`), so the closure
+is computed once.
 
 `__tests__/operandBinding.test.ts` holds every date operand, in every
 `format-date` token family, in each filter shape (compared with text and with a
