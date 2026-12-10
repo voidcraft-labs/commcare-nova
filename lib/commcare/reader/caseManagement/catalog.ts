@@ -977,6 +977,43 @@ export function carryRetypedProperties(doc: BlueprintDoc): BlueprintDoc {
  * `noteProperty`.
  */
 export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
+	// A type a block's type calculation names is a destination of the block's
+	// writes where the catalog holds the type: by the document a reading is
+	// told (what Nova writes, Nova reads) or by anything else of the app (a
+	// menu, another change), as `catalogAsRead` filters by the document's
+	// catalog. The second pass gives such a type, found only after the block,
+	// the block's writes at the block's place, as a re-read told the
+	// catalog gives them.
+	const told = ctx.input.held?.caseTypes;
+	const isTold = (type: string) => told?.hasType?.(type) === true;
+	const first = collectCatalogFacts(app, isTold);
+	const held = new Set([
+		...first.caseTypes.map(({ name }) => name),
+		...first.links.map(({ parent }) => parent),
+	]);
+	const { caseTypes, links, writes, linkedWrites } = [
+		...first.unheldNamed,
+	].some((type) => held.has(type))
+		? collectCatalogFacts(app, (type) => isTold(type) || held.has(type))
+		: first;
+	finishCaseCatalog(ctx, app, caseTypes, links, writes, linkedWrites);
+}
+
+/** What the catalog's menus, case changes and preloads give, before the
+ *  catalog is settled: the types in menu order, the links, and the writes.
+ *  `heldNamed` says which type a block's type calculation names the catalog
+ *  holds; `unheldNamed` gathers the named types it did not. */
+function collectCatalogFacts(
+	app: DraftApp,
+	heldNamed: (type: string) => boolean,
+): {
+	readonly caseTypes: Catalog;
+	readonly links: ReadLink[];
+	readonly writes: CatalogWrite[];
+	readonly linkedWrites: CatalogWrite[];
+	readonly unheldNamed: ReadonlySet<string>;
+} {
+	const unheldNamed = new Set<string>();
 	const caseTypes: Catalog = [];
 	for (const module of app.modules) {
 		const stored = module.module.caseType ?? module.json.peek("case_type");
@@ -1093,21 +1130,24 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 					noteType(caseTypes, type);
 				for (const { text } of block.guardTypeExpressions ?? [])
 					for (const type of namedCaseTypesOf(text)) noteType(caseTypes, type);
-				// The types a calculation of the block names that the document
-				// a reading is told holds: what Nova writes, Nova reads, so a
-				// type only such a calculation names keeps its place in the
-				// catalog with the writes the block gives it, as the catalog
-				// Nova derives keeps it (`catalogAsRead`). A reading of an app
-				// made in CommCare HQ declares no type a calculation alone names.
-				const told = ctx.input.held?.caseTypes;
-				const toldNamed = (text: string) =>
-					told?.hasType === undefined
-						? []
-						: namedCaseTypesOf(text).filter((type) => told.hasType?.(type));
+				// The types a calculation of the block names that the catalog
+				// holds (`heldNamed`): what Nova writes, Nova reads, so a type
+				// only such a calculation names in the document a reading is
+				// told keeps its place in the catalog with the writes the block
+				// gives it, and a type the app holds otherwise takes the block's
+				// writes, as the catalog Nova derives gives both
+				// (`catalogAsRead`). A reading of an app made in CommCare HQ
+				// declares no type a calculation alone names.
+				const heldNamedOf = (text: string) =>
+					namedCaseTypesOf(text).filter((type) => {
+						if (heldNamed(type)) return true;
+						unheldNamed.add(type);
+						return false;
+					});
 				const initial =
 					block.directTargetTypes ??
 					(block.typeExpression !== undefined
-						? toldNamed(block.typeExpression.text)
+						? heldNamedOf(block.typeExpression.text)
 						: caseType
 							? block.typeChoice === undefined ||
 								block.typeChoice.reapplyPrimaryAtEnd
@@ -1117,11 +1157,11 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 				const destinations =
 					block.retypeExpression !== undefined
 						? block.retypeCondition === undefined
-							? toldNamed(block.retypeExpression.text)
+							? heldNamedOf(block.retypeExpression.text)
 							: [
 									...new Set([
 										...initial,
-										...toldNamed(block.retypeExpression.text),
+										...heldNamedOf(block.retypeExpression.text),
 									]),
 								]
 						: block.retype === undefined
@@ -1215,6 +1255,18 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 				}
 		}
 	}
+	return { caseTypes, links, writes, linkedWrites, unheldNamed };
+}
+
+/** The catalog settled from what `collectCatalogFacts` gave, written into the draft. */
+function finishCaseCatalog(
+	ctx: ReadContext,
+	app: DraftApp,
+	caseTypes: Catalog,
+	links: ReadLink[],
+	writes: CatalogWrite[],
+	linkedWrites: readonly CatalogWrite[],
+): void {
 	// A linked writer participates where its destination has another writer
 	// or needs an explicit calendar-day declaration.
 	const cataloguedDestinations = new Set(

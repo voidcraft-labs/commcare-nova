@@ -1153,8 +1153,10 @@ A change that holds one removes its line.
   a Nova document keeps every told type a block's type calculation names, with the writes the block
   gives it, as `catalogAsRead` does, and the told number beside the block's text
   (`catalog.ts::declareToldTypes`, and `reconcileKnownWriterTypes` leaving held writes out of its
-  conflicts); a reading of an app made in
-  CommCare HQ relearns types from writers and joins the block's text answer with any number writer
+  conflicts); any reading gives a type the app holds otherwise (a menu, another change) the writes
+  of a block whose type calculation names it, at the block's place (`catalog.ts::readCaseCatalog`'s
+  second pass), so the first reading of an app made in CommCare HQ and its re-read agree; a reading
+  of an app made in CommCare HQ declares no type a calculation alone names, relearns types from writers and joins the block's text answer with any number writer
   as text, so it holds that shape as written. And Case Management's own change after
   a keyed create of another type that declares a property the own change writes as another kind.
   The gate holds each as the 2026-12-08 retype ruling asks (`caseManagement/__tests__/
