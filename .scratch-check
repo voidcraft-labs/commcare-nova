@@ -1,1 +1,2 @@
-lib/preview/app-tests/__tests__/journey.postgres.test.ts
+# Removed before the PR heads.
+lib/__tests__/hostnames.test.ts
