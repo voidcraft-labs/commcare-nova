@@ -17,8 +17,10 @@ import {
 	type ExpressionOfKind,
 	eq,
 	functionCallSeed,
+	literal,
 	offeredCalls,
 	slotContext,
+	term,
 } from "@/lib/domain/expression";
 import {
 	admissionSites,
@@ -143,6 +145,59 @@ describe("the function card's state model", () => {
 				)
 					expect(canRemoveArgument(seed, index), `${fn} ${index}`).toBe(false);
 		}
+	});
+
+	it("removes the group the removed argument belongs to, keeping every other argument where it was", () => {
+		const named = (fn: CallFunction, names: readonly string[]) =>
+			({
+				kind: "call",
+				fn,
+				args: names.map((name) => term(literal(name))),
+			}) as ExpressionOfKind<"call">;
+		const kept = (call: ExpressionOfKind<"call">) =>
+			call.args.map((arg) =>
+				arg.kind === "term" && arg.term.kind === "literal"
+					? arg.term.value
+					: undefined,
+			);
+		// `cond`'s pairs lead and its fallback is last: removing a test or
+		// its value removes that pair and keeps the fallback.
+		const cond = named("cond", ["t0", "v0", "t1", "v1", "else"]);
+		const condAfter: readonly (readonly string[])[] = [
+			["t1", "v1", "else"],
+			["t1", "v1", "else"],
+			["t0", "v0", "else"],
+			["t0", "v0", "else"],
+		];
+		for (const [index, expected] of condAfter.entries()) {
+			expect(canRemoveArgument(cond, index), `cond ${index}`).toBe(true);
+			expect(kept(removeArgument(cond, index)), `cond ${index}`).toEqual(
+				expected,
+			);
+		}
+		expect(canRemoveArgument(cond, 4)).toBe(false);
+		// A weighted checklist's two leading arguments are fixed; each later
+		// condition and weight is one group.
+		const checklist = named("weighted-checklist", [
+			"min",
+			"max",
+			"c0",
+			"w0",
+			"c1",
+			"w1",
+		]);
+		expect(kept(removeArgument(checklist, 2))).toEqual([
+			"min",
+			"max",
+			"c1",
+			"w1",
+		]);
+		expect(kept(removeArgument(checklist, 5))).toEqual([
+			"min",
+			"max",
+			"c0",
+			"w0",
+		]);
 	});
 
 	it("types each argument by the row and names it", () => {

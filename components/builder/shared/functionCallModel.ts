@@ -159,6 +159,14 @@ export function canRemoveArgument(
 	return index >= row.minArgs;
 }
 
+/** The position the groups of a function that grows by several begin at.
+ *  `cond`'s one fixed argument is its last, the fallback (`addArgument`
+ *  keeps it last), so its test and value pairs begin at the front; another
+ *  function's fixed arguments lead (a weighted checklist's range). */
+function firstGroupAt(fn: CallFunction, step: number): number {
+	return fn === "cond" ? 0 : callRow(fn).minArgs % step;
+}
+
 /** `call` without argument `index` (with its group's partner). */
 export function removeArgument(
 	call: ExpressionOfKind<"call">,
@@ -168,8 +176,8 @@ export function removeArgument(
 	const { step } = argumentBounds(call.fn);
 	if (step === 1)
 		return { ...call, args: call.args.filter((_, at) => at !== index) };
-	const head = callRow(call.fn).minArgs % step;
-	const start = index - ((index - head) % step);
+	const first = firstGroupAt(call.fn, step);
+	const start = index - ((index - first) % step);
 	return {
 		...call,
 		args: call.args.filter((_, at) => at < start || at >= start + step),
