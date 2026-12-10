@@ -1153,7 +1153,13 @@ A change that holds one removes its line.
   declares a number (a condition's two types must both declare it: a number beside a type that
   declares it nowhere stays refused, `writesFitCaseTypes`' `everyTypeDeclares` over `doc.caseTypes`) (`lib/domain/caseTypeFormula.ts::severalTypesOfBlockWrites` and
   `textHeldBesideNumber`, which the write's own slot and the field-kind rule both read), named only
-  where the write stands by that hold (`lib/domain/expression/textHeldBesideNumber.ts`). A re-read of
+  where the write stands by that hold (`lib/domain/expression/textHeldBesideNumber.ts`). A text
+  write of a create whose type a calculation or a condition chooses, under no condition of its own,
+  with no type change in its block or one a calculation gives on every run, no link, no close and no
+  conditional write, is not named: an exhibit made in HQ's editor walks it on Core and HQ's server
+  (`proof/editors/test_save_to_case_type_expression.py::
+  test_hq_applies_both_case_type_calculations_in_a_single_save_to_case_block`,
+  `caseOperations.ts::sameBlockTextWalked`). A re-read of
   a Nova document keeps every told type a block's type calculation names, with the writes the block
   gives it, as `catalogAsRead` does, and the told number beside the block's text
   (`catalog.ts::declareToldTypes`, and `reconcileKnownWriterTypes` leaving held writes out of its

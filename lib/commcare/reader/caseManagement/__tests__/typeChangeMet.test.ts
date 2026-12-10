@@ -223,6 +223,16 @@ async function notYet(doc: BlueprintDoc) {
 	return [...new Set(outcome.findings.map((one) => one.code))];
 }
 
+/** The creates a whole re-read of `doc` holds. */
+async function readsWhole(doc: BlueprintDoc) {
+	const outcome = await readBack(doc);
+	if (outcome.kind !== "read")
+		throw new Error(JSON.stringify(outcome.findings));
+	return (outcome.draft.doc.forms[FORM]?.caseOperations ?? [])
+		.filter(({ action }) => action === "create")
+		.map(({ uuid }) => uuid);
+}
+
 /** A catalog with each label as its JSON, to compare as plain values. */
 function plainCatalog(catalog: BlueprintDoc["caseTypes"] | null | undefined) {
 	return (catalog ?? []).map((type) => ({
@@ -776,7 +786,12 @@ describe("a change of a case that may hold several types, beyond the met types",
 	// that holds it as text: the same-block hold of 2026-12-10 holds it, as a
 	// device and HQ's server save a create's text whatever type it makes
 	// (Core's `CaseXmlParser.createCase` then `updateCase`, HQ's
-	// `_apply_create_action` then `_apply_update_action`).
+	// `_apply_create_action` then `_apply_update_action`). An exhibit made in
+	// CommCare HQ's editor walks that create on Core and HQ's server, open and
+	// bounded calculations alike, retyped in the block or not
+	// (`proof/editors/test_save_to_case_type_expression.py::
+	// test_hq_applies_both_case_type_calculations_in_a_single_save_to_case_block`),
+	// so a reading holds it whole (`caseOperations.ts::sameBlockTextWalked`).
 	const calculating = {
 		uuid: CREATE,
 		id: "mk",
@@ -801,18 +816,62 @@ describe("a change of a case that may hold several types, beyond the met types",
 	] as const;
 
 	it.each(choosers)(
-		"holds a text write of a create whose type %s chooses, where a type it may make declares the property a number, and names it not yet",
+		"holds a text write of a create whose type %s chooses, where a type it may make declares the property a number, and reads it back whole",
 		async (_, create) => {
 			const doc = app([own, create], { data_type: "int" });
 			expect(findings(doc)).toEqual([]);
 			expect(
 				runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).map(({ code }) => code),
 			).toEqual([]);
-			expect(unlike(doc)).toEqual([CREATE]);
+			expect(unlike(doc)).toEqual([]);
 			expect(caseChangeOrderNotes(doc, FORM).get(CREATE)).toEqual({
 				kind: "another-type",
 				text: "This change may create the case as “patient” or “visit”. “visit” keeps “outcome” as a number, so text this change saves there stays as written on the worker’s device and in CommCare HQ, and reads as no number while the case has that type.",
 			});
+			expect(await readsWhole(doc)).toEqual([CREATE]);
+		},
+	);
+
+	// The hold is as wide as the exhibit: a create under a condition of its
+	// own, or whose text write has a condition of its own, has no walk, and a
+	// reading names it not yet.
+	it.each([
+		[
+			"under a condition of its own",
+			{ ...calculating, condition: eq(answer, literal("go")) },
+		],
+		[
+			"whose write has a condition of its own",
+			{
+				...calculating,
+				writes: [
+					{
+						property: "outcome",
+						value: answer,
+						condition: eq(answer, literal("go")),
+					},
+				],
+			},
+		],
+		[
+			"whose type a condition chooses and whose write has a condition of its own",
+			{
+				...choosing,
+				writes: [
+					{
+						property: "outcome",
+						value: answer,
+						condition: eq(answer, literal("go")),
+					},
+				],
+			},
+		],
+	] as const)(
+		"names a text write of a create %s, where a type it may make declares the property a number, not yet",
+		async (_, create) => {
+			const doc = app([own, create as CaseOperation], { data_type: "int" });
+			expect(findings(doc)).toEqual([]);
+			expect(unlike(doc)).toEqual([CREATE]);
 			expect(await notYet(doc)).toEqual([UNLIKE]);
 		},
 	);
@@ -851,15 +910,15 @@ describe("a change of a case that may hold several types, beyond the met types",
 	// Its own type declaring the property a number and its other text holds
 	// the same way: the number may be on either type.
 	it.each(choosers)(
-		"holds a text write of a create whose type %s chooses, where its own type declares the property a number and the other text, and names it not yet",
+		"holds a text write of a create whose type %s chooses, where its own type declares the property a number and the other text, and reads it back whole",
 		async (_, create) => {
 			const doc = app([create], {}, { data_type: "int" });
 			expect(findings(doc)).toEqual([]);
 			expect(
 				runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).map(({ code }) => code),
 			).toEqual([]);
-			expect(unlike(doc)).toEqual([CREATE]);
-			expect(await notYet(doc)).toEqual([UNLIKE]);
+			expect(unlike(doc)).toEqual([]);
+			expect(await readsWhole(doc)).toEqual([CREATE]);
 		},
 	);
 
@@ -960,12 +1019,6 @@ describe("a change of a case that may hold several types, beyond the met types",
 			LATER,
 			{ data_type: "int" },
 		],
-		[
-			"a create whose type a calculation chooses",
-			[own, { ...calculating, typeExpression: ghostly }],
-			CREATE,
-			{},
-		],
 	] as const)(
 		"keeps the told number beside a text write of %s that may also make a type the document declares nowhere",
 		async (_, operations, held, patientOutcome) => {
@@ -979,6 +1032,25 @@ describe("a change of a case that may hold several types, beyond the met types",
 			expect(await notYet(doc)).toEqual([UNLIKE]);
 		},
 	);
+
+	// The create of those three is the walked shape: the re-read keeps the
+	// told number and reads the create whole.
+	it("keeps the told number beside a text write of a create whose type a calculation chooses that may also make a type the document declares nowhere, and reads it whole", async () => {
+		const doc = app(
+			[own, { ...calculating, typeExpression: ghostly } as CaseOperation],
+			{ data_type: "int" },
+		);
+		expect(findings(doc)).toEqual([]);
+		expect(unlike(doc)).toEqual([]);
+		const outcome = await readBack(doc);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		expect(
+			outcome.draft.doc.caseTypes
+				?.find(({ name }) => name === "visit")
+				?.properties.find(({ name }) => name === "outcome")?.data_type,
+		).toBe("int");
+	});
 
 	it("still refuses a text write whose type change may choose a type that declares the property a date", () => {
 		const doc = app([own, chosen], { data_type: "date" });

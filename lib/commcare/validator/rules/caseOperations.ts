@@ -2653,6 +2653,47 @@ function typesWrittenBy(
 }
 
 /**
+ * Whether `operation`, a block whose own text write stands by the
+ * text-beside-a-number hold, is the shape CommCare HQ's editor makes and both
+ * case processors walk: a create, under no condition of its own, whose type
+ * a calculation or a condition chooses (written alike, as the create's
+ * `case_type` calculation), with no type change in the block or one a
+ * calculation gives on every run, no link and no close, each write saved on
+ * every run. Core's runtime creates the case and then applies the block's
+ * update in order, the type first (`CaseXmlParser.createCase` then
+ * `updateCase`), and HQ's server does the same (`update_strategy.py::
+ * _apply_create_action` then `_apply_update_action`), so both keep the text
+ * `'007'` as written whatever type the case is left with
+ * (`proof/editors/test_save_to_case_type_expression.py::
+ * test_hq_applies_both_case_type_calculations_in_a_single_save_to_case_block`,
+ * open and bounded calculations, retyped and not). Neither runtime reads a
+ * property's declared type. A type change under a condition, a fixed type
+ * change, an update block's own type change, and a create under a condition,
+ * with links, a close or a conditional write have no such exhibit.
+ */
+function sameBlockTextWalked(operation: CaseOperation): boolean {
+	return (
+		operation.action === "create" &&
+		operation.condition === undefined &&
+		(operation.typeExpression !== undefined ||
+			(operation.typeChoice !== undefined &&
+				!operation.typeChoice.reapplyPrimaryAtEnd)) &&
+		operation.retype === undefined &&
+		operation.retypeCondition === undefined &&
+		operation.links === undefined &&
+		operation.closeAfter === undefined &&
+		operation.closeCondition === undefined &&
+		(operation.writes ?? []).every(
+			(write) =>
+				write.condition === undefined &&
+				write.via === undefined &&
+				write.onlyIfChanged === undefined &&
+				write.requiresPresentAnswer === undefined,
+		)
+	);
+}
+
+/**
  * The changes of `formUuid` the gate holds by every type their case may hold
  * where they run although those types do not declare alike a property they
  * write, beyond the walked shapes: a change of a case an earlier conditional
@@ -2686,14 +2727,18 @@ export function changesHeldAcrossUnlikeDeclarations(
 	// declares a property it writes a number beside one that holds it as
 	// text, where the write's own check lets a text value through only by
 	// that hold (`expression/textHeldBesideNumber.ts`): held as written,
-	// with no walk yet. A number, a copied case value or a value of no known
+	// named where no walk shows it (`sameBlockTextWalked` names the one an
+	// exhibit walks). A number, a copied case value or a value of no known
 	// type needs no hold, and the block stays held where it was.
 	for (const uuid of textWritesHeldBesideNumber(
 		doc,
 		formUuid,
 		ctx.lookupTables,
-	).keys())
-		found.add(uuid);
+	).keys()) {
+		const operation = operations.find((one) => one.uuid === uuid);
+		if (operation === undefined || !sameBlockTextWalked(operation))
+			found.add(uuid);
+	}
 	if (operations.length < 2) return found;
 	const placements = planPlacements(doc, formUuid).placements;
 	const order = analyzeCaseOperationTargetOrder(

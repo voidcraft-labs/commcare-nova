@@ -88,6 +88,7 @@ def _observe(
     guard=False, retype=False, inline_retype=False, writes_total=False, writes_status=False,
     closes=False, links=False, expected_id=None, existing_id=False, links_answer=False, literal_retype=False,
     padded_link=False, padded_target=False, keep_link_label=False, later_close=False, later_write=False, later_link=False, later_rename=False,
+    on_device=(),
 ):
     from proof.hq.test_case_processing import _case, _submission
 
@@ -192,6 +193,9 @@ def _observe(
         return {"wire": index.text, "device": "case_one", "server": str(result.refusal)}
     assert result.refusal is None
     server = result.touched[generated.get(case_id, case_id)].case
+    # Each property named is stored alike on the device and on HQ's server.
+    for key in on_device:
+        assert device.findtext(key) == server.case_json[key], (key, device.findtext(key), server.case_json.get(key))
     if expected_id is not None:
         assert case_id == device.get("case_id") == server.case_id == expected_id
     if existing_id:
@@ -947,40 +951,58 @@ def test_hq_keeps_a_calculated_retype_and_preserves_the_previous_case_value(
             write_evidence("calculated-retype-keeps-the-case", observed)
 
 
+@pytest.mark.parametrize("retyped", [True, False], ids=["retyped", "create-only"])
+@pytest.mark.parametrize("formula", ["open", "bounded"])
 def test_hq_applies_both_case_type_calculations_in_a_single_save_to_case_block(
-    hq, core_runner, editor_driver, tmp_path,
+    hq, core_runner, editor_driver, tmp_path, formula, retyped,
 ):
+    """A create whose own type a calculation chooses, open (`concat`) or
+    bounded to two named types (`if`, which is also how a create whose type a
+    condition chooses is written), with or without a calculated type change
+    in the same block, saves the text `'007'` the block writes as written on
+    the device and on HQ's server, whatever type the case is left with."""
     from proof.editors.conftest import write_evidence
 
+    calculation = {
+        "open": "concat('new_', /data/selection)",
+        "bounded": "if(/data/selection = 'outreach', 'outreach', 'facility')",
+    }[formula]
     with hq_check(CONFIGURATION) as (state, record):
         app_id = publish_hq_app(state, TWO_LANGUAGE_APP)
         form = operations.held_app(state, app_id).modules[0].forms[0]
-        source = etree.fromstring(_source(form.xmlns, "concat('new_', /data/selection)").encode())
+        source = etree.fromstring(_source(form.xmlns, calculation).encode())
         case, = source.xpath("//*[local-name()='make_case']/*[local-name()='case']")
         update = etree.SubElement(case, f"{{{CASE}}}update")
-        etree.SubElement(update, f"{{{CASE}}}case_type")
+        if retyped:
+            etree.SubElement(update, f"{{{CASE}}}case_type")
         etree.SubElement(update, f"{{{CASE}}}old_code")
         model, = source.xpath("//*[local-name()='model']")
         type_path = "/data/make_case/case/update/case_type"
-        etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset=type_path, calculate="/data/selection")
+        if retyped:
+            etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset=type_path, calculate="/data/selection")
         etree.SubElement(model, f"{{{XFORMS}}}bind",
                          nodeset="/data/make_case/case/update/old_code", calculate="'007'")
         _patched(state, app_id, form.unique_id, etree.tostring(source, encoding="unicode"), "one block with two types")
         saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
         assert saved.loaded and saved.saved and not saved.page_errors, saved
         persisted = etree.fromstring(saved.stored_source.encode())
-        assert persisted.xpath("//*[local-name()='bind' and @nodeset=$path]/@calculate", path=type_path) == ["/data/selection"]
+        assert persisted.xpath("//*[local-name()='bind' and @nodeset=$path]/@calculate", path=type_path) == (
+            ["/data/selection"] if retyped else []
+        )
         observations = []
         with admitted(core_runner, _built_archive(state, app_id, record, tmp_path)) as admission:
             assert admission["admitted"], admission["problems"]
             for answer in ("outreach", "facility"):
                 intermediate, device, stored, _, _, _, properties = _observe(
-                    state, core_runner, admission["app"], form, answer,
+                    state, core_runner, admission["app"], form, answer, on_device=("old_code",),
                 )
-                assert (intermediate, device, stored) == (f"new_{answer}", answer, answer)
+                created = f"new_{answer}" if formula == "open" else answer
+                final = answer if retyped else created
+                assert (intermediate, device, stored) == (created, final, final)
                 assert properties["old_code"] == "007"
                 observations.append({"createType": intermediate, "deviceType": device, "serverType": stored})
-        write_evidence("two-type-calculations-in-one-case-block", observations)
+        write_evidence(f"two-type-calculations-in-one-case-block-{formula}-{'retyped' if retyped else 'create-only'}",
+                       observations)
 
 
 def test_worker_case_type_text_boundaries(hq, core_runner, editor_driver, tmp_path):
