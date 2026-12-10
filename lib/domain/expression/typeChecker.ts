@@ -5719,7 +5719,7 @@ function assignmentErrors(
  *  `destination` (`caseTypeFormula.ts::textHeldBesideNumber`). */
 function heldAsTextBesideNumber(
 	textBesideNumber: boolean,
-	type: CasePropertyDataType,
+	type: ResolvedType,
 	destination: CasePropertyDataType,
 ): boolean {
 	return (
@@ -5731,7 +5731,7 @@ function heldAsTextBesideNumber(
  *  without the text-beside-a-number hold. */
 function assignmentOutputFits(
 	output: Expression,
-	type: CasePropertyDataType,
+	type: ResolvedType,
 	destination: CasePropertyDataType,
 	ctx: ExpressionContext,
 	identifierText: boolean,
