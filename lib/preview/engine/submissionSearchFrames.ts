@@ -92,7 +92,10 @@ export async function readSubmissionSearchFrames(args: {
 		[...requested.keys()].some((menu) => !needed.has(menu))
 	)
 		throw invalid();
+	// Reached only by a worker's form opening and submission, so the Android
+	// Preview host's app-bound session reads it as those do.
 	const context = await resolveAuthorizedPreviewContext({
+		workerSession: true,
 		appId: args.appId,
 		personaUuid: args.personaUuid,
 		device: args.device,

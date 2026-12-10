@@ -78,6 +78,31 @@ export async function resolvePreviewIdentity(
 }
 
 /**
+ * The Project store of a running worker's read that resolves no persona and
+ * no device. The Android Preview host's app-bound session reads it as a
+ * member's session does, held to the Project the host was opened for. `null`
+ * means no authenticated worker.
+ */
+export async function resolveWorkerCaseStore(
+	appId: string,
+	required: AppCapability,
+): Promise<CaseStore | null> {
+	const session = await getPreviewSession(appId);
+	const identity = previewAsMe(session?.user);
+	if (!session || identity === null) return null;
+	const { projectId } = await resolveAppScope(
+		appId,
+		identity.actorUserId,
+		required,
+	);
+	assertAndroidPreviewProject(session, projectId);
+	return schemaHealingCaseStore(
+		await withProjectContext(projectId, identity.actorUserId, identity.ownerId),
+		{ appId },
+	);
+}
+
+/**
  * One authorized action context. Membership is proven before any blueprint
  * read, the selected persona resolves only from that authorized snapshot,
  * and the store keeps the Nova actor separate from the CommCare owner.
@@ -143,7 +168,11 @@ export async function resolveAuthorizedPreviewContext(args: {
 	/** The device Preview runs on, client input parsed by
 	 *  `previewDeviceInput`; a supplied device implies a blueprint load. */
 	readonly device?: unknown;
-	/** Only a worker-facing Preview action can authorize the app-bound host cookie. */
+	/** Only a worker-facing Preview action can authorize the app-bound host
+	 * cookie, and every action the running app reaches passes it: the Android
+	 * Preview host holds no other session. The builder's own surfaces (the
+	 * identity menu's claim count and release, sample data, Case data, the
+	 * persona removal count) leave it unset and read the member's session. */
 	readonly workerSession?: true;
 }): Promise<AuthorizedPreviewContext> {
 	const suppliedDevice =
