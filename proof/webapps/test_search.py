@@ -4392,14 +4392,31 @@ def test_hq_case_list_editor_removes_later_validation_seen_by_web_apps(
     }
 
 
-# A case list filter reading the Search answers, on a menu whose search is not inline. HQ writes the filter only into
-# the menu's own case list (``entries.py::EntriesHelper.get_filter_xpath``); the search results detail is a copy of
-# the case list's detail (``models/modules.py::Module.search_detail``) whose list is the results with no filter
-# (``remote_requests.py::_build_datum_nodeset``).
-FILTER_READS_SEARCH = "village = instance('search-input:results')/input/field[@name = 'village']"
+# A Search answer read (``search-input:results``) on a menu whose search is not inline, in a slot no detail of the
+# search holds: HQ writes the case list filter only into the menu's own case list
+# (``entries.py::EntriesHelper.get_filter_xpath``), the search button's condition only into the case list's search
+# action (``details.py::DetailContributor._get_relevant_expression``), and a menu's display condition and badge into
+# the menu (``suite_xml/sections/menus.py``); the search results details are copies of the case list's two details
+# (``models/modules.py::Module.search_detail``) whose list is the results (``remote_requests.py::_build_datum_nodeset``).
+SEARCH_READ = "instance('search-input:results')/input/field[@name = 'village']"
+# Core names the instance in its message without the quotes around its id.
+NOT_LOADED = "Instance referenced by instance(search-input:results)/input/field[@name = 'village'] has not been loaded"
+SLOTS_READING_SEARCH = {
+    "filter": lambda menu: menu["case_details"]["short"].update(filter=f"village = {SEARCH_READ}"),
+    "menu-condition": lambda menu: menu.update(module_filter=f"count({SEARCH_READ}) = 0"),
+    "search-button-condition": lambda menu: menu["search_config"].update(
+        search_button_display_condition=f"count({SEARCH_READ}) = 0",
+    ),
+    "badge": lambda menu: menu.update(custom_icons=[
+        {"doc_type": "CustomIcon", "form": "badge", "text": {}, "xpath": f"count({SEARCH_READ})"},
+    ]),
+    "context-line": lambda menu: menu["case_details"]["short"].update(
+        persist_case_context=True, persistent_case_context_xml=f"concat(name, count({SEARCH_READ}))",
+    ),
+}
 
 
-def _filter_reading_search(document, search_first):
+def _search_read_outside_the_results(document, slot, search_first):
     seed = casedata.document_case_database(document)
     sample = next(case for case in seed.cases if case.case_type == "client")
     clients = tuple(
@@ -4414,15 +4431,22 @@ def _filter_reading_search(document, search_first):
         app["cloudcare_enabled"] = True
         menu = app["modules"][0]
         assert not menu["search_config"]["inline_search"]
-        menu["case_details"]["short"]["filter"] = FILTER_READS_SEARCH
+        menu["case_details"]["short"]["filter"] = ""
         menu["search_config"]["auto_launch"] = search_first
+        SLOTS_READING_SEARCH[slot](menu)
 
     return database, apply
 
 
-@pytest.mark.parametrize("search_first", [True, False], ids=["search-first", "list-first"])
-def test_formplayer_runs_a_case_list_filter_that_reads_the_search_answers(
-    hq, formplayer_runner, webapps_documents, evidence, search_first,
+SEARCH_READ_WALKS = [
+    pytest.param("filter", True, id="filter-search-first"),
+    *(pytest.param(slot, False, id=f"{slot}-list-first") for slot in SLOTS_READING_SEARCH),
+]
+
+
+@pytest.mark.parametrize(("slot", "search_first"), SEARCH_READ_WALKS)
+def test_formplayer_reads_search_answers_outside_the_results_detail(
+    hq, formplayer_runner, webapps_documents, evidence, slot, search_first,
 ):
     from proof.formplayer import apps
     from proof.formplayer.test_search import _query_data
@@ -4431,7 +4455,7 @@ def test_formplayer_runs_a_case_list_filter_that_reads_the_search_answers(
     from proof.observe.search_address import enable_address_search
 
     document = webapps_documents["hq-search"]
-    database, apply = _filter_reading_search(document, search_first)
+    database, apply = _search_read_outside_the_results(document, slot, search_first)
     observed = {}
 
     def step(name, request):
@@ -4439,7 +4463,7 @@ def test_formplayer_runs_a_case_list_filter_that_reads_the_search_answers(
             observed[name] = request()
         except FormplayerRefused as refused:
             observed[name] = {"refused": refused.exchange.response.status,
-                              "body": refused.exchange.response.body.decode("utf-8", "replace")[:3000]}
+                              "exception": refused.exchange.response.body.decode("utf-8", "replace")[:3000]}
         return observed[name]
 
     def opened(screen, label):
@@ -4449,23 +4473,33 @@ def test_formplayer_runs_a_case_list_filter_that_reads_the_search_answers(
         return [*map(str, screen.get("selections", ())), *chosen] if chosen else None
 
     with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
-        with project.released(formplayer_runner, change=apply, database=database, label="filter-reads-search") as release:
-            with release.run("filter-reads-search"):
+        with project.released(formplayer_runner, change=apply, database=database, label="search-read") as release:
+            with release.run("search-read"):
                 web = apps.web(formplayer_runner, release)
                 home = step("home", web.navigate)
                 menu = step("menu", lambda: web.navigate(opened(home, "Clients")))
                 follow = step("followup", lambda: web.navigate(opened(menu, "Followup Form")))
+                query = None
                 if screen_kind(follow) == "query":
                     query = _query_data(follow["queryKey"], {"village": "north"})
-                    results = step("results", lambda: web.navigate(follow["selections"], query_data=query))
-                    if screen_kind(results) == "entities":
-                        step("chosen", lambda: web.navigate(
-                            [*map(str, results["selections"]), "north-client"], query_data=query,
-                        ))
-    evidence("filter-reads-search", observed)
-    pytest.fail(json.dumps({
-        name: ({"kind": screen_kind(screen), "rows": [row.get("id") for row in screen.get("entities") or []],
-                "exception": screen.get("exception"), "title": screen.get("title"), "refused": screen.get("refused"),
-                "body": screen.get("body")} if isinstance(screen, dict) else screen)
+                    follow = step("results", lambda: web.navigate(follow["selections"], query_data=query))
+                if screen_kind(follow) == "entities":
+                    step("chosen", lambda: web.navigate(
+                        [*map(str, follow["selections"]), "north-client"], query_data=query,
+                    ))
+    shown = {
+        name: {"kind": screen_kind(screen), "rows": [row.get("id") for row in screen.get("entities") or []],
+               "exception": screen.get("exception"), "title": screen.get("title"),
+               "commands": [item.get("displayText") for item in screen.get("commands") or []]}
         for name, screen in observed.items()
-    })[:6000])
+    }
+    evidence("search-read", {"slot": slot, "searchFirst": search_first, "shown": shown})
+    if slot == "filter":
+        # The menu's own case list fails where the answers were never loaded, and after a search the case chosen
+        # from the results is held to that list's filter and fails there.
+        stop = shown["chosen"] if search_first else shown["followup"]
+        if search_first:
+            assert shown["results"]["rows"] == ["north-client"], shown
+        assert stop["kind"] == "notification" and NOT_LOADED in (stop["exception"] or ""), shown
+        return
+    pytest.fail(json.dumps(shown)[:6000])

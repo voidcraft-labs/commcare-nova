@@ -2134,9 +2134,13 @@ def test_named_tile_sorts_by_displayed_dates_when_a_slot_has_no_sort_node(
         later_review()
 
 
-@pytest.mark.parametrize("search_first", [True, False], ids=["search-first", "list-first"])
-def test_android_runs_a_case_list_filter_that_reads_the_search_answers(
-    android_documents, hq, android_walk_evidence, search_first,
+@pytest.mark.parametrize(("slot", "search_first"), [
+    pytest.param("filter", True, id="filter-search-first"),
+    *(pytest.param(slot, False, id=f"{slot}-list-first")
+      for slot in ("filter", "menu-condition", "search-button-condition", "badge", "context-line")),
+])
+def test_android_reads_search_answers_outside_the_results_detail(
+    android_documents, hq, android_walk_evidence, slot, search_first,
 ):
     from io import BytesIO
     from zipfile import ZipFile
@@ -2149,27 +2153,32 @@ def test_android_runs_a_case_list_filter_that_reads_the_search_answers(
     from proof.observe.record import Blobs
     from proof.observe.search_address import enable_address_search
     from proof.webapps import hq as webapps_hq
-    from proof.webapps.test_search import _filter_reading_search
+    from proof.webapps.test_search import NOT_LOADED, _search_read_outside_the_results
 
     document = android_documents["hq-search"]
-    database, apply = _filter_reading_search(document, search_first)
+    database, apply = _search_read_outside_the_results(document, slot, search_first)
     with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
         with project.released(services.formplayer(), database=database, change=apply) as release:
             archive = observe.release_archive(release)
             with ZipFile(BytesIO(archive)) as emitted:
                 suite = etree.fromstring(emitted.read("suite.xml"))
             storage, = suite.xpath(".//remote-request[command/@id='search_command.m0']//query/@storage-instance")
-            nodesets = suite.xpath(".//entry//datum/@nodeset")
             blobs = Blobs()
             try:
                 record = observe.app(
-                    release, blobs, label="filter-reads-search", archive=archive,
-                    commands=["m0-f1", "search_command.m0"], search_answers={storage: {"village": "north"}},
+                    release, blobs, label="search-read", archive=archive,
+                    commands=["m0-f1"], search_answers={storage: {"village": "north"}},
                 )
                 answer = blobs.get_json(record["answer"])
-                observation = {"install": answer.get("install"), "walks": answer.get("walks"),
-                               "completed": answer.get("completedSearches")}
+                observation = {"install": answer.get("install"), "walk": answer.get("walks", {}).get("m0-f1"),
+                               "home": answer.get("home"), "completed": answer.get("completedSearches")}
             except AndroidReaderError as stopped:
                 observation = {"stopped": str(stopped)[-5000:]}
-    android_walk_evidence({**observation, "nodesets": nodesets})
+    android_walk_evidence({"slot": slot, "searchFirst": search_first, **observation})
+    if slot == "filter":
+        # The menu's own case list fails where the answers were never loaded.
+        assert observation["install"] == "Installed", observation
+        alerts = [step["alert"] for step in observation["walk"]["steps"] if step.get("alert")]
+        assert any(alert["title"] == "List failed to load" and NOT_LOADED in alert["msg"] for alert in alerts), alerts
+        return
     pytest.fail(json.dumps(observation)[-6000:])
