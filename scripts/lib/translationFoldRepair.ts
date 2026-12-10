@@ -18,11 +18,7 @@
 
 import { type Kysely, sql, type Transaction } from "kysely";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
-import {
-	knownCaseTypesOf,
-	knownLanguageCodesOf,
-	readHqApp,
-} from "@/lib/commcare/reader";
+import { heldAppOf, readHqApp } from "@/lib/commcare/reader";
 import { matchingResolver } from "@/lib/commcare/reader/identity";
 import { externalIdentityMap } from "@/lib/commcare/reader/identityMap";
 import { COMMCARE_SERVERS } from "@/lib/commcare/servers";
@@ -164,8 +160,7 @@ function readOffline(input: {
 		organization: { levelCodes: [], levels: [] },
 		appStrings: readingAppStrings(LOOKUP_CONTEXT_UNAVAILABLE),
 		recordDialect: recordDialectRoundTrip,
-		knownCaseTypes: knownCaseTypesOf(input.reference),
-		knownLanguageCodes: knownLanguageCodesOf(input.reference),
+		held: heldAppOf(input.reference),
 		source,
 		modules: alignedFromSource(source),
 		media: readingMediaIndex({ source, appId: input.appId, plan: null }),

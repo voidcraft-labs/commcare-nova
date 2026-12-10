@@ -5,7 +5,8 @@
  * Every Preview surface reads one field of `previewPlatformRules(platform)`
  * (`lib/preview/platform.ts`), and the per-platform choices a field cannot
  * hold live in that file and in `engine/previewDevice.ts` (the device's
- * input parse, `serverPreviewDevice` and `withNavigationWidth`). This reads
+ * input parse, `serverPreviewDevice`, `withNavigationWidth` and
+ * `atNavigationWidth`). This reads
  * every `.ts` and `.tsx` file of Preview, its screens, App Tests and the
  * authoring evaluator and fails on a string literal naming a platform
  * anywhere else, naming the file and line. A new behavior that differs by

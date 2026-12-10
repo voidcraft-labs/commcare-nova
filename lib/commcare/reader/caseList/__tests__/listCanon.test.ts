@@ -51,9 +51,10 @@ import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { READER_CANONICAL_CHOICES } from "../../assemble";
 import { withCandidate } from "../../candidate";
+import { heldAppOf } from "../../held";
 import { externalKey, matchingResolver, mintEntityUuid } from "../../identity";
 import { externalIdentityMap } from "../../identityMap";
-import { knownCaseTypesOf, readHqApp } from "../../index";
+import { readHqApp } from "../../index";
 import { columnsOfAMenuThatListsNoCases } from "../details";
 import { implicitOrderRuleIsAbsent } from "../order";
 import { tileColumnsShownNowhereAsRead } from "../tile";
@@ -183,7 +184,7 @@ async function readWhole(doc: BlueprintDoc): Promise<BlueprintDoc> {
 				externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
 			),
 			recordDialect: recordDialectRoundTrip,
-			knownCaseTypes: knownCaseTypesOf(doc),
+			held: heldAppOf(doc),
 		}),
 	);
 	expect(outcome.defects).toEqual([]);

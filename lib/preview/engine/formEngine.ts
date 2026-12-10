@@ -551,14 +551,6 @@ export interface FormEngineInput {
 }
 
 export type FormEngineAsyncResultMode = "scalar" | "nodeset-values-or-scalar";
-type ObservationSlot = "calculate" | "relevant" | "query";
-export interface CaseCalculationRead {
-	readonly source: string;
-	readonly context: EvalContext;
-	readonly path: string;
-	readonly slot: ObservationSlot;
-	readonly nodeset: boolean;
-}
 
 /** The controller-owned browser runtime seam. FormEngine owns evaluation
  * order and immutable snapshots; the controller owns entry/revision fences. */
@@ -575,14 +567,12 @@ export interface FormEngineAsyncEvaluator {
 		path: string,
 		resultMode?: "scalar",
 		stateOverrides?: Readonly<EngineStoreState>,
-		observationSlot?: ObservationSlot,
 	): Promise<XPathValue>;
 	(
 		source: string,
 		path: string,
 		resultMode: "nodeset-values-or-scalar",
 		stateOverrides?: Readonly<EngineStoreState>,
-		observationSlot?: ObservationSlot,
 	): Promise<
 		| XPathValue
 		| { readonly kind: "nodeset-values"; readonly values: readonly string[] }
@@ -596,7 +586,6 @@ interface InitializationRead {
 	readonly source: string;
 	readonly path: string;
 	readonly nodeset?: boolean;
-	readonly observationSlot?: ObservationSlot;
 	readonly carrier?: XPathInitializationContext;
 }
 
@@ -665,10 +654,6 @@ export interface FormEngineEntryCheckpoint {
 		RepeatInitializationSnapshot,
 	])[];
 	readonly caseCreateIds?: Readonly<Record<string, string>>;
-	readonly volatileReadings?: readonly (readonly [
-		string,
-		readonly VolatileObservation[],
-	])[];
 	readonly workerHistory?: FormWorkerHistory;
 	readonly activeSectionUuid?: Uuid;
 	/** The screen the entry is on (`FormScreenPage.path`). */
@@ -889,7 +874,6 @@ export class FormEngine {
 		this.instance.getRepeatCount(repeatPath);
 	/** Render-only identities that survive positional compaction. */
 	private repeatInstanceKeys = new Map<string, string[]>();
-	private volatileReadings = new Map<string, readonly VolatileObservation[]>();
 	private readonly asyncRuntime: boolean;
 	private restoredEntry: FormEngineRuntimeOptions["restoredEntry"];
 	private startedAt = new Date().toISOString();
@@ -914,6 +898,8 @@ export class FormEngine {
 	private stagedValues = new Map<string, string>();
 	private stagedWorkerAnswers = new Map<string, FormWorkerAnswer>();
 	private workerHistoryInputs = new Map<string, string>();
+	private workerActions = 0;
+	private keypadRefusals = 0;
 	private workerHistory?: {
 		actions: FormWorkerAction[];
 		reads: FormWorkerHistory["reads"][number][];
@@ -1423,7 +1409,25 @@ export class FormEngine {
 		return this.workerHistory !== undefined;
 	}
 
+	/** How many worker actions this entry has taken, history or not. Every
+	 * change a worker makes to what the form holds is one. A typed answer the
+	 * number keypad refuses is not, since the instance keeps its earlier
+	 * answer, but it still makes the entry invalid; `keypadRefusalCount`
+	 * counts those. An unchanged pair of counts means the entry is exactly as
+	 * an earlier pass over it left it. */
+	get workerActionCount(): number {
+		return this.workerActions;
+	}
+
+	/** How many typed answers the number keypad has refused in this entry.
+	 * Each shows the keypad's message and leaves the entry invalid without a
+	 * worker action. */
+	get keypadRefusalCount(): number {
+		return this.keypadRefusals;
+	}
+
 	recordWorkerAction(action: FormWorkerAction): void {
+		this.workerActions++;
 		if (!this.workerHistory) return;
 		if (action.kind === "answers") {
 			const answers = action.answers.map((answer) => {
@@ -1486,9 +1490,6 @@ export class FormEngine {
 			...(this.openingCreateIds.size > 0 && {
 				caseCreateIds: this.initialCreateIds(),
 			}),
-			...(this.volatileReadings.size > 0 && {
-				volatileReadings: [...this.volatileReadings],
-			}),
 			workerHistory: this.workerHistory,
 			activeSectionUuid: this.activeSectionUuid,
 			activeScreenPath: this.activeScreenPath,
@@ -1507,7 +1508,6 @@ export class FormEngine {
 			checkpoint.submissionInstanceId ?? this.submissionInstanceId;
 		this.instance.restoreCheckpoint(checkpoint.instance);
 		this.seedFormMetadata();
-		this.volatileReadings = new Map(checkpoint.volatileReadings);
 		this.openingCreateIds.clear();
 		this.openingOperationIdBindings.clear();
 		for (const [uuid, id] of Object.entries(checkpoint.caseCreateIds ?? {})) {
@@ -1622,9 +1622,14 @@ export class FormEngine {
 			value: this.stagedValues.get(path),
 			answer: this.stagedWorkerAnswers.get(path),
 		}));
-		if (recordAnswers && this.workerHistory) {
+		if (recordAnswers) {
 			const answers = staged.flatMap(({ answer }) => (answer ? [answer] : []));
-			if (answers.length > 0)
+			/* An entry with no history still counts the answer it applies. */
+			if (
+				this.workerHistory
+					? answers.length > 0
+					: staged.some(({ value }) => value !== undefined)
+			)
 				this.recordWorkerAction({ kind: "answers", answers });
 		}
 		await this.beginRequestAsync(evaluateAsync);
@@ -1929,6 +1934,7 @@ export class FormEngine {
 		 * the keypad's own message, which needs no evaluation, so it lands
 		 * here on the worker runtime too, where no request follows. */
 		const latestState = updates[path] ?? current;
+		if (!stores) this.keypadRefusals++;
 		if (latestState && !stores) {
 			const refusal = this.answerShapeError(path, latestState);
 			if (latestState.valid || latestState.errorMessage !== refusal)
@@ -4012,15 +4018,6 @@ export class FormEngine {
 				if (answer?.link === false) untypedFields.add(answer.field);
 			}
 		}
-		const observations: NonNullable<
-			SubmissionOperationAnswers["observations"]
-		>[number][] = [];
-		const retainReadings = (path: string, slot: ObservationSlot) => {
-			const readings = this.volatileReadings.get(
-				this.volatileReadingKey(path, slot),
-			);
-			if (readings !== undefined) observations.push({ path, slot, readings });
-		};
 		const repeatScopes = new Map<string, SubmissionAnswerEntry[][]>();
 		const parentIterations = new Map<string, number[]>();
 		const instancePositions = new Map<string, number[]>();
@@ -4165,23 +4162,8 @@ export class FormEngine {
 		};
 
 		const root = collectLevel(this.tree, this.rootPath, []);
-		if (this.volatileReadings.size > 0) {
-			for (const path of this.dag.getAllWork(this.repeatCounts).values) {
-				retainReadings(path, "calculate");
-				if (this.isQueryRepeatPath(path)) {
-					retainReadings(path, "query");
-					for (
-						let index = 0;
-						index < this.instance.getRepeatCount(path);
-						index++
-					)
-						retainReadings(`${path}[${index}]`, "relevant");
-				} else retainReadings(path, "relevant");
-			}
-		}
 		return {
 			root,
-			...(observations.length > 0 && { observations }),
 			repeats: [...repeatScopes.entries()].map(([repeat, iterations]) => ({
 				repeat,
 				iterations,
@@ -4196,41 +4178,19 @@ export class FormEngine {
 		};
 	}
 
-	/** Runtime observations follow the same repeat occurrence through row
-	 * deletion or reordering, then use its final concrete position on submit. */
-	private volatileReadingKey(path: string, slot: ObservationSlot): string {
-		const concrete = path.replace(
-			/\[(\d+)\]/g,
-			(match, index: string, offset: number) => {
-				const key = this.repeatInstanceKeys.get(path.slice(0, offset))?.[
-					Number(index)
-				];
-				return key === undefined ? match : `[${key}]`;
-			},
-		);
-		return `${slot}:${concrete}`;
-	}
-
-	retainVolatileReadings(
-		path: string,
-		slot: ObservationSlot,
-		readings: readonly VolatileObservation[] | undefined,
-	): void {
-		const occurrence =
-			slot === "query" && !this.isQueryRepeatPath(path)
-				? path.slice(0, path.lastIndexOf("/"))
-				: path;
-		const key = this.volatileReadingKey(occurrence, slot);
-		if (readings?.length) this.volatileReadings.set(key, readings);
-		else this.volatileReadings.delete(key);
-	}
-
 	/** Use the same instance, relevance and initialization context as an
 	 * evaluation in the running form. The verifier owns its evaluator and
 	 * the signed world in which this engine was constructed. */
 	workerReplayContext(path: string, state?: Readonly<EngineStoreState>) {
 		return this.createEvalContext(path, state);
 	}
+
+	/** During a replay, the questions shown since the previous answers action
+	 * began (`replayWorkerAction`). */
+	private replayShownSinceAnswers = {
+		worker: new Set<string>(),
+		visible: new Set<string>(),
+	};
 
 	async replayWorkerAction(
 		action: FormWorkerAction,
@@ -4240,11 +4200,39 @@ export class FormEngine {
 			new CaptureSubmissionRejectedError(
 				"This form’s earlier answers or repeat rows no longer match. You can reopen the form and try again.",
 			);
+		/* A worker answers what the form shows them. Their answer is applied
+		 * by the request after the one in flight when they gave it, so a
+		 * question that request hid still takes it: Web Apps queues answers
+		 * behind the request in flight (`web_form_session.js::serverRequest`
+		 * blocks only Submit) and Formplayer writes one to a question that is
+		 * no longer relevant (`FormEntryController::answerQuestion` checks no
+		 * relevance). What the worker could see is every state from the start
+		 * of the previous answers action through the start of this one. */
+		const shownNow = {
+			worker: this.workerRelevantPaths(),
+			visible: this.effectivelyVisiblePaths(),
+		};
+		const shownBefore = this.replayShownSinceAnswers;
+		if (action.kind === "answers")
+			this.replayShownSinceAnswers = {
+				worker: new Set(shownNow.worker),
+				visible: new Set(shownNow.visible),
+			};
+		else {
+			for (const path of shownNow.worker) shownBefore.worker.add(path);
+			for (const path of shownNow.visible) shownBefore.visible.add(path);
+		}
 		switch (action.kind) {
 			case "answers": {
 				const changed: string[] = [];
-				const workerPaths = this.workerRelevantPaths();
-				const visiblePaths = this.effectivelyVisiblePaths();
+				const workerPaths = new Set([
+					...shownBefore.worker,
+					...shownNow.worker,
+				]);
+				const visiblePaths = new Set([
+					...shownBefore.visible,
+					...shownNow.visible,
+				]);
 				for (const encoded of action.answers) {
 					const decoded = decodeWorkerAnswer(
 						this.workerHistoryInputs.get(encoded.path),
@@ -4307,10 +4295,16 @@ export class FormEngine {
 				}
 				return;
 			}
+			/* The worker moves only to a screen or section the form has as they
+			 * move (`EngineController.enterScreenAsync`, `enterSectionAsync`). */
 			case "screen-opened":
+				if (!this.formScreens().some(({ path }) => path === action.path))
+					throw invalidAction();
 				await this.enterScreenAsync(action.path, evaluate);
 				return;
 			case "section-opened":
+				if (!this.sectionScreens().some(({ uuid }) => uuid === action.section))
+					throw invalidAction();
 				await this.enterSectionAsync(action.section as Uuid, evaluate);
 				return;
 			case "screen-answers-saved":
@@ -4335,264 +4329,6 @@ export class FormEngine {
 				await this.prepareSubmitAsync(evaluate);
 				return;
 		}
-	}
-
-	/** Rebuild the submitted answer nodes on a fresh staged engine. The
-	 * document supplies their names and repeat parents. A value's reported
-	 * class is checked against the committed calculation in that world. */
-	*caseCalculationReads(
-		answers: SubmissionOperationAnswers,
-		neededFields: ReadonlySet<Uuid>,
-	): Generator<
-		CaseCalculationRead,
-		ReadonlyMap<SubmissionAnswerEntry, "number" | "string">,
-		InitializationValue
-	> {
-		const scopes = new Map(
-			answers.repeats.map((scope) => [scope.repeat, scope]),
-		);
-		const entriesAtPath = new Map<string, SubmissionAnswerEntry[]>();
-		const excluded = new Set<string>();
-		const rowIndices = new Map<string, readonly number[]>();
-		const invalidRepeat = () =>
-			new CaptureSubmissionRejectedError(
-				"The submitted form could not match its repeat rows. You can reopen the form and try again.",
-			);
-		const populate = (
-			nodes: readonly FieldTreeNode[],
-			prefix: string,
-			entries: ReadonlyMap<string, SubmissionAnswerEntry>,
-			parentIteration?: number,
-			inherited = new Map<string, string>(),
-		): void => {
-			const repeats: { node: FieldTreeNode; path: string }[] = [];
-			const reached = new Map(inherited);
-			const inline = (
-				children: readonly FieldTreeNode[],
-				parent: string,
-			): void => {
-				for (const node of children) {
-					const field = node.field;
-					const path = `${parent}/${field.id}`;
-					if (field.kind === "repeat") repeats.push({ node, path });
-					else if (node.children) inline(node.children, path);
-					else {
-						const entry = entries.get(field.uuid);
-						if (
-							!neededFields.has(field.uuid) &&
-							(entry === undefined || entry.absent)
-						)
-							excluded.add(path);
-						if (entry === undefined) continue;
-						const value =
-							typeof entry.value === "string"
-								? entry.value
-								: entry.value.join(" ");
-						this.instance.set(path, value);
-						entriesAtPath.set(path, [entry]);
-						reached.set(field.uuid, path);
-					}
-				}
-			};
-			inline(nodes, prefix);
-			for (const { node, path } of repeats) {
-				const scope = scopes.get(node.field.uuid);
-				const concreteRows: number[] = [];
-				if (
-					scope?.instancePositions !== undefined &&
-					(!Array.isArray(scope.instancePositions) ||
-						scope.instancePositions.length !== scope.iterations.length)
-				)
-					throw invalidRepeat();
-				for (const [position, iteration] of (
-					scope?.iterations ?? []
-				).entries()) {
-					if (scope?.parentIterations?.[position] !== parentIteration) continue;
-					const row = new Map(
-						iteration.map((entry) => [entry.fieldUuid, entry]),
-					);
-					for (const [field, sourcePath] of reached) {
-						const entry = row.get(field);
-						const copies = entriesAtPath.get(sourcePath);
-						const original = copies?.[0];
-						if (
-							entry &&
-							copies &&
-							original &&
-							entry.calculatedClass === original.calculatedClass &&
-							entry.absent === original.absent &&
-							entry.value === original.value
-						)
-							copies.push(entry);
-					}
-					const index =
-						scope?.instancePositions?.[position] ?? concreteRows.length;
-					if (
-						!Number.isInteger(index) ||
-						index <= (concreteRows.at(-1) ?? -1) ||
-						index >= Number(JAVA_INT_MAX)
-					)
-						throw invalidRepeat();
-					concreteRows.push(index);
-					populate(
-						node.children ?? [],
-						`${path}[${index}]`,
-						row,
-						position,
-						reached,
-					);
-				}
-				rowIndices.set(path, concreteRows);
-			}
-		};
-		populate(
-			this.tree,
-			this.rootPath,
-			new Map(answers.root.map((entry) => [entry.fieldUuid, entry])),
-		);
-		const verified = new Map<SubmissionAnswerEntry, "number" | "string">();
-		const read = (
-			source: string,
-			path: string,
-			slot: ObservationSlot,
-			nodeset = false,
-			contextPath = path,
-		) => ({
-			source,
-			path,
-			slot,
-			nodeset,
-			context: this.createEvalContext(
-				contextPath,
-				undefined,
-				excluded,
-				rowIndices,
-			),
-		});
-		const withinRelevantAncestors = (path: string) => {
-			for (
-				let cut = path.lastIndexOf("/");
-				cut > 0;
-				cut = path.lastIndexOf("/", cut - 1)
-			) {
-				const ancestor = path.slice(0, cut);
-				if (excluded.has(ancestor)) return false;
-				if (
-					ancestor.endsWith("]") &&
-					excluded.has(ancestor.slice(0, ancestor.lastIndexOf("[")))
-				)
-					return false;
-			}
-			return true;
-		};
-		for (const path of this.dag.getAllWork(this.repeatCounts, rowIndices)
-			.values) {
-			if (path.endsWith("/@ids")) {
-				const wrapper = path.slice(0, -"/@ids".length);
-				const repeat = this.findField(wrapper);
-				if (
-					repeat?.kind === "repeat" &&
-					repeat.repeat_mode === "query_bound" &&
-					neededFields.has(repeat.uuid) &&
-					this.queryPlacement(repeat) === "count" &&
-					withinRelevantAncestors(wrapper)
-				) {
-					const reads = this.readQueryIds(repeat, wrapper);
-					const query = reads.next();
-					if (query.done)
-						throw new Error("Expected a query repeat expression.");
-					this.initializationContext = query.value.carrier;
-					const readQuery = read(
-						query.value.source,
-						wrapper,
-						"query",
-						true,
-						query.value.path,
-					);
-					this.initializationContext = undefined;
-					const result = reads.next(yield readQuery);
-					if (!result.done)
-						throw new Error("Expected one query repeat expression.");
-					const ids = result.value;
-					this.writeQueryWrapper(wrapper, ids);
-					for (const index of rowIndices.get(wrapper) ?? []) {
-						const row = `${wrapper}[${index}]`;
-						this.instance.setElementAttributes(row, {
-							id: ids[index] ?? "",
-							index: String(index),
-						});
-						if (index >= ids.length) excluded.add(row);
-					}
-				}
-				continue;
-			}
-			const field = this.findField(path);
-			if (!field || !neededFields.has(field.uuid)) continue;
-			if (!withinRelevantAncestors(path)) {
-				excluded.add(path);
-				continue;
-			}
-			const relevant = this.dag
-				.getExpressions(path)
-				.find(({ type }) => type === "relevant");
-			if (relevant !== undefined && this.isQueryRepeatPath(path)) {
-				for (const row of rowIndices.get(path) ?? []) {
-					const rowPath = `${path}[${row}]`;
-					if (
-						!excluded.has(rowPath) &&
-						!toBoolean(
-							this.caseCalculationScalar(
-								yield read(relevant.expr, rowPath, "relevant"),
-							),
-						)
-					)
-						excluded.add(rowPath);
-				}
-			} else if (
-				relevant !== undefined &&
-				!toBoolean(
-					this.caseCalculationScalar(
-						yield read(relevant.expr, path, "relevant"),
-					),
-				)
-			) {
-				excluded.add(path);
-				continue;
-			}
-			const entries = entriesAtPath.get(path);
-			const entry = entries?.[0];
-			if (field.kind !== "hidden" || !field.calculate) continue;
-			const source = this.expressionSource(field, "calculate");
-			if (source === undefined) continue;
-			const runtime = this.caseCalculationScalar(
-				yield read(source, path, "calculate"),
-			);
-			const raw = this.computedFieldValue(field, runtime);
-			const scalar = this.calculatedScalar(
-				this.answerTypeOf(field),
-				runtime,
-				raw,
-			);
-			this.instance.set(path, raw, scalar);
-			const actual = typeof scalar;
-			if (
-				entries &&
-				entry &&
-				!entry.absent &&
-				raw === entry.value &&
-				(actual === "number" || actual === "string") &&
-				(entry.calculatedClass === undefined ||
-					entry.calculatedClass === actual)
-			)
-				for (const copy of entries) verified.set(copy, actual);
-		}
-		return verified;
-	}
-
-	private caseCalculationScalar(value: InitializationValue): XPathValue {
-		if (isAsyncNodesetValues(value))
-			throw new Error("Expected a scalar case calculation.");
-		return value;
 	}
 
 	/**
@@ -5856,9 +5592,7 @@ export class FormEngine {
 			if (source === undefined) return;
 			this.writeRowCondition(
 				row,
-				toBoolean(
-					await evaluateAsync(source, path, "scalar", undefined, "relevant"),
-				),
+				toBoolean(await evaluateAsync(source, path)),
 				updates,
 			);
 			return;
@@ -5904,7 +5638,7 @@ export class FormEngine {
 					const next = this.storeCalculatedValue(
 						field,
 						path,
-						await evaluateAsync(expr, path, "scalar", undefined, "calculate"),
+						await evaluateAsync(expr, path),
 					);
 					if (next !== value) {
 						value = next;
@@ -5922,15 +5656,7 @@ export class FormEngine {
 							index++
 						)
 							next.push(
-								toBoolean(
-									await evaluateAsync(
-										expr,
-										`${path}[${index}]`,
-										"scalar",
-										undefined,
-										"relevant",
-									),
-								),
+								toBoolean(await evaluateAsync(expr, `${path}[${index}]`)),
 							);
 						if (!booleanListsEqual(next, rowConditions)) {
 							rowConditions = next;
@@ -5938,9 +5664,7 @@ export class FormEngine {
 						}
 						break;
 					}
-					const next = toBoolean(
-						await evaluateAsync(expr, path, "scalar", undefined, "relevant"),
-					);
+					const next = toBoolean(await evaluateAsync(expr, path));
 					if (next !== visible) {
 						visible = next;
 						changed = true;
@@ -6841,8 +6565,6 @@ export class FormEngine {
 	private createEvalContext(
 		path: string,
 		stateOverrides?: Readonly<EngineStoreState>,
-		excludedPaths?: ReadonlySet<string>,
-		rowIndices?: ReadonlyMap<string, readonly number[]>,
 	): EvalContext {
 		/* Form references lower to index-free paths, while repeat children
 		 * live at indexed paths. Bind reads to the evaluating row; reads
@@ -6850,21 +6572,15 @@ export class FormEngine {
 		const read = (p: string): string | undefined =>
 			this.instance.get(rebaseOntoContext(p, path));
 		const session = previewSessionValues(this.previewIdentity, this.device);
-		const relevance =
-			excludedPaths === undefined
-				? this.effectiveRelevanceByPath(stateOverrides)
-				: undefined;
+		const relevance = this.effectiveRelevanceByPath(stateOverrides);
 		const isRelevant = (candidatePath: string) =>
-			excludedPaths === undefined
-				? (relevance?.get(candidatePath) ?? true)
-				: !excludedPaths.has(candidatePath);
+			relevance.get(candidatePath) ?? true;
 		const template = this.expressions.deviceProgram()?.template;
 		const device =
 			template === undefined
 				? undefined
-				: this.instance.asDeviceXPathInstance(template, isRelevant, rowIndices);
-		const mainInstance =
-			device ?? this.instance.asXPathInstance(isRelevant, rowIndices);
+				: this.instance.asDeviceXPathInstance(template, isRelevant);
+		const mainInstance = device ?? this.instance.asXPathInstance(isRelevant);
 		const nodeAt = (valuePath: string) =>
 			device === undefined
 				? xpathNodeAtPath(mainInstance, valuePath)
@@ -7331,7 +7047,6 @@ export class FormEngine {
 					? path
 					: `${path}/${physical.attribute ? "@" : ""}${physical.name}`,
 			nodeset: true,
-			observationSlot: "query",
 			...(physical === undefined && {
 				carrier: {
 					parentPath: path.slice(0, path.lastIndexOf("/")),
@@ -8104,11 +7819,7 @@ export class FormEngine {
 					.getExpressions(row.repeatPath)
 					.find((entry) => entry.type === "relevant")?.expr;
 				if (condition === undefined) continue;
-				const value = yield {
-					source: condition,
-					path,
-					observationSlot: "relevant",
-				};
+				const value = yield { source: condition, path };
 				if (isAsyncNodesetValues(value))
 					throw new Error("Expected a scalar row condition.");
 				if (this.initializationStates) {
@@ -8155,11 +7866,7 @@ export class FormEngine {
 					index < this.instance.getRepeatCount(path);
 					index++
 				) {
-					const value = yield {
-						source,
-						path: `${path}[${index}]`,
-						observationSlot: "relevant",
-					};
+					const value = yield { source, path: `${path}[${index}]` };
 					if (isAsyncNodesetValues(value))
 						throw new Error("Expected a scalar row condition.");
 					rowConditions.push(toBoolean(value));
@@ -8172,7 +7879,7 @@ export class FormEngine {
 				calculated.add(`${path}:${type}`);
 				continue;
 			}
-			const value = yield { source, path, observationSlot: type };
+			const value = yield { source, path };
 			if (isAsyncNodesetValues(value))
 				throw new Error("Expected a scalar initialization value.");
 			if (type === "calculate") this.storeCalculatedValue(field, path, value);
@@ -8266,24 +7973,12 @@ export class FormEngine {
 		try {
 			let step = steps.next();
 			while (!step.done) {
-				const { source, path, nodeset, carrier, observationSlot } = step.value;
+				const { source, path, nodeset, carrier } = step.value;
 				this.initializationContext = carrier;
 				step = steps.next(
 					nodeset
-						? await evaluateAsync(
-								source,
-								path,
-								"nodeset-values-or-scalar",
-								undefined,
-								observationSlot,
-							)
-						: await evaluateAsync(
-								source,
-								path,
-								"scalar",
-								undefined,
-								observationSlot,
-							),
+						? await evaluateAsync(source, path, "nodeset-values-or-scalar")
+						: await evaluateAsync(source, path),
 				);
 			}
 			return step.value;

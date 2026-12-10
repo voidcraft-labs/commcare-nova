@@ -145,7 +145,7 @@ import {
 	javaOffsetMinutes,
 	javaWallInstant,
 } from "./javaZone";
-import { resolveViewerTimeZone } from "./viewerTimeZone";
+import { sqlViewerTimeZone } from "./viewerTimeZone";
 
 // ---------------------------------------------------------------
 // Public types
@@ -986,7 +986,7 @@ function compileNumberDate(
 	ctx: ExpressionCompileContext,
 	dateNumber: "whole" | "fractional",
 ) {
-	const zone = resolveViewerTimeZone(ctx.bindings.viewerTimeZone);
+	const zone = sqlViewerTimeZone(ctx.bindings.viewerTimeZone);
 	const instant = compilePinnedInstant(compileExpression(expr, ctx), zone);
 	const local = javaLocalTimestamp(zone, instant);
 	const epoch = sql`timestamp '1970-01-01'`;
@@ -1044,8 +1044,12 @@ function compileCaseCopyDate(
 	const value = sql.ref("case_date.value");
 	const text = sql`(${value} #>> '{}')`;
 	const numeric = sql`nullif((${value}->>0)::float8, 'NaN'::float8)`;
-	const zone = resolveViewerTimeZone(ctx.bindings.viewerTimeZone);
-	const day = compileCoreDayNumber(numeric, ctx.reading, zone);
+	const zone = sqlViewerTimeZone(ctx.bindings.viewerTimeZone);
+	const day = compileCoreDayNumber(
+		numeric,
+		ctx.reading,
+		ctx.bindings.viewerTimeZone,
+	);
 	const dayValue = includeClock ? sql`(${day})::timestamp` : day;
 	const copiedClock = compileCaseCopiedClock(text, zone);
 	const dateValue = includeClock
@@ -1938,7 +1942,7 @@ const eb = expressionBuilder<Database, keyof Database>();
 export function compileToday(
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
-	const zone = resolveViewerTimeZone(ctx.bindings.viewerTimeZone);
+	const zone = sqlViewerTimeZone(ctx.bindings.viewerTimeZone);
 	return eb.cast(eb.fn<Date>("timezone", [eb.val(zone), compileNow()]), "date");
 }
 
@@ -1959,7 +1963,7 @@ function compileDeviceDay(
 	value: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
-	const zone = resolveViewerTimeZone(ctx.bindings.viewerTimeZone);
+	const zone = sqlViewerTimeZone(ctx.bindings.viewerTimeZone);
 	return eb.cast(
 		javaLocalTimestamp(
 			zone,
@@ -2600,7 +2604,7 @@ function compileTemporalBranch(
 	return promoteDate
 		? compilePinnedInstant(
 				compiled,
-				resolveViewerTimeZone(ctx.bindings.viewerTimeZone),
+				sqlViewerTimeZone(ctx.bindings.viewerTimeZone),
 			)
 		: compiled;
 }
@@ -3252,7 +3256,7 @@ function compileDateFormattingInstant(
 		return compileCoalesce(date.values, ctx, compileDateFormattingInstant);
 	if (date.kind === "call" && date.fn === "cond")
 		return compileCond(date.args, ctx, compileDateFormattingInstant);
-	const zone = resolveViewerTimeZone(ctx.bindings.viewerTimeZone);
+	const zone = sqlViewerTimeZone(ctx.bindings.viewerTimeZone);
 	if (date.kind === "date-coerce" && usesCaseDateText(date.value, ctx))
 		return javaWallInstant(zone, compileCaseCopyDate(date.value, ctx, true));
 	// A text or a number reaches Core's `format-date` as itself, which
@@ -3278,7 +3282,7 @@ function compileFormatDate(
 	pattern: string | DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
-	const zone = resolveViewerTimeZone(ctx.bindings.viewerTimeZone);
+	const zone = sqlViewerTimeZone(ctx.bindings.viewerTimeZone);
 	const instant = compileDateFormattingInstant(date, ctx);
 	const wallClock = javaLocalTimestamp(zone, instant);
 	const wirePattern = fixedDatePattern(pattern);

@@ -310,7 +310,7 @@ export function settleOpeningAssignments(
 						draft.caseTypes,
 						type,
 						row.property,
-						ctx.input.knownCaseTypes,
+						ctx.input.held?.caseTypes,
 					);
 			}
 		});

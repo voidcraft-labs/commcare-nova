@@ -509,7 +509,7 @@ function readDefaultFilters(
 		entries.length === 1 &&
 		entries[0]?.property === "_xpath_query" &&
 		isZeroInputText(entries[0]?.defaultValue) &&
-		!ctx.input.knownExplicitSearchRows?.has(
+		!ctx.input.held?.explicitSearchRows.has(
 			ctx.input.resolver.uuidOf(
 				externalKey.searchFilter(module.uniqueId, "_xpath_query", 0),
 			),
@@ -580,7 +580,7 @@ function readDefaultFilters(
 			// A literal order stays among the filters at its original position.
 			const heldCalculation =
 				NAMING_KEYS.has(property) &&
-				ctx.input.knownExplicitSearchRows?.has(
+				ctx.input.held?.explicitSearchRows.has(
 					ctx.input.resolver.uuidOf(
 						externalKey.searchFilter(
 							module.uniqueId,
@@ -1020,7 +1020,7 @@ function readProjectSearch(
 		if (searchUuid !== undefined) {
 			const uuid = searchUuid;
 			const name =
-				ctx.input.knownProjectSearchNames?.[uuid]?.name ??
+				ctx.input.held?.projectSearchNames?.[uuid]?.name ??
 				`${module.module.name || "Project"} search`;
 			ctx.writeDraft(() => {
 				ctx.draft.projectSearches.set(endpointId, uuid);
@@ -1256,7 +1256,7 @@ export function readSearches(ctx: ReadContext, app: DraftApp): void {
 		if (related && app.caseTypes != null)
 			ctx.writeDraft(() => {
 				app.caseTypes = produce(app.caseTypes ?? [], (draft) => {
-					const told = ctx.input.knownCaseTypes;
+					const told = ctx.input.held?.caseTypes;
 					for (const name of filters.requestTypes) {
 						if (
 							!draft.some((type) => type.name === name) &&

@@ -44,13 +44,10 @@ import { inputFor } from "../../__tests__/novaExport";
 import { withPublishedKeyOrigins } from "../../__tests__/publishedDocuments";
 import { retainedSourceBody } from "../../__tests__/readerInput";
 import { READER_CANONICAL_CHOICES } from "../../assemble";
+import { heldAppOf } from "../../held";
 import { matchingResolver } from "../../identity";
 import { externalIdentityMap } from "../../identityMap";
-import {
-	knownCaseTypesOf,
-	knownPositionedCaseOperationIdsOf,
-	readHqApp,
-} from "../../index";
+import { readHqApp } from "../../index";
 import type {
 	ReaderInput,
 	ReaderLookupCatalog,
@@ -173,8 +170,7 @@ async function caseDifference(
 			doc.appId,
 			externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
 		),
-		knownCaseTypes: knownCaseTypesOf(doc),
-		knownPositionedCaseOperationIds: knownPositionedCaseOperationIdsOf(doc),
+		held: heldAppOf(doc),
 		// A save of only the answers that changed is published only to a
 		// project space that applies it.
 		saveOnlyEditedApplied: true,

@@ -22,20 +22,23 @@ describe("submittedSearchDeviceValues", () => {
 		expect(
 			submittedSearchDeviceValues(
 				submission,
-				[undefined, { key: "search-a", values: { value } }],
+				[undefined, { key: "search-a", values: { value, source: "rows" } }],
 				"ready",
 			),
 		).toEqual({ kind: "pending" });
 	});
 
 	it("sends the values kept for the submission, the module's search first", () => {
-		const kept = { value: { ...value, choices: { "0": true } } };
+		const kept = {
+			value: { ...value, choices: { "0": true } },
+			source: "rows",
+		};
 		expect(
 			submittedSearchDeviceValues(
 				submission,
 				[
 					{ key: "search-b", values: kept },
-					{ key: "search-b", values: { value } },
+					{ key: "search-b", values: { value, source: "rows" } },
 				],
 				"ready",
 			),
@@ -43,7 +46,10 @@ describe("submittedSearchDeviceValues", () => {
 		expect(
 			submittedSearchDeviceValues(
 				submission,
-				[undefined, { key: "search-b", values: { value: undefined } }],
+				[
+					undefined,
+					{ key: "search-b", values: { value: undefined, source: "rows" } },
+				],
 				"failed",
 			),
 		).toEqual({ kind: "ready", value: undefined });

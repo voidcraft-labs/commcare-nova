@@ -114,7 +114,7 @@ import {
 	searchIndexedHeaderText,
 	searchIndexedMetadata,
 } from "./searchIndexedProperty";
-import { resolveViewerTimeZone } from "./viewerTimeZone";
+import { sqlViewerTimeZone } from "./viewerTimeZone";
 
 // ---------------------------------------------------------------
 // Public types
@@ -1566,7 +1566,7 @@ function reservedColumnRead(
 					? "deviceLocalModifiedOn"
 					: undefined;
 		if (localDay !== undefined) {
-			const zone = resolveViewerTimeZone(types.bindings.viewerTimeZone);
+			const zone = sqlViewerTimeZone(types.bindings.viewerTimeZone);
 			// The outer date read drops the time in UTC. For an un-synced
 			// case, first project the local clock in that same timestamp type.
 			return sql`case when (${metadata} ->> ${localDay})::boolean

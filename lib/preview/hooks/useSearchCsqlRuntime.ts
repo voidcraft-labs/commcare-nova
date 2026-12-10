@@ -40,6 +40,7 @@ import {
 	moduleSearchReadsCaseDatabase,
 	resendingWhenSuperseded,
 	type SearchCsqlRuntimeWire,
+	searchDeviceValuesSource,
 } from "@/lib/preview/engine/searchCsqlRuntime";
 import { usePreviewLookupStatus } from "@/lib/preview/engine/useLookupPreviewData";
 import {
@@ -266,6 +267,9 @@ export function useSubmittedSearchDeviceValues(args: {
 		const controller = new AbortController();
 		const lookup =
 			input.lookupStatus.kind === "data" ? input.lookupStatus.data : undefined;
+		/* What the values are worked out from, read with the same document
+		 * and worker the evaluation reads. */
+		const source = searchDeviceValuesSource(doc, moduleUuid, input.session);
 		const keep = (values: PreviewSearchDeviceValues) => {
 			if (controller.signal.aborted) return;
 			setOwn({ key: pendingKey, values });
@@ -291,13 +295,14 @@ export function useSubmittedSearchDeviceValues(args: {
 			),
 			controller.signal,
 		).then(
-			(value) => keep({ value }),
+			(value) => keep({ value, source }),
 			/* The evaluation itself never throws for a piece it can't run (it
 			 * has no value); a failure here is the engine's own, and the read
 			 * refuses the rows it could not work out. */
 			() =>
 				keep({
 					value: { segments: {}, choices: {}, unevaluated: true as const },
+					source,
 				}),
 		);
 		return () => controller.abort();
