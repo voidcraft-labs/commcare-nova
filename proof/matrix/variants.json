@@ -28177,6 +28177,11 @@
 			},
 			{
 				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
+				"pointer": "/calculate/cond/kind",
+				"value": "lt"
+			},
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
 				"pointer": "/calculate/cond/left/term/kind",
 				"value": "field"
 			},
@@ -28262,6 +28267,11 @@
 			},
 			{
 				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
+				"pointer": "/calculate/cond/kind",
+				"value": "lt"
+			},
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
 				"pointer": "/calculate/cond/left/kind",
 				"value": "concat"
 			},
@@ -28293,6 +28303,11 @@
 			},
 			{
 				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
+				"pointer": "/calculate/cond/kind",
+				"value": "lt"
+			},
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
 				"pointer": "/calculate/cond/left/parts/1/term/kind",
 				"value": "field"
 			}
@@ -28308,6 +28323,11 @@
 				"key": ["field", { "$xmlns": [0, 0] }, ["code"]],
 				"pointer": "/kind",
 				"value": "text"
+			},
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
+				"pointer": "/calculate/cond/kind",
+				"value": "lt"
 			},
 			{
 				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
@@ -28334,6 +28354,11 @@
 				"key": ["field", { "$xmlns": [0, 0] }, ["code"]],
 				"pointer": "/kind",
 				"value": "text"
+			},
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
+				"pointer": "/calculate/cond/kind",
+				"value": "lt"
 			},
 			{
 				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
