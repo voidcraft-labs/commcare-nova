@@ -22,10 +22,14 @@ import { rethrowWorkStop } from "@/lib/commcare/workMeter";
 import {
 	type BlueprintDoc,
 	type CasePlacement,
+	operationCaseType,
 	orderedCaseOperations,
 	placementLine,
 	type Uuid,
 } from "@/lib/domain";
+import { NUMERIC_DATA_TYPES } from "@/lib/domain/casePropertyTypes";
+import { severalTypesOfRetypingBlock } from "@/lib/domain/caseTypeFormula";
+import { textWritesHeldBesideNumber } from "@/lib/domain/expression/textHeldBesideNumber";
 import {
 	analyzeCaseOperationTargetOrder,
 	type CaseChangeTypesMet,
@@ -130,7 +134,8 @@ export interface CaseChangeOrderNote {
 	/** `after-sync` where the worker's device and CommCare HQ keep different
 	 *  results, `same-order` where both keep the later change's, and
 	 *  `another-type` where an earlier change may give the case another type
-	 *  before this change saves to it. */
+	 *  before this change saves to it, or this change's own type change may
+	 *  leave its text in a property another type keeps as a number. */
 	readonly kind: "after-sync" | "same-order" | "another-type";
 	readonly text: string;
 }
@@ -194,6 +199,43 @@ function anotherTypeNote(
 	const own = caseTypeOf(uuid);
 	const others = [...met.types].filter((type) => type !== own).sort();
 	return `${earlier} may give this case the type ${typePhrase(others)} before this change saves to it, when both name the same case. The worker’s device and CommCare HQ then save this change to the case as that type, and a text answer saved to a property that type keeps as a number stays the text it is.`;
+}
+
+/** The sentence under a change whose own type change may leave its case
+ *  under a type that keeps a property it writes as a number, where the
+ *  change saves text there (`expression/textHeldBesideNumber.ts`). */
+function textBesideNumberNote(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	operationUuid: Uuid,
+	properties: ReadonlySet<string>,
+): string | undefined {
+	const operation = doc.forms[formUuid]?.caseOperations?.find(
+		(one) => one.uuid === operationUuid,
+	);
+	if (operation === undefined) return undefined;
+	const several = severalTypesOfRetypingBlock(
+		operation,
+		operationCaseType(doc, formUuid, operation),
+	);
+	if (several === undefined) return undefined;
+	const named = [...properties].sort();
+	const numberTypes = [...several]
+		.filter((type) =>
+			doc.caseTypes
+				?.find(({ name }) => name === type)
+				?.properties.some(
+					({ name, data_type }) =>
+						properties.has(name) &&
+						data_type !== undefined &&
+						NUMERIC_DATA_TYPES.has(data_type),
+				),
+		)
+		.sort();
+	if (numberTypes.length === 0) return undefined;
+	const what = listPhrase(named.map((one) => `“${one}”`));
+	const keeps = numberTypes.length === 1 ? "keeps" : "keep";
+	return `This change may leave the case as ${typePhrase([...several].sort())}. ${listPhrase(numberTypes.map((type) => `“${type}”`))} ${keeps} ${what} as a number, so text this change saves there stays as written on the worker’s device and in CommCare HQ, and reads as no number while the case has that type.`;
 }
 
 /**
@@ -267,6 +309,11 @@ export function caseChangeOrderNotes(
 		} catch (error) {
 			rethrowWorkStop(error);
 		}
+	}
+	for (const [uuid, properties] of textWritesHeldBesideNumber(doc, formUuid)) {
+		if (notes.has(uuid)) continue;
+		const text = textBesideNumberNote(doc, formUuid, uuid, properties);
+		if (text !== undefined) notes.set(uuid, { kind: "another-type", text });
 	}
 	if (forDoc === undefined) {
 		forDoc = new Map();

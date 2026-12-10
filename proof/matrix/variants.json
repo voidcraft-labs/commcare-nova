@@ -57502,6 +57502,59 @@
 		}
 	},
 	{
+		"id": "hq-case-management/save-to-case-link-ahead-of-an-update-that-links-again",
+		"base": "hq-case-management",
+		"entry": "questions/a-savetocase-change-a-device-and-hq-s-server-apply-in-opposite-orders",
+		"standing": "not-yet",
+		"place": {
+			"kind": "form",
+			"menu": 0,
+			"form": 2,
+			"menuName": "Households",
+			"name": "Followup"
+		},
+		"change": {
+			"op": "named",
+			"name": "save_to_case_link_ahead_of_an_update_that_links_again"
+		}
+	},
+	{
+		"id": "hq-case-management/save-to-case-write-beside-an-own-save-to-case-block",
+		"base": "hq-case-management",
+		"entry": "questions/a-savetocase-change-of-the-form-s-own-case-s-name-owner-or-close-or-beside-an-own-savetocase-block",
+		"standing": "not-yet",
+		"place": {
+			"kind": "question",
+			"menu": 1,
+			"form": 0,
+			"menuName": "Members",
+			"formName": "Followup Form",
+			"path": "nova_operations/again"
+		},
+		"change": {
+			"op": "named",
+			"name": "save_to_case_write_beside_an_own_save_to_case_block"
+		}
+	},
+	{
+		"id": "hq-advanced/save-to-case-worker-update-beside-an-advanced-worker-load",
+		"base": "hq-advanced",
+		"entry": "questions/a-savetocase-update-of-commcare-user-beside-an-advanced-action-of-the-form-on-the-worker-s-record",
+		"standing": "not-yet",
+		"place": {
+			"kind": "question",
+			"menu": 1,
+			"form": 0,
+			"menuName": "Member visits",
+			"formName": "Untitled Form",
+			"path": "nova_operations/worker"
+		},
+		"change": {
+			"op": "named",
+			"name": "save_to_case_worker_update_beside_an_advanced_worker_load"
+		}
+	},
+	{
 		"id": "hq-search/related-hierarchy-request",
 		"base": "hq-search",
 		"entry": "case-search/default-related-record-inclusion",

@@ -4,7 +4,12 @@ import { registrationMintsOwnCaseId } from "../basicCaseSlots";
 import type { BlueprintDoc, CaseType } from "../blueprint";
 import { caseListLookupCountSource } from "../caseListLookupCount";
 import type { CasePropertyDataType } from "../casePropertyTypes";
-import { possibleCaseOperationWriteTypes } from "../caseTypeFormula";
+import {
+	possibleCaseOperationWriteTypes,
+	severalTypesOfRetypingBlock,
+	textHeldBesideNumber,
+	textHoldDeclaration,
+} from "../caseTypeFormula";
 import {
 	caseDataTypeForFieldKind,
 	caseRefAcceptMap,
@@ -1418,6 +1423,36 @@ export function slotContext(
 						destinations.add("text");
 				}
 			}
+			// A block whose own type change may leave its case under a type
+			// that declares the property a number beside one that holds it as
+			// text: its text keeps its text on each.
+			const severalTypes =
+				write?.via === undefined && property !== undefined
+					? severalTypesOfRetypingBlock(operation, startingType)
+					: undefined;
+			const textBesideNumber =
+				severalTypes !== undefined &&
+				property !== undefined &&
+				textHeldBesideNumber(
+					[...severalTypes].map((type) => {
+						const declared = doc.caseTypes
+							?.find(({ name }) => name === type)
+							?.properties.find(({ name }) => name === property);
+						const inferred = [
+							...(inferExpressionTypes(doc)
+								.writerOpinions.get(type)
+								?.get(property) ?? []),
+						];
+						const opinion = inferred.length === 1 ? inferred[0] : undefined;
+						return declared === undefined
+							? opinion
+							: declared.data_type === undefined &&
+									(declared.options?.length ?? 0) === 0 &&
+									opinion !== undefined
+								? opinion
+								: textHoldDeclaration(declared);
+					}),
+				);
 			profile = slotProfile(
 				"record",
 				"submission",
@@ -1439,6 +1474,9 @@ export function slotContext(
 										destinations: [...destinations],
 										...(facetText && {
 											identifierText: true as const,
+										}),
+										...(textBesideNumber && {
+											textBesideNumber: true as const,
 										}),
 									},
 				{

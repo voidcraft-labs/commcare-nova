@@ -5391,6 +5391,88 @@ def save_to_case_keyed_create_writes_a_date_the_later_update_writes_as_text(auth
     )
 
 
+def save_to_case_link_ahead_of_an_update_that_links_again(authoring, app_id):
+    """In hq-case-management's third household follow-up, two Save to Case blocks of the household the
+    ``new_member`` answer names: the first only links it (``parent``) to the household the menu chose, the second
+    writes its ``visit_flag`` and links it (``parent``) to the household the ``visit_note`` answer names. A device
+    applies the blocks in the form's order (Core's ``CaseXmlParser``), so it keeps the second link until the worker
+    syncs; HQ's server applies one case's blocks by their first action, an update before a link
+    (``casexml/apps/case/xform.py::order_updates``, ``const.py::CASE_ACTIONS``), so it keeps the first."""
+    index = '<index><parent case_type="household" relationship="child"/></index>'
+    first = _block(
+        "link_first", "household", index, "/data/new_member", [("index/parent", f'calculate="{MENU_CASE}"')],
+    )
+    second = _block(
+        "link_again", "household", "<update><visit_flag/></update>" + index, "/data/new_member",
+        [("update/visit_flag", 'calculate="/data/visit_note"'), ("index/parent", 'calculate="/data/visit_note"')],
+    )
+    _edit(
+        authoring, app_id, "save-to-case-link-ahead-of-an-update-that-links-again",
+        lambda text: _with_blocks(
+            text, [first, second], data_before="<visited />", binds_before="<itext>", group_after="<h:body>",
+        ),
+        form=2,
+    )
+
+
+def save_to_case_write_beside_an_own_save_to_case_block(authoring, app_id):
+    """hq-case-management's "Members" follow-up, its Case Management tab saved without the ``status_note`` update
+    (``form_action_diff.py::merge_case_mappings``, ``delete``), and two Save to Case updates of the member the menu
+    chose: the first writes ``status_note`` where the answer is ``yes``, in the shape Nova writes the form's own
+    change when Case Management cannot state it (a guarded write); the second writes ``status_note`` again where
+    the answer is ``no``. HQ's build makes no Case Management update then
+    (``app_manager/xform.py::XForm._create_casexml``)."""
+    from proof.matrix.bases import _pages
+
+    _pages.save_case_management(
+        authoring, app_id, 1, 0,
+        diff={"update_case": {"delete": {"status_note": [
+            {"question_path": "/data/status_note", "update_mode": "always"},
+        ]}}},
+        what="drop the status note update",
+    )
+    own = _block(
+        "member", "member", "<update><status_note/></update>", MENU_CASE,
+        [("update/status_note",
+          'relevant="count(/data/status_note) &gt; 0 and /data/status_note = &apos;yes&apos;"'
+          ' calculate="/data/status_note"')],
+    )
+    again = _block(
+        "again", "member", "<update><status_note/></update>", MENU_CASE,
+        [("update/status_note",
+          'relevant="/data/status_note = &apos;no&apos;" calculate="concat(&apos;Again: &apos;, /data/status_note)"')],
+    )
+    _edit(
+        authoring, app_id, "save-to-case-write-beside-an-own-save-to-case-block",
+        lambda text: _with_blocks(
+            text, [own, again], data_before="<status_note />", binds_before="<itext>", group_after="<h:body>",
+        ),
+        menu=1,
+    )
+
+
+def save_to_case_worker_update_beside_an_advanced_worker_load(authoring, app_id):
+    """hq-advanced's "Member visits" form with the worker's record loaded by an auto-selected load after the
+    member, as the Advanced Case Management page appends one (``case_config_ui.js::addFormAction``, mode
+    ``usercase``), saving ``last_visit_seen``, and a Save to Case update of the worker's record (``commcare-user``)
+    writing ``notes``."""
+    from proof.matrix.variants.forms_and_case_writes import _VISIT_LOADS, _visit_loads, _worker_load
+
+    ops.set_json(authoring, app_id, _VISIT_LOADS, [*_visit_loads(authoring, app_id), _worker_load()])
+    block = _block(
+        "worker", "commcare-user", "<update><notes/></update>", WORKER_CASE,
+        [("update/notes", 'calculate="concat(&apos;Authored: &apos;, /data/notes)"')],
+    )
+    _edit(
+        authoring, app_id, "save-to-case-worker-update-beside-an-advanced-worker-load",
+        lambda text: _with_blocks(
+            text, [block], data_before="<notes />", binds_before="<itext>", group_after="<h:body>",
+            instances=('<instance src="jr://instance/casedb" id="casedb" />', SESSION_INSTANCE),
+        ),
+        menu=1,
+    )
+
+
 def itemset_over_cases_matching_any_property(authoring, app_id):
     """The district select's choices read from the worker's ``household`` cases any of whose properties holds
     ``north`` (``[* = 'north']``), which Core's name test matches against every child of a case

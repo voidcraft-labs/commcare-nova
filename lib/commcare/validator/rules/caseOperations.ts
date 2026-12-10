@@ -132,6 +132,7 @@ import {
 import { formNodeGraph } from "@/lib/domain/expression/formNodes";
 import { scalarRepeatPathFrom } from "@/lib/domain/expression/openingRepeat";
 import { resolveRelationDestination } from "@/lib/domain/expression/relationDestination";
+import { textWritesHeldBesideNumber } from "@/lib/domain/expression/textHeldBesideNumber";
 import {
 	checkExpression,
 	expressionContextAtPath,
@@ -2672,8 +2673,20 @@ export function changesHeldAcrossUnlikeDeclarations(
 	const found = new Set<Uuid>();
 	if (form === undefined || module === undefined) return found;
 	const operations = orderedCaseOperations(form);
-	if (operations.length < 2) return found;
 	const ctx = operationRuleContext(doc, form, module, formUuid, moduleUuid);
+	// A block whose own type change may leave its case under a type that
+	// declares a property it writes a number beside one that holds it as
+	// text, where the write's own check lets a text value through only by
+	// that hold (`expression/textHeldBesideNumber.ts`): held as written,
+	// with no walk yet. A number, a copied case value or a value of no known
+	// type needs no hold, and the block stays held where it was.
+	for (const uuid of textWritesHeldBesideNumber(
+		doc,
+		formUuid,
+		ctx.lookupTables,
+	).keys())
+		found.add(uuid);
+	if (operations.length < 2) return found;
 	const placements = planPlacements(doc, formUuid).placements;
 	const order = analyzeCaseOperationTargetOrder(
 		doc,

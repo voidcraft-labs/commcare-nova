@@ -3457,7 +3457,7 @@ describe("several values where one is needed", () => {
 	});
 });
 
-it("checks writes against each known type a case-change formula can reach", () => {
+it("checks writes against each known type a case-change formula can reach, holding text beside a number", () => {
 	const property = "visit_total";
 	const numeric = term(formField(RULES.n));
 	const text = term(literal("blue"));
@@ -3507,15 +3507,31 @@ it("checks writes against each known type a case-change formula can reach", () =
 	};
 	const conditional = makeDoc(gt(formField(RULES.n), literal(4)));
 	const context = slotContext(conditional, slot, new Map());
+	// The case may end under `visit`, which declares the total a number, or
+	// stay `household`, which holds it as text: a text value keeps its text
+	// on each (`caseTypeFormula.ts::textHeldBesideNumber`), and a value that
+	// is neither stays refused where a type cannot store it.
 	expect(context?.profile.expectation).toEqual({
 		kind: "assignment",
 		destinations: ["text", "int"],
+		textBesideNumber: true,
 	});
 	expect(slotOutcome(conditional, slot, numeric).errors).toEqual([]);
-	expect(codes(slotOutcome(conditional, slot, text).errors)).toContain(
+	expect(slotOutcome(conditional, slot, text).errors).toEqual([]);
+	expect(
+		codes(
+			slotOutcome(conditional, slot, term(dateLiteral("2026-01-01"))).errors,
+		),
+	).toContain("expected-value");
+	expect(slotOutcome(makeDoc(matchNone()), slot, text).errors).toEqual([]);
+	// An unconditional type change leaves one type, which types the write.
+	const unconditional = makeDoc();
+	expect(
+		slotContext(unconditional, slot, new Map())?.profile.expectation,
+	).toEqual({ kind: "assignment", destinations: ["int"] });
+	expect(codes(slotOutcome(unconditional, slot, text).errors)).toContain(
 		"expected-value",
 	);
-	expect(slotOutcome(makeDoc(matchNone()), slot, text).errors).toEqual([]);
 });
 
 describe("a Hidden Value read", () => {

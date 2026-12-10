@@ -1,3 +1,4 @@
+import { NUMERIC_DATA_TYPES } from "./casePropertyTypes";
 import { fixedChoiceText } from "./expression/choiceValue";
 import { visitAssignmentOutputs } from "./expression/typeChecker";
 import type { Expression } from "./expression/types";
@@ -100,6 +101,68 @@ function resolveCaseOperationTypes(
 	return whenSkipped === undefined || changed === undefined
 		? undefined
 		: new Set([...whenSkipped, ...changed]);
+}
+
+/**
+ * The types a block's own writes may reach where its own type change may
+ * leave its case under more than one: a type change under a condition, or
+ * one a calculation chooses. `undefined` for any other block, and where the
+ * types are not known or are one.
+ */
+export function severalTypesOfRetypingBlock(
+	operation: CaseOperation,
+	startingType: string | ReadonlySet<string> | undefined,
+): ReadonlySet<string> | undefined {
+	if (operation.retypeCondition?.kind === "match-none") return undefined;
+	const conditional =
+		operation.retype !== undefined &&
+		operation.retypeCondition !== undefined &&
+		operation.retypeCondition.kind !== "match-all";
+	if (!conditional && operation.retypeExpression === undefined)
+		return undefined;
+	const types = possibleCaseOperationWriteTypes(operation, startingType);
+	return types !== undefined && types.size > 1 ? types : undefined;
+}
+
+/**
+ * Whether a text write to a property is held on a case that may hold several
+ * types, given the property's declaration on each: `undefined` where a type
+ * declares it nowhere, its data type, or `"choices"` where it declares
+ * choices. Held where one type declares it a number and every other declares
+ * it as text, as a number, or nowhere, and some type holds it as text or
+ * nowhere. A device and CommCare HQ's server save the text as written
+ * whatever the case's type (Core's `CaseXmlParser.updateCase`, HQ's
+ * `update_strategy.py::_apply_update_action`), and a type that declares the
+ * property a number reads `007` as seven and `blue` as no number, as a
+ * retype's retained text does (the 2026-12-08 retype ruling).
+ */
+export function textHeldBesideNumber(
+	declarations: readonly (string | undefined)[],
+): boolean {
+	const declared = declarations.filter(
+		(one): one is string => one !== undefined,
+	);
+	return (
+		declared.some((one) => NUMERIC_DATA_TYPES.has(one)) &&
+		declared.every((one) => one === "text" || NUMERIC_DATA_TYPES.has(one)) &&
+		(declared.length < declarations.length || declared.includes("text"))
+	);
+}
+
+/** A property's declaration on a catalog type, as `textHeldBesideNumber`
+ *  reads it. */
+export function textHoldDeclaration(
+	property:
+		| {
+				readonly data_type?: string;
+				readonly options?: readonly unknown[];
+		  }
+		| undefined,
+): string | undefined {
+	if (property === undefined) return undefined;
+	return (property.options?.length ?? 0) > 0
+		? "choices"
+		: (property.data_type ?? "text");
 }
 
 /** The guard rejects an active change of a keyed case. On a successful

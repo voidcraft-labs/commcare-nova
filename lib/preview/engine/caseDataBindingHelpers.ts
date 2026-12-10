@@ -74,6 +74,7 @@ import {
 } from "@/lib/domain/detailTabs";
 import { needsCaseDatumNodeTest } from "@/lib/domain/expression/caseDatumNodeTest";
 import { detailColumnRowScope } from "@/lib/domain/expression/detailRowScope";
+import { textHeldBesideNumberWriteIndexes } from "@/lib/domain/expression/textHeldBesideNumber";
 import { formContentUuid } from "@/lib/domain/formEntryCases";
 import { operationGuardKinds } from "@/lib/domain/forms";
 import { locationPropertiesOf } from "@/lib/domain/organization";
@@ -3793,11 +3794,19 @@ function* deriveCaseOperationProgram(
 					: [],
 			),
 		);
+		const heldTextWrites = textHeldBesideNumberWriteIndexes(
+			doc,
+			formUuid,
+			operation,
+		);
 		return {
 			operation,
 			guardConditions,
 			...(blankNameWrites.size > 0 && {
 				allowBlankNameWrites: blankNameWrites,
+			}),
+			...(heldTextWrites.size > 0 && {
+				textHeldBesideNumberWrites: heldTextWrites,
 			}),
 			...(creates &&
 				usesSavedNameRules(operation.name) && {

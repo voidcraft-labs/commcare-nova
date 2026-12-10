@@ -26,6 +26,7 @@ import {
 import { caseChoiceRelations } from "@/lib/domain/appCaseRelations";
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
 import { casePropertyShowsOptionLabels } from "@/lib/domain/caseListOrder";
+import { NUMERIC_DATA_TYPES } from "@/lib/domain/casePropertyTypes";
 import {
 	CaseRelationCatalog,
 	relationMetadata,
@@ -35,6 +36,7 @@ import {
 	possibleCaseOperationResultTypes,
 	possibleCaseOperationWriteTypes,
 	possibleCaseTypeFormulaOutputs,
+	textHeldBesideNumber,
 } from "@/lib/domain/caseTypeFormula";
 import { caseWriteValueField } from "@/lib/domain/caseWriteViews";
 import { columnPropertyCaseType } from "@/lib/domain/columnRelation";
@@ -56,6 +58,7 @@ import {
 	isWriteAssignable,
 	joinsAsText,
 } from "@/lib/domain/expression/ruleSets";
+import { textWritesHeldBesideNumber } from "@/lib/domain/expression/textHeldBesideNumber";
 import { typeOf } from "@/lib/domain/expression/typeChecker";
 import {
 	CASE_TYPE_PATTERN,
@@ -337,6 +340,20 @@ function declareToldTypes(
 				if (one.day === true) return declared !== "date";
 				if (one.field.kind === "datetime") return declared !== "datetime";
 				const given = caseDataTypeForFieldKind(one.field.kind);
+				// A text answer in a block whose own type change may leave its
+				// case under this type or one that holds the property as text
+				// keeps its text on each (`caseTypeFormula.ts::
+				// textHeldBesideNumber`), as the gate's field rule holds it.
+				if (
+					given === "text" &&
+					one.severalTypes !== undefined &&
+					textHeldBesideNumber(
+						one.severalTypes.map((caseType) =>
+							told.declaredTypeOf(caseType, property.name),
+						),
+					)
+				)
+					return false;
 				return given !== undefined && !declaredTypeHolds(given, declared);
 			});
 			if (!contradicted) property.data_type = declared;
@@ -363,6 +380,9 @@ interface CatalogWrite {
 	readonly linked?: true;
 	/** A preload reads the property and writes nothing. */
 	readonly read?: true;
+	/** The types the writing block's own type change may leave its case
+	 *  under, where there are several. */
+	readonly severalTypes?: readonly string[];
 }
 
 /** The writers of `write`'s property, preloads left out. */
@@ -571,7 +591,7 @@ export function reconcileKnownWriterTypes(
 		names.add(property);
 		conflicts.set(caseType, names);
 	};
-	const inference = inferExpressionTypes(doc);
+	const inference = inferExpressionTypes(withoutTextHeldBesideNumber(doc));
 	for (const [caseType, byProperty] of inference.writerOpinions)
 		for (const [property, types] of byProperty) {
 			const previous = known.declaredTypeOf(caseType, property);
@@ -614,6 +634,32 @@ export function reconcileKnownWriterTypes(
 					updated.type !== property.data_type
 				)
 					delete property.data_type;
+			}
+	});
+}
+
+/**
+ * `doc` without the writes its declarations hold as text beside a number in
+ * their own block (`expression/textHeldBesideNumber.ts`): such a write's text
+ * is no writer's opinion against the number its type declares, since the
+ * gate holds it there as written.
+ */
+function withoutTextHeldBesideNumber(doc: BlueprintDoc): BlueprintDoc {
+	const held = new Map<Uuid, ReadonlyMap<Uuid, ReadonlySet<string>>>();
+	for (const formUuid of Object.keys(doc.forms) as Uuid[]) {
+		const writes = textWritesHeldBesideNumber(doc, formUuid);
+		if (writes.size > 0) held.set(formUuid, writes);
+	}
+	if (held.size === 0) return doc;
+	return produce(doc, (draft) => {
+		for (const [formUuid, writes] of held)
+			for (const operation of draft.forms[formUuid]?.caseOperations ?? []) {
+				const properties = writes.get(operation.uuid);
+				if (properties === undefined || operation.writes === undefined)
+					continue;
+				operation.writes = operation.writes.filter(
+					(write) => write.via !== undefined || !properties.has(write.property),
+				);
 			}
 	});
 }
@@ -1026,6 +1072,14 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 								? [block.retype]
 								: [...new Set([...initial, block.retype])];
 				for (const type of destinations) noteType(caseTypes, type);
+				// The types a conditional type change of the block itself may
+				// leave its case under, which its own writes reach together.
+				const severalTypes =
+					(block.retype !== undefined ||
+						block.retypeExpression !== undefined) &&
+					destinations.length > 1
+						? destinations
+						: undefined;
 				for (const write of block.writes) {
 					// A value that is one question's answer is that question's write.
 					const field =
@@ -1036,11 +1090,55 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 						writes.push({
 							caseType: type,
 							property: write.property,
+							...(severalTypes !== undefined && { severalTypes }),
 							...(field !== undefined && { field }),
 							...(boundDateTime(form, field) && { dateTime: true }),
 							...(write.value.kind === "answer" &&
 								write.value.calendarDay && { day: true, explicitDay: true }),
 						});
+				}
+				// A calculated type change's writes reach no type here; a text
+				// answer it writes to a property a type it names declares a
+				// number in the document a reading is told keeps that number
+				// beside its text, as the gate holds it (`caseTypeFormula.ts::
+				// textHeldBesideNumber`), so the told declaration stands.
+				const told = ctx.input.held?.caseTypes;
+				if (
+					told !== undefined &&
+					block.retypeExpression !== undefined &&
+					block.retypeCondition === undefined
+				) {
+					const named = namedCaseTypesOf(block.retypeExpression.text);
+					const several = [...new Set([...initial, ...named])];
+					for (const write of block.writes) {
+						const field =
+							write.value.kind === "text"
+								? write.value.readsField
+								: write.value.field;
+						if (
+							field === undefined ||
+							caseDataTypeForFieldKind(field.kind) !== "text" ||
+							several.length < 2 ||
+							!textHeldBesideNumber(
+								several.map((type) =>
+									told.declaredTypeOf(type, write.property),
+								),
+							)
+						)
+							continue;
+						for (const type of named) {
+							const declared = told.declaredTypeOf(type, write.property);
+							if (declared === undefined || !NUMERIC_DATA_TYPES.has(declared))
+								continue;
+							noteType(caseTypes, type);
+							writes.push({
+								caseType: type,
+								property: write.property,
+								severalTypes: several,
+								field,
+							});
+						}
+					}
 				}
 				for (const link of block.links) {
 					noteType(caseTypes, link.targetType);

@@ -66,9 +66,15 @@ import {
 	isWritableStandardCaseProperty,
 	type Uuid,
 } from "@/lib/domain";
+import {
+	severalTypesOfRetypingBlock,
+	textHeldBesideNumber,
+	textHoldDeclaration,
+} from "@/lib/domain/caseTypeFormula";
 import { inferExpressionTypes } from "@/lib/domain/expression/inference";
 import { agreedStorageType } from "@/lib/domain/expression/ruleSets";
 import { formOfField } from "@/lib/domain/fieldForm";
+import { operationCaseType } from "@/lib/domain/forms";
 import { valueKindPhrase } from "@/lib/domain/valueKindPhrases";
 import { type ValidationError, validationError } from "../errors";
 
@@ -113,6 +119,9 @@ interface Writer {
 	kind: FieldKind;
 	readonly calendarDay?: true;
 	readonly dataType?: CasePropertyDataType;
+	/** The case types the writing block's own type change may leave its
+	 *  case under, where there are several (`severalTypesOfRetypingBlock`). */
+	readonly severalTypes?: ReadonlySet<string>;
 }
 
 export function fieldKindMatchesPropertyType(
@@ -145,6 +154,16 @@ export function fieldKindMatchesPropertyType(
 						continue;
 					const key = encodeTupleKey(view.caseType, view.property);
 					const bucket = writersByTuple.get(key) ?? [];
+					const operation = form.caseOperations?.find(
+						(one) => one.uuid === view.operationUuid,
+					);
+					const severalTypes =
+						view.slot === "write" && view.via === undefined && operation
+							? severalTypesOfRetypingBlock(
+									operation,
+									operationCaseType(doc, formUuid, operation),
+								)
+							: undefined;
 					bucket.push({
 						moduleUuid,
 						moduleName: mod.name,
@@ -154,6 +173,7 @@ export function fieldKindMatchesPropertyType(
 						fieldId: field.id,
 						kind: field.kind,
 						...(view.calendarDay && { calendarDay: true }),
+						...(severalTypes !== undefined && { severalTypes }),
 						dataType: view.calendarDay
 							? isWritableStandardCaseProperty(view.property)
 								? "text"
@@ -191,11 +211,27 @@ export function fieldKindMatchesPropertyType(
 			const expected = writer.dataType;
 			if (expected === undefined) continue; // skipped kind — see expectedDataType
 
-			// (a) A declared data_type that can't hold the field's values.
+			// (a) A declared data_type that can't hold the field's values. A
+			// text answer in a block whose own type change may leave its case
+			// under this type or one that holds the property as text keeps
+			// its text on each (`caseTypeFormula.ts::textHeldBesideNumber`).
 			if (
 				declaredType !== undefined &&
 				!declaredTypeHolds(expected, declaredType) &&
-				!(writer.calendarDay && declaredType === "text")
+				!(writer.calendarDay && declaredType === "text") &&
+				!(
+					expected === "text" &&
+					writer.severalTypes !== undefined &&
+					textHeldBesideNumber(
+						[...writer.severalTypes].map((type) =>
+							textHoldDeclaration(
+								doc.caseTypes
+									?.find(({ name }) => name === type)
+									?.properties.find(({ name }) => name === propertyName),
+							),
+						),
+					)
+				)
 			) {
 				errors.push(
 					validationError(
