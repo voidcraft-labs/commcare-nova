@@ -139,6 +139,14 @@ export interface LookupJsonRewriteWindow {
 	readonly verifiedDuringEarlierWindow?: boolean;
 }
 
+/** What a request for a rewrite window found. */
+export type LookupJsonRewriteRequest =
+	| "requested"
+	| "replaced"
+	| "held"
+	| "stale"
+	| "busy";
+
 export function activeLookupJsonRewriteWindow(
 	window: LookupJsonRewriteWindow | undefined,
 	now: number,
@@ -146,6 +154,15 @@ export function activeLookupJsonRewriteWindow(
 	return window?.expiresAt !== undefined && Date.parse(window.expiresAt) > now;
 }
 
+/**
+ * Ask for a window over one exact plan. `held` where another person's window
+ * is running, whichever apps read the table now: that person is coordinating
+ * the pause and may be writing under it, so nothing replaces it until it
+ * ends. The person who started a running window
+ * may replace it: their plan changed, and the window approved only the old
+ * one, so the old window ends here (`replaced`) and they start one for the
+ * new plan on Project data.
+ */
 export async function requestLookupJsonRewriteWindow(
 	tx: Transaction<AppDatabase>,
 	key: LookupJsonDestinationKey,
@@ -162,7 +179,7 @@ export async function requestLookupJsonRewriteWindow(
 		| "readerNames"
 		| "changesExistingColumns"
 	>,
-): Promise<"requested" | "stale" | "busy"> {
+): Promise<LookupJsonRewriteRequest> {
 	const held = await readLookupJsonDestination(tx, key, {
 		lock: true,
 		includeRows: false,
@@ -174,11 +191,8 @@ export async function requestLookupJsonRewriteWindow(
 		return "stale";
 	if (held.open !== null) return "busy";
 	const previous = held.rewriteWindow;
-	if (
-		activeLookupJsonRewriteWindow(previous, Date.now()) &&
-		previous?.readerDigest === input.readerDigest
-	)
-		return "busy";
+	const running = activeLookupJsonRewriteWindow(previous, Date.now());
+	if (running && previous?.actorId !== input.actorId) return "held";
 	if (
 		previous?.expiresAt === undefined &&
 		previous?.binding === input.binding &&
@@ -215,7 +229,9 @@ export async function requestLookupJsonRewriteWindow(
 		.where("domain", "=", key.domain)
 		.where("table_id", "=", key.tableId)
 		.execute();
-	return "requested";
+	return running && previous?.actorId === input.actorId
+		? "replaced"
+		: "requested";
 }
 
 export async function approveLookupJsonRewriteWindow(
@@ -397,24 +413,30 @@ export async function beginLookupJsonWriteBatch(
 }
 
 /** Keep a table's completed observation while the same logical publish
- * checks its other tables. Any subsequent acknowledged write invalidates it. */
+ * checks its other tables. Any subsequent acknowledged write invalidates it.
+ * CommCare HQ now holds what Nova holds, so the publisher's own window has
+ * nothing left to cover and ends here, whichever plan it was started for.
+ * Another person's running window is theirs to finish. */
 export async function markLookupJsonPublishVerified(
 	tx: Transaction<AppDatabase>,
 	key: LookupJsonDestinationKey,
 	revision: string,
 	binding: string,
 	rewriteBinding?: string,
+	actorId?: string,
 ): Promise<boolean> {
 	const held = await readLookupJsonDestination(tx, key, {
 		lock: true,
 		includeRows: false,
 	});
+	const window = held.rewriteWindow;
 	if (
 		held.open !== null ||
 		held.revision !== revision ||
 		held.pendingFixtureActivation ||
-		(activeLookupJsonRewriteWindow(held.rewriteWindow, Date.now()) &&
-			held.rewriteWindow?.binding !== rewriteBinding)
+		(activeLookupJsonRewriteWindow(window, Date.now()) &&
+			window?.binding !== rewriteBinding &&
+			(actorId === undefined || window?.actorId !== actorId))
 	)
 		return false;
 	const result = await tx
@@ -501,12 +523,28 @@ export type LookupJsonSettlement =
 			readonly remoteId?: string;
 			readonly sortKey?: number;
 	  }
-	| { readonly kind: "not-applied" }
+	/** `heldSince`: where the settlement rests on the hold having passed,
+	 * the admission time it was judged from. */
+	| { readonly kind: "not-applied"; readonly heldSince?: Date }
 	| { readonly kind: "assignment-acknowledged" }
 	| { readonly kind: "uncertain" }
 	| { readonly kind: "review" };
 
 const OPEN_STATES = ["admitted", "uncertain", "review"] as const;
+
+/**
+ * A request judged unable to land had its hold started again while it was
+ * judged: its publisher is sending it now
+ * (`dispatchLookupJsonOperation`). Nothing is settled.
+ */
+export class LookupJsonHoldRestartedError extends Error {
+	constructor() {
+		super(
+			"A lookup table's JSON request was sent while another publish judged it unable to land.",
+		);
+		this.name = "LookupJsonHoldRestartedError";
+	}
+}
 
 function toEntry(row: {
 	kind: string;
@@ -929,6 +967,22 @@ export async function reviseLookupJsonBaselineForDiscard(
 	const localIds = new Map(
 		held.ledger.rows.map((row) => [row.remoteId, row.novaRowId]),
 	);
+	/* A discard replaces the rows' values, never who CommCare HQ gives a
+	 * surviving row to: its settled owner edges stay with its HQ id, or the
+	 * next owner check would read every assignment as moved. */
+	const ownerEdges = new Map(
+		(
+			await tx
+				.selectFrom("lookup_json_destination_rows")
+				.select(["remote_row_id", "retained_owner_edges"])
+				.where((eb) => eb.and(identity))
+				.where("retained_owner_edges", "is not", null)
+				.execute()
+		).map((row) => [
+			row.remote_row_id,
+			JSON.stringify(row.retained_owner_edges),
+		]),
+	);
 	await tx
 		.deleteFrom("lookup_json_destination_rows")
 		.where((eb) => eb.and(identity))
@@ -943,6 +997,7 @@ export async function reviseLookupJsonBaselineForDiscard(
 					remote_row_id: row.id,
 					sort_key: row.sortKey,
 					digest: row.digest,
+					retained_owner_edges: ownerEdges.get(row.id) ?? null,
 				})),
 			)
 			.execute();
@@ -958,6 +1013,67 @@ export async function reviseLookupJsonBaselineForDiscard(
 		.where((eb) => eb.and(identity))
 		.executeTakeFirstOrThrow();
 	return true;
+}
+
+/** What an admitted operation found just before its request was sent. */
+export type LookupJsonDispatch =
+	/** Still this publisher's to send; its hold now counts from this moment. */
+	| "sending"
+	/** Its hold ended before the request was sent: it is settled as not
+	 * applied here, and nothing is sent. */
+	| "expired"
+	/** Another publisher settled it meanwhile: send nothing. */
+	| "settled";
+
+/**
+ * Restart an admitted operation's hold at the moment its request is sent.
+ * A later publisher settles an unanswered request as not applied once its
+ * hold has passed (`admitted_at` plus the hold), so the hold must count from
+ * when the request left, not from when it was journaled: work between the two
+ * (a native ownership read, say) would otherwise use up the time CommCare HQ
+ * may still be finishing the request, and a request sent after its operation
+ * was settled would land unrecorded. Once the hold from its last start has
+ * passed, another publisher may already have read the operation as unable to
+ * land, so it is settled as not applied here, in the same transaction, and
+ * nothing is sent. The destination is locked first, as every settlement
+ * locks it.
+ */
+export async function dispatchLookupJsonOperation(
+	tx: Transaction<AppDatabase>,
+	key: LookupJsonDestinationKey,
+	operationId: string,
+	holdMs: number,
+): Promise<LookupJsonDispatch> {
+	const destination = await readLookupJsonDestination(tx, key, {
+		lock: true,
+		includeRows: false,
+	});
+	if (
+		destination.open?.id !== operationId ||
+		destination.open.state !== "admitted"
+	)
+		return "settled";
+	const held = await tx
+		.selectFrom("lookup_json_operations")
+		.select(
+			sql<boolean>`admitted_at + make_interval(secs => ${holdMs / 1000}) > now()`.as(
+				"open",
+			),
+		)
+		.where("id", "=", operationId)
+		.executeTakeFirstOrThrow();
+	if (!held.open) {
+		await settleLookupJsonOperationInTransaction(tx, key, operationId, {
+			kind: "not-applied",
+		});
+		return "expired";
+	}
+	await tx
+		.updateTable("lookup_json_operations")
+		.set({ admitted_at: sql`now()` })
+		.where("id", "=", operationId)
+		.execute();
+	return "sending";
 }
 
 /**
@@ -1292,6 +1408,11 @@ export async function settleLookupJsonOperationInTransaction(
 		return held.revision;
 	}
 	if (settlement.kind === "not-applied") {
+		if (
+			settlement.heldSince !== undefined &&
+			open.admittedAt.getTime() !== settlement.heldSince.getTime()
+		)
+			throw new LookupJsonHoldRestartedError();
 		if (
 			open.kind === "update-assignments" &&
 			!open.priorRestoreVerification &&

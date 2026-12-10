@@ -630,6 +630,50 @@ it.each(["another publisher settled it", "its hold ended"] as const)(
 	},
 );
 
+it("leaves a request its publisher sends while another publish judges it unable to land", async () => {
+	const { key } = await setup();
+	const journal = journalFor(key);
+	const created = await journal.admit(
+		{
+			kind: "create-table",
+			tag: DEFINITION.tag,
+			definitionDigest: lookupJsonDefinitionDigest(DEFINITION),
+		},
+		null,
+	);
+	if (created.kind !== "admitted") throw new Error("Expected the admission.");
+	/* The second publish reads the request when its hold has passed by its
+	 * own clock; while it reads CommCare HQ, the first publisher's request
+	 * leaves, which starts its hold again. */
+	class SendingMeanwhile extends HqPeer {
+		override async listTables() {
+			if (this.sent.length === 0 && !this.dispatched) {
+				this.dispatched = true;
+				expect(await journal.dispatch(created.operationId, [])).toBe("sending");
+			}
+			return super.listTables();
+		}
+		dispatched = false;
+	}
+	const hq = new SendingMeanwhile();
+	const result = await publish(
+		hq,
+		journal,
+		rows("a"),
+		() => Date.now() + HOLD_MS + 60_000,
+	);
+	expect(result).toMatchObject({
+		kind: "stopped",
+		stop: { kind: "unknown-outcome" },
+		writes: 0,
+	});
+	expect(hq.sent).toEqual([]);
+	expect((await journal.read()).open).toMatchObject({
+		id: created.operationId,
+		state: "admitted",
+	});
+});
+
 it.each([true, false])(
 	"keeps native distribution until assignments are verified and compacts only incompatible ranks (global: %s)",
 	async (wasGlobal) => {
@@ -974,6 +1018,7 @@ describe("a table published through CommCare HQ's JSON resources", () => {
 			actorId: string,
 			binding: string,
 			intended: readonly LookupJsonLocalRow[],
+			readerDigest = READER_DIGEST,
 		) => {
 			const finish = (revision: string) =>
 				tx.execute((trx) =>
@@ -1000,7 +1045,7 @@ describe("a table published through CommCare HQ's JSON resources", () => {
 								actorId,
 								connectionDigest,
 								...revisions,
-								readerDigest: READER_DIGEST,
+								readerDigest,
 								readerNames: ["Clinic visits"],
 								binding,
 								revision,
@@ -1055,6 +1100,15 @@ describe("a table published through CommCare HQ's JSON resources", () => {
 		});
 		await expect(
 			run("other-publisher", elsewhere, rows("a", "b", "c")),
+		).resolves.toMatchObject({
+			kind: "stopped",
+			stop: { kind: "rewrite-window-held" },
+			writes: 0,
+		});
+		/* Nor does an edit to one of the apps reading the table make the
+		 * window anyone else's to replace. */
+		await expect(
+			run("other-publisher", elsewhere, planned, "f".repeat(64)),
 		).resolves.toMatchObject({
 			kind: "stopped",
 			stop: { kind: "rewrite-window-held" },

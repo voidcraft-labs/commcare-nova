@@ -262,6 +262,14 @@ export function retainedLookupAssignmentWriter(input: {
 			return unsent(stopBeforeSend.stop);
 		if (!nativeAssignmentIntervalIsOpen(destination))
 			return unsent({ kind: "rewrite-window" });
+		/* The ownership read above can take minutes; the workbook's hold
+		 * starts again as it leaves, or nothing is sent. */
+		const dispatch = await journal.dispatch(operationId, writeIds);
+		if (dispatch !== "sending")
+			return {
+				writes: 0,
+				stop: { kind: dispatch === "expired" ? "checkpoint" : "busy" },
+			};
 
 		const uploaded = await uploadLookupTableWorkbook(
 			creds,

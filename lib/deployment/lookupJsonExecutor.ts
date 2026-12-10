@@ -74,11 +74,17 @@ import { ABSENT_RESOURCE_DIGEST } from "./hqResourceBaseline";
 import type {
 	LookupJsonComparison,
 	LookupJsonDestination,
+	LookupJsonDispatch,
 	LookupJsonJournalEntry,
 	LookupJsonOpenOperation,
+	LookupJsonRewriteRequest,
 	LookupJsonSettlement,
 } from "./lookupJsonLedger";
-import { lookupJsonJournalEntry } from "./lookupJsonLedger";
+import {
+	activeLookupJsonRewriteWindow,
+	LookupJsonHoldRestartedError,
+	lookupJsonJournalEntry,
+} from "./lookupJsonLedger";
 import {
 	type HqLookupJsonContent,
 	isAdditiveLookupJsonDefinition,
@@ -205,6 +211,15 @@ export interface LookupJsonJournal {
 		| { readonly kind: "busy" }
 		| { readonly kind: "refused"; readonly reason: LookupJsonAdmissionRefusal }
 	>;
+	/**
+	 * Just before an admitted operation's request is sent: start its hold
+	 * again from now, or say why it must not be sent
+	 * (`lookupJsonLedger.ts::dispatchLookupJsonOperation`).
+	 */
+	dispatch(
+		operationId: string,
+		writeIds: readonly string[],
+	): Promise<LookupJsonDispatch>;
 	/** Settle an operation, its remote writes with it. Answers the destination's revision. */
 	settle(
 		operationId: string,
@@ -234,7 +249,12 @@ export type LookupJsonStop =
 	/** Another publish of this table is writing. */
 	| { readonly kind: "busy" }
 	| { readonly kind: "checkpoint" }
-	| { readonly kind: "rewrite-window" }
+	/** The plan needs a window a person starts on Project data. `replaced`
+	 * where the publisher's own running window covered an earlier plan and
+	 * ended so they can start one for this plan. */
+	| { readonly kind: "rewrite-window"; readonly replaced?: true }
+	/** Another person's window over this table is running. */
+	| { readonly kind: "rewrite-window-held" }
 	| { readonly kind: "admission"; readonly reason: LookupJsonAdmissionRefusal }
 	/** The table CommCare HQ holds after the writes is not the ledger's. */
 	| { readonly kind: "not-verified" };
@@ -322,7 +342,7 @@ export interface LookupJsonPublishInput {
 			revision: string,
 			remoteTableId: string,
 			changesExistingColumns: boolean,
-		): Promise<"requested" | "stale" | "busy">;
+		): Promise<LookupJsonRewriteRequest>;
 	};
 }
 
@@ -721,8 +741,34 @@ export async function verifyLookupJsonHandoff(
 		}
 	}
 	if (!(await writeBatch?.finish?.(destination.revision)))
-		return stopped({ kind: "checkpoint" }, id, 0);
+		return stopped(
+			(await heldByAnotherWindow(input, destination.revision))
+				? { kind: "rewrite-window-held" }
+				: { kind: "checkpoint" },
+			id,
+			0,
+		);
 	return { kind: "published", remoteTableId: table.id, writes: 0 };
+}
+
+/** Whether a receipt over the verified ledger was refused only because
+ * another person's window over the table is running: the ledger did not
+ * move and nothing else is pending, so a replan would meet it again. */
+async function heldByAnotherWindow(
+	input: LookupJsonPublishInput,
+	revision: string,
+): Promise<boolean> {
+	const after = await input.journal.read();
+	return (
+		after.revision === revision &&
+		after.open === null &&
+		!after.pendingFixtureActivation &&
+		activeLookupJsonRewriteWindow(
+			after.rewriteWindow,
+			(input.now ?? Date.now)(),
+		) &&
+		after.rewriteWindow?.binding !== input.rewriteWindow?.binding
+	);
 }
 
 /** Make CommCare HQ's table the one Nova holds, or say exactly why not. */
@@ -787,7 +833,13 @@ export async function publishLookupTableJson(
 				changesExistingColumns,
 			);
 			return stopped(
-				{ kind: requested === "requested" ? "rewrite-window" : "busy" },
+				requested === "requested"
+					? { kind: "rewrite-window" }
+					: requested === "replaced"
+						? { kind: "rewrite-window", replaced: true }
+						: requested === "held"
+							? { kind: "rewrite-window-held" }
+							: { kind: "busy" },
 				remoteTableId,
 				writes,
 			);
@@ -1192,12 +1244,26 @@ export async function publishLookupTableJson(
 						remoteTableId: ledger.remoteTableId,
 						writes,
 					};
+				if (await heldByAnotherWindow(input, destination.revision))
+					return stopped(
+						{ kind: "rewrite-window-held" },
+						remoteTableId,
+						writes,
+					);
 				continue;
 			}
 			const verified = await verify(input);
 			if (verified.kind !== "verified")
 				return stopped(verified.stop, verified.remoteTableId, writes);
-			if (!(await finish(verified.revision))) continue;
+			if (!(await finish(verified.revision))) {
+				if (await heldByAnotherWindow(input, verified.revision))
+					return stopped(
+						{ kind: "rewrite-window-held" },
+						verified.remoteTableId,
+						writes,
+					);
+				continue;
+			}
 			return {
 				kind: "published",
 				remoteTableId: verified.remoteTableId,
@@ -1264,7 +1330,17 @@ export async function publishLookupTableJson(
 		if (verified.kind !== "verified")
 			return stopped(verified.stop, verified.remoteTableId, writes);
 		if (writeBatch?.finish) {
-			if (!(await writeBatch.finish(verified.revision))) continue;
+			if (!(await writeBatch.finish(verified.revision))) {
+				/* Another person's running window refuses the receipt on every
+				 * replan, so it stops here; anything else is planned again. */
+				if (await heldByAnotherWindow(input, verified.revision))
+					return stopped(
+						{ kind: "rewrite-window-held" },
+						verified.remoteTableId,
+						writes,
+					);
+				continue;
+			}
 		} else if (
 			(needsWriteBatch || sameBatch) &&
 			!(await writeBatch?.end(verified.revision))
@@ -1658,6 +1734,22 @@ async function runOperations(input: {
 				remoteTableId,
 			};
 		}
+		/* Everything between the admission and here (the reads above, a native
+		 * ownership read that can take minutes) is time a later publisher
+		 * counts against this request's hold. Its hold starts again now, or,
+		 * where another publisher has settled it or its hold has passed,
+		 * nothing is sent. */
+		const dispatch = await journal.dispatch(
+			admission.operationId,
+			admission.writeIds,
+		);
+		if (dispatch !== "sending")
+			return {
+				kind: "stopped",
+				stop: { kind: dispatch === "expired" ? "checkpoint" : "busy" },
+				writes,
+				remoteTableId,
+			};
 		const outcome = await send(
 			hq,
 			operation,
@@ -1931,7 +2023,15 @@ async function settleOpen(
 	};
 	const notYet = async (): Promise<LookupJsonStop | null> => {
 		if (!landedNoLonger) return { kind: "unknown-outcome" };
-		await settle({ kind: "not-applied" });
+		/* Settled only if its hold was not started again meanwhile: its
+		 * publisher may have sent it while CommCare HQ was being read. */
+		try {
+			await settle({ kind: "not-applied", heldSince: open.admittedAt });
+		} catch (error) {
+			if (error instanceof LookupJsonHoldRestartedError)
+				return { kind: "unknown-outcome" };
+			throw error;
+		}
 		return null;
 	};
 	// Row contents and identities cannot prove which owners a workbook
@@ -2081,18 +2181,19 @@ async function settleOpen(
 	}
 
 	if (open.kind === "create-row") {
+		/* The journal's policy, not the plan's copy: a distribution change
+		 * this same publish settled moments ago is Nova's own. */
+		const global =
+			destination.retainedPolicy?.global ?? input.retained?.global ?? true;
 		if (
-			table.isGlobal !== (input.retained?.global ?? true) ||
+			table.isGlobal !== global ||
 			lookupJsonDefinitionDigest(definitionOf(table)) !==
 				ledger.definitionDigest
 		) {
 			await settle({ kind: "review" });
 			return {
 				kind: "review",
-				reason:
-					table.isGlobal === (input.retained?.global ?? true)
-						? "definition-changed"
-						: "not-global",
+				reason: table.isGlobal === global ? "definition-changed" : "not-global",
 			};
 		}
 		const row =
