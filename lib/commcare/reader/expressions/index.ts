@@ -739,8 +739,9 @@ const SLOT_OWNING_SEARCH_READS: ReadonlySet<string> = new Set([
 	].entry,
 ]);
 
-/** An instance's refusal owns its read when the slot only names the same
- *  cause under its generic finding. */
+/** An instance's finding owns its read when the slot only names the same
+ *  cause under its generic finding: a refusal of the instance, and for a
+ *  Search answer read, the read's own entry wherever it reports the read. */
 function withRefusingInstanceUse(
 	resolution: Extract<Resolution, { kind: "entry" }>,
 	uses: readonly { readonly key: string; readonly entryId: string }[],
@@ -771,16 +772,26 @@ function withRefusingInstanceUse(
 			return { ...resolution, entryId: use.entryId, key: use.key };
 	}
 	if (resolution.reason !== "parse:unknown-search-input") return resolution;
-	const owning = uses.find(
-		(one) =>
-			one.key === "instance-scheme:search-input" &&
-			SLOT_OWNING_SEARCH_READS.has(one.entryId),
-	);
-	if (owning !== undefined)
-		return { ...resolution, entryId: owning.entryId, key: owning.key };
 	const index = inventoryIndex();
 	const refusing = (entryId: string) =>
 		index.entry(entryId)?.disposition === "REFUSED";
+	// The entry that classifies a Search answer read (`instance-scheme:search-input`)
+	// names the cause the slot's own finding only repeats as an unknown instance,
+	// so where that entry reports the read, refused or not yet held, it owns the
+	// slot's finding, even where the slot's own entry refuses too: a person
+	// reads one sentence per cause. A walked refusal comes first, then any
+	// refusal, then a read Nova does not hold yet.
+	const searchReads = uses.filter(
+		(one) => one.key === "instance-scheme:search-input",
+	);
+	const owning =
+		searchReads.find((one) => SLOT_OWNING_SEARCH_READS.has(one.entryId)) ??
+		searchReads.find((one) => refusing(one.entryId)) ??
+		searchReads.find(
+			(one) => index.entry(one.entryId)?.disposition === "HELD-NEW",
+		);
+	if (owning !== undefined)
+		return { ...resolution, entryId: owning.entryId, key: owning.key };
 	if (refusing(resolution.entryId)) return resolution;
 	const use = uses.find(
 		(one) => one.key.startsWith("instance-scheme:") && refusing(one.entryId),
