@@ -1037,4 +1037,22 @@ describe("PostgresCaseStore.queryGrouped", () => {
 			}),
 		).toBe(5);
 	});
+
+	// A datum's order belongs to an automatic selection, which draws no
+	// list; a grouped page is a list a worker sees. `GroupedQueryArgs` leaves
+	// the order out, and the one grouped read that takes `QueryArgs` refuses
+	// it rather than drop it.
+	it("refuses a grouped search result page in a datum's order", async () => {
+		await expect(
+			makeStore().querySearchResults(
+				{
+					reading: SEARCH_READING,
+					appId: APP_ID,
+					caseType: "visit",
+					datumOrder: true,
+				},
+				{ indexIdentifier: "parent" },
+			),
+		).rejects.toThrow(/datum's order/);
+	});
 });

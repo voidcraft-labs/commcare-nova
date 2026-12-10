@@ -66,6 +66,13 @@ import * as evaluation from "../../engine/evaluateForm";
 import { continueAppTest, startAppTest } from "../service";
 import type { AppTestAction } from "../types";
 
+/* Every journey here evaluates the app several times, and each evaluation
+ * starts its own worker thread (about a third of a second on a CI runner), so
+ * a journey of a dozen steps sits at the five second default before it has
+ * done anything slow. This is the budget for the file; a longer journey still
+ * names its own. */
+vi.setConfig({ testTimeout: 15_000 });
+
 const h = setupAppStateTestDb("app_test_journey_", { authSchema: "migrated" });
 const scope = {
 	appId: "equipment-app",
