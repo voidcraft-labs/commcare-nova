@@ -6779,7 +6779,8 @@ function checkFormComparison(
 	// `XPathCmpExpr` runs it, so no rule of Nova's typed comparison of
 	// moments applies to it.
 	if (
-		ordering &&
+		expression.kind !== "eq" &&
+		expression.kind !== "neq" &&
 		coreNumericOrderingOf(
 			{ ...expression, kind: expression.kind },
 			leftNode,
