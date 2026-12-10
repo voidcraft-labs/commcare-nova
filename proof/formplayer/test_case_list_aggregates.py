@@ -155,6 +155,7 @@ def test_web_apps_draws_a_random_filter_for_each_case_on_each_load(
     patients = tuple(replace(sample, case_id=f"random-patient-{i}") for i in range(24))
     database = replace(database, cases=patients)
     every = {case.case_id for case in patients}
+    PAGE = 50
     with webapps_hq.authored_project(document, "A") as project:
         app = operations.held_app(project.unit, project.app_id)
         list_view = app.get_module(0).case_details.short
@@ -171,10 +172,14 @@ def test_web_apps_draws_a_random_filter_for_each_case_on_each_load(
             def patients_list():
                 top = web.navigate()
                 titles = [command["displayText"] for command in top["commands"]]
-                response = web.navigate([str(titles.index("Patients"))])
+                # One page holds every case the request keeps (Web Apps' own page size is ten).
+                response = web.navigate([str(titles.index("Patients"))], cases_per_page=PAGE)
                 if screen_kind(response) == "commands":
-                    response = web.navigate([*response["selections"], str(len(response["commands"]) - 1)])
+                    response = web.navigate(
+                        [*response["selections"], str(len(response["commands"]) - 1)], cases_per_page=PAGE,
+                    )
                 assert screen_kind(response) == "entities", response
+                assert response["pageCount"] <= 1, response
                 return response
 
             loads = []

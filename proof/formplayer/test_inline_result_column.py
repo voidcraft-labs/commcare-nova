@@ -350,8 +350,12 @@ def test_inline_results_draw_a_random_list_filter_for_each_case_on_each_load(
                 for _ in range(8):
                     opening = web.navigate(["0"])
                     assert screen_kind(opening) == "query", opening
-                    results = web.navigate(["0"], query_data=_query_data(opening["queryKey"], {"code": "keep"}))
+                    # One page holds every result the request keeps (Web Apps' own page size is ten).
+                    results = web.navigate(
+                        ["0"], query_data=_query_data(opening["queryKey"], {"code": "keep"}), cases_per_page=50,
+                    )
                     assert screen_kind(results) == "entities", results
+                    assert results["pageCount"] <= 1, results
                     loads.append(sorted(row["id"] for row in results.get("entities") or []))
             assert not served.hq.failures(), served.hq.failures()
     evidence("inline-random-filter-loads", {"every": sorted(every), "loads": loads})
