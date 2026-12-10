@@ -1318,6 +1318,16 @@ export class PostgresCaseStore implements CaseStore {
 		grouping?: Pick<GroupedQueryArgs, "indexIdentifier" | "indexGroupKey">,
 		capture?: true | "offered-primary-ids",
 	): Promise<SearchResultsPage> {
+		if (grouping !== undefined && args.datumOrder)
+			throw new Error(
+				compilerBugMessage({
+					where: "case-store.PostgresCaseStore.querySearchResults",
+					invariant:
+						"a grouped search result page was asked for in a datum's order",
+					detail:
+						"A datum's order is the order an automatic selection reads a Search's results in, where no list is drawn; a grouped list is one a worker sees, in its own sort. Read the datum unpaged and ungrouped, or the list without `datumOrder`.",
+				}),
+			);
 		return this.withCaseSelect(args, async (built, tx, response) => {
 			if (response === undefined)
 				throw new Error("A search result page requires a completed request.");
@@ -2135,7 +2145,7 @@ export class PostgresCaseStore implements CaseStore {
 
 	private async readCaseGroups(
 		args: GroupedQueryArgs,
-		{ qb: base, exprCtx, calcAliases, datumOrder }: CaseSelect,
+		{ qb: base, exprCtx, calcAliases }: CaseSelect,
 		db: Kysely<Database>,
 	): Promise<GroupedQueryResult> {
 		// The group key, as the device computes it. `string(./index/<id>)`
@@ -2169,9 +2179,7 @@ export class PostgresCaseStore implements CaseStore {
 		// rather than shared with `query` because the two express it in
 		// different syntax (an `orderBy` chain there, a window clause
 		// here); `__tests__` pin that they agree.
-		const filtered = (
-			datumOrder === undefined ? base : base.orderBy(datumOrder)
-		).select(groupKey.as(GROUP_KEY_ALIAS));
+		const filtered = base.select(groupKey.as(GROUP_KEY_ALIAS));
 		const sorted = args.sort?.length
 			? sortedBy(args.sort, exprCtx, args.caseType)
 			: undefined;
