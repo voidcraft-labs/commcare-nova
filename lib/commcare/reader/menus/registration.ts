@@ -38,6 +38,7 @@ import {
 	caseListRegistrationFormInModule,
 } from "../../validator/rules/case-search/caseListRegistration";
 import { caseListReturnFirstMenuCase } from "../../validator/rules/formsInMenuAbove";
+import { rethrowWorkStop } from "../../workMeter";
 import { serializeWire } from "../../xpath/wire/serialize";
 import { withCandidate } from "../candidate";
 import {
@@ -49,6 +50,8 @@ import {
 	take,
 } from "../claims";
 import type { DraftApp, DraftForm, DraftModule, ReadContext } from "../context";
+import { levelControl } from "../expressions/printLevel";
+import { printSlot } from "../expressions/readExpression";
 import {
 	recordTextRewrite,
 	refuseLineEndKey,
@@ -63,6 +66,7 @@ import {
 import { pendingPlaceholder } from "../pendingExpressions";
 import { keptMediaPaths } from "../projectionInputs";
 import { sameXPathText } from "../syntaxCompare";
+import { expressionEnvOf } from "../xform";
 import {
 	appLanguageCodes,
 	caseListPlaceOf,
@@ -1212,6 +1216,56 @@ function gateFindings(
 	return refused;
 }
 
+/**
+ * Whether a list action's condition the expression stage held at a level other than exact
+ * (`expressions/printLevel.ts`) is the stored one, as a menu's display condition is
+ * (`index.ts::heldAtLevel`): the document still holds the tree the stage stored, the slot's own
+ * print with no control is the expansion's, and its print at the held level is the stored text.
+ * The reading has recorded each rewrite the level withholds (a comparison of moments,
+ * `instant-comparison`).
+ */
+function conditionHeldAtLevel(
+	ctx: ReadContext,
+	doc: BlueprintDoc,
+	host: Uuid,
+	stored: unknown,
+	ours: unknown,
+): boolean {
+	if (typeof stored !== "string" || typeof ours !== "string") return false;
+	const index = CONDITIONS.get(ctx)?.get(host);
+	if (index === undefined) return false;
+	const { expression, level } = ctx.pending.outcome(index);
+	const slot = doc.modules[host]?.caseListRegistrationForm;
+	if (
+		expression === undefined ||
+		level === undefined ||
+		slot?.kind !== "always" ||
+		slot.showWhen?.kind !== "condition" ||
+		!sameJson(slot.showWhen.condition, expression)
+	)
+		return false;
+	const ref = {
+		entity: "module",
+		uuid: host,
+		slot: "case_list_action_condition",
+	} as const;
+	const env = expressionEnvOf(ctx);
+	try {
+		return (
+			sameXPathText(printSlot(doc, ref, expression, env), ours) &&
+			sameXPathText(
+				printSlot(doc, ref, expression, env, {
+					rewrites: levelControl(level),
+				}),
+				stored,
+			)
+		);
+	} catch (error) {
+		rethrowWorkStop(error);
+		return false;
+	}
+}
+
 /** Whether two stored values are one: XPath text as trees, every other value as JSON. */
 function sameValue(a: unknown, b: unknown): boolean {
 	if (typeof a === "string" && typeof b === "string")
@@ -1302,7 +1356,14 @@ export function settleRegistrations(
 		}
 		if (ctx.input.caseListActionsApplied === true) {
 			if (
-				!sameValue(source.relevancy_expression, emitted.relevancy_expression)
+				!sameValue(source.relevancy_expression, emitted.relevancy_expression) &&
+				!conditionHeldAtLevel(
+					ctx,
+					doc,
+					block.host.uuid,
+					source.relevancy_expression,
+					emitted.relevancy_expression,
+				)
 			) {
 				unrecognized("schema:CaseListForm.relevancy_expression");
 				continue;

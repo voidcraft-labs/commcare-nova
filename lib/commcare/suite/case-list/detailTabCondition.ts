@@ -1,5 +1,6 @@
 import type { Uuid } from "@/lib/domain";
 import type { Expression } from "@/lib/domain/expression/types";
+import type { RewriteControl } from "../../emissionRewrites";
 import type { ModuleExpressionContexts } from "../../expressionContext";
 import type { LookupWireNaming } from "../../lookup/naming";
 import { toWire, type WireTermBindings } from "../../xpath/wire/fromExpression";
@@ -15,10 +16,12 @@ export function detailTabConditionWire(
 	root: DetailCaseRoot,
 	lookupNaming?: LookupWireNaming,
 	bindings?: WireTermBindings,
+	rewrites?: RewriteControl,
 ) {
 	return toWire(condition, {
 		target,
 		root,
+		rewrites,
 		types: expressions({
 			slot: "case_detail_tab_condition",
 			member: { tabUuid },

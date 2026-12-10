@@ -7,6 +7,7 @@ import type {
 } from "@/lib/domain/modules";
 import type { Uuid } from "@/lib/domain/uuid";
 import { el, type WireElementContext, xel } from "../../elementBuilders";
+import type { RewriteControl } from "../../emissionRewrites";
 import type { ModuleExpressionContexts } from "../../expressionContext";
 import {
 	identityLookupWireNaming,
@@ -192,6 +193,9 @@ export function deviceLookupExtraFormulaWire(
 	target: "hq-json" | "suite",
 	naming?: LookupWireNaming,
 	datumId?: WireTermBindings["datumId"],
+	/** The rewrites a reader's print leaves out or reports; absent, the
+	 *  emitter's own print. */
+	rewrites?: RewriteControl,
 ): WireExpr {
 	const types = expressions({
 		slot: "device_lookup_extra_value",
@@ -200,6 +204,7 @@ export function deviceLookupExtraFormulaWire(
 	return toWire(formula, {
 		target,
 		types,
+		rewrites,
 		bindings: {
 			datumId,
 			searchResultInstance: types.companionSearchStorage,
@@ -228,11 +233,15 @@ export function deviceLookupResultFormulaWire(
 	target: "hq-json" | "suite",
 	naming?: LookupWireNaming,
 	datumId?: WireTermBindings["datumId"],
+	/** The rewrites a reader's print leaves out or reports; absent, the
+	 *  emitter's own print. */
+	rewrites?: RewriteControl,
 ): WireExpr {
 	const types = expressions({ slot: "device_lookup_result_key" });
 	return toWire(formula, {
 		target,
 		types,
+		rewrites,
 		bindings: {
 			datumId,
 			searchResultInstance: types.companionSearchStorage,

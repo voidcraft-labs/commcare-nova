@@ -430,7 +430,10 @@ produce a finding with the menu display settings that can recover the read.
 `ReaderInput` (`types.ts`) is everything a reading takes. Beside the source as HQ serves it and
 the aligned menus, it carries what no export holds: the identity resolver (`mintingResolver` for a
 first reading; `matchingResolver` with the identities of the document Nova holds for a re-read,
-which `identityMapParity.test.ts` holds to `externalIdentityMap`), the source project space's
+which `identityMapParity.test.ts` holds to `externalIdentityMap`; a reading's own entries key each
+calculated sort and conditional column row by the text Nova's print writes for it, as
+`externalIdentityMap` does, not by HQ's text, `identityMap.ts::entriesAsPrinted`, so a slot the
+first publish respells keeps its UUID through the fixed point's re-read), the source project space's
 lookup tables, organization levels and media files, the app strings Nova's build gives a
 document (each case list column named by the word the reading found it stored under, which HQ's
 build names the column's app strings by, so a translation stored under HQ's id for a column's

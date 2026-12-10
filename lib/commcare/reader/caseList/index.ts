@@ -40,6 +40,8 @@ import {
 } from "@/lib/domain/searchResultDetail";
 import { isStandardCaseListProperty } from "@/lib/domain/standardCaseProperties";
 import type { HqPlace } from "@/lib/publish/hqFindings";
+import { moduleExpressionContexts } from "../../expressionContext";
+import { caseListStepDatumId } from "../../formLinkProjection";
 import {
 	type CaseListRewrites,
 	projectCaseListForHq,
@@ -47,12 +49,15 @@ import {
 import { HqXPath, hqXPathText } from "../../hqJson/xpath";
 import { hqOfferedChildCaseTypes } from "../../hqOfferedChildTypes";
 import { listIconActionIssue } from "../../listIconAction";
+import type { LookupWireNaming } from "../../lookup/naming";
+import { deviceLookupExtraFormulaWire } from "../../suite/case-list/deviceLookup";
 import {
 	inlineResultPropertyColumnSupported,
 	inlineResultPropertyPlacementsSupported,
 } from "../../suite/case-list/inlineResultPropertyPlacements";
 import { hqMappingKeyIsExpression } from "../../suite/case-list/keyVariable";
 import { rethrowWorkStop } from "../../workMeter";
+import { serializeWire } from "../../xpath/wire/serialize";
 import { withCandidate } from "../candidate";
 import type { DraftApp, DraftModule, ReadContext } from "../context";
 import { readerDefect } from "../defects";
@@ -770,7 +775,9 @@ function heldListLevels(ctx: ReadContext, mod: Module): CaseListRewrites {
 						: ref.member.columnUuid
 					: "member" in ref && "sortUuid" in ref.member
 						? ref.member.sortUuid
-						: undefined;
+						: "member" in ref && "tabUuid" in ref.member
+							? ref.member.tabUuid
+							: undefined;
 		held.set(member === undefined ? ref.slot : `${ref.slot}/${member}`, {
 			tree: expression,
 			level,
@@ -820,6 +827,32 @@ function heldListLevels(ctx: ReadContext, mod: Module): CaseListRewrites {
 		},
 		filter: () =>
 			levelControl(at("case_list_filter", mod.caseListConfig?.filter)),
+		tab: (uuid) =>
+			levelControl(
+				at(
+					`case_detail_tab_condition/${uuid}`,
+					mod.caseListConfig?.detailTabs?.find((tab) => tab.uuid === uuid)
+						?.displayCondition,
+				),
+			),
+		tabFilter: (uuid) => {
+			const rows = mod.caseListConfig?.detailTabs?.find(
+				(tab) => tab.uuid === uuid,
+			)?.rowSource;
+			return levelControl(
+				at(
+					`case_detail_tab_filter/${uuid}`,
+					rows?.kind === "children" ? rows.condition : undefined,
+				),
+			);
+		},
+		contextLine: () =>
+			levelControl(
+				at(
+					"case_form_context_line",
+					caseContextLine(mod.caseListConfig?.contextAboveForm),
+				),
+			),
 	};
 }
 
@@ -1300,6 +1333,55 @@ function refuseTabChildTypesNoFormAdds(
  * declarations made before binding are taken back first, so each is made again only where the
  * bound document's writers, a Hidden Value's among them, still give the property no type.
  */
+/**
+ * Each calculated lookup value's saved spelling as the publish leaves it in CommCare HQ. Nova
+ * writes the saved spelling as the value's protocol text only while its own print of the value
+ * is that text (`deviceLookup.ts::deviceLookupArgumentRows`); where the publish prints the value
+ * otherwise (a rewrite the reading withheld and recorded, such as a comparison of moments,
+ * `instant-comparison`), CommCare HQ holds Nova's print afterwards, and a reading of it saves
+ * that print. The reading keeps the print, so it is the document its own re-read gives.
+ */
+function lookupValueSpellingsAsPrinted(
+	doc: BlueprintDoc,
+	moduleUuid: Uuid,
+	naming: LookupWireNaming | undefined,
+): BlueprintDoc {
+	const lookup = doc.modules[moduleUuid]?.caseListConfig?.deviceLookup;
+	if (
+		!lookup?.extras.some(
+			(extra) => "formula" in extra && extra.savedSpelling !== undefined,
+		)
+	)
+		return doc;
+	const expressions = moduleExpressionContexts(doc, moduleUuid, naming);
+	const datumId = caseListStepDatumId(doc, moduleUuid, "chainId");
+	const printed = new Map<Uuid, string>();
+	for (const extra of lookup.extras) {
+		if (!("formula" in extra) || extra.savedSpelling === undefined) continue;
+		const text = serializeWire(
+			deviceLookupExtraFormulaWire(
+				extra.formula,
+				extra.uuid,
+				expressions,
+				"hq-json",
+				naming,
+				datumId,
+			),
+			{ target: "hq-json", interpolation: "none" },
+		).text;
+		if (!sameXPathText(extra.savedSpelling, text))
+			printed.set(extra.uuid, text);
+	}
+	if (printed.size === 0) return doc;
+	return withCandidate(doc, (draft) => {
+		for (const extra of draft.modules[moduleUuid]?.caseListConfig?.deviceLookup
+			?.extras ?? []) {
+			const text = "formula" in extra ? printed.get(extra.uuid) : undefined;
+			if (text !== undefined && "formula" in extra) extra.savedSpelling = text;
+		}
+	});
+}
+
 export function settleCaseLists(ctx: ReadContext, app: DraftApp): void {
 	// A calculated column shown on both screens is registered from one detail; the other
 	// detail's `field` holds the same tree (the join's equality), so the expression stage's
@@ -1347,6 +1429,11 @@ export function settleCaseLists(ctx: ReadContext, app: DraftApp): void {
 			inputs.lookupNaming,
 		);
 		ctx.doc = withoutImplicitRule(ctx, ctx.doc, reading);
+		ctx.doc = lookupValueSpellingsAsPrinted(
+			ctx.doc,
+			module.uuid,
+			inputs.lookupNaming,
+		);
 		ctx.doc = settleSearchResultDetailColumns(ctx.doc, module.uuid, reading);
 		ctx.doc = settleSearchAnswerColumns(ctx.doc, module.uuid);
 		settleInlineResultPropertyColumns(ctx.doc, module.uuid, reading);

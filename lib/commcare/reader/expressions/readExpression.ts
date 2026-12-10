@@ -1258,6 +1258,9 @@ function printSlotWith(
 						expression,
 						expressions({ slot: ref.slot }),
 						naming,
+						undefined,
+						undefined,
+						rewrites,
 					),
 				);
 			case "module_display_condition":
@@ -1277,6 +1280,7 @@ function printSlotWith(
 						{ kind: "condition", condition: expression },
 						"hq-json",
 						naming,
+						rewrites,
 					),
 				);
 			case "case_list_filter":
@@ -1361,6 +1365,7 @@ function printSlotWith(
 						toWire(expression, {
 							target: "hq-json",
 							root: "casedb",
+							rewrites,
 							types: expressions({ slot: "case_form_context_line" }),
 							bindings: {
 								...detailBindings(doc, mod),
@@ -1384,6 +1389,7 @@ function printSlotWith(
 							expressions,
 							naming,
 							detailBindings(doc, mod),
+							rewrites,
 						),
 					),
 				);
@@ -1398,6 +1404,7 @@ function printSlotWith(
 							"casedb",
 							naming,
 							detailBindings(doc, mod),
+							rewrites,
 						),
 					),
 				);
@@ -1421,6 +1428,7 @@ function printSlotWith(
 						"hq-json",
 						naming,
 						caseListStepDatumId(doc, ref.uuid, "chainId"),
+						rewrites,
 					),
 				);
 			case "device_lookup_result_key":
@@ -1431,6 +1439,7 @@ function printSlotWith(
 						"hq-json",
 						naming,
 						caseListStepDatumId(doc, ref.uuid, "chainId"),
+						rewrites,
 					),
 				);
 			case "case_list_column_expression": {
@@ -1561,6 +1570,7 @@ function printSlotWith(
 						entryDatumIdResolver(
 							entryDatumIds(doc, links, moduleUuid, formUuid),
 						),
+						print.rewrites,
 					),
 				);
 			return text(

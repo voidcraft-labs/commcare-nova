@@ -242,6 +242,7 @@
 		"hq-case-lists/null-among-the-columns",
 		"hq-case-lists/obsolete-detail-type-metadata",
 		"hq-case-lists/optimized-column",
+		"hq-case-lists/order-by-a-moment",
 		"hq-case-lists/order-by-clinic-label",
 		"hq-case-lists/order-by-visit-priority",
 		"hq-case-lists/order-by-worker-name",

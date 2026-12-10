@@ -1,6 +1,7 @@
 import type { DetailTab } from "@/lib/domain/detailTabs";
 import type { Expression } from "@/lib/domain/expression/types";
 import type { Uuid } from "@/lib/domain/uuid";
+import type { RewriteControl } from "../../emissionRewrites";
 import type { ModuleExpressionContexts } from "../../expressionContext";
 import type { LookupWireNaming } from "../../lookup/naming";
 import { w } from "../../xpath/wire/builders";
@@ -21,12 +22,16 @@ export function detailRowExpressionWire(
 	expressions: ModuleExpressionContexts,
 	naming?: LookupWireNaming,
 	bindings?: WireTermBindings,
+	/** The rewrites a reader's print leaves out or reports; absent, the
+	 *  emitter's own print. */
+	rewrites?: RewriteControl,
 ) {
 	// The rows are the detail's nodeset; the filter is a condition.
 	const lower = slot === "case_detail_tab_rows" ? toWireNodes : toWire;
 	return lower(expression, {
 		target,
 		root,
+		rewrites,
 		types: expressions({ slot, member: { tabUuid } }),
 		bindings: {
 			...bindings,
