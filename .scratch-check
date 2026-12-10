@@ -1,4 +1,1 @@
 lib/commcare/surface/__tests__ lib/commcare/reader proof/reader/__tests__
-lib/commcare/validator lib/doc lib/domain
-lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts -t "Advanced worker"
-lib/preview --exclude lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts
