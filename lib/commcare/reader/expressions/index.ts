@@ -479,6 +479,39 @@ function sitesOf(
 }
 
 /** A fresh document with each given tree written at its site. */
+/** Whether `registration` is a Hidden Value's own value in `doc`: its
+ *  calculation or its default, which type the Hidden Value
+ *  (`inference.ts::hiddenSite`). */
+function hiddenValueSlot(
+	doc: BlueprintDoc,
+	registration: PendingExpression | undefined,
+): boolean {
+	const ref = registration?.ref;
+	return (
+		ref !== undefined &&
+		ref.entity === "field" &&
+		(ref.slot === "calculate" || ref.slot === "default_value") &&
+		doc.fields[ref.uuid]?.kind === "hidden"
+	);
+}
+
+/** Whether `tree` names any of `uuids` anywhere in it. */
+function namesAny(
+	tree: Expression | undefined,
+	uuids: ReadonlySet<string>,
+): boolean {
+	if (uuids.size === 0) return false;
+	const visit = (value: unknown): boolean =>
+		typeof value === "string"
+			? uuids.has(value)
+			: Array.isArray(value)
+				? value.some(visit)
+				: typeof value === "object" && value !== null
+					? Object.values(value).some(visit)
+					: false;
+	return visit(tree);
+}
+
 function written(
 	doc: BlueprintDoc,
 	pending: readonly PendingExpression[],
@@ -1069,13 +1102,18 @@ export function* readExpressionsSteps(
 	const refusedTrees = new WeakSet<Expression>();
 	const treesOf = (): Map<number, Expression> =>
 		new Map([...boundTrees()].filter(([, tree]) => !refusedTrees.has(tree)));
-	/** The document holding every tree the checker admits over it: each
+	/** `over` holding every tree of `of` the checker admits over it: each
 	 *  tree is checked over the document written so far, and a refused one
 	 *  is left out, until none more is. */
-	const writtenAdmitted = (): BlueprintDoc => {
+	const writtenAdmitted = (
+		over: BlueprintDoc = base,
+		of: () => Map<number, Expression> = treesOf,
+	): BlueprintDoc => {
 		for (;;) {
-			const trees = treesOf();
-			const doc = written(base, pending, sites, trees);
+			const trees = new Map(
+				[...of()].filter(([, tree]) => !refusedTrees.has(tree)),
+			);
+			const doc = written(over, pending, sites, trees);
 			let more = false;
 			for (const [index, tree] of trees) {
 				const context = contextOf(
@@ -1139,11 +1177,53 @@ export function* readExpressionsSteps(
 		);
 		const scoped =
 			supplied.size === 0 ? start : written(start, pending, sites, supplied);
+		// Then each Hidden Value's own value: a slot that reads a Hidden Value
+		// is typed by the tree its value holds (a date and time Core holds as
+		// a Date orders by its day), so the rest bind over a document that
+		// holds those trees, as they are judged and checked. A Hidden Value
+		// that reads another is bound again until the trees it reads settle.
+		const hiddenValues = bindable.filter(
+			(index) => !supplies(index) && hiddenValueSlot(scoped, pending[index]),
+		);
+		const hiddenTrees = () =>
+			new Map(
+				hiddenValues.flatMap((index) => {
+					const tree = bindings.get(index)?.candidate;
+					return tree === undefined ? [] : [[index, tree] as const];
+				}),
+			);
+		let typed = scoped;
+		let rebinding = hiddenValues;
+		let before = new Map<number, Expression>();
+		for (
+			let pass = 0;
+			rebinding.length > 0 && pass < EXPRESSION_ROUND_LIMIT;
+			pass++
+		) {
+			for (const index of rebinding) {
+				if (bound > 0 && bound % SLOTS_PER_STEP === 0) yield;
+				bound += 1;
+				bindAt(typed, index);
+			}
+			typed = writtenAdmitted(scoped, hiddenTrees);
+			const changed = new Set(
+				hiddenValues.flatMap((index) =>
+					sameJson(bindings.get(index)?.candidate, before.get(index))
+						? []
+						: [(pending[index] as PendingExpression).ref.uuid],
+				),
+			);
+			before = hiddenTrees();
+			rebinding = hiddenValues.filter((index) =>
+				namesAny(bindings.get(index)?.candidate, changed),
+			);
+		}
+		const boundFirst = new Set(hiddenValues);
 		for (const index of bindable) {
-			if (supplies(index)) continue;
+			if (supplies(index) || boundFirst.has(index)) continue;
 			if (bound > 0 && bound % SLOTS_PER_STEP === 0) yield;
 			bound += 1;
-			bindAt(scoped, index);
+			bindAt(typed, index);
 		}
 		yield;
 		current = writtenAdmitted();
