@@ -167,6 +167,7 @@ import {
 	unheldRefusal,
 	unheldText,
 } from "./heldText";
+import { entriesAsPrinted } from "./identityMap";
 import { readInstallationBindings } from "./installationBindings";
 import { isJsonObject, pointerToken, sameJson } from "./jsonCursor";
 import { resourcedDocument, sourceLanguageAsRead } from "./languages";
@@ -185,6 +186,7 @@ import {
 	registrationFormLast,
 } from "./menus/registration";
 import { appPlace, placeOrder } from "./place";
+import { readProjectionInputs } from "./projectionInputs";
 import { menuAndFormIdsAsRead, provisionalDocument } from "./provisional";
 import {
 	joinedGuardsSplitAsRead,
@@ -2775,7 +2777,11 @@ export function* assembleDocumentSteps(
 			...(ctx.draft.projectSearches.size && {
 				projectSearches: readProjectSearchBindings(ctx),
 			}),
-			entries: ctx.identities.entries(),
+			entries: entriesAsPrinted(
+				ctx.identities.entries(),
+				doc,
+				readProjectionInputs(ctx).lookupNaming,
+			),
 		},
 		declaration,
 		facts,

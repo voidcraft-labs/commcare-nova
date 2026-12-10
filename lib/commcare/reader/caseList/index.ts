@@ -770,7 +770,9 @@ function heldListLevels(ctx: ReadContext, mod: Module): CaseListRewrites {
 						: ref.member.columnUuid
 					: "member" in ref && "sortUuid" in ref.member
 						? ref.member.sortUuid
-						: undefined;
+						: "member" in ref && "tabUuid" in ref.member
+							? ref.member.tabUuid
+							: undefined;
 		held.set(member === undefined ? ref.slot : `${ref.slot}/${member}`, {
 			tree: expression,
 			level,
@@ -820,6 +822,14 @@ function heldListLevels(ctx: ReadContext, mod: Module): CaseListRewrites {
 		},
 		filter: () =>
 			levelControl(at("case_list_filter", mod.caseListConfig?.filter)),
+		tab: (uuid) =>
+			levelControl(
+				at(
+					`case_detail_tab_condition/${uuid}`,
+					mod.caseListConfig?.detailTabs?.find((tab) => tab.uuid === uuid)
+						?.displayCondition,
+				),
+			),
 	};
 }
 

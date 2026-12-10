@@ -964,6 +964,8 @@ export interface CaseListRewrites {
 	readonly column?: ColumnRewrites;
 	readonly sort?: (uuid: Uuid) => RewriteControl | undefined;
 	readonly filter?: () => RewriteControl | undefined;
+	/** A detail tab's display condition, by the tab's UUID. */
+	readonly tab?: (uuid: Uuid) => RewriteControl | undefined;
 }
 
 // ============================================================
@@ -1711,6 +1713,7 @@ export function projectCaseListForHq(
 						"casedb",
 						lookupNaming,
 						detailBindings(doc, mod),
+						listRewrites?.tab?.(tab.uuid),
 					),
 				),
 			}),

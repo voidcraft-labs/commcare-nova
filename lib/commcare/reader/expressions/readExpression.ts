@@ -1398,6 +1398,7 @@ function printSlotWith(
 							"casedb",
 							naming,
 							detailBindings(doc, mod),
+							rewrites,
 						),
 					),
 				);
