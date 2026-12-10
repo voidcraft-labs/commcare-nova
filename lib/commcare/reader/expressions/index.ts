@@ -45,7 +45,11 @@ import {
 	walkExpressionNodes,
 	walkExpressionTerms,
 } from "@/lib/domain/expression/walk";
-import { moduleFormsReadSearch, projectSearchOf } from "@/lib/domain/modules";
+import {
+	effectiveCaseSearchConfig,
+	moduleFormsReadSearch,
+	projectSearchOf,
+} from "@/lib/domain/modules";
 import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import type { ProseTemplate } from "@/lib/domain/prose";
 import { canonicalProseAtom } from "@/lib/domain/proseExpression";
@@ -724,6 +728,17 @@ function refusalOf(
 	};
 }
 
+/** The refusals of a Search answer read in a slot CommCare reads before a
+ *  search has loaded the answers: the read is what stops the slot on both
+ *  workers, so it owns the slot's refusal for the unknown instance even where
+ *  the slot's own entry refuses too. */
+const SLOT_OWNING_SEARCH_READS: ReadonlySet<string> = new Set([
+	EXPRESSION_CLAIMS["search-input-results-read-before-a-search-loads-it"].entry,
+	EXPRESSION_CLAIMS[
+		"search-input-results-read-in-a-menu-s-display-condition-or-badge"
+	].entry,
+]);
+
 /** An instance's refusal owns its read when the slot only names the same
  *  cause under its generic finding. */
 function withRefusingInstanceUse(
@@ -756,6 +771,13 @@ function withRefusingInstanceUse(
 			return { ...resolution, entryId: use.entryId, key: use.key };
 	}
 	if (resolution.reason !== "parse:unknown-search-input") return resolution;
+	const owning = uses.find(
+		(one) =>
+			one.key === "instance-scheme:search-input" &&
+			SLOT_OWNING_SEARCH_READS.has(one.entryId),
+	);
+	if (owning !== undefined)
+		return { ...resolution, entryId: owning.entryId, key: owning.key };
 	const index = inventoryIndex();
 	const refusing = (entryId: string) =>
 		index.entry(entryId)?.disposition === "REFUSED";
@@ -2155,6 +2177,9 @@ function surfaceUseFactsOf(
 		computedDatums:
 			(form === undefined ? undefined : env.computedDatums.get(form)) ??
 			new Set(),
+		ownSearch:
+			mod !== undefined && effectiveCaseSearchConfig(mod) !== undefined,
+		wireKey: registration.key,
 		menu:
 			mod !== undefined && moduleFormsReadSearch(mod)
 				? "inline"
