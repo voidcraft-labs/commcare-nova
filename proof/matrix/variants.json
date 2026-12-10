@@ -10501,6 +10501,159 @@
 		]
 	},
 	{
+		"id": "hq-case-lists/detail-tab-shown-after-a-moment",
+		"base": "hq-case-lists",
+		"entry": "menus-and-case-lists/tab-relevant-lifts-into-predicate-not",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/case_details/long/tabs",
+			"value": [
+				{
+					"doc_type": "DetailTab",
+					"header": {
+						"en": "Patient"
+					},
+					"starting_index": 0,
+					"has_nodeset": false,
+					"relevant": "now() > '2020-01-01T00:00:00.000Z'"
+				}
+			]
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/detailTabs/0/displayCondition",
+				"value": {
+					"kind": "gt",
+					"left": {
+						"kind": "now"
+					},
+					"right": {
+						"kind": "term",
+						"term": {
+							"kind": "literal",
+							"value": "2020-01-01T00:00:00.000Z",
+							"data_type": "datetime"
+						}
+					}
+				}
+			}
+		]
+	},
+	{
+		"id": "hq-case-lists/detail-tabs-saved-with-blank-conditions",
+		"base": "hq-case-lists",
+		"entry": "menus-and-case-lists/tab-relevant-lifts-into-predicate-not",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/case_details/long/tabs",
+			"value": [
+				{
+					"doc_type": "DetailTab",
+					"header": {
+						"en": "Patient"
+					},
+					"isTab": true,
+					"starting_index": 0,
+					"relevant": "",
+					"has_nodeset": false
+				},
+				{
+					"doc_type": "DetailTab",
+					"header": {
+						"en": "More"
+					},
+					"isTab": true,
+					"starting_index": 3,
+					"relevant": "",
+					"has_nodeset": false
+				}
+			]
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/detailTabs/0/displayCondition",
+				"value": null
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/detailTabs/1/displayCondition",
+				"value": null
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/detailTabs/1/title",
+				"value": "More"
+			}
+		]
+	},
+	{
+		"id": "hq-case-lists/order-by-a-moment",
+		"base": "hq-case-lists",
+		"entry": "menus-and-case-lists/sort-calculation-authored-calculation-row-field",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/case_details/short/sort_elements/-",
+			"value": {
+				"field": "",
+				"type": "plain",
+				"direction": "ascending",
+				"blanks": "first",
+				"display": {
+					"en": ""
+				},
+				"sort_calculation": "if(now() > '2020-01-01T00:00:00.000Z', 0, 1)",
+				"doc_type": "SortElement"
+			}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/calculatedSorts/0/expression/cond",
+				"value": {
+					"kind": "gt",
+					"left": {
+						"kind": "now"
+					},
+					"right": {
+						"kind": "term",
+						"term": {
+							"kind": "literal",
+							"value": "2020-01-01T00:00:00.000Z",
+							"data_type": "datetime"
+						}
+					}
+				}
+			}
+		]
+	},
+	{
 		"id": "hq-case-lists/detail-tab-shown-when",
 		"base": "hq-case-lists",
 		"entry": "menus-and-case-lists/tab-relevant-lifts-into-predicate-not",
