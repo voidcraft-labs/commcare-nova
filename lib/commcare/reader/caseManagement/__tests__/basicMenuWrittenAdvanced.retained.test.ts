@@ -1002,3 +1002,97 @@ describe("a link of a several-case form HQ made that reads its subcase", () => {
 		180_000,
 	);
 });
+
+// A follow-up that makes a photo both by Save to Case and by Case Management,
+// linked automatically to Look: HQ's entry gives the Case Management subcase
+// alone a session value (`case_id_new_photo_0`,
+// `entries.py::get_new_case_id_datums_meta`), so HQ's link fills Look's
+// `case_id` from the subcase (`workflow.py::_find_best_match`). The reading
+// holds the link, and Nova's link carries the same subcase: Nova writes it
+// back as HQ's one subcase and leaves the Save to Case create in its block, so
+// HQ's build of what Nova writes opens Look on the subcase as it does today.
+// The plausible failure: a reading that carries the Save to Case create,
+// which Nova would then move to a subcase, opening Look on the other photo.
+describe("a follow-up with a Save to Case create and a subcase of one type, linked automatically", () => {
+	it.each([
+		["the Save to Case create first", true],
+		["the subcase first", false],
+	] as const)(
+		"carries the subcase HQ's link fills the destination from, %s",
+		async (_order, stcFirst) => {
+			const doc = photoAppWith("followup", true, false, (stc) => {
+				const { placement: _, ...rest } = stc as CaseOperation & {
+					placement?: unknown;
+				};
+				const managed = {
+					...rest,
+					uuid: testUuid("ordinary-menu-photo-managed"),
+					id: "photo_managed",
+				} as CaseOperation;
+				return stcFirst ? [stc, managed] : [managed, stc];
+			});
+			const linked = (modules: Json[]) => {
+				const visit = form({ modules }, 0, 0);
+				visit.post_form_workflow = "form";
+				visit.form_links = [
+					automaticTo(
+						{
+							form_id: form({ modules }, 1, 0).unique_id,
+							form_module_id: menu({ modules }, 1).unique_id,
+						},
+						"true()",
+					),
+				];
+				return modules;
+			};
+			const body = exportedBody(doc, { modules: linked });
+			const source = form(body as Json, 0, 0);
+			const saveToCase = (app: Json) =>
+				Object.values(app._attachments as Record<string, string>).map(
+					(xml) => xml.split('vellum:role="SaveToCase"').length - 1,
+				);
+			// HQ holds one subcase and the Save to Case create beside it.
+			expect(
+				((source.actions as Json).subcases as Json[]).map(
+					(one) => one.case_type,
+				),
+			).toEqual(["photo"]);
+			const outcome = readHqApp(
+				await inputFor(body, {
+					resolver: matchingResolver(
+						"app-1",
+						externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
+					),
+					held: heldAppOf(doc),
+				}),
+			);
+			if (outcome.kind !== "read")
+				throw new Error(
+					`Expected a reading, found ${JSON.stringify(placed(outcome.findings))}.`,
+				);
+			const read = outcome.draft.doc;
+			const operations = read.forms[VISIT]?.caseOperations ?? [];
+			const carried = [...carriedCreates(read, VISIT).keys()].map(
+				(uuid) => operations.find((one) => one.uuid === uuid)?.placement,
+			);
+			expect(carried).toEqual([{ kind: "basic", slot: "subcase", index: 0 }]);
+			// What Nova writes back holds the same one subcase, the Save to Case
+			// create in its block and the same link, so HQ's frame is today's.
+			const again = exportedBody(read);
+			const written = form(again as Json, 0, 0);
+			expect((written.actions as Json).subcases).toEqual(
+				(source.actions as Json).subcases,
+			);
+			expect(saveToCase(again as Json)).toEqual(saveToCase(body as Json));
+			const target = (links: unknown) =>
+				(links as Json[]).map(({ xpath, form_id, form_module_id, datums }) => ({
+					xpath,
+					form_id,
+					form_module_id,
+					datums,
+				}));
+			expect(target(written.form_links)).toEqual(target(source.form_links));
+		},
+		180_000,
+	);
+});
