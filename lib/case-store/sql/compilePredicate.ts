@@ -1700,7 +1700,7 @@ function compileOrderedComparison(
 			const midnight = sql<Date>`timezone(${zone}, ((${day})::date + ${nextDay ? 1 : 0}::integer)::timestamp)`;
 			const sameDay = (start: AliasableExpression<unknown>) =>
 				eb.and([
-					eb(instant, ">=", start),
+					eb(instant, ">=", sql<Date>`${start}`),
 					eb(instant, "<", sql<Date>`${start} + interval '24 hours'`),
 				]);
 			// Both bounds read the day; the first always runs, so a computed

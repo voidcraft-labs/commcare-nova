@@ -2103,9 +2103,16 @@ export class PostgresCaseStore implements CaseStore {
 				const sorted = sortedBy(args.sort, rowContext, selected.caseType, {
 					trailing: [order, id],
 				});
+				// A lookup row and a place are two row shapes; the sorted read
+				// selects every column of either.
+				const filtered = rows as unknown as SelectQueryBuilder<
+					Database,
+					keyof Database,
+					Record<string, unknown>
+				>;
 				let ordered = exprCtx.db
 					.selectFrom(
-						rows.select(sorted.columns).offset(sql.lit(0)).as(SORTED_ROWS),
+						filtered.select(sorted.columns).offset(sql.lit(0)).as(SORTED_ROWS),
 					)
 					.selectAll(SORTED_ROWS);
 				for (const part of sorted.terms)
@@ -2432,13 +2439,7 @@ export class PostgresCaseStore implements CaseStore {
 
 	private async readCasePage(
 		args: QueryArgs,
-		{
-			qb: base,
-			exprCtx,
-			calcAliases,
-			datumPosition,
-			leadingOrder,
-		}: CaseSelect,
+		{ qb: base, exprCtx, calcAliases, datumPosition, leadingOrder }: CaseSelect,
 	): Promise<CaseRowWithCalculated[]> {
 		// Each sort value is a hidden column of the filtered read, so it is
 		// computed only for the rows the list holds; the query around it
