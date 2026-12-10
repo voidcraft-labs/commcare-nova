@@ -84,6 +84,9 @@ ZONED_CLASSES = {
     # A calculated value in a text prints as Preview prints it; the date and
     # time vector reads the device's zone.
     "ProseValueRuntimeTest": DEVICE_ZONES,
+    # The day a restored case's date_opened and last_modified read as, against
+    # an unsynced device write's, on a device and in Web Apps' browser zones.
+    "RestoredCaseDayRuntimeTest": ZONES,
 }
 
 
@@ -212,6 +215,8 @@ CORE_CLASSES = {
     "RelationInstanceRuntimeTest": "relation-instance",
     # The whole-number counts Nova admits, and the fractional carrier they replaced, on one local form.
     "RepeatCountRuntimeTest": "expression",
+    # The calendar day a restored case's dates read as, in each zone (ZONED_CLASSES).
+    "RestoredCaseDayRuntimeTest": "standard-case-reads",
     "RowPredicateCurrentRuntimeTest": "expression",
     "SearchPromptRuntimeTest": "prompt",
     "SearchRuntimeTest": "search",
