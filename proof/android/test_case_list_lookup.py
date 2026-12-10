@@ -11,7 +11,7 @@ from lxml import etree
 
 from proof.android import observe
 from proof.editors.conftest import write_evidence
-from proof.editors.test_case_list_lookup_page import ACTION, _lookup_case_list
+from proof.editors.test_case_list_lookup_page import ACTION, LOOKUP, _lookup_case_list
 from proof.formplayer import hq as formplayer
 from proof.hq.check import hq_check
 from proof.hq.configuration import Configuration
@@ -379,6 +379,61 @@ def test_case_list_lookup_reads_the_companions_native_result(hq, editor_driver):
     assert "Match" in _view_texts(identity["scoreHeader"])
     assert _view_texts(identity["scoreRows"]) == ["Juniper", "★★★★★"]
     assert unknown_identity["isIdentification"] and unknown_identity["after"] == []
+
+
+@pytest.mark.parametrize(
+    ("name", "action"),
+    [
+        pytest.param(" Scan a card", ACTION, id="spaced-name"),
+        pytest.param("Find a visit", f"{ACTION} ", id="spaced-action"),
+    ],
+)
+def test_case_list_lookup_runs_a_name_and_action_with_stray_spaces(hq, editor_driver, name, action):
+    """A lookup's name and action with a stray space, as HQ's Case List save stores them, run as written: HQ's
+    build writes both verbatim (``suite_xml/sections/details.py::_get_lookup_element``), Android reads them
+    untrimmed (``CalloutParser.parse``), draws no name on the case list (``EntitySelectSearchUI.setupActionImage``)
+    and starts the companion under the action as written (``EntitySelectCalloutSetup.buildCalloutIntent``), whose
+    answer filters the list. Nova holds both as stored (``hq-case-lists/fixed-text-callout-spaced-name`` and
+    ``-spaced-action``)."""
+    database = casedata.CaseDatabase(
+        user_id=casedata.USER_ID,
+        username=casedata.USERNAME,
+        user_data=(),
+        cases=(_case("lookup-cedar", "Cedar"), _case("lookup-juniper", "Juniper")),
+    )
+    with hq_check(CONFIGURATION) as (state, _):
+        app_id, _ = _lookup_case_list(state, editor_driver, name=name, action=action)
+        with formplayer.serve(state, None, app_id, database=database, label="case-list-lookup-spaces") as served:
+            archive = observe.release_archive(served)
+            with ZipFile(BytesIO(archive)) as released:
+                suite = etree.fromstring(released.read("suite.xml"))
+            (lookup,) = suite.findall(".//lookup")
+            built = {"name": lookup.get("name"), "action": lookup.get("action")}
+            blobs = Blobs()
+            record = observe.app(
+                served,
+                blobs,
+                label="case-list-lookup-spaces",
+                archive=archive,
+                case_lookup_returns=[{"primary": "Juniper"}, {"identify": "lookup-cedar"}],
+            )
+            installed = blobs.get_json(record["answer"])
+
+    write_evidence(f"android-case-list-lookup-stray-spaces-{'name' if name != LOOKUP['lookup_name'] else 'action'}",
+                   {"suite": built, "android": installed})
+    assert built == {"name": name, "action": action}
+    assert installed["install"] == "Installed", installed
+    (observed,) = [
+        step["list"]["lookupReturns"]
+        for walk in installed["walks"].values()
+        for step in walk.get("steps", [])
+        if isinstance(step.get("list"), dict) and "lookupReturns" in step["list"]
+    ]
+    text, identity = observed
+    assert [sample["action"] for sample in observed] == [action, action]
+    assert sorted(text["before"]) == ["Cedar", "Juniper"]
+    assert (text["after"], text["searchText"]) == (["Juniper"], "Juniper")
+    assert identity["isIdentification"] and identity["after"] == ["Cedar"]
 
 
 @pytest.mark.parametrize(
