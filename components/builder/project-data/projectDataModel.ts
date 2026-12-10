@@ -619,6 +619,7 @@ export function conflictOverwriteInput(args: {
 export function conflictSaveAsNewInput(args: {
 	readonly tableId: LookupTableId;
 	readonly draft: LookupRowValues;
+	readonly content?: LookupRowContent;
 	readonly resolution: RowConflictResolutionTarget;
 }): CreateLookupRowInput {
 	return {
@@ -626,6 +627,29 @@ export function conflictSaveAsNewInput(args: {
 		expectedTableRevision: args.resolution.tableRevision,
 		toIndex: args.resolution.rowCount,
 		values: args.draft,
+		...(args.content && { content: newRowContent(args.content) }),
+	};
+}
+
+/** A draft saved as a new row keeps the text and properties of its values.
+ * The details CommCare HQ restored belong to the row they were read from, so
+ * a new row starts without them. */
+export function newRowContent(content: LookupRowContent): LookupRowContent {
+	if (!content.occurrences) return content;
+	return {
+		...content,
+		occurrences: Object.fromEntries(
+			Object.entries(content.occurrences).flatMap(([columnId, values]) =>
+				values === undefined
+					? []
+					: [
+							[
+								columnId,
+								values.map(({ text, properties }) => ({ text, properties })),
+							],
+						],
+			),
+		),
 	};
 }
 

@@ -7,6 +7,7 @@ import {
 } from "@/lib/domain/lookupIds";
 import { LOOKUP_MAX_CHANGE_BYTES } from "@/lib/lookup/constants";
 import {
+	createLookupRowInputSchema,
 	lookupRevisionSchema,
 	lookupTagSchema,
 	lookupWireNameSchema,
@@ -61,6 +62,7 @@ import {
 	tableEditability,
 	temporalDraftTextHiddenByControl,
 } from "../projectDataModel";
+import { reconcileRichRow } from "../richRowModel";
 
 const nameColumnId = lookupColumnIdSchema.parse(
 	"01912d68-783e-7000-8000-00000000c001",
@@ -338,6 +340,70 @@ describe("row conflict resolution inputs", () => {
 			expectedTableRevision: revision("9"),
 			toIndex: 4,
 			values: mine,
+		});
+	});
+
+	it("saves a draft whose values keep restored details as a new row without them", () => {
+		const districtMember = lookupMemberIdSchema.parse(
+			"01912d68-783e-7000-8000-00000000e001",
+		);
+		const placesColumn: LookupColumn = {
+			id: codeColumnId,
+			wireName: "places",
+			label: "Places",
+			dataType: "text",
+			repeated: true,
+			properties: [
+				{ id: districtMember, wireName: "district", label: "District" },
+			],
+		};
+		/* The conflict's draft is the row editor's content reconciled against
+		 * the fresh table, so it still carries what HQ restored on each value. */
+		const conflictDraft = reconcileRichRow(
+			{
+				occurrences: {
+					[codeColumnId]: [
+						{
+							text: "Gulu",
+							properties: { [districtMember]: "North" },
+							restoredAttributes: { region: "Acholi" },
+						},
+						{ text: "Lira", properties: {} },
+					],
+				},
+			},
+			[nameColumn, placesColumn],
+			[],
+		).content;
+		expect(
+			createLookupRowInputSchema.safeParse({
+				tableId,
+				expectedTableRevision: revision("9"),
+				toIndex: 4,
+				values: mine,
+				content: conflictDraft,
+			}).success,
+		).toBe(false);
+
+		const input = conflictSaveAsNewInput({
+			tableId,
+			draft: mine,
+			content: conflictDraft,
+			resolution,
+		});
+		expect(createLookupRowInputSchema.parse(input)).toStrictEqual({
+			tableId,
+			expectedTableRevision: revision("9"),
+			toIndex: 4,
+			values: mine,
+			content: {
+				occurrences: {
+					[codeColumnId]: [
+						{ text: "Gulu", properties: { [districtMember]: "North" } },
+						{ text: "Lira", properties: {} },
+					],
+				},
+			},
 		});
 	});
 });

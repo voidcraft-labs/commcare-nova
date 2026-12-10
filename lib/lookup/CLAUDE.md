@@ -275,6 +275,8 @@ Core dispatches the fixture source itself to that store.
   through a text change, a move or a removal, and may carry only details the stored
   row holds. A replacement that cannot express them (a model's row update) is
   refused while the row holds any, and so is one over details stored as large text.
+  A draft saved as a new row (the row conflict's "save as new row") leaves them
+  behind: they belong to the row they were read from.
   Index status distinguishes indexed, unindexed, and source-managed unobserved.
 - A Project row may contain only attributes. A reader's column or member reference
   identifies its exact owner. The reference writer verifies it under the table lock.
