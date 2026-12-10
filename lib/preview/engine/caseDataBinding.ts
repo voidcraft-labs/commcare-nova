@@ -1607,9 +1607,9 @@ function searchResponseRetention(
 			readonly androidResults: boolean;
 			readonly resultColumns: ReturnType<typeof searchResultDetailColumns>;
 			readonly listColumns: ReturnType<typeof searchResultDetailColumns>;
-			readonly submittedAnswers: ReturnType<
-				typeof submittedSearchResultDetailAnswers
-			>;
+			readonly submittedAnswers:
+				| ReturnType<typeof submittedSearchResultDetailAnswers>
+				| undefined;
 			/** The response's rows, once the read has run, for a lookup that
 			 *  ranks them. */
 			readonly lookupSearchResults: () => SearchResultsSnapshot | undefined;
