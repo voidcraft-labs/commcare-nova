@@ -742,17 +742,35 @@ function ConfiguredFormEntry({
 	const failure =
 		choiceFailure ??
 		(initial.state.kind !== "ready" ? initial.state : undefined);
-	if (failure?.kind === "record-unavailable")
+	if (
+		failure?.kind === "record-unavailable" ||
+		failure?.kind === "record-not-selectable"
+	)
 		return (
 			<div className="flex h-full flex-col items-center justify-center gap-4 px-6">
 				<div role="status" className="max-w-xs space-y-2 text-center">
-					<h3 className="text-sm font-medium text-nova-text">
-						This record is no longer available
-					</h3>
-					<p className="text-sm text-nova-text-muted">
-						The record may have changed or moved out of this worker's access.
-						Another record can be selected to continue.
-					</p>
+					{failure.kind === "record-not-selectable" ? (
+						<>
+							<h3 className="text-sm font-medium text-nova-text">
+								Web Apps couldn't select this record
+							</h3>
+							<p className="text-sm text-nova-text-muted">
+								{failure.filterDraws
+									? "Web Apps checks a chosen record against the list's filter again, and this record didn't pass this time. This filter uses random() or uuid(), which draw a new value on every check. Another record can be selected to continue."
+									: "Web Apps checks a chosen record against the list's filter again, and this record no longer passes it. The record may have changed since the list loaded. Another record can be selected to continue."}
+							</p>
+						</>
+					) : (
+						<>
+							<h3 className="text-sm font-medium text-nova-text">
+								This record is no longer available
+							</h3>
+							<p className="text-sm text-nova-text-muted">
+								The record may have changed or moved out of this worker's
+								access. Another record can be selected to continue.
+							</p>
+						</>
+					)}
 				</div>
 				<button
 					type="button"

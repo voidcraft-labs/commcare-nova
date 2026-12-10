@@ -21,6 +21,7 @@ import {
 	afterEmptySearchRegistrationFormOf,
 	type BlueprintDoc,
 	CASE_LOADING_FORM_TYPES,
+	type CaseListConfig,
 	caseSelectionCanFlowBetweenModules,
 	caseSelectionMaximum,
 	creationLaunchSchema,
@@ -47,6 +48,7 @@ import {
 	unknownDeviceTimeZoneMessage,
 } from "@/lib/domain/deviceTimeZone";
 import { formStructure } from "@/lib/domain/expression/formStructure";
+import { drawsPerCaseRowCheck } from "@/lib/domain/expression/vocabulary/caseRowDraws";
 import {
 	entrySelectionSettings,
 	formContentUuid,
@@ -276,6 +278,12 @@ async function readOpening(
 	/* The record the form opens on is no longer one the worker's device
 	 * holds: the worker can choose another on its list. */
 	const unavailable = { kind: "record-unavailable" } as const;
+	/* Web Apps tests the chosen case against its list's filter again and the
+	 * case no longer passes: Web Apps shows "Could not select case".
+	 * `filterDraws` says whether the filter draws anew on each check, the
+	 * one cause that refuses a case the list just showed. */
+	const notSelectable = (filterDraws: boolean) =>
+		({ kind: "record-not-selectable", filterDraws }) as const;
 	if (!parsed.success) return reopen;
 	const args = parsed.data;
 	try {
@@ -964,15 +972,20 @@ async function readOpening(
 			chosenCaseIds?: Readonly<Record<string, string>>,
 			boundAfterSubmit = false,
 			selectionSourceUuid?: Uuid,
+			listFilter: "live" | "left-out" = "live",
 		) {
 			if (ids.length === 0) return true;
-			const listed = workerListDocument(
+			const listedWithFilter = workerListDocument(
 				doc,
 				module,
 				explicit ? "form-selection" : undefined,
 				true,
 				selectionSourceUuid,
 			);
+			const listed =
+				listFilter === "live"
+					? listedWithFilter
+					: withoutListFilter(listedWithFilter, module);
 			const list = listed.modules[module];
 			if (
 				!list?.caseType ||
@@ -1039,6 +1052,16 @@ async function readOpening(
 				parentCase,
 			});
 			return result.kind === "rows" && result.rows.length === toChoose.length;
+		}
+		/** How the own selection's check reads its list's filter: Web Apps
+		 *  tests the chosen case again, drawing anew; Android keeps the case
+		 *  its list showed, which a filter drawing `random()` or `uuid()` may
+		 *  not keep on a second draw (`platform.ts::PreviewPlatformRules.chosenCaseFilter`). */
+		function chosenCaseFilter(menu: Uuid): "live" | "left-out" {
+			return platformRules.chosenCaseFilter === "kept-as-listed" &&
+				filterDraws(menuWithInheritedCaseSettings(doc, menu)?.caseListConfig)
+				? "left-out"
+				: "live";
 		}
 		const owner = doc.forms[args.form];
 		const bound =
@@ -1146,9 +1169,32 @@ async function readOpening(
 							advancedEntry,
 							undefined,
 							true,
+							undefined,
+							chosenCaseFilter(selectingMenu),
 						))
-			)
-				return unavailable;
+			) {
+				// Web Apps tests the chosen case against the list's filter again
+				// and refuses it there ("Could not select case"); a case the list's
+				// filter alone refuses says so, and any other is unavailable.
+				return platformRules.chosenCaseFilter === "tests-again" &&
+					(await available(
+						selectingMenu,
+						bound,
+						under,
+						advancedEntry,
+						undefined,
+						true,
+						undefined,
+						"left-out",
+					))
+					? notSelectable(
+							filterDraws(
+								menuWithInheritedCaseSettings(doc, selectingMenu)
+									?.caseListConfig,
+							),
+						)
+					: unavailable;
+			}
 		} else if (args.bound) return reopen;
 		const lookupCounts = [...(prior.caseListLookupCounts ?? [])];
 		const runId = uuidSchema.parse(args.run);
@@ -1567,4 +1613,27 @@ async function readOpening(
 			return reopen;
 		throw error;
 	}
+}
+
+/** `doc` with `module`'s list filter left out, for the check of a case the
+ *  list already showed, on a platform that keeps it as listed. */
+function withoutListFilter(doc: BlueprintDoc, module: Uuid): BlueprintDoc {
+	const menu = doc.modules[module];
+	const config = menu?.caseListConfig;
+	if (menu === undefined || config?.filter === undefined) return doc;
+	const { filter: _filter, ...unfiltered } = config;
+	return {
+		...doc,
+		modules: {
+			...doc.modules,
+			[module]: { ...menu, caseListConfig: unfiltered },
+		},
+	};
+}
+
+/** Whether a list's filter draws a value anew on each check of a case
+ *  (`caseRowDraws.ts`: `random()` and `uuid()`). */
+function filterDraws(config: CaseListConfig | undefined): boolean {
+	const filter = config?.filter;
+	return filter !== undefined && drawsPerCaseRowCheck(filter);
 }

@@ -570,7 +570,10 @@ export function compileExpression(
 			if (expr.kind === "call" && expr.fn === "uuid") {
 				const [length] = expr.args;
 				if (length === undefined) return sql<string>`gen_random_uuid()::text`;
-				return randomBase36(sql`greatest(0, ${javaIntOperand(length, ctx)})`);
+				return randomBase36(
+					sql`greatest(0, ${javaIntOperand(length, ctx)})`,
+					ctx,
+				);
 			}
 			if (expr.kind === "call" && ctx.reading !== "search") {
 				switch (expr.fn) {
@@ -1166,10 +1169,20 @@ function compileCaseRowDraw(ctx: ExpressionCompileContext) {
 	return sql<number>`(random() + 0 * length(${sql.ref(`${ctx.anchorAlias}.case_id`)}))`;
 }
 
-function randomBase36(length: Expression<unknown>) {
+/**
+ * `uuid(n)`: Core draws `n` base-36 characters each time it evaluates the
+ * call (`PropertyUtils.genGUID`), so a filter tests each case with an
+ * identifier of its own. The series reads the anchor row's ID so Postgres
+ * runs the subquery again for each row rather than once for the whole read,
+ * as it would an InitPlan that reads nothing of the row.
+ */
+function randomBase36(
+	length: Expression<unknown>,
+	ctx: ExpressionCompileContext,
+) {
 	return sql<string>`(select coalesce(string_agg(
 		substr('0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ', 1 + floor(random() * 36)::int, 1), ''), '')
-		from generate_series(1::bigint, ${length}))`;
+		from generate_series(1::bigint, ${length} + 0 * length(${sql.ref(`${ctx.anchorAlias}.case_id`)})))`;
 }
 
 function carriesCaseUtf16(expr: DomainExpression): boolean {
@@ -1529,7 +1542,7 @@ function compileCaseSubstring(
 	const selected =
 		guidLength === undefined
 			? sql`substring(input_bytes from (2 * lower_bound + 1)::int for (2 * (upper_bound - lower_bound))::int)`
-			: sql`public.nova_device_utf16(${randomBase36(sql`upper_bound - lower_bound`)})`;
+			: sql`public.nova_device_utf16(${randomBase36(sql`upper_bound - lower_bound`, ctx)})`;
 	// The Java call also throws for an adjusted end that remains negative.
 	return sql`(select case
 		when units = 0 or upper_bound > units then ''::bytea

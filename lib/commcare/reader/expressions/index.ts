@@ -24,6 +24,11 @@ import type {
 	LookupDefinitionIndex,
 } from "@/lib/domain/expression/context";
 import { slotContext } from "@/lib/domain/expression/context";
+import {
+	comparisonOperands,
+	comparisonPlan,
+	instantLeaves,
+} from "@/lib/domain/expression/instantOperand";
 import { canonicalizeRelationPath } from "@/lib/domain/expression/normalizeRelationEvaluationScopes";
 import {
 	type CheckError,
@@ -41,6 +46,7 @@ import {
 	XML_ELEMENT_NAME_PATTERN,
 } from "@/lib/domain/expression/types";
 import {
+	substituteUnansweredSearchInputs,
 	walkExpression,
 	walkExpressionNodes,
 	walkExpressionTerms,
@@ -83,7 +89,7 @@ import {
 	moduleDisplayCondition,
 } from "../../validator/rules/displayConditions";
 import { rethrowWorkStop } from "../../workMeter";
-import type { FormSyntax } from "../../xpath/formSyntax";
+import { type FormSyntax, literalInstanceId } from "../../xpath/formSyntax";
 import { instanceSourcesAfterScan } from "../../xpath/instanceSources";
 import { noteProperty } from "../caseManagement/catalog";
 import { type HandOffKind, sameJson } from "../jsonCursor";
@@ -779,6 +785,9 @@ function withRefusingInstanceUse(
 	resolution: Extract<Resolution, { kind: "entry" }>,
 	uses: readonly { readonly key: string; readonly entryId: string }[],
 	candidate: Expression | undefined,
+	/** The slot fails to level only for its Search answer read
+	 *  (`unansweredOnly`). */
+	readOwnsLeveling: boolean,
 ): Extract<Resolution, { kind: "entry" }> {
 	if (
 		resolution.entryId ===
@@ -803,6 +812,23 @@ function withRefusingInstanceUse(
 		);
 		if (use !== undefined)
 			return { ...resolution, entryId: use.entryId, key: use.key };
+	}
+	// A slot both workers stop at for its Search answer read (a walked
+	// refusal) that fails to level only because of that read: Nova's print
+	// substitutes the read's unanswered reading in a slot read before any
+	// search (`caseList.ts::projectCaseListFilter`), and the same slot with
+	// that reading in the source levels (`unansweredOnly`), so the read owns
+	// that finding too, whatever rewrites the print reached. A slot that
+	// still fails without the read keeps its own finding beside the read's.
+	if (readOwnsLeveling) {
+		const walked = uses.find(
+			(one) =>
+				one.key === "instance-scheme:search-input" &&
+				SLOT_OWNING_SEARCH_READS.has(one.entryId),
+		);
+		return walked === undefined
+			? resolution
+			: { ...resolution, entryId: walked.entryId, key: walked.key };
 	}
 	if (resolution.reason !== "parse:unknown-search-input") return resolution;
 	const index = inventoryIndex();
@@ -1194,6 +1220,10 @@ export function* readExpressionsSteps(
 	let rewrites: ExpressionReading["rewrites"][number][] = [];
 	let leveled = new Map<number, Expression>();
 	let levels = new Map<number, PrintLevel>();
+	/* The slots that fail to level only because they read a Search answer
+	 * Nova's print substitutes (`unansweredOnly`): the read owns the slot's
+	 * finding (`withRefusingInstanceUse`). */
+	let readOwned = new Set<number>();
 	for (;;) {
 		const start =
 			settled.size === 0
@@ -1353,6 +1383,7 @@ export function* readExpressionsSteps(
 		rewrites = [];
 		leveled = new Map<number, Expression>();
 		levels = new Map<number, PrintLevel>();
+		readOwned = new Set<number>();
 		let leveling = 0;
 		for (const [index, judgment] of judgments) {
 			if (leveling > 0 && leveling % SLOTS_PER_STEP === 0) yield;
@@ -1363,6 +1394,27 @@ export function* readExpressionsSteps(
 			if (judgment.kind === "refused") continue;
 			if (judgment.equal) {
 				outcomes.set(index, { kind: "held", tree: judgment.candidate });
+				continue;
+			}
+			// A number ordered against a moment Core holds as a Date is Core's
+			// day count (`XPathCmpExpr.evalRaw`, `FunctionUtils.toNumeric`), and
+			// Nova's comparison of moments reads the number as microseconds: no
+			// level holds what the source means, and a tree held at any level
+			// would print another meaning, so the slot is not held yet, under
+			// its own entry, whatever else its print reaches.
+			const slotContextNow = contextOf(current, registration.ref);
+			if (
+				slotContextNow !== undefined &&
+				ordersNumberAgainstMoment(bound.candidate, slotContextNow)
+			) {
+				outcomes.set(index, {
+					kind: "refused",
+					resolution: {
+						kind: "entry",
+						entryId: slotDefault(current, registration.ref, () => M3),
+						reason: "moment-against-number",
+					},
+				});
 				continue;
 			}
 			const reached = new Set<EmissionRewriteId>();
@@ -1429,6 +1481,8 @@ export function* readExpressionsSteps(
 			if (reached.size > 0) {
 				// The print reaches rewrites and no choice of where to apply them the search finds
 				// prints the source: a spelling Nova does not hold yet, under the slot's own entry.
+				if (unansweredOnly(current, registration, env, bound))
+					readOwned.add(index);
 				outcomes.set(index, {
 					kind: "refused",
 					resolution: {
@@ -1740,6 +1794,7 @@ export function* readExpressionsSteps(
 				outcome.resolution,
 				uses,
 				candidate,
+				readOwned.has(index),
 			);
 			// The slot's own claim is under the registration's key, which the
 			// frame finds it by; where the entry is registered under the key of
@@ -2481,6 +2536,156 @@ function siteLevel(
 		now = best;
 	}
 	return undefined;
+}
+
+/** Whether a slot that fails to level does so only for its Search answer
+ *  reads: with each read in the source replaced by the empty text Nova's
+ *  print substitutes for an unanswered input
+ *  (`walk.ts::substituteUnansweredSearchInputs`), the slot is equal at some
+ *  level. False where the source reads no Search answer. */
+function unansweredOnly(
+	doc: BlueprintDoc,
+	pending: PendingExpression,
+	env: ExpressionReadEnv,
+	bound: BoundSlot,
+): boolean {
+	if (!readsSearchAnswer(bound.source)) return false;
+	const unanswered: BoundSlot = {
+		...bound,
+		candidate: substituteUnansweredSearchInputs(bound.candidate),
+		source: withSearchAnswersUnanswered(bound.source),
+		...(bound.comparisonSource !== undefined && {
+			comparisonSource: withSearchAnswersUnanswered(bound.comparisonSource),
+		}),
+	};
+	const judged = judgeSlot(doc, pending, env, unanswered);
+	if (judged.kind === "bound" && judged.equal) return true;
+	const withheld = judgeSlot(doc, pending, env, unanswered, {
+		withhold: WITHHOLD_ALL,
+		reached: () => {},
+	});
+	return (
+		(withheld.kind === "bound" && withheld.equal) ||
+		siteLevel(doc, pending, env, unanswered) !== undefined
+	);
+}
+
+/** Whether `node` is a read rooted at a Search answer instance
+ *  (`instance('search-input:…')`, then its steps and predicates). */
+function searchAnswerRead(node: FormSyntax): boolean {
+	switch (node.kind) {
+		case "call":
+			return (
+				literalInstanceId(node)?.value.startsWith("search-input:") ?? false
+			);
+		case "child":
+			return node.left !== undefined && searchAnswerRead(node.left);
+		case "filter":
+			return searchAnswerRead(node.base);
+		default:
+			return false;
+	}
+}
+
+function readsSearchAnswer(node: FormSyntax): boolean {
+	if (searchAnswerRead(node)) return true;
+	switch (node.kind) {
+		case "group":
+		case "negative":
+		case "axis":
+			return readsSearchAnswer(node.value);
+		case "child":
+			return (
+				(node.left !== undefined && readsSearchAnswer(node.left)) ||
+				readsSearchAnswer(node.step)
+			);
+		case "filter":
+			return readsSearchAnswer(node.base) || readsSearchAnswer(node.where);
+		case "binary":
+			return readsSearchAnswer(node.left) || readsSearchAnswer(node.right);
+		case "call":
+			return node.args.some(readsSearchAnswer);
+		default:
+			return false;
+	}
+}
+
+/** `node` with each whole Search answer read replaced by the empty text. */
+function withSearchAnswersUnanswered(node: FormSyntax): FormSyntax {
+	if (searchAnswerRead(node))
+		return { kind: "string", value: "", from: node.from, to: node.to };
+	switch (node.kind) {
+		case "group":
+		case "negative":
+		case "axis":
+			return { ...node, value: withSearchAnswersUnanswered(node.value) };
+		case "child":
+			return {
+				...node,
+				...(node.left !== undefined && {
+					left: withSearchAnswersUnanswered(node.left),
+				}),
+				step: withSearchAnswersUnanswered(node.step),
+			};
+		case "filter":
+			return {
+				...node,
+				base: withSearchAnswersUnanswered(node.base),
+				where: withSearchAnswersUnanswered(node.where),
+			};
+		case "binary":
+			return {
+				...node,
+				left: withSearchAnswersUnanswered(node.left),
+				right: withSearchAnswersUnanswered(node.right),
+			};
+		case "call":
+			return { ...node, args: node.args.map(withSearchAnswersUnanswered) };
+		default:
+			return node;
+	}
+}
+
+/** Whether `tree` orders a number literal against a moment where a device
+ *  compares the two as moments (`instantOperand.ts::comparisonPlan`,
+ *  `lowered`). Core orders the number against the moment's day count, as
+ *  `now() > 20000` asks whether today is after day 20000; Nova's comparison
+ *  of moments reads the same number as microseconds since 1970. A form's
+ *  ordering of a moment against a number is read as Core's own numeric
+ *  ordering (`expressionAst.ts`, `deviceNumeric`), which prints bare and runs
+ *  as Core runs it, so it is not one; the record rule set has no such
+ *  ordering, and there every slot is placed under its own entry. */
+function ordersNumberAgainstMoment(
+	tree: Expression,
+	context: ExpressionContext,
+): boolean {
+	let found = false;
+	walkExpressionNodes(tree, (node) => {
+		if (
+			found ||
+			(node.kind !== "gt" &&
+				node.kind !== "gte" &&
+				node.kind !== "lt" &&
+				node.kind !== "lte") ||
+			// Core's own numeric ordering prints as the bare operator and runs
+			// as `XPathCmpExpr` runs it: the day count is what it orders.
+			node.deviceNumeric
+		)
+			return;
+		const operands = comparisonOperands(node, context);
+		if (comparisonPlan(node.kind, operands.left, operands.right) !== "lowered")
+			return;
+		found = [operands.left, operands.right].some((side) =>
+			instantLeaves(side).some(
+				(leaf) =>
+					leaf.class === "not-instant" &&
+					leaf.value.kind === "term" &&
+					leaf.value.term.kind === "literal" &&
+					typeof leaf.value.term.value === "number",
+			),
+		);
+	});
+	return found;
 }
 
 /** The tree a slot's unwithheld print `P` reads back as: the tree acceptance's

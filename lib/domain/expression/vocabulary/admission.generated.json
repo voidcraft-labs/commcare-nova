@@ -1866,6 +1866,7 @@
 					"call:sqrt",
 					"call:string-length",
 					"call:tan",
+					"call:uuid",
 					"call:weighted-checklist"
 				],
 				"refused by Nova: record-call:detail-node-test": [
@@ -1895,8 +1896,7 @@
 					"call:substring-before",
 					"call:sum",
 					"call:translate",
-					"call:upper-case",
-					"call:uuid"
+					"call:upper-case"
 				],
 				"refused by Nova: device-datetime-default": [
 					"call:device-datetime-default"

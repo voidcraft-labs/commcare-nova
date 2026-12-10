@@ -129,3 +129,77 @@ describe("a case list filter that draws random()", () => {
 		expect(counts.every((count) => count > 0 && count < CASES)).toBe(true);
 	});
 });
+
+const UUID: Expression = { kind: "call", fn: "uuid", args: [] };
+const length = (value: Expression): Expression => ({
+	kind: "call",
+	fn: "string-length",
+	args: [value],
+});
+
+// `uuid()` names a new identifier each time Core evaluates it
+// (`XPathUuidFunc.evalBody`), never blank: a filter that reads one keeps the
+// cases its test of a fresh identifier passes. The plausible failure: a read
+// the store cannot compile, or a blank identifier that keeps no case.
+describe("a case list filter that reads uuid()", () => {
+	it("keeps every case whose test of a fresh identifier passes", async () => {
+		const store = await seededStore();
+		const all = await listed(store, gt(number(1), number(0)));
+		expect(await listed(store, gt(length(UUID), number(0)))).toEqual(all);
+		expect(
+			await listed(store, {
+				kind: "eq",
+				left: length({ kind: "call", fn: "uuid", args: [number(8)] }),
+				right: number(8),
+			}),
+		).toEqual(all);
+		expect(
+			await listed(store, {
+				kind: "eq",
+				left: UUID,
+				right: term(literal("")),
+			}),
+		).toEqual([]);
+	});
+
+	// `uuid(n)` and a slice of one are drawn per case too. The plausible
+	// failure: the draw made once for the whole read (a subquery that reads
+	// nothing of the row is an InitPlan), which keeps every case or none. A
+	// test that passes for 18 of Core's 36 upper-case base-36 characters keeps
+	// about half of 40 cases on each read, and a different half each time.
+	it.each([
+		["uuid(1)", { kind: "call", fn: "uuid", args: [number(1)] }],
+		[
+			"substr(uuid(8), 0, 1)",
+			{
+				kind: "call",
+				fn: "substr",
+				args: [
+					{ kind: "call", fn: "uuid", args: [number(8)] },
+					number(0),
+					number(1),
+				],
+			},
+		],
+	] satisfies [string, Expression][])(
+		"draws %s again for each case on each read",
+		async (_name, drawn) => {
+			const store = await seededStore();
+			const all = await listed(store, gt(number(1), number(0)));
+			const half: Expression = {
+				kind: "call",
+				fn: "contains",
+				args: [term(literal("0123456789ABCDEFGH")), drawn],
+			};
+			const reads: string[][] = [];
+			for (let read = 0; read < 5; read += 1) {
+				const kept = await listed(store, half);
+				expect(kept.every((id) => all.includes(id))).toBe(true);
+				expect(kept.length).toBeGreaterThan(0);
+				expect(kept.length).toBeLessThan(CASES);
+				reads.push(kept);
+			}
+			expect(new Set(reads.map((kept) => kept.join())).size).toBeGreaterThan(1);
+		},
+	);
+});

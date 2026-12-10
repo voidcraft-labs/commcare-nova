@@ -14,6 +14,10 @@
  * results-detail entry. Each read is named once: the slot's own finding of the
  * unknown instance folds into the read's entry, whether that entry refuses
  * the read or does not hold it yet (`expressions/index.ts::withRefusingInstanceUse`).
+ * In the case list filter of a menu whose search is not inline, Nova's print
+ * substitutes the read's unanswered reading, so the filter levels at no print
+ * of the source: that finding is the read's too, while the same filter with a
+ * value in place of the read reads clean.
  * The plausible failures: a slot outside the search
  * details reported as a read of the results detail, which says the workers
  * run it there, and a slot HQ copies into the results detail (a tab's
@@ -78,6 +82,56 @@ async function readWith(change: (app: AppJson) => void) {
 }
 
 describe("a Search answer read outside an inline search", () => {
+	it("reads the same case list filter with a value in place of the read clean", async () => {
+		const input = laneInputOf(retainedBase("hq-search"));
+		const body = input.source.body;
+		if (body === undefined) throw new Error("The base holds its app source.");
+		const app = JSON.parse(body) as AppJson;
+		app.modules[0].case_details.short.filter = "village = 'north'";
+		const reading = await readForLane({
+			...input,
+			source: { ...input.source, body: JSON.stringify(app) },
+		});
+		expect(reading.kind).toBe("read");
+	}, 180_000);
+
+	// The fold is decided by cause: the read beside a date-and-time
+	// comparison the filter holds alone (whose print reaches a rewrite of its
+	// own) is still one finding, and the read beside an ordering the filter
+	// does not hold keeps that ordering's finding beside the read's.
+	const MOMENT = "now() > '2020-01-01T00:00:00.000Z'";
+	it("reads the filter's date-and-time comparison alone clean", async () => {
+		const input = laneInputOf(retainedBase("hq-search"));
+		const body = input.source.body;
+		if (body === undefined) throw new Error("The base holds its app source.");
+		const app = JSON.parse(body) as AppJson;
+		app.modules[0].case_details.short.filter = `village = 'north' and ${MOMENT}`;
+		const reading = await readForLane({
+			...input,
+			source: { ...input.source, body: JSON.stringify(app) },
+		});
+		expect(reading.kind).toBe("read");
+	}, 180_000);
+
+	it("names the read once beside a date-and-time comparison the filter holds", async () => {
+		const codes = await readWith((app) => {
+			app.modules[0].case_details.short.filter = `village = ${READ} and ${MOMENT}`;
+		});
+		expect(codes).toEqual([BEFORE]);
+	}, 180_000);
+
+	it("keeps an ordering the filter does not hold beside the read", async () => {
+		const codes = await readWith((app) => {
+			app.modules[0].case_details.short.filter = `village = ${READ} and now() > 20000`;
+		});
+		expect([...codes].sort()).toEqual(
+			[
+				BEFORE,
+				"menus-and-case-lists/detail-filter-value-outside-predicate",
+			].sort(),
+		);
+	}, 180_000);
+
 	it.each([
 		[
 			"a calculated sort",
@@ -132,7 +186,7 @@ describe("a Search answer read outside an inline search", () => {
 				app.modules[0].case_details.short.filter = `village = ${READ}`;
 			},
 			BEFORE,
-			false,
+			true,
 		],
 		[
 			"the case list filter of a menu that offers no search",

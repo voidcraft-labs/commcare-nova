@@ -827,8 +827,7 @@
 		"call:substring-before",
 		"call:sum",
 		"call:translate",
-		"call:upper-case",
-		"call:uuid"
+		"call:upper-case"
 	],
 	"detail-node-test|case row test, device|device-datetime-default": [
 		"call:device-datetime-default"

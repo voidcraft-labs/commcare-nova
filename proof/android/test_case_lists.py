@@ -270,6 +270,30 @@ def test_android_draws_a_random_filter_for_each_case(android_documents, hq, andr
     assert set(kept) <= every and 0 < len(kept) < len(every), kept
 
 
+def test_android_tests_each_case_with_a_fresh_uuid(android_documents, hq, android_evidence):
+    """A list filter of ``string-length(uuid()) > 0`` keeps every case: Android expands the nodeset with the filter as
+    its predicate (``EntityLoaderHelper.kt::loadEntities``, ``expandReferenceList``), so Core tests each case, and
+    ``XPathUuidFunc`` names a new identifier each time it is evaluated, never blank."""
+    from proof.android import observe
+    from proof.formplayer import hq as formplayer_hq
+    from proof.rules.conftest import published
+
+    document = android_documents["targeted-independent-case-order"]
+    every = {"Caro", "Zuri", "Asha", "Beno"}
+
+    def change(source):
+        source["modules"][0]["case_details"]["short"]["filter"] = "string-length(uuid()) > 0"
+
+    with (
+        published(document, None) as app,
+        formplayer_hq.serve(app.unit, document, app.app_id, database=_restored(document), change=change) as served,
+    ):
+        listed = _list(served, observe.release_archive(served), "uuid-filter", "m0-f0", [])
+    kept = sorted(text for row in listed["rows"] for text in _texts(row)[:1])
+    android_evidence("kept", kept)
+    assert set(kept) == every, kept
+
+
 @pytest.mark.parametrize(("fix", "names"), [
     (None, ["Asha", "Zuri", "Beno"]),
     ([0, 0, 0, 5], ["Zuri", "Asha", "Beno"]),
