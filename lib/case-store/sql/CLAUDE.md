@@ -68,7 +68,8 @@ A restored case type uses Core’s boundary trim for local list membership,
 case-type expressions, related records and the signed form selection. HQ
 keeps the submitted type for Search and server processing. PostgreSQL
 keeps that spelling on the row. The existing exact type index covers
-ordinary rows and a partial index covers only types Core trims on restore.
+ordinary rows and a partial index covers only types Core trims on restore
+(`fixedCaseIndexes.ts`, built concurrently after the migration batch).
 
 Under `casedb`, `date_opened` and `last_modified` read as the UTC calendar
 date of the stored instant in every viewer zone (`compileTerm.ts::compileReadingDate`):

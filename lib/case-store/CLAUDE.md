@@ -1403,6 +1403,16 @@ on a large `cases` holds `ACCESS EXCLUSIVE` for the build's duration — and
 the migrate Job runs while the OLD revision is still serving, so live reads
 stall. Large index maintenance uses explicit scan-and-write tooling with
 concurrent DDL outside the migration transaction. Authoring creates no indexes.
+A fixed index the live `cases` table needs is declared in
+`fixedCaseIndexes.ts` and built by `runCaseStoreMigrationsWithReport` with
+`CREATE INDEX CONCURRENTLY` once the batch has committed, on every path that
+migrates (the production Job, `npm run dev`, the test harness); it rebuilds an
+index a failed concurrent build left invalid and stops on an index of the same
+name with another definition. A migration builds no index on the live table,
+and one that bounds its lock waits with `SET LOCAL lock_timeout` sets it back
+to `0` before it ends, since the setting otherwise lasts for every later
+migration of the batch. `migrations/__tests__/migrationBatch.postgres.test.ts`
+holds both over every migration from the first one this release adds.
 
 Production privilege convergence moves `cases` (and its indexes) into the
 isolated `nova_case_runtime` schema. Every Nova connection uses search path

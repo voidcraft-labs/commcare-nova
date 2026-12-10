@@ -5,7 +5,12 @@
 
 import type { Kysely } from "kysely";
 import { sql } from "kysely";
+import { Client } from "pg";
 import { describe, expect, it } from "vitest";
+import {
+	buildFixedCaseIndexes,
+	FIXED_CASE_INDEXES,
+} from "@/lib/case-store/fixedCaseIndexes";
 import {
 	runCaseStoreMigrations,
 	runCaseStoreMigrationsWithReport,
@@ -35,6 +40,24 @@ async function regclassExists(
 	}>`SELECT to_regclass(${qualifiedName}) AS reg`.execute(db);
 	return r.rows[0]?.reg != null;
 }
+
+/** The fixed indexes on the live case table, each with whether it is valid. */
+async function fixedIndexes(
+	db: Kysely<unknown>,
+): Promise<{ name: string; valid: boolean }[]> {
+	const r = await sql<{ name: string; valid: boolean }>`
+		SELECT c.relname AS name, i.indisvalid AS valid FROM pg_index i
+		JOIN pg_class c ON c.oid = i.indexrelid
+		WHERE i.indrelid = 'cases'::regclass
+			AND c.relname = ANY(${FIXED_CASE_INDEXES.map(({ name }) => name)}::text[])
+		ORDER BY c.relname`.execute(db);
+	return r.rows;
+}
+
+const ALL_FIXED_VALID = FIXED_CASE_INDEXES.map(({ name }) => ({
+	name,
+	valid: true,
+})).sort((a, b) => a.name.localeCompare(b.name));
 
 async function columnExists(
 	db: Kysely<unknown>,
@@ -72,6 +95,7 @@ describe("runCaseStoreMigrations on a fresh database", () => {
 		// migrations ran, in order.
 		expect(await columnExists(db, "cases", "case_name")).toBe(true);
 		expect(await ledgerNames(db)).toEqual(EXPECTED_LEDGER);
+		expect(await fixedIndexes(db)).toEqual(ALL_FIXED_VALID);
 		// The one test here that applies the whole migration chain to an empty
 		// database, so its cost grows with every migration: about 8 s alone,
 		// past the default 5 s on a loaded machine. Sized to the chain.
@@ -139,5 +163,116 @@ describe("runCaseStoreMigrations after the schema is applied", () => {
 		await expect(runCaseStoreMigrations(db)).resolves.toBeUndefined();
 		expect(await columnExists(db, "cases", "case_name")).toBe(false);
 		expect(await ledgerNames(db)).toEqual(EXPECTED_LEDGER);
+	});
+});
+
+describe("the fixed case indexes built after the migration batch", () => {
+	const dbHandle = setupPerTestDatabase({
+		databaseNamePrefix: "fixed_index_build_",
+		schema: "migrated",
+	});
+
+	it("rebuilds an index a failed concurrent build left invalid", async () => {
+		const db = dbHandle.db;
+		await sql`INSERT INTO apps (id, owner, project_id, app_name, app_name_lower)
+			VALUES ('app-twice', 'worker', 'project-twice', 'Twice', 'twice')`.execute(
+			db,
+		);
+		await sql`INSERT INTO cases (case_id, app_id, project_id, owner_id, case_type, case_name)
+			VALUES ('first', 'app-twice', 'project-twice', 'worker', 'household', 'First'),
+				('second', 'app-twice', 'project-twice', 'worker', 'household', 'Second')`.execute(
+			db,
+		);
+		await sql`DROP INDEX cases_worker_profile_origin`.execute(db);
+		// A concurrent build that fails part way leaves its index invalid.
+		await expect(
+			sql`CREATE UNIQUE INDEX CONCURRENTLY cases_worker_profile_origin ON cases (case_type)`.execute(
+				db,
+			),
+		).rejects.toThrow();
+		expect(await fixedIndexes(db)).toContainEqual({
+			name: "cases_worker_profile_origin",
+			valid: false,
+		});
+		await runCaseStoreMigrations(db);
+		expect(await fixedIndexes(db)).toEqual(ALL_FIXED_VALID);
+	});
+
+	it("leaves an index of the same name it did not build in place, and says so", async () => {
+		const db = dbHandle.db;
+		await sql`DROP INDEX cases_worker_profile_lookup`.execute(db);
+		await sql`CREATE INDEX cases_worker_profile_lookup ON cases (app_id)`.execute(
+			db,
+		);
+		await expect(runCaseStoreMigrations(db)).rejects.toThrow(
+			"is not the one Nova builds",
+		);
+		const kept = await sql<{ definition: string }>`
+			SELECT pg_get_indexdef('cases_worker_profile_lookup'::regclass) AS definition`.execute(
+			db,
+		);
+		expect(kept.rows[0]?.definition).toMatch(/USING btree \(app_id\)$/);
+	});
+
+	it("builds while the serving revision keeps writing the live case table", {
+		timeout: 30_000,
+	}, async () => {
+		const db = dbHandle.db;
+		await sql`INSERT INTO apps (id, owner, project_id, app_name, app_name_lower)
+			VALUES ('app-live', 'worker', 'project-live', 'Live', 'live')`.execute(
+			db,
+		);
+		await sql`DROP INDEX cases_worker_profile_origin`.execute(db);
+		const insert = (client: Client, id: string) =>
+			client.query(
+				`INSERT INTO cases (case_id, app_id, project_id, owner_id, case_type, case_name)
+				VALUES ($1, 'app-live', 'project-live', 'worker', 'household', $1)`,
+				[id],
+			);
+		const open = new Client({ connectionString: dbHandle.uri });
+		const serving = new Client({ connectionString: dbHandle.uri });
+		const observer = new Client({ connectionString: dbHandle.uri });
+		await open.connect();
+		await serving.connect();
+		await observer.connect();
+		let build: Promise<{ done: true } | { error: unknown }> | undefined;
+		try {
+			// A request of the serving revision is mid-write when the build starts.
+			await open.query("BEGIN");
+			await insert(open, "in-flight");
+			const openPid = (
+				await open.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")
+			).rows[0]?.pid;
+			build = buildFixedCaseIndexes(db).then(
+				() => ({ done: true as const }),
+				(error: unknown) => ({ error }),
+			);
+			const deadline = Date.now() + 15_000;
+			for (;;) {
+				const waiting = await observer.query<{ waiting: boolean }>(
+					"SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))) AS waiting",
+					[openPid],
+				);
+				if (waiting.rows[0]?.waiting) break;
+				if (Date.now() > deadline)
+					throw new Error("The build never waited for the open write.");
+				await new Promise((resolve) => setTimeout(resolve, 20));
+			}
+			// While the build waits, another request writes and commits at once.
+			await serving.query("SET lock_timeout = '3s'");
+			await serving.query("BEGIN");
+			await insert(serving, "during-build");
+			await serving.query("COMMIT");
+			await open.query("COMMIT");
+			expect(await build).toEqual({ done: true });
+			expect(await fixedIndexes(db)).toEqual(ALL_FIXED_VALID);
+		} finally {
+			await open.query("ROLLBACK");
+			await serving.query("ROLLBACK");
+			await build;
+			await open.end();
+			await serving.end();
+			await observer.end();
+		}
 	});
 });
