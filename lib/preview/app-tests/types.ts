@@ -443,6 +443,11 @@ export type AppTestScreen =
 			/** The return frame ended on this search: its list shows no row
 			 *  (`PreviewSearchState`'s `listsNoRow`). */
 			listsNoRow?: true;
+			/** Set beside `registeredCaseId` where the return frame goes on
+			 *  past this search and chooses the registered case: a form opened
+			 *  past it runs the search again from its starting values
+			 *  (`PreviewSearchState`'s `searchesFromStart`). */
+			searchesFromStart?: true;
 			searchAnswers?: readonly { name: string; value: string }[];
 			resultSnapshot?: SearchResultsSnapshot;
 			/** The primary records offered on this served Results page. */

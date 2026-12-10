@@ -16,8 +16,8 @@
 // with no browser window builds one with `serverPreviewDevice`.
 //
 // Like `lib/preview/platform.ts`, this file may choose by platform: its input
-// parse, receipt install identity, `serverPreviewDevice` and `withNavigationWidth`
-// are per platform.
+// parse, receipt install identity, `serverPreviewDevice`, `withNavigationWidth`
+// and `atNavigationWidth` are per platform.
 
 import { v4 as uuidv4 } from "uuid";
 import { z } from "zod";
@@ -181,6 +181,19 @@ export function withNavigationWidth(device: PreviewDevice): PreviewDevice {
 		return rest;
 	}
 	return { ...device, windowWidth };
+}
+
+/** The device with the window width a navigation read was made at, on Web
+ *  Apps; unchanged on Android, or where no width was sent. A server action
+ *  that runs a read again for a browser request (a form opening's Search
+ *  run from its starting values) answers it at the width the browser read. */
+export function atNavigationWidth(
+	device: PreviewDevice,
+	navigationWidth: number | undefined,
+): PreviewDevice {
+	if (device.platform !== "web-apps" || navigationWidth === undefined)
+		return device;
+	return { ...device, windowWidth: navigationWidth };
 }
 
 /** The device of a journey or a check with no browser window: the given

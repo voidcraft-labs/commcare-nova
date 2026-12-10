@@ -1,7 +1,7 @@
 /** App Test sessions per platform, through the real service and its
  * persisted checkpoints: where a session starts and returns, which page
  * actions each platform offers, and what a submission's `app_home` opens. */
-import { expect, it } from "vitest";
+import { beforeAll, expect, it } from "vitest";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import { RUNTIME_VERSION } from "@/lib/db/appTests";
@@ -201,8 +201,15 @@ it("draws a sectioned form as one screen on Web Apps, with no page actions", asy
 	await run.step({ kind: "finish" });
 });
 
-it("turns an unsectioned form one screen per page on Android and refuses a section", async () => {
-	const doc = await createEvaluationApp(
+/** Two questions on one page each on Android, the first required. Built once
+ * for the file: the document is read only, and each test seeds its own copy
+ * into its own database. */
+let twoPageSurvey: BlueprintDoc;
+/** A registration whose submission goes to `app_home`. */
+let appHomeRegistration: BlueprintDoc;
+
+beforeAll(async () => {
+	twoPageSurvey = await createEvaluationApp(
 		[{ name: "Surveys", forms: [{ name: "Survey", type: "survey" }] }],
 		[
 			{
@@ -226,38 +233,7 @@ it("turns an unsectioned form one screen per page on Android and refuses a secti
 			},
 		],
 	);
-	await seed(doc);
-	const { moduleUuid, formUuid } = named(doc, "Surveys", "Survey");
-	const run = await begin({ platform: "android" });
-	await run.step({ kind: "continue" });
-	await run.step({ kind: "menu", moduleUuid });
-	const firstScreen = await run.step({ kind: "form", formUuid });
-	expect(firstScreen).toMatchObject({
-		pageNavigation: { canNext: true, canPrevious: false },
-	});
-	/* A required question left empty holds the turn on its screen, and the
-	 * turn reports that it did not complete. */
-	expect(await run.step({ kind: "pageNext" })).toMatchObject({
-		completed: false,
-		pageNavigation: { canNext: true, canPrevious: false },
-	});
-	await run.step({
-		kind: "answer",
-		answers: [{ path: "first", value: "Answered" }],
-	});
-	const secondScreen = await run.step({ kind: "pageNext" });
-	expect(secondScreen).toMatchObject({
-		completed: true,
-		pageNavigation: { canNext: false, canPrevious: true },
-	});
-	expect(
-		await run.step({ kind: "section", sectionUuid: formUuid }),
-	).toMatchObject({ completed: false });
-	await run.step({ kind: "finish" });
-});
-
-it("lands a submission's app_home on the first screen in Web Apps and the phone's home on Android", async () => {
-	const doc = await createEvaluationApp(
+	appHomeRegistration = await createEvaluationApp(
 		[
 			{
 				name: "Clients",
@@ -293,18 +269,83 @@ it("lands a submission's app_home on the first screen in Web Apps and the phone'
 			},
 		],
 	);
-	await seed(doc);
-	const { moduleUuid, formUuid } = named(doc, "Clients", "Register");
-	const run = await begin({
-		sessions: [
-			{ id: "web", platform: "web-apps" },
-			{ id: "phone", platform: "android" },
-		],
+});
+
+/** The two-page survey opened on Android, on its first page. */
+async function openTwoPageSurveyOnAndroid() {
+	await seed(twoPageSurvey);
+	const { moduleUuid, formUuid } = named(twoPageSurvey, "Surveys", "Survey");
+	const run = await begin({ platform: "android" });
+	await run.step({ kind: "continue" });
+	await run.step({ kind: "menu", moduleUuid });
+	const firstScreen = await run.step({ kind: "form", formUuid });
+	return { run, formUuid, firstScreen };
+}
+
+it("turns an unsectioned form one screen per page on Android, holding a required question on its screen", async () => {
+	const { run, firstScreen } = await openTwoPageSurveyOnAndroid();
+	expect(firstScreen).toMatchObject({
+		pageNavigation: { canNext: true, canPrevious: false },
 	});
-	for (const [sessionId, entry, landing] of [
-		["web", [], "home"],
-		["phone", [{ kind: "continue" }], "device-home"],
-	] as const) {
+	/* A required question left empty holds the turn on its screen, and the
+	 * turn reports that it did not complete. */
+	expect(await run.step({ kind: "pageNext" })).toMatchObject({
+		completed: false,
+		pageNavigation: { canNext: true, canPrevious: false },
+	});
+	await run.step({ kind: "finish" });
+});
+
+it("turns a held page once its required question is answered on Android and refuses a section", async () => {
+	const { run, formUuid } = await openTwoPageSurveyOnAndroid();
+	/* The held turn leaves the session able to turn once the question has
+	 * its answer. */
+	expect(await run.step({ kind: "pageNext" })).toMatchObject({
+		completed: false,
+		pageNavigation: { canNext: true, canPrevious: false },
+	});
+	await run.step({
+		kind: "answer",
+		answers: [{ path: "first", value: "Answered" }],
+	});
+	const secondScreen = await run.step({ kind: "pageNext" });
+	expect(secondScreen).toMatchObject({
+		completed: true,
+		pageNavigation: { canNext: false, canPrevious: true },
+	});
+	expect(
+		await run.step({ kind: "section", sectionUuid: formUuid }),
+	).toMatchObject({ completed: false });
+	await run.step({ kind: "finish" });
+});
+
+/* Each platform's journey runs in a test started with both sessions, and the
+ * submission reports the session that submitted. A second session submitting
+ * after the first is proven in journey.postgres.test.ts. */
+it.each([
+	["the first screen in Web Apps", "web", [], "home", "web-apps"],
+	[
+		"the phone's home on Android",
+		"phone",
+		[{ kind: "continue" }],
+		"device-home",
+		"android",
+	],
+] as const)(
+	"lands a submission's app_home on %s",
+	async (_, sessionId, entry, landing, platform) => {
+		await seed(appHomeRegistration);
+		const { moduleUuid, formUuid } = named(
+			appHomeRegistration,
+			"Clients",
+			"Register",
+		);
+		const run = await begin({
+			sessions: [
+				{ id: "web", platform: "web-apps" },
+				{ id: "phone", platform: "android" },
+			],
+		});
 		expect(
 			await run.batch(sessionId, [
 				...entry,
@@ -320,11 +361,12 @@ it("lands a submission's app_home on the first screen in Web Apps and the phone'
 			sessionId,
 			savedInTest: true,
 			screen: landing,
-			platform: { selected: sessionId === "web" ? "web-apps" : "android" },
+			platform: { selected: platform },
 		});
-	}
-	await run.step({ kind: "finish" }, "phone");
-}, 20_000);
+		await run.step({ kind: "finish" });
+	},
+	20_000,
+);
 
 const FIX = { latitude: 12.97, longitude: 77.59, altitude: 920, accuracy: 8 };
 

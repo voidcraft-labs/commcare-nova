@@ -2865,7 +2865,7 @@ export function readCaseDetails(
 				for (const [owner, property] of properties) {
 					if (!draft.some((type) => type.name === owner))
 						draft.push({ name: owner, properties: [] });
-					noteProperty(draft, owner, property, ctx.input.knownCaseTypes);
+					noteProperty(draft, owner, property, ctx.input.held?.caseTypes);
 				}
 			});
 		});

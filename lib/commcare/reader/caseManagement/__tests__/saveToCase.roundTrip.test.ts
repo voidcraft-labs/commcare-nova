@@ -66,9 +66,9 @@ import { typedInstantValue } from "../../../xpath/wire/instant";
 import { serializeWire } from "../../../xpath/wire/serialize";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { READER_CANONICAL_CHOICES } from "../../assemble";
+import { heldAppOf } from "../../held";
 import { matchingResolver } from "../../identity";
 import { externalIdentityMap } from "../../identityMap";
-import { knownCaseTypesOf } from "../../index";
 import { sameXPathText } from "../../syntaxCompare";
 import { saveToCaseReading } from "../saveToCase";
 import { type CaseReading, readCases } from "./caseReading";
@@ -248,7 +248,7 @@ describe("every Save to Case shape Nova's emitter writes", () => {
 					"app-1",
 					externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
 				),
-				knownCaseTypes: knownCaseTypesOf(doc),
+				held: heldAppOf(doc),
 			}),
 		);
 		expect(outcome.kind === "account" ? outcome.findings : []).toEqual([]);
@@ -296,7 +296,7 @@ describe("every Save to Case shape Nova's emitter writes", () => {
 						"app-1",
 						externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
 					),
-					knownCaseTypes: knownCaseTypesOf(doc),
+					held: heldAppOf(doc),
 				}),
 			);
 			expect(outcome.kind === "account" ? outcome.findings : []).toEqual([]);
@@ -336,7 +336,7 @@ describe("every Save to Case shape Nova's emitter writes", () => {
 						"app-1",
 						externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
 					),
-					knownCaseTypes: knownCaseTypesOf(doc),
+					held: heldAppOf(doc),
 				}),
 			);
 			expect(outcome.kind === "account" ? outcome.findings : []).toEqual([]);
@@ -371,7 +371,7 @@ describe("every Save to Case shape Nova's emitter writes", () => {
 					"app-1",
 					externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
 				),
-				knownCaseTypes: knownCaseTypesOf(doc),
+				held: heldAppOf(doc),
 			}),
 		);
 		expect(outcome.kind === "account" ? outcome.findings : []).toEqual([]);
@@ -986,7 +986,7 @@ describe("a several-case form's shared update of every chosen case", () => {
 					"app-1",
 					externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
 				),
-				knownCaseTypes: knownCaseTypesOf(doc),
+				held: heldAppOf(doc),
 			}),
 		);
 		expect(outcome.kind === "account" ? outcome.findings : []).toEqual([]);

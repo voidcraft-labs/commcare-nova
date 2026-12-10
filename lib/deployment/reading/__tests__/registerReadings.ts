@@ -15,12 +15,13 @@ import {
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import { manifestFor } from "@/lib/commcare/__tests__/compilerEvidence";
 import type { HqAppSource } from "@/lib/commcare/hq/appSource";
+import { heldAppOf } from "@/lib/commcare/reader";
 import { exportedBody } from "@/lib/commcare/reader/__tests__/novaExport";
 import {
 	readerInput,
 	sourceFromBody,
 } from "@/lib/commcare/reader/__tests__/readerInput";
-import { knownCaseTypesOf, readHqApp } from "@/lib/commcare/reader/index";
+import { readHqApp } from "@/lib/commcare/reader/index";
 import type {
 	ReadDraft,
 	ReaderInput,
@@ -170,7 +171,7 @@ export async function readExport(
 		}),
 	);
 	const reading = readWhole(doc.appId, source, {
-		knownCaseTypes: knownCaseTypesOf(doc),
+		held: heldAppOf(doc),
 		media: {
 			resolve: (path): ReaderMediaResolution => {
 				const assetId = assetOfPath.get(path);

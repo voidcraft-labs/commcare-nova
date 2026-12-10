@@ -55,6 +55,7 @@ import { expandDoc } from "../../../expander";
 import { runValidation } from "../../../validator/runner";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { READER_CANONICAL_CHOICES } from "../../assemble";
+import { heldAppOf } from "../../held";
 import { readMenusOf } from "../../menus/__tests__/menuReading";
 import {
 	carryRetypedProperties,
@@ -247,7 +248,7 @@ describe("the case catalog of a reading", () => {
 		});
 		const actual = readHqApp(
 			await inputFor(exportedBody(doc), {
-				knownCaseTypes: knownCaseTypesOf(doc),
+				held: heldAppOf(doc),
 			}),
 		);
 		if (actual.kind !== "read")
@@ -311,7 +312,7 @@ describe("the case catalog of a reading", () => {
 		const patient = read?.find((type) => type.name === "patient");
 		// Labels are the names, a property select questions alone write takes
 		// their type, a property the document declares keeps its type, as the
-		// read-back is told it (`ReaderInput.knownCaseTypes`), and a property
+		// read-back is told it (`ReaderInput.held.caseTypes`), and a property
 		// nothing writes or reads is gone.
 		expect(
 			patient?.properties.map((property) => [
@@ -534,7 +535,7 @@ describe("the case catalog of a reading", () => {
 			).toEqual(expandDoc(doc));
 			const told = readHqApp(
 				await inputFor(exportedBody(doc), {
-					knownCaseTypes: knownCaseTypesOf(doc),
+					held: heldAppOf(doc),
 				}),
 			);
 			expect(told.kind === "account" ? told.findings : []).toEqual([]);
@@ -824,7 +825,12 @@ describe("the date-and-time join", () => {
 			LOOKUP_CONTEXT_UNAVAILABLE,
 		);
 		if (!verdict.ok) throw new Error("The split is admitted.");
-		const reading = await readMenusOf(verdict.nextDoc);
+		const reading = await readMenusOf(
+			verdict.nextDoc,
+			undefined,
+			undefined,
+			"first",
+		);
 		expect(reading.findings).toEqual([]);
 		const doc = reading.doc;
 		if (doc === undefined) throw new Error("The split reads into a document.");
@@ -837,6 +843,15 @@ describe("the date-and-time join", () => {
 			.find((type) => type.name === "visit")
 			?.properties.find((one) => one.name === "seen_at");
 		expect(effective?.data_type).toBe("datetime");
+		// A re-read of the app Nova holds keeps the type it declares.
+		const held = await readMenusOf(verdict.nextDoc);
+		expect(held.findings).toEqual([]);
+		const seenAt = (one: BlueprintDoc | undefined) =>
+			one?.caseTypes
+				?.find((type) => type.name === "visit")
+				?.properties.find((property) => property.name === "seen_at")?.data_type;
+		expect(seenAt(verdict.nextDoc)).toBe("datetime");
+		expect(seenAt(held.doc)).toBe("datetime");
 	});
 });
 
@@ -988,7 +1003,7 @@ describe("a parent Nova holds that no export carries", () => {
 		const doc = parentWrite();
 		const outcome = readHqApp(
 			await inputFor(exportedBody(doc), {
-				knownCaseTypes: knownCaseTypesOf(doc),
+				held: heldAppOf(doc),
 			}),
 		);
 		expect(outcome.kind === "account" ? outcome.findings : []).toEqual([]);
@@ -1014,7 +1029,7 @@ describe("a parent Nova holds that no export carries", () => {
 		const changed = parentWrite(true, "household");
 		const read = readHqApp(
 			await inputFor(exportedBody(changed), {
-				knownCaseTypes: knownCaseTypesOf(previous),
+				held: heldAppOf(previous),
 			}),
 		);
 		expect(read.kind === "account" ? read.findings : []).toEqual([]);
@@ -1032,12 +1047,15 @@ describe("a parent Nova holds that no export carries", () => {
 		const reading = await readCases(doc, {
 			input: (read) => ({
 				...read,
-				knownCaseTypes: {
-					declaredTypeOf: () => undefined,
-					targetOf: (caseType, identifier) =>
-						caseType === "patient" && identifier === "parent"
-							? { caseType: "household", relationship: "child" }
-							: undefined,
+				held: {
+					...heldAppOf(doc),
+					caseTypes: {
+						declaredTypeOf: () => undefined,
+						targetOf: (caseType, identifier) =>
+							caseType === "patient" && identifier === "parent"
+								? { caseType: "household", relationship: "child" }
+								: undefined,
+					},
 				},
 			}),
 		});
@@ -1159,8 +1177,12 @@ describe("an index Nova types in a step that no export carries", () => {
 			hostWrite({ identifier: "host", reaches: "clinic" }),
 		);
 		expect(known.targetOf("patient", "host")).toBeUndefined();
-		const reading = await readCases(hostWrite(), {
-			input: (read) => ({ ...read, knownCaseTypes: known }),
+		const doc = hostWrite();
+		const reading = await readCases(doc, {
+			input: (read) => ({
+				...read,
+				held: { ...heldAppOf(doc), caseTypes: known },
+			}),
 		});
 		expect(findingCodes(reading)).not.toContain(ANCESTOR_UNKNOWN);
 		expect(districtVia(reading)).toEqual([{ identifier: "host" }]);
@@ -1233,7 +1255,7 @@ describe("a Hidden Value bound as a date and time", () => {
 		expect(seen?.data_type).toBeUndefined();
 		const told = readHqApp(
 			await inputFor(exportedBody(doc), {
-				knownCaseTypes: knownCaseTypesOf(doc),
+				held: heldAppOf(doc),
 			}),
 		);
 		expect(told.kind === "account" ? told.findings : []).toEqual([]);
@@ -1351,7 +1373,7 @@ describe("a Search field that reads a related case", () => {
 		expect(expandDoc(canonical)).toEqual(expandDoc(doc));
 		const outcome = readHqApp(
 			await inputFor(exportedBody(doc), {
-				knownCaseTypes: knownCaseTypesOf(doc),
+				held: heldAppOf(doc),
 			}),
 		);
 		expect(outcome.kind === "account" ? outcome.findings : []).toEqual([]);

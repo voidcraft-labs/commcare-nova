@@ -178,6 +178,35 @@ export async function prepareAppTestRecords(
 	return { state: next, search, searched, read, refusal };
 }
 
+/**
+ * The search a form runs as it opens past a registration's return that
+ * chose the case it registered (`searchesFromStart`): the menu's Search
+ * screen built afresh and run as the replay runs it, from every field's
+ * starting value and every hidden value, as the menu's default search where
+ * its query is one (`registrationReturnSearch.ts`). The Search screen
+ * completes for the form (`completeForForm`) with no answer given, which is
+ * exactly that run.
+ */
+export async function appTestStartingSearch(
+	context: AppTestContext,
+	scope: AppTestScope,
+	state: AppTestSessionState,
+	moduleUuid: Uuid,
+) {
+	return readingSurface("search", () =>
+		serverRecordsRead(
+			appTestSearchWorld(context, scope, state),
+			{ moduleUuid, completeForForm: true },
+			(reason) =>
+				new AppTestActionError(
+					reason === "parent-required"
+						? "Select the required parent record first."
+						: "This menu has no record list.",
+				),
+		),
+	);
+}
+
 export async function appTestRecords(
 	context: AppTestContext,
 	scope: AppTestScope,

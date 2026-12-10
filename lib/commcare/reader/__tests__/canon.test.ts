@@ -2507,7 +2507,7 @@ async function readBack(doc: BlueprintDoc, lookup?: CorpusDocument["lookup"]) {
 }
 
 /** The pairs of `case-catalog-is-as-read` whose print lowers by a type the catalog declares and
- *  nothing writes, which a read back is told (`ReaderInput.knownCaseTypes`). */
+ *  nothing writes, which a read back is told (`ReaderInput.held.caseTypes`). */
 const TOLD_TYPES: readonly string[] = [
 	"a sort on a calculated column adding to a whole-number property nothing writes",
 	"a date property nothing writes read as a date and time",

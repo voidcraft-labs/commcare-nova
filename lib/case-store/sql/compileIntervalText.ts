@@ -49,7 +49,7 @@ import {
 import { compileStoredText, reservedColumnFor } from "./compileTerm";
 import type { Database } from "./database";
 import { javaLocalTimestamp, javaWallInstant } from "./javaZone";
-import { resolveViewerTimeZone } from "./viewerTimeZone";
+import { sqlViewerTimeZone } from "./viewerTimeZone";
 
 const eb = expressionBuilder<Database, keyof Database>();
 
@@ -120,7 +120,7 @@ export function compileIntervalText(
 	key: IntervalTextKey,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
-	const zone = resolveViewerTimeZone(ctx.bindings.viewerTimeZone);
+	const zone = sqlViewerTimeZone(ctx.bindings.viewerTimeZone);
 	const read: PropertyRef | undefined =
 		key.readFrom === "worker-record"
 			? undefined
