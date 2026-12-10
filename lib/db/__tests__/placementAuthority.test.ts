@@ -609,4 +609,38 @@ describe("case-change group positions follow the questions around them", () => {
 			},
 		]);
 	});
+
+	/** A batch that states the form's group positions itself. */
+	const statedGroups = (formUuid: Uuid, anchor: Uuid): Mutation =>
+		hold({
+			target: "case-change-groups",
+			formUuid,
+			placement: {
+				kind: "case-change-groups",
+				positions: [
+					{
+						group: GROUP,
+						defaultPosition: "first",
+						beforeDataField: anchor,
+						beforeControlField: anchor,
+					},
+				],
+			},
+		});
+
+	it("admits positions a batch states where the form can write them", () => {
+		const { doc, formUuid } = holdFixture();
+		expect(
+			judge(doc, [statedGroups(formUuid, U("age"))], NO_RECORDED_HOLDS),
+		).toEqual({ refusal: null, toJustify: [] });
+	});
+
+	it("refuses positions before a question of another form", () => {
+		const { doc, formUuid } = holdFixture();
+		const anchor = U("kid_remark");
+		expect(doc.fields[anchor]).toBeDefined();
+		expect(
+			judge(doc, [statedGroups(formUuid, anchor)], NO_RECORDED_HOLDS).refusal,
+		).not.toBeNull();
+	});
 });

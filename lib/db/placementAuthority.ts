@@ -20,8 +20,8 @@
  *       recording wrote.
  *
  * A form's case-change group positions are layout the reducer keeps beside
- * the questions, not a place a case change is received at, so every change
- * to them counts as a move.
+ * the questions, not a place a case change is received at, so a change to
+ * them counts as a move wherever the form can write the later positions.
  *
  * Pure: the recordings a decision needs are read by
  * `placementRecords.ts::readRecordedPlacementHolds` over the keys

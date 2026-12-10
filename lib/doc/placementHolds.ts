@@ -497,8 +497,11 @@ export function holdChangeMoves(
 	// changes are reordered (`applyMutations`, `caseChangeGroupsAfterOperationMove`).
 	// It names no place a case change is received at: each change's own
 	// placement holds its path. An editor's batch may therefore change it,
-	// even where the earlier positions could still be written.
-	if (change.target.target === "case-change-groups") return true;
+	// even where the earlier positions could still be written, to positions
+	// the form can write: each in a scope of the form, before a question of
+	// that scope.
+	if (change.target.target === "case-change-groups")
+		return holdExpresses(next, placementHoldEntry(change.target, change.to));
 	if (change.from === null) return false;
 	if (change.target.target === "case-operation") {
 		const from =
