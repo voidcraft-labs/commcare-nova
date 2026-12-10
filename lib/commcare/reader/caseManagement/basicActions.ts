@@ -853,7 +853,8 @@ function deferStraightDayClaim(
 	STRAIGHT_DAYS.set(form, pending);
 }
 
-/** Claims each date-and-time question's day the first pass left for the
+/** Claims each date-and-time question's day, or an explicitly typed hidden
+ *  clock's, the first pass left for the
  *  read catalog: under the held entry where `everyWriterGivesADay` says each
  *  writer of its property gives it a day (`catalog.ts::everyWriterGivesADay`),
  *  any other under its own row. */
