@@ -5882,8 +5882,11 @@ def target_case_id_left_empty(use, manifest):
     datums give none, or a blank one, for a datum its target's case selection needs; or an automatic link (no
     ``datums``) of an ordinary form that leaves a datum of its target unfilled (``_automatic_frame``), other than
     one a Save to Case create of the form would fill in Nova where the form's session holds the datum's id
-    (``automatic_link_to_an_unhanded_create``) and one a several-case form's subcase fills
-    (``several_case_subcase_never_created``)."""
+    (``forms-and-case-writes/automatic-form-link-matching-a-created-case-hq-hands-on-to-nothing``). A datum a
+    several-case form's subcase fills is filled here, as HQ's matching fills it
+    (``forms-and-case-writes/form-link-reading-a-several-case-form-s-subcase-no-case-is-created-under``). Those two
+    HELD-NEW entries read the link's target as well as the link, which a HELD-NEW class may not
+    (``test_a_held_new_reader_decides_by_the_uses_own_value``), so the lane leaves them to their witness rows."""
     at, form = _form(use)
     if form is None:
         return None
@@ -5906,77 +5909,6 @@ def target_case_id_left_empty(use, manifest):
         given = {datum.get("name") for datum in link["datums"] if not _blank(at.app, (datum or {}).get("xpath"))}
         if needed - given:
             return True
-    return None if unsure else False
-
-
-def automatic_link_to_an_unhanded_create(use, manifest):
-    """``forms-and-case-writes/automatic-form-link-matching-a-created-case-hq-hands-on-to-nothing``: an automatic
-    link of an ordinary form in a basic menu whose target datum HQ fills from nothing is of a type the form creates
-    in Save to Case, which Nova's link would carry, while the form's session holds the datum's id, which HQ's frame
-    reads in its place (``_unhanded_creates``)."""
-    at, form = _form(use)
-    if form is None:
-        return None
-    module = at.app.module_of(form) or {}
-    unsure = False
-    for link in form.get("form_links") or []:
-        link = link or {}
-        if link.get("datums") or not link.get("form_id"):
-            continue
-        unhanded = _unhanded_creates(at.app, module, form, link)
-        if unhanded is None:
-            unsure = True
-        elif unhanded == "present":
-            return True
-    return None if unsure else False
-
-
-def _reads_session_value(app, text, names):
-    """Whether Core's parse of ``text`` reads ``session/data/<name>`` of the session instance for a name of
-    ``names``; None where the parse is not at hand."""
-    if not isinstance(text, str) or not text.strip():
-        return False
-    parsed = app.parsed(text)
-    if parsed is None or "error" in parsed:
-        return None
-    return any(
-        path["instance"] == "commcaresession"
-        and path["steps"][:2] == ["session", "data"]
-        and path["steps"][2:3] and path["steps"][2] in names
-        for path in parsed["instancePaths"]
-    )
-
-
-def several_case_subcase_never_created(use, manifest):
-    """``forms-and-case-writes/form-link-reading-a-several-case-form-s-subcase-no-case-is-created-under``: a link of
-    an ordinary form whose list chooses several cases that reads the session value HQ gives one of the form's Case
-    Management subcases (``_source_datums``), by automatic matching (``_automatic_frame``), a carried value or its
-    condition, under which HQ's build writes no case (``xform.py::XForm._create_casexml``)."""
-    at, form = _form(use)
-    if form is None:
-        return None
-    module = at.app.module_of(form) or {}
-    if (form.get("doc_type") or "Form") != "Form" or not _multi_select(module) or _requires(form) != "case":
-        return False
-    source = _source_datums(at.app, module, form)
-    if source is None:
-        return None
-    names = {datum_id for datum_id, _ in source if datum_id.startswith("case_id_new_")}
-    if not names:
-        return False
-    unsure = False
-    for link in form.get("form_links") or []:
-        link = link or {}
-        reads = [_reads_session_value(at.app, link.get("xpath"), names)]
-        if link.get("datums"):
-            reads.extend(_reads_session_value(at.app, (datum or {}).get("xpath"), names) for datum in link["datums"])
-        elif link.get("form_id"):
-            shaped = _automatic_frame(at.app, module, form, link)
-            reads.append(None if shaped is None else any(filled in names for _, filled in shaped[0]))
-        if True in reads:
-            return True
-        if None in reads:
-            unsure = True
     return None if unsure else False
 
 
@@ -18860,12 +18792,6 @@ VALUE_CLASSES = {
         multi_select_case_sharing_without_owner
     ),
     "forms-and-case-writes/form-links-datums-that-leave-the-target-s-case-id-empty": target_case_id_left_empty,
-    "forms-and-case-writes/automatic-form-link-matching-a-created-case-hq-hands-on-to-nothing": (
-        automatic_link_to_an_unhanded_create
-    ),
-    "forms-and-case-writes/form-link-reading-a-several-case-form-s-subcase-no-case-is-created-under": (
-        several_case_subcase_never_created
-    ),
     "forms-and-case-writes/form-links-datums-with-other-names-or-on-a-module-target": (
         other_datum_names_or_module_target
     ),

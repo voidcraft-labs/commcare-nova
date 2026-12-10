@@ -3460,48 +3460,6 @@ def _settings_and_forms():
                 "/modules/0/forms/0/form_links",
             ),
         ),
-        "forms-and-case-writes/automatic-form-link-matching-a-created-case-hq-hands-on-to-nothing": (
-            # A household follow-up creating a patient in Save to Case, linked to a patient follow-up.
-            refused(
-                "app",
-                automatic("case", "household", source=SAVE_TO_CASE_FORM),
-                "schema:Form.form_links",
-                "/modules/0/forms/0/form_links",
-            ),
-            # No such create; a registration's session holds no case_id; matched to the follow-up's own case.
-            accepted("app", automatic("case", "household"), "schema:Form.form_links", "/modules/0/forms/0/form_links"),
-            accepted(
-                "app", automatic(source=SAVE_TO_CASE_FORM), "schema:Form.form_links", "/modules/0/forms/0/form_links"
-            ),
-            accepted(
-                "app",
-                automatic("case", source=SAVE_TO_CASE_FORM),
-                "schema:Form.form_links",
-                "/modules/0/forms/0/form_links",
-            ),
-        ),
-        "forms-and-case-writes/form-link-reading-a-several-case-form-s-subcase-no-case-is-created-under": (
-            # A household follow-up of a list that chooses several households, keeping a patient subcase, linked
-            # to a patient follow-up: HQ matches the subcase's session value, under which it creates no case.
-            refused(
-                "app",
-                automatic("case", "household", several=True, subcases=[_subcase(case_type="patient")]),
-                "schema:Form.form_links",
-                "/modules/0/forms/0/form_links",
-            ),
-            accepted(
-                "app",
-                automatic("case", "household", subcases=[_subcase(case_type="patient")]),
-                "schema:Form.form_links",
-                "/modules/0/forms/0/form_links",
-            ),
-            accepted(
-                "app",
-                automatic("case", "household", several=True),
-                "schema:Form.form_links",
-                "/modules/0/forms/0/form_links",
-            ),
-        ),
         "forms-and-case-writes/form-links-datums-with-other-names-or-on-a-module-target": (
             refused(
                 "app",

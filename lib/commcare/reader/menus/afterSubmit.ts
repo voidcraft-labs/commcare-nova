@@ -1224,23 +1224,30 @@ function readOtherwiseAndLinks(
 	});
 }
 
-/** Each unhanded link's finding, once per entry, at the form. */
+/**
+ * Each unhanded link's finding, once per entry, at the form. The empty-target
+ * refusal is recorded at the form's links too, where the lane's check of its
+ * class judges them (`proof/checks/manifest_value_classes.py::
+ * target_case_id_left_empty`); the two not-yet entries read the link's target
+ * beside the link, which no class of a not-yet entry may, so the lane judges
+ * them by their witness rows and no record stands there for them.
+ */
 function placeUnhanded(
 	ctx: ReadContext,
 	form: DraftForm,
 	unhanded: ReadonlyMap<Uuid, Unhanded>,
 ): void {
-	const claims = new Set(
-		[...unhanded.values()].map((one) =>
-			one === "names-another"
-				? AFTER_SUBMIT.createNotHandedOn
-				: one === "never-created"
-					? AFTER_SUBMIT.subcaseNeverCreated
-					: AFTER_SUBMIT.datumsIncomplete[form.docType],
-		),
-	);
-	for (const claim of claims)
-		ctx.accounting.findingAt(claim, form.place, linksPointer(form));
+	const kinds = new Set(unhanded.values());
+	if (kinds.has("absent"))
+		ctx.accounting.findingAt(
+			AFTER_SUBMIT.datumsIncomplete[form.docType],
+			form.place,
+			linksPointer(form),
+		);
+	if (kinds.has("names-another"))
+		ctx.accounting.finding(AFTER_SUBMIT.createNotHandedOn, form.place);
+	if (kinds.has("never-created"))
+		ctx.accounting.finding(AFTER_SUBMIT.subcaseNeverCreated, form.place);
 }
 
 /** Where a form's links stand in the app's JSON, where a refusal of them is recorded. */
