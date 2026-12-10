@@ -7145,17 +7145,12 @@ def _search_and_menus():
             ),
             accepted("app", read_in_slot(f"count({legacy_input}) > 0"), *module_input, readings=True),
         ),
-        # A menu's own case list and its search action read the answers before a search loads them; a column is in
-        # the search results detail, and a menu's display condition is read as it lists.
+        # A menu's own case list reads the answers before a search loads them; a column is in the search results
+        # detail, and a menu's display condition is read as it lists.
         "expressions-and-data/search-input-results-read-before-a-search-loads-it": (
             refused(
                 "app", _app([_detail_module(short={"filter": f"village = {search_input}[@name = 'village']"})]),
                 "instance-scheme:search-input", "/modules/0/case_details/short/filter", readings=True,
-            ),
-            refused(
-                "app", _app([_search_module(search_button_display_condition=f"count({search_input}) = 0")]),
-                "instance-scheme:search-input", "/modules/0/search_config/search_button_display_condition",
-                readings=True,
             ),
             accepted(
                 "app", _app([_detail_module(

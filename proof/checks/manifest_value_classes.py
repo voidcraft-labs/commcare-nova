@@ -10395,12 +10395,11 @@ def legacy_after_query(use, manifest):
 
 def search_answers_read_before_a_search(use, manifest):
     """``expressions-and-data/search-input-results-read-before-a-search-loads-it``: a read of a Search's answers
-    (``search-input:<id>``), on a menu whose search is not inline, in a slot no detail of the search holds and that
-    CommCare reads before a search has loaded the answers: the case list filter (``entries.py::EntriesHelper.
-    get_filter_xpath`` writes it into the menu's own case list) and the search button's display condition (the case
-    list's search action, ``details.py::DetailContributor._get_relevant_expression``). The entry's third slot, the
-    form context line, makes no use in an app JSON the extraction reads. The search results details copy the case
-    list's two details (``models/modules.py::Module.search_detail``), so a column, sort or tab reads elsewhere."""
+    (``search-input:<id>``) in the case list filter of a menu whose search is not inline. HQ writes the filter only
+    into the menu's own case list (``entries.py::EntriesHelper.get_filter_xpath``), never into the search results
+    details, which copy the case list's two details (``models/modules.py::Module.search_detail``), and CommCare reads
+    it before a search has loaded the answers. The entry's other slots, the search button's display condition and
+    the form context line, make no use in an app JSON the extraction reads."""
     document, read = _instance_reads(use)
     if document is None or document.kind != "app":
         return False if document is not None else None
@@ -10413,9 +10412,7 @@ def search_answers_read_before_a_search(use, manifest):
     config = module.get("search_config") if module is not None else None
     if module is None or (isinstance(config, dict) and config.get("inline_search") is True):
         return False
-    if at.key == "filter":
-        return at.nearest("Detail") is not None
-    return at.key == "search_button_display_condition" and at.nearest("CaseSearch") is not None
+    return at.key == "filter" and at.nearest("Detail") is not None
 
 
 def runtime_query_structure(use, manifest):
