@@ -841,7 +841,7 @@ describe("a search filter row's CSQL", () => {
 		// a number literal and a count of a Search field's answers alike: Nova prints a
 		// runtime value between quote marks. The query is not the cause, so the row is no
 		// claim of the query's entry.
-		it.each([
+		it.each<readonly [string, string]>([
 			...DEVICE_VALUES,
 			["a number", "3"],
 			["a count of a Search field's answers", `count(${ANSWER})`],
@@ -1274,11 +1274,11 @@ describe("an ancestor's id compared with a chosen case's", () => {
 	// unrecognized, and a row whose other restored-case query is what differs is the entry's.
 	describe("a property of the case chosen in a menu", () => {
 		const doc = app({ kind: "match-all" });
-		const context = slotContext(doc, {
-			entity: "module",
-			uuid: PATIENTS,
-			slot: "case_search_filter",
-		});
+		const context = slotContext(
+			doc,
+			{ entity: "module", uuid: PATIENTS, slot: "case_search_filter" },
+			new Map(),
+		);
 		if (context === undefined) throw new Error("No case list filter slot.");
 		const DATUM = "instance('commcaresession')/session/data/parent_id";
 		const CHOSEN = `instance('casedb')/casedb/case[@case_id = ${DATUM}]/case_name`;
