@@ -7,11 +7,15 @@
 // injection (`lookupCsvClient.ts` sends CSV the same way). The actions that
 // use the workbook name the upload's id.
 //
-// A part that fails to arrive (a thrown network error) resumes the same
-// upload from the last part the server holds the next time the same file is
-// sent under the same review. A part the server refuses (an upload that
-// expired, an offset or length that no longer matches) starts a fresh upload
-// next time, since resuming it would be refused again.
+// A part that fails to arrive resumes the same upload from the last part the
+// server holds the next time the same file is sent under the same review:
+// a request that never reached the server, an answer that is not the route's
+// own (a gateway's error page), or the route's own server failure. A part the
+// route refuses (an upload that expired, an offset or length that no longer
+// matches, a review or a sign-in that ended) starts a fresh upload next time,
+// since resuming it would be refused again. Resuming matters: every upload
+// begun holds the whole file's size of the Project's lookup storage until it
+// expires.
 
 import { useMemo } from "react";
 import {
@@ -28,6 +32,10 @@ interface LookupWorkbookUploadProgress {
 
 type Refusal = { readonly ok: false; readonly message: string };
 
+/** A part that was not taken. `resumable` says whether the same upload can
+ *  take it again: false only where the route itself refused the part. */
+type PartRefusal = Refusal & { readonly resumable: boolean };
+
 /** The two requests an upload makes. */
 export interface LookupWorkbookUploadTransport {
 	begin(
@@ -42,7 +50,7 @@ export interface LookupWorkbookUploadTransport {
 		uploadId: string,
 		offset: number,
 		part: Blob,
-	): Promise<{ readonly ok: true; readonly nextByte: number } | Refusal>;
+	): Promise<{ readonly ok: true; readonly nextByte: number } | PartRefusal>;
 }
 
 export type SelectedWorkbookUpload =
@@ -52,8 +60,9 @@ export type SelectedWorkbookUpload =
 const PART_NOT_SENT =
 	"Nova couldn't send this workbook. You can check your connection and try again.";
 
-/** Send one part to the workbook-upload route as raw bytes. A request that
- *  never reaches the server throws, so the upload can resume. */
+/** Send one part to the workbook-upload route as raw bytes. Only the route's
+ *  own refusal below a server failure ends the upload; anything else leaves
+ *  it to resume. */
 async function appendPart(
 	projectId: string,
 	tableId: string,
@@ -61,34 +70,53 @@ async function appendPart(
 	uploadId: string,
 	offset: number,
 	part: Blob,
-): Promise<{ readonly ok: true; readonly nextByte: number } | Refusal> {
-	const response = await fetch(
-		`/api/projects/${encodeURIComponent(projectId)}/lookup/tables/${encodeURIComponent(tableId)}/workbook-uploads/${encodeURIComponent(uploadId)}?offset=${offset}`,
-		{
-			method: "POST",
-			headers: {
-				"Content-Type": "application/octet-stream",
-				[lookupWorkbookReviewHeader]: encodeURIComponent(
-					JSON.stringify(review),
-				),
-			},
-			body: part,
-		},
-	);
+): Promise<{ readonly ok: true; readonly nextByte: number } | PartRefusal> {
+	let response: Response;
 	try {
-		const answer = (await response.json()) as
-			| { ok: true; nextByte: number }
-			| Refusal;
-		return answer.ok === true &&
-			typeof answer.nextByte === "number" &&
-			Number.isSafeInteger(answer.nextByte)
-			? { ok: true, nextByte: answer.nextByte }
-			: answer.ok === false && typeof answer.message === "string"
-				? { ok: false, message: answer.message }
-				: { ok: false, message: PART_NOT_SENT };
+		response = await fetch(
+			`/api/projects/${encodeURIComponent(projectId)}/lookup/tables/${encodeURIComponent(tableId)}/workbook-uploads/${encodeURIComponent(uploadId)}?offset=${offset}`,
+			{
+				method: "POST",
+				headers: {
+					"Content-Type": "application/octet-stream",
+					[lookupWorkbookReviewHeader]: encodeURIComponent(
+						JSON.stringify(review),
+					),
+				},
+				body: part,
+			},
+		);
 	} catch {
-		return { ok: false, message: PART_NOT_SENT };
+		return { ok: false, message: PART_NOT_SENT, resumable: true };
 	}
+	let answer: unknown;
+	try {
+		answer = await response.json();
+	} catch {
+		answer = undefined;
+	}
+	const routeAnswer =
+		typeof answer === "object" && answer !== null
+			? (answer as { ok?: unknown; nextByte?: unknown; message?: unknown })
+			: {};
+	if (
+		response.ok &&
+		routeAnswer.ok === true &&
+		typeof routeAnswer.nextByte === "number" &&
+		Number.isSafeInteger(routeAnswer.nextByte)
+	)
+		return { ok: true, nextByte: routeAnswer.nextByte };
+	const routeMessage =
+		routeAnswer.ok === false && typeof routeAnswer.message === "string"
+			? routeAnswer.message
+			: undefined;
+	if (routeMessage !== undefined && response.status < 500)
+		return { ok: false, message: routeMessage, resumable: false };
+	return {
+		ok: false,
+		message: routeMessage ?? PART_NOT_SENT,
+		resumable: true,
+	};
 }
 
 /** The transport a builder upload uses: the Server Action and the route. */
@@ -105,7 +133,7 @@ export function lookupWorkbookUploadTransport(
 }
 
 /**
- * Upload a chosen workbook under a review, resuming an upload a thrown
+ * Upload a chosen workbook under a review, resuming an upload a failed
  * request left unfinished for the same file and review. The caller keeps the
  * returned function for as long as it may be asked to send again.
  */
@@ -141,10 +169,10 @@ export function selectedWorkbookUploader(
 				file.slice(nextByte, nextByte + partBytes),
 			);
 			if (!append.ok) {
-				// A refused part is refused again on resume: the next attempt
-				// begins a fresh upload.
-				if (pending === held) pending = null;
-				return append;
+				// A part the route refused is refused again on resume: the next
+				// attempt begins a fresh upload. Any other failure keeps this one.
+				if (!append.resumable && pending === held) pending = null;
+				return { ok: false, message: append.message };
 			}
 			held.progress = { ...held.progress, nextByte: append.nextByte };
 		}

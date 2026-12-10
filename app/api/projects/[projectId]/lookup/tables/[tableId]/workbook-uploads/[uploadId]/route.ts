@@ -58,6 +58,12 @@ function answer(body: PartAnswer, status = 200) {
 const unavailable = (status = 200) =>
 	answer({ ok: false, message: LOOKUP_WORKBOOK_UPLOAD_UNAVAILABLE }, status);
 
+/** The answer to a part sent after the person's sign-in ended. The upload
+ *  and its review belong to the session that began them, so signing in again
+ *  starts both afresh. */
+const LOOKUP_WORKBOOK_SIGNED_OUT =
+	"You're signed out, so Nova stopped sending this workbook. You can reload the page to sign in again, then reopen the review and choose the file again.";
+
 function reviewHeader(req: NextRequest): unknown {
 	const raw = req.headers.get(lookupWorkbookReviewHeader);
 	if (raw === null) return undefined;
@@ -117,16 +123,9 @@ export async function POST(req: NextRequest, context: RouteContext) {
 	} catch (error) {
 		if (error instanceof AppAccessError) return unavailable(404);
 		if (error instanceof ApiError)
-			return answer(
-				{
-					ok: false,
-					message:
-						error.status === 413
-							? LOOKUP_WORKBOOK_UPLOAD_UNAVAILABLE
-							: error.message,
-				},
-				error.status,
-			);
+			return error.status === 401
+				? answer({ ok: false, message: LOOKUP_WORKBOOK_SIGNED_OUT }, 401)
+				: unavailable(error.status);
 		if (isClientAbort(error)) return unavailable(499);
 		log.error("[lookup/workbook-upload] unhandled", error);
 		return answer(

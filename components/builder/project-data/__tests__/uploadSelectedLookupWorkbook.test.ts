@@ -2,9 +2,11 @@
  * Contract: a workbook chosen during a review goes up part by part, each part
  * as the raw body of a request to the workbook-upload route, never inside a
  * Server Action call (whose multipart body the edge WAF reads as header
- * injection). A part that never arrived resumes the same upload; a part the
- * server refused starts a fresh upload on the next attempt, since resuming it
- * would only be refused again.
+ * injection). A part that never arrived, met a gateway's error page or the
+ * route's own server failure resumes the same upload, since each begun upload
+ * holds the whole file's share of the Project's lookup storage until it
+ * expires; a part the route refused starts a fresh upload on the next
+ * attempt, since resuming it would only be refused again.
  */
 
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -25,11 +27,13 @@ const REVIEW: LookupWorkbookUploadReview = {
 	review: "review-token",
 };
 const REFUSED = { ok: false as const, message: "refused" };
+const FAILED = { ok: false as const, message: "failed" };
+const UPLOAD_ID = "6f1c2b9e-8a3d-4c5e-9f00-1a2b3c4d5e6f";
 
 /** A transport over an in-memory server: each begin opens a new upload, and
  *  `answers` decides each append in turn. */
 function fakeServer(
-	answers: readonly ("accept" | "refuse" | "throw")[],
+	answers: readonly ("accept" | "refuse" | "fail" | "throw")[],
 ): LookupWorkbookUploadTransport & {
 	readonly begun: string[];
 	readonly appended: { id: string; offset: number; size: number }[];
@@ -48,7 +52,8 @@ function fakeServer(
 		append: async (_review, id, offset, part) => {
 			const answer = answers[turn++] ?? "accept";
 			if (answer === "throw") throw new TypeError("Failed to fetch");
-			if (answer === "refuse") return REFUSED;
+			if (answer === "refuse") return { ...REFUSED, resumable: false };
+			if (answer === "fail") return { ...FAILED, resumable: true };
 			appended.push({ id, offset, size: part.size });
 			return { ok: true, nextByte: offset + part.size };
 		},
@@ -80,6 +85,19 @@ describe("uploading a chosen lookup workbook", () => {
 		const upload = selectedWorkbookUploader(server);
 		const file = new Blob(["0123456789"]);
 		await expect(upload(REVIEW, file)).rejects.toThrow("Failed to fetch");
+		await expect(upload(REVIEW, file)).resolves.toEqual({
+			ok: true,
+			uploadId: "upload-1",
+		});
+		expect(server.begun).toEqual(["upload-1"]);
+		expect(server.appended.map(({ offset }) => offset)).toEqual([0, 4, 8]);
+	});
+
+	it("resumes the same upload after a part that failed on the way", async () => {
+		const server = fakeServer(["accept", "fail"]);
+		const upload = selectedWorkbookUploader(server);
+		const file = new Blob(["0123456789"]);
+		await expect(upload(REVIEW, file)).resolves.toEqual(FAILED);
 		await expect(upload(REVIEW, file)).resolves.toEqual({
 			ok: true,
 			uploadId: "upload-1",
@@ -150,19 +168,68 @@ describe("uploading a chosen lookup workbook", () => {
 		).toEqual(REVIEW);
 	});
 
-	it("reads an answer that is not the route's as a refusal", async () => {
+	const NOT_SENT =
+		"Nova couldn't send this workbook. You can check your connection and try again.";
+	const SERVER_FAILED =
+		"Nova couldn't save this part of the workbook. You can try again.";
+	const SIGNED_OUT = "You're signed out.";
+
+	it.each([
+		[
+			"a gateway's error page",
+			() => new Response("<html>Bad gateway</html>", { status: 502 }),
+			{ message: NOT_SENT, resumable: true },
+		],
+		[
+			"a page that is not the route's",
+			() => new Response("<html>Not found</html>", { status: 404 }),
+			{ message: NOT_SENT, resumable: true },
+		],
+		[
+			"the route's own server failure",
+			() =>
+				Response.json({ ok: false, message: SERVER_FAILED }, { status: 500 }),
+			{ message: SERVER_FAILED, resumable: true },
+		],
+		[
+			"the route's refusal of the part",
+			() => Response.json({ ok: false, message: "refused" }),
+			{ message: "refused", resumable: false },
+		],
+		[
+			"the route's answer to a sign-in that ended",
+			() => Response.json({ ok: false, message: SIGNED_OUT }, { status: 401 }),
+			{ message: SIGNED_OUT, resumable: false },
+		],
+	])("reads %s as the upload it leaves", async (_, respond, expected) => {
 		vi.stubGlobal(
 			"fetch",
-			vi.fn(
-				async () => new Response("<html>Not found</html>", { status: 404 }),
+			vi.fn(async () => respond()),
+		);
+		await expect(
+			lookupWorkbookUploadTransport("p", "t").append(
+				REVIEW,
+				UPLOAD_ID,
+				0,
+				new Blob(["0"]),
 			),
+		).resolves.toEqual({ ok: false, ...expected });
+	});
+
+	it("reads a request that never reached the server as one to resume", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () => {
+				throw new TypeError("Failed to fetch");
+			}),
 		);
-		const answer = await lookupWorkbookUploadTransport("p", "t").append(
-			REVIEW,
-			"6f1c2b9e-8a3d-4c5e-9f00-1a2b3c4d5e6f",
-			0,
-			new Blob(["0"]),
-		);
-		expect(answer.ok).toBe(false);
+		await expect(
+			lookupWorkbookUploadTransport("p", "t").append(
+				REVIEW,
+				UPLOAD_ID,
+				0,
+				new Blob(["0"]),
+			),
+		).resolves.toEqual({ ok: false, message: NOT_SENT, resumable: true });
 	});
 });

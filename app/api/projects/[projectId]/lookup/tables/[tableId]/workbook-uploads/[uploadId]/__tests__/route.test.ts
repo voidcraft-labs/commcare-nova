@@ -9,6 +9,7 @@
 
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "@/lib/apiError";
 import { AppAccessError } from "@/lib/db/appAccess";
 import {
 	lookupWorkbookPartBytes,
@@ -174,6 +175,20 @@ describe("POST lookup workbook part", () => {
 			message:
 				"This workbook is no longer available for this review. You can reopen the review and choose the file again.",
 		});
+	});
+
+	it("answers a part sent after the sign-in ended in Nova's words", async () => {
+		mocks.requireSession.mockRejectedValue(
+			new ApiError("Authentication required", 401),
+		);
+		const response = await POST(request(), context());
+		expect(response.status).toBe(401);
+		await expect(response.json()).resolves.toEqual({
+			ok: false,
+			message:
+				"You're signed out, so Nova stopped sending this workbook. You can reload the page to sign in again, then reopen the review and choose the file again.",
+		});
+		expect(mocks.appendLookupWorkbookUpload).not.toHaveBeenCalled();
 	});
 
 	it("finds nothing in a Project the person can't reach", async () => {
