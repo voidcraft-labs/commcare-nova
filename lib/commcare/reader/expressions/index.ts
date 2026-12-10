@@ -46,6 +46,7 @@ import {
 	XML_ELEMENT_NAME_PATTERN,
 } from "@/lib/domain/expression/types";
 import {
+	substituteUnansweredSearchInputs,
 	walkExpression,
 	walkExpressionNodes,
 	walkExpressionTerms,
@@ -88,7 +89,7 @@ import {
 	moduleDisplayCondition,
 } from "../../validator/rules/displayConditions";
 import { rethrowWorkStop } from "../../workMeter";
-import type { FormSyntax } from "../../xpath/formSyntax";
+import { type FormSyntax, literalInstanceId } from "../../xpath/formSyntax";
 import { instanceSourcesAfterScan } from "../../xpath/instanceSources";
 import { noteProperty } from "../caseManagement/catalog";
 import { type HandOffKind, sameJson } from "../jsonCursor";
@@ -784,6 +785,9 @@ function withRefusingInstanceUse(
 	resolution: Extract<Resolution, { kind: "entry" }>,
 	uses: readonly { readonly key: string; readonly entryId: string }[],
 	candidate: Expression | undefined,
+	/** The slot fails to level only for its Search answer read
+	 *  (`unansweredOnly`). */
+	readOwnsLeveling: boolean,
 ): Extract<Resolution, { kind: "entry" }> {
 	if (
 		resolution.entryId ===
@@ -810,11 +814,13 @@ function withRefusingInstanceUse(
 			return { ...resolution, entryId: use.entryId, key: use.key };
 	}
 	// A slot both workers stop at for its Search answer read (a walked
-	// refusal) that also fails to level: Nova's print substitutes the read's
-	// unanswered reading in a slot read before any search
-	// (`caseList.ts::projectCaseListFilter`), which is the only rewrite that
-	// difference reaches, so the read owns that finding too.
-	if (resolution.reason === "rewrites:filter-identities-dropped") {
+	// refusal) that fails to level only because of that read: Nova's print
+	// substitutes the read's unanswered reading in a slot read before any
+	// search (`caseList.ts::projectCaseListFilter`), and the same slot with
+	// that reading in the source levels (`unansweredOnly`), so the read owns
+	// that finding too, whatever rewrites the print reached. A slot that
+	// still fails without the read keeps its own finding beside the read's.
+	if (readOwnsLeveling) {
 		const walked = uses.find(
 			(one) =>
 				one.key === "instance-scheme:search-input" &&
@@ -1214,6 +1220,10 @@ export function* readExpressionsSteps(
 	let rewrites: ExpressionReading["rewrites"][number][] = [];
 	let leveled = new Map<number, Expression>();
 	let levels = new Map<number, PrintLevel>();
+	/* The slots that fail to level only because they read a Search answer
+	 * Nova's print substitutes (`unansweredOnly`): the read owns the slot's
+	 * finding (`withRefusingInstanceUse`). */
+	let readOwned = new Set<number>();
 	for (;;) {
 		const start =
 			settled.size === 0
@@ -1373,6 +1383,7 @@ export function* readExpressionsSteps(
 		rewrites = [];
 		leveled = new Map<number, Expression>();
 		levels = new Map<number, PrintLevel>();
+		readOwned = new Set<number>();
 		let leveling = 0;
 		for (const [index, judgment] of judgments) {
 			if (leveling > 0 && leveling % SLOTS_PER_STEP === 0) yield;
@@ -1470,6 +1481,8 @@ export function* readExpressionsSteps(
 			if (reached.size > 0) {
 				// The print reaches rewrites and no choice of where to apply them the search finds
 				// prints the source: a spelling Nova does not hold yet, under the slot's own entry.
+				if (unansweredOnly(current, registration, env, bound))
+					readOwned.add(index);
 				outcomes.set(index, {
 					kind: "refused",
 					resolution: {
@@ -1781,6 +1794,7 @@ export function* readExpressionsSteps(
 				outcome.resolution,
 				uses,
 				candidate,
+				readOwned.has(index),
 			);
 			// The slot's own claim is under the registration's key, which the
 			// frame finds it by; where the entry is registered under the key of
@@ -2522,6 +2536,114 @@ function siteLevel(
 		now = best;
 	}
 	return undefined;
+}
+
+/** Whether a slot that fails to level does so only for its Search answer
+ *  reads: with each read in the source replaced by the empty text Nova's
+ *  print substitutes for an unanswered input
+ *  (`walk.ts::substituteUnansweredSearchInputs`), the slot is equal at some
+ *  level. False where the source reads no Search answer. */
+function unansweredOnly(
+	doc: BlueprintDoc,
+	pending: PendingExpression,
+	env: ExpressionReadEnv,
+	bound: BoundSlot,
+): boolean {
+	if (!readsSearchAnswer(bound.source)) return false;
+	const unanswered: BoundSlot = {
+		...bound,
+		candidate: substituteUnansweredSearchInputs(bound.candidate),
+		source: withSearchAnswersUnanswered(bound.source),
+		...(bound.comparisonSource !== undefined && {
+			comparisonSource: withSearchAnswersUnanswered(bound.comparisonSource),
+		}),
+	};
+	const judged = judgeSlot(doc, pending, env, unanswered);
+	if (judged.kind === "bound" && judged.equal) return true;
+	const withheld = judgeSlot(doc, pending, env, unanswered, {
+		withhold: WITHHOLD_ALL,
+		reached: () => {},
+	});
+	return (
+		(withheld.kind === "bound" && withheld.equal) ||
+		siteLevel(doc, pending, env, unanswered) !== undefined
+	);
+}
+
+/** Whether `node` is a read rooted at a Search answer instance
+ *  (`instance('search-input:…')`, then its steps and predicates). */
+function searchAnswerRead(node: FormSyntax): boolean {
+	switch (node.kind) {
+		case "call":
+			return (
+				literalInstanceId(node)?.value.startsWith("search-input:") ?? false
+			);
+		case "child":
+			return node.left !== undefined && searchAnswerRead(node.left);
+		case "filter":
+			return searchAnswerRead(node.base);
+		default:
+			return false;
+	}
+}
+
+function readsSearchAnswer(node: FormSyntax): boolean {
+	if (searchAnswerRead(node)) return true;
+	switch (node.kind) {
+		case "group":
+		case "negative":
+		case "axis":
+			return readsSearchAnswer(node.value);
+		case "child":
+			return (
+				(node.left !== undefined && readsSearchAnswer(node.left)) ||
+				readsSearchAnswer(node.step)
+			);
+		case "filter":
+			return readsSearchAnswer(node.base) || readsSearchAnswer(node.where);
+		case "binary":
+			return readsSearchAnswer(node.left) || readsSearchAnswer(node.right);
+		case "call":
+			return node.args.some(readsSearchAnswer);
+		default:
+			return false;
+	}
+}
+
+/** `node` with each whole Search answer read replaced by the empty text. */
+function withSearchAnswersUnanswered(node: FormSyntax): FormSyntax {
+	if (searchAnswerRead(node))
+		return { kind: "string", value: "", from: node.from, to: node.to };
+	switch (node.kind) {
+		case "group":
+		case "negative":
+		case "axis":
+			return { ...node, value: withSearchAnswersUnanswered(node.value) };
+		case "child":
+			return {
+				...node,
+				...(node.left !== undefined && {
+					left: withSearchAnswersUnanswered(node.left),
+				}),
+				step: withSearchAnswersUnanswered(node.step),
+			};
+		case "filter":
+			return {
+				...node,
+				base: withSearchAnswersUnanswered(node.base),
+				where: withSearchAnswersUnanswered(node.where),
+			};
+		case "binary":
+			return {
+				...node,
+				left: withSearchAnswersUnanswered(node.left),
+				right: withSearchAnswersUnanswered(node.right),
+			};
+		case "call":
+			return { ...node, args: node.args.map(withSearchAnswersUnanswered) };
+		default:
+			return node;
+	}
 }
 
 /** Whether `tree` orders a number literal against a moment where a device
