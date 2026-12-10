@@ -46,7 +46,16 @@ import type {
 	CasePropertyDataType,
 	Uuid,
 } from "@/lib/domain";
-import { eq, formField, ifExpr, literal, term } from "@/lib/domain/expression";
+import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
+import {
+	arith,
+	concat,
+	eq,
+	formField,
+	ifExpr,
+	literal,
+	term,
+} from "@/lib/domain/expression";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { heldAppOf } from "../../held";
@@ -413,6 +422,105 @@ describe("a change of the chosen case after a create that may name it as another
 		expect(unlike(doc)).toEqual([retyping.uuid]);
 	});
 
+	// The block is named only where its write stands by the hold: a text
+	// value a numeric declaration would refuse. A calculated number fits both
+	// types without it, and the block stays held where it was.
+	it.each([
+		["a text literal", term(literal("blue")), true],
+		["a joined text", concat(answer, term(literal("!"))), true],
+		[
+			"a calculated number",
+			arith("+", term(formField(COUNT)), term(literal(1))),
+			false,
+		],
+		["a number answer", term(formField(COUNT)), false],
+	] as const)(
+		"names a conditional retype block writing %s only where it stands by the hold",
+		(_, value, named) => {
+			const base = app([own], { data_type: "int" });
+			const retyping = later({
+				retype: "visit",
+				retypeCondition: eq(answer, literal("retype")),
+				writes: [{ property: "outcome", value }],
+			});
+			const doc = produce(base, (draft) => {
+				applyMutations(
+					draft,
+					addCaseOperationAfterMutations(base, FORM, retyping),
+				);
+			});
+			expect(
+				runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).map(({ code }) => code),
+			).toEqual([]);
+			expect(unlike(doc)).toEqual(named ? [retyping.uuid] : []);
+		},
+	);
+
+	// A reading that learns the new type's number from a number question,
+	// where the original type holds the property as text, reads a block whose
+	// own write is a calculated number back as held, as before the hold.
+	it("reads a conditional retype's calculated number back as held beside a type that holds the property as text", async () => {
+		const counted = later({
+			retype: "visit",
+			retypeCondition: eq(answer, literal("retype")),
+			writes: [
+				{
+					property: "outcome",
+					value: arith("+", term(formField(COUNT)), term(literal(1))),
+				},
+			],
+		});
+		const fresh = {
+			uuid: testUuid("type-met-counted-fresh") as Uuid,
+			id: "fresh",
+			action: "create",
+			caseType: "visit",
+			name: answer,
+			target: { kind: "new" },
+			writes: [{ property: "outcome", value: term(formField(COUNT)) }],
+		} as CaseOperation;
+		const doc = app([own, counted, fresh], null);
+		const outcome = await readBack(doc);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		expect(
+			effectiveCaseTypes(outcome.draft.doc)
+				.find(({ name }) => name === "visit")
+				?.properties.find(({ name }) => name === "outcome")?.data_type,
+		).toBe("int");
+		expect([...outcome.claims.records()].map((one) => one.entry)).not.toContain(
+			UNLIKE,
+		);
+	});
+
+	it("explains in the change's builder note that its text stays as written where the new type keeps the property a number", () => {
+		const { doc, retyping } = retyped({ data_type: "int" });
+		expect(caseChangeOrderNotes(doc, FORM).get(retyping.uuid)).toEqual({
+			kind: "another-type",
+			text: "This change may leave the case as “patient” or “visit”. “visit” keeps “outcome” as a number, so text this change saves there stays as written on the worker’s device and in CommCare HQ, and reads as no number while the case has that type.",
+		});
+		expect(
+			caseChangeOrderNotes(retyped(null).doc, FORM).get(retyping.uuid),
+		).toBeUndefined();
+		const counted = produce(doc, (draft) => {
+			const block = draft.forms[FORM].caseOperations?.find(
+				(one) => one.uuid === retyping.uuid,
+			);
+			if (block?.writes === undefined) throw new Error("No retyping block.");
+			block.writes[0].value = term(formField(COUNT));
+		});
+		// A number answer needs no hold: the block shows only the order note
+		// its value differing from the own change's gives it.
+		expect(caseChangeOrderNotes(counted, FORM).get(retyping.uuid)?.kind).toBe(
+			"same-order",
+		);
+	});
+
+	it("reads a conditional retype's text write back not yet where the new type declares the property a number", async () => {
+		const { doc } = retyped({ data_type: "int" });
+		expect(await notYet(doc)).toEqual([UNLIKE]);
+	});
+
 	it("still refuses a text write beside a conditional retype to a type that declares the property a date", () => {
 		const { doc } = retyped({ data_type: "date" });
 		expect(
@@ -614,13 +722,28 @@ describe("a change of a case that may hold several types, beyond the met types",
 	// conditional spelling (`FIELD_KIND_PROPERTY_TYPE_MISMATCH`, above) both
 	// let its text through (`caseTypeFormula.ts::textHeldBesideNumber`), and
 	// the gate names the block among the changes no walk shows.
-	it("holds a text write whose type change may choose a type that declares the property a number, and names it not yet", () => {
+	it("holds a text write whose type change may choose a type that declares the property a number, and names it not yet", async () => {
 		const doc = app([own, chosen], { data_type: "int" });
 		expect(findings(doc)).toEqual([]);
 		expect(
 			runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).map(({ code }) => code),
 		).toEqual([]);
 		expect(unlike(doc)).toEqual([LATER]);
+		// A reading declares a type a calculation names only where the app
+		// holds that type elsewhere: here a create of a `visit` that writes
+		// nothing to the property. The told number then stands beside the
+		// block's text, and the reading names the block not yet.
+		const visitMade = {
+			uuid: testUuid("type-met-visit-made") as Uuid,
+			id: "made",
+			action: "create",
+			caseType: "visit",
+			name: answer,
+			target: { kind: "new" },
+		} as CaseOperation;
+		const told = app([own, chosen, visitMade], { data_type: "int" });
+		expect(unlike(told)).toEqual([LATER]);
+		expect(await notYet(told)).toEqual([UNLIKE]);
 	});
 
 	it("names no block whose own write in a several-type type change is a number answer", () => {

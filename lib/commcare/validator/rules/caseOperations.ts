@@ -116,9 +116,6 @@ import { NUMERIC_DATA_TYPES } from "@/lib/domain/casePropertyTypes";
 import {
 	possibleCaseOperationWriteTypes,
 	preservesAuthoredCreateType,
-	severalTypesOfRetypingBlock,
-	textHeldBesideNumber,
-	textHoldDeclaration,
 } from "@/lib/domain/caseTypeFormula";
 import {
 	caseWriteCalendarDayRead,
@@ -135,7 +132,7 @@ import {
 import { formNodeGraph } from "@/lib/domain/expression/formNodes";
 import { scalarRepeatPathFrom } from "@/lib/domain/expression/openingRepeat";
 import { resolveRelationDestination } from "@/lib/domain/expression/relationDestination";
-import { literalType } from "@/lib/domain/expression/ruleSets";
+import { textWritesHeldBesideNumber } from "@/lib/domain/expression/textHeldBesideNumber";
 import {
 	checkExpression,
 	expressionContextAtPath,
@@ -2679,36 +2676,16 @@ export function changesHeldAcrossUnlikeDeclarations(
 	const ctx = operationRuleContext(doc, form, module, formUuid, moduleUuid);
 	// A block whose own type change may leave its case under a type that
 	// declares a property it writes a number beside one that holds it as
-	// text, writing a value Nova cannot prove is a number: held as written
-	// (`caseTypeFormula.ts::textHeldBesideNumber`), with no walk yet.
-	for (const operation of operations) {
-		const several = severalTypesOfRetypingBlock(
-			operation,
-			operationCaseType(doc, formUuid, operation),
-		);
-		if (
-			several !== undefined &&
-			(operation.writes ?? []).some(
-				(write) =>
-					write.via === undefined &&
-					!Object.hasOwn(
-						WRITABLE_STANDARD_CASE_PROPERTY_WORDS,
-						write.property,
-					) &&
-					!provablyNumber(doc, write.value) &&
-					textHeldBesideNumber(
-						[...several].map((caseType) =>
-							textHoldDeclaration(
-								ctx.caseTypesByName
-									.get(caseType)
-									?.properties.find(({ name }) => name === write.property),
-							),
-						),
-					),
-			)
-		)
-			found.add(operation.uuid);
-	}
+	// text, where the write's own check lets a text value through only by
+	// that hold (`expression/textHeldBesideNumber.ts`): held as written,
+	// with no walk yet. A number, a copied case value or a value of no known
+	// type needs no hold, and the block stays held where it was.
+	for (const uuid of textWritesHeldBesideNumber(
+		doc,
+		formUuid,
+		ctx.lookupTables,
+	).keys())
+		found.add(uuid);
 	if (operations.length < 2) return found;
 	const placements = planPlacements(doc, formUuid).placements;
 	const order = analyzeCaseOperationTargetOrder(
@@ -2807,23 +2784,6 @@ export function changesHeldAcrossUnlikeDeclarations(
 	)
 		found.add(own.uuid);
 	return found;
-}
-
-/** Whether `value` is a number whatever the worker answers: a number
- *  question's answer saved as it is, or a number written in the form. */
-function provablyNumber(doc: BlueprintDoc, value: Expression): boolean {
-	if (value.kind !== "term") return false;
-	const read = caseWriteValueField(value);
-	if (read !== undefined) {
-		const kind = read.link ? undefined : doc.fields[read.field]?.kind;
-		const type =
-			kind === undefined ? undefined : caseDataTypeForFieldKind(kind);
-		return type !== undefined && NUMERIC_DATA_TYPES.has(type);
-	}
-	return (
-		value.term.kind === "literal" &&
-		NUMERIC_DATA_TYPES.has(String(literalType(value.term)))
-	);
 }
 
 /** The same direct write must have the same storage contract on every

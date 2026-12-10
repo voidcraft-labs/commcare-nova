@@ -5701,40 +5701,11 @@ function assignmentErrors(
 			});
 		const type = scalarDataType(node?.data);
 		if (type === undefined || type === ANY_TYPE) return;
-		const isoDateText = isIsoDateText(output);
-		// A question's answer saved as it is (`ruleSets.ts::isAnswerWriteAssignable`):
-		// a date-and-time question saved to a day.
-		const answerKind =
-			output.kind === "term" &&
-			output.term.kind === "field" &&
-			output.term.filters === undefined &&
-			output.term.role === undefined
-				? ctx.form?.fields.get(output.term.uuid)?.kind
-				: undefined;
-		const answerType =
-			answerKind === undefined || answerKind === "hidden"
-				? undefined
-				: caseDataTypeForFieldKind(answerKind);
 		for (const destination of new Set(destinations)) {
 			// Text beside a number keeps its text on each type
 			// (`caseTypeFormula.ts::textHeldBesideNumber`).
-			if (
-				textBesideNumber &&
-				type === "text" &&
-				NUMERIC_DATA_TYPES.has(destination)
-			)
-				continue;
-			if (
-				identifierText
-					? !isValueStorageAssignable(type, destination)
-					: !(
-							ctx.slot.slot === "case_operation_write_value" &&
-							(destination === "int" || destination === "decimal") &&
-							copiedNumericOutput(output, ctx, destination)
-						) &&
-						!isWriteAssignable(type, destination, isoDateText) &&
-						!(answerType === type && isAnswerWriteAssignable(type, destination))
-			)
+			if (heldAsTextBesideNumber(textBesideNumber, type, destination)) continue;
+			if (!assignmentOutputFits(output, type, destination, ctx, identifierText))
 				errors.push({
 					path,
 					code: "expected-value",
@@ -5742,6 +5713,90 @@ function assignmentErrors(
 				});
 		}
 	});
+}
+
+/** Whether a write slot's text-beside-a-number hold lets `type` past
+ *  `destination` (`caseTypeFormula.ts::textHeldBesideNumber`). */
+function heldAsTextBesideNumber(
+	textBesideNumber: boolean,
+	type: CasePropertyDataType,
+	destination: CasePropertyDataType,
+): boolean {
+	return (
+		textBesideNumber && type === "text" && NUMERIC_DATA_TYPES.has(destination)
+	);
+}
+
+/** Whether one assignment output of `type` is stored as `destination`
+ *  without the text-beside-a-number hold. */
+function assignmentOutputFits(
+	output: Expression,
+	type: CasePropertyDataType,
+	destination: CasePropertyDataType,
+	ctx: ExpressionContext,
+	identifierText: boolean,
+): boolean {
+	if (identifierText) return isValueStorageAssignable(type, destination);
+	// A question's answer saved as it is (`ruleSets.ts::isAnswerWriteAssignable`):
+	// a date-and-time question saved to a day.
+	const answerKind =
+		output.kind === "term" &&
+		output.term.kind === "field" &&
+		output.term.filters === undefined &&
+		output.term.role === undefined
+			? ctx.form?.fields.get(output.term.uuid)?.kind
+			: undefined;
+	const answerType =
+		answerKind === undefined || answerKind === "hidden"
+			? undefined
+			: caseDataTypeForFieldKind(answerKind);
+	return (
+		(ctx.slot.slot === "case_operation_write_value" &&
+			(destination === "int" || destination === "decimal") &&
+			copiedNumericOutput(output, ctx, destination)) ||
+		isWriteAssignable(type, destination, isIsoDateText(output)) ||
+		(answerType === type && isAnswerWriteAssignable(type, destination))
+	);
+}
+
+/**
+ * Whether a write slot's check lets `expression` through only by holding a
+ * text value beside a number: an output that types as text which a numeric
+ * destination the case may hold would refuse but for the hold
+ * (`caseTypeFormula.ts::textHeldBesideNumber`). A number, a copied case
+ * value, or a value of no known type never needs the hold.
+ */
+export function assignmentHeldAsTextBesideNumber(
+	expression: Expression,
+	ctx: ExpressionContext,
+): boolean {
+	const expectation = ctx.profile.expectation;
+	if (
+		expectation.kind !== "assignment" ||
+		expectation.textBesideNumber !== true
+	)
+		return false;
+	let held = false;
+	const destinations = [...new Set(expectation.destinations)];
+	visitAssignmentOutputs(expression, [], (output, path) => {
+		if (held) return;
+		const type = scalarDataType(
+			infer(output, ctx, undefined, path.length === 0).type?.data,
+		);
+		if (type === undefined || type === ANY_TYPE) return;
+		held = destinations.some(
+			(destination) =>
+				heldAsTextBesideNumber(true, type, destination) &&
+				!assignmentOutputFits(
+					output,
+					type,
+					destination,
+					ctx,
+					expectation.identifierText === true,
+				),
+		);
+	});
+	return held;
 }
 
 /** A system date compared with a day: CommCare HQ's search reads the day in
