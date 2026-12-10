@@ -153,8 +153,7 @@ export const FINDING_COPY: Readonly<
 	>
 > = {
 	"advanced-forms": {
-		"not-yet":
-			"This Advanced form is set up in a way Nova can't hold yet.",
+		"not-yet": "This Advanced form is set up in a way Nova can't hold yet.",
 	},
 	"advanced-menus": {
 		"not-yet":
