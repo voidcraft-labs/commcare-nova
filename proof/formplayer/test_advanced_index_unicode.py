@@ -203,21 +203,42 @@ def test_web_only_georgian_advanced_connection_resolves_the_signed_worker_route(
 
 # A load's ``case_index.reference_id`` reaches no form: HQ's build writes it only in the list's filter,
 # ``[index/<name>=<the previous load's case>]`` (``entries.py::EntriesHelper.get_parent_filter_by_ref_id``, which
-# writes a blank name as it is), and Core parses that filter when it reads the suite, before any menu shows
-# (``EntityDatum``'s constructor, ``XPathReference.getPathExpr``). A name the filter cannot parse stops the
-# install on both workers. ``*`` parses, and both workers stop loading the list: Core's case index lookup reads the
-# step's name, which a wildcard has none of (``CaseInstanceTreeElement.translateFilterExpr``). A longer path is
-# evaluated case by case, and the list stops at a node no case holds.
+# writes the name as stored, a blank or padded name included), and Core parses that filter when it reads the suite,
+# before any menu shows (``EntityDatum``'s constructor, ``XPathReference.getPathExpr``). So what a name does is what
+# the filter it makes does. A filter that cannot parse stops the install on both workers. One that parses as
+# ``index/*`` stops the list on both: Core's case index lookup reads the step's name, which a wildcard has none of
+# (``CaseInstanceTreeElement.translateFilterExpr``). A filter whose path goes past an index, or to an attribute of
+# the index element, names a node no case holds, and the list stops there (``XPathPathExpr.eval``,
+# ``hasTemplatePath``). A filter that names one index, with spaces around the name or a predicate on it, lists the
+# chosen case's linked cases (the lexer skips the spaces; a step with a predicate is evaluated case by case), and a
+# filter that is an ``or`` of the index and a comparison lists every case the comparison or the index admits.
 LOAD_INDEX_NAMES = (
     pytest.param("me\u0301trique", "install-stops", id="decomposed-accent"),
     pytest.param("1parent", "install-stops", id="digit-first"),
     pytest.param("", "install-stops", id="blank"),
     pytest.param("*", "lookup-stops", id="any-connection"),
     pytest.param("my/parent", "list-stops", id="longer-path"),
+    pytest.param("@relationship", "list-stops", id="index-attribute"),
+    pytest.param("parent ", "lists-linked", id="padded"),
+    pytest.param("parent[1]", "lists-linked", id="predicate"),
+    pytest.param("parent or true()", "lists-every-linked", id="or-operator"),
 )
 LINKED_REQUISITION = "linked-requisition"
+OTHER_REQUISITION = "other-requisition"
+# Each clinic's requisition, linked to it by ``parent``.
+REQUISITION_OF = {PARENT: LINKED_REQUISITION, "other-clinic": OTHER_REQUISITION}
 WILDCARD_LOOKUP = 'Cannot read field "name" because "matchingExpr.steps[1].name" is null'
-MISSING_NODE = "Logic references index/my/parent which is not a valid question or value"
+NOT_A_NODE = "which is not a valid question or value"
+
+
+def _stopped_at(name):
+    """The words Core's message names the node a list stopped at with."""
+    return f"Logic references index/{name}"
+
+
+def _listed(outcome, chosen):
+    """The requisitions a list that runs shows after ``chosen``'s clinic."""
+    return [REQUISITION_OF[chosen]] if outcome == "lists-linked" else sorted(REQUISITION_OF.values())
 
 
 def _load_index_app(state, name, *, web_apps):
@@ -237,7 +258,7 @@ def _load_index_database():
         _worker_case("other-clinic", "clinic", "Other clinic"),
         _worker_case(LINKED_REQUISITION, "requisition", "Linked requisition",
                      indices=(("parent", "clinic", PARENT, "child"),)),
-        _worker_case("other-requisition", "requisition", "Other requisition",
+        _worker_case(OTHER_REQUISITION, "requisition", "Other requisition",
                      indices=(("parent", "clinic", "other-clinic", "child"),)),
     )
 
@@ -271,9 +292,16 @@ def test_formplayer_stops_a_load_index_name_that_is_not_one_name(
             assert screen_kind(clinic) == "entities", clinic
             requisition = web.navigate([*map(str, clinic["selections"]), PARENT])
             evidence("load-index-name-list", {"name": name, "reply": requisition})
+            if outcome.startswith("lists"):
+                assert screen_kind(requisition) == "entities", requisition
+                assert sorted(row["id"] for row in requisition["entities"]) == _listed(outcome, PARENT), requisition
+                return
             assert requisition.get("status") == "error", requisition
-            stopped = WILDCARD_LOOKUP if outcome == "lookup-stops" else MISSING_NODE
-            assert stopped in requisition.get("exception", ""), requisition
+            failure = requisition.get("exception", "")
+            if outcome == "lookup-stops":
+                assert WILDCARD_LOOKUP in failure, requisition
+            else:
+                assert _stopped_at(name) in failure and NOT_A_NODE in failure, requisition
 
 
 @pytest.mark.reader("android")
@@ -306,12 +334,24 @@ def test_installed_android_stops_a_load_index_name_that_is_not_one_name(hq, evid
                 "walk": observed.get("walks", {}).get("m1-f2"),
             })
             assert outcome != "lookup-stops", observed
-            if outcome == "list-stops":
+            if outcome != "install-stops":
                 assert observed["install"] == "Installed", observed
-                alerts = [step["alert"] for step in observed["walks"]["m1-f2"]["steps"] if step.get("alert")]
+                steps = observed["walks"]["m1-f2"]["steps"]
+            if outcome == "list-stops":
+                alerts = [step["alert"] for step in steps if step.get("alert")]
                 assert any(
-                    alert["title"] == "List failed to load" and MISSING_NODE in alert["msg"] for alert in alerts
+                    alert["title"] == "List failed to load" and _stopped_at(name) in alert["msg"]
+                    and NOT_A_NODE in alert["msg"] for alert in alerts
                 ), alerts
+                return
+            if outcome.startswith("lists"):
+                # The walk chooses the first clinic its list shows, then reads the requisitions listed after it.
+                listed_at = [step for step in steps if step.get("list")][:2]
+                assert not [step for step in listed_at if step.get("alert") or step["list"].get("alert")], steps
+                clinic, requisitions = (step["list"] for step in listed_at)
+                listed = _listed(outcome, clinic["chose"])
+                assert requisitions["count"] == len(listed), requisitions
+                assert requisitions["chose"] in listed, requisitions
                 return
             assert observed["install"] == "InvalidResource", observed
             message = observed["invalidResource"]["message"]
