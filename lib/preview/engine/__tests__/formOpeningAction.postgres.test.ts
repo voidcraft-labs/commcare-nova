@@ -12237,6 +12237,26 @@ it.each([
 	},
 );
 
+// The same repeat beside the Advanced worker load's own update of the
+// worker's record: no walk on Formplayer or Android shows that shape yet, so
+// the reading names the form not yet held under its entry (decided
+// 2026-12-09: order rows without a native walk that ran and passed are
+// HELD-NEW), and the gate still admits a document that holds it
+// (`reader/caseManagement/index.ts::workerUpdatesBesideAnother`).
+it("names the retained Advanced worker load's own update beside a repeat's worker updates not yet held", async () => {
+	const fixture = JSON.parse(
+		readFileSync(
+			"proof/hq-reads/worker-choice-journeys/repeat-and-advanced-worker-source.json",
+			"utf8",
+		),
+	) as LaneReadInput;
+	const imported = await readForLane(fixture);
+	if (imported.kind !== "account") throw Error(JSON.stringify(imported));
+	expect([...new Set(imported.findings.map(({ code }) => code))]).toEqual([
+		"questions/a-savetocase-update-of-commcare-user-beside-an-advanced-action-of-the-form-on-the-worker-s-record",
+	]);
+});
+
 it.each([
 	["name", "always", "New worker name"],
 	["name", "edit", "New worker name"],
@@ -12250,8 +12270,6 @@ it.each([
 	["name", "edit", "  "],
 	["owner_id", "always", "  "],
 	["owner_id", "edit", "  "],
-	["visits", "always", "Final note from the worker load", 0],
-	["visits", "always", "Final note from the worker load", 2],
 	["visits", "always", "Final note from the worker load", 0, "selected-worker"],
 	["visits", "always", "Final note from the worker load", 2, "selected-worker"],
 	[
@@ -12271,9 +12289,7 @@ it.each([
 		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic advanced worker opening proof");
 		const fixtureName =
 			facet === "visits"
-				? alias
-					? `repeat-and-advanced-worker-${alias}-reader-source`
-					: "repeat-and-advanced-worker-source"
+				? `repeat-and-advanced-worker-${alias}-reader-source`
 				: `advanced-worker-${facet}-${mode}-source`;
 		const fixture = JSON.parse(
 			readFileSync(
