@@ -15,6 +15,7 @@ import { resolveCaseFormContext } from "@/lib/domain/caseFormContext";
 import { availableDetailTabs } from "@/lib/domain/detailTabs";
 import { slotContext } from "@/lib/domain/expression/context";
 import type { CaseQueryReading } from "@/lib/domain/expression/temporalType";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import { lookupReadTypes } from "@/lib/domain/lookupRead";
 import { projectProseTemplate } from "@/lib/domain/prose";
 import {
@@ -352,7 +353,7 @@ function displayRowArgs(
 	answers?: readonly { name: string; value: string }[],
 	parentCase?: ReturnType<typeof parentCaseConstraint>,
 ) {
-	const menu = context.doc.modules[moduleUuid];
+	const menu = menuWithInheritedCaseSettings(context.doc, moduleUuid);
 	const config = menu?.caseListConfig;
 	if (!menu?.caseType || !config)
 		throw new AppTestActionError("This case layout is unavailable.");

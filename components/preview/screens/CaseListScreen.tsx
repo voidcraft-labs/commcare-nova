@@ -156,6 +156,7 @@ import {
 	calculatedSortWordingId,
 	generatedWordingId,
 } from "@/lib/domain/generatedWording";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import {
 	searchResultDetailColumns,
 	showsSearchResultOnDetail,
@@ -3802,7 +3803,10 @@ export function CaseListScreen({
 										taskContinuation.caseDatabase,
 										selected.cases[0].caseId,
 										reachableCaseTypes(
-											menuSource.modules[target.moduleUuid].caseType,
+											menuWithInheritedCaseSettings(
+												menuSource.doc,
+												target.moduleUuid,
+											)?.caseType,
 											menuSource.caseTypes,
 										),
 									)

@@ -1242,14 +1242,14 @@ function appTestRecordSelection(
 	context: AppTestContext,
 	screen: Extract<AppTestScreen, { kind: "records" }>,
 ) {
-	const mod = context.doc.modules[screen.moduleUuid];
+	const mod = menuWithInheritedCaseSettings(context.doc, screen.moduleUuid);
 	const multiple =
-		!screen.formEntry && caseSelectionCardinality(mod) !== "single";
+		!screen.formEntry && caseSelectionCardinality(mod ?? {}) !== "single";
 	const rowAction = caseSelectionRowAction({
 		hasDetails: appTestRecordsHaveDetails(
 			context,
 			screen,
-			!!mod.caseListConfig &&
+			mod?.caseListConfig !== undefined &&
 				orderedColumns(mod.caseListConfig, "detail").some(
 					(column) => column.visibleInDetail !== false,
 				),
@@ -1910,8 +1910,14 @@ async function advanceAppTestOnScreen(
 				return row;
 			});
 			const recordsScreen = read.state.screen;
-			const mod = context.doc.modules[recordsScreen.moduleUuid];
-			if (!recordsScreen.formEntry && mod.caseListConfig?.selection?.autoSelect)
+			const mod = menuWithInheritedCaseSettings(
+				context.doc,
+				recordsScreen.moduleUuid,
+			);
+			if (
+				!recordsScreen.formEntry &&
+				mod?.caseListConfig?.selection?.autoSelect
+			)
 				throw new AppTestActionError(
 					"This list chooses eligible records automatically.",
 				);
@@ -1972,7 +1978,10 @@ async function advanceAppTestOnScreen(
 				(!current.search.hasSubmitted && current.search.draft.length === 0)
 			)
 				throw new AppTestActionError("This screen has no search to clear.");
-			const module = context.doc.modules[screen.moduleUuid];
+			const module = menuWithInheritedCaseSettings(
+				context.doc,
+				screen.moduleUuid,
+			);
 			const alsoSearch =
 				module !== undefined &&
 				searchAfterClear(

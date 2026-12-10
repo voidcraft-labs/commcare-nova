@@ -8,6 +8,7 @@ import {
 } from "@/lib/domain";
 import { isParentUserWritePath } from "@/lib/domain/caseWriteViews";
 import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import { capturesDeviceLocation } from "@/lib/domain/locationCapture";
 import {
 	afterSubmitFrameLanding,
@@ -255,6 +256,11 @@ export async function submitAppTest(
 			(_datumId, caseType, operationUuid) =>
 				createdFor(caseIdFor(operationUuid), caseType)?.caseId,
 		);
+		/* A menu listing another menu's forms holds that menu's case type. */
+		const heldCaseType = menuWithInheritedCaseSettings(
+			context.doc,
+			screen.moduleUuid,
+		)?.caseType;
 		const registrationFrames: PendingAfterSubmitFrame<AppTestAfterSubmitRoute>[] =
 			registrations.map(
 				({
@@ -271,10 +277,9 @@ export async function submitAppTest(
 						hostModuleUuid,
 						caseType,
 						createdCase,
-						context.doc.modules[screen.moduleUuid]?.caseType
+						heldCaseType
 							? {
-									caseType:
-										context.doc.modules[screen.moduleUuid].caseType ?? "",
+									caseType: heldCaseType,
 									cases: screen.caseIds.map((caseId) => ({ caseId })),
 								}
 							: undefined,

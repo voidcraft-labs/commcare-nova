@@ -45,6 +45,7 @@ import {
 	reachableCaseTypes,
 } from "@/lib/domain";
 import { generatedWordingId } from "@/lib/domain/generatedWording";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import { caseDatabaseToFormPreloads } from "@/lib/preview/engine/caseDataBindingClient";
 import { readPreviewScreen } from "@/lib/preview/engine/dataRefusal";
 import {
@@ -685,7 +686,12 @@ export function ModuleScreen({ screen, current }: ModuleScreenProps) {
 							) as string | undefined) ?? form.name;
 
 						const handleClick = () => {
-							const formModule = menuSource.modules[formModuleUuid];
+							/* A menu listing another menu's forms takes its case
+							 * type from that menu. */
+							const formModule = menuWithInheritedCaseSettings(
+								menuSource.doc,
+								formModuleUuid,
+							);
 							const launch = formLaunch({
 								formType: form.type,
 								moduleHasCaseType: formModule?.caseType !== undefined,
