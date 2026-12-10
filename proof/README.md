@@ -4997,6 +4997,33 @@ The rules whose readers reach past HQ's build and Core:
   screens alike; Android's is
   `predicates.py::test_a_form_reads_a_group_alike_with_and_without_a_repeat_row_count`.
 
+- **`search-check-true-before-guard`** (`search_check_true_before_guard`): a
+  Search field's check (`search_config.properties[].validations[].test` in
+  `app.json`, the prompt's `validation@test` in a suite) with `true()`
+  conjuncts, bare or in parentheses, ahead of a rest that is a Boolean
+  whatever it reads, read as that rest. Core alone checks a typed answer
+  (`RemoteQuerySessionManager.validateUserAnswers`, `QueryPrompt.isInvalidInput`,
+  which casts the test's value to a Boolean), and evaluates `true() and X` as
+  `X` (`XPathBoolExpr.evalRaw`); Nova's reader holds such a check with no
+  message ahead of its own guard as the rule `true()`, whose publish prints the
+  guard alone. A rest that is no Boolean (a path, a `concat`) is left, since
+  Core would cast its own value. Its test writes `case-list-local`'s Search
+  field `code` with Nova's quote guard as Nova spells it, after `true()`, after
+  `(true())` and after `false()`, holds HQ's builds and stored apps apart at
+  the check alone, erased for the two `true()` spellings and kept for
+  `false()`, and releases `hq-search`'s Clients search in the same four
+  spellings with no message, where Formplayer and the Web Apps client accept a
+  plain name, refuse one with both quote marks with Core's own message and
+  run the search alike under `true()`, and refuse even a plain name under
+  `false()`. CommCare Android has no reader of the rule: it builds Core's
+  `RemoteQuerySessionManager`, whose constructor computes the checks
+  (`refreshInputDependentState`), but nothing in CommCare Android reads their
+  outcome (no call to `getErrors`, `getRequiredPrompts`, `isInvalidInput` or
+  `getValidationMessage`; `QueryRequestActivity` and `QueryRequestUiController`
+  only answer prompts and build the request), so no spelling of a check
+  changes what an Android worker meets. Formplayer reads it
+  (`QueryResponseBean`, `MenuSessionRunnerService`).
+
 Formplayer's traces take the rules for an `instance` (each XML document a
 trace holds).
 

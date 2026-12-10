@@ -1896,7 +1896,10 @@ function searchDifference(
 				(original?.whole === true && emitted?.whole === true) ||
 				(original?.rule !== undefined &&
 					emitted?.rule !== undefined &&
-					sameXPathValue(original.rule, emitted.rule, true));
+					sameXPathValue(original.rule, emitted.rule, true)) ||
+				(emitted?.whole === true &&
+					field.validation.message === undefined &&
+					trueAheadOfGuard(before.test, after.test));
 			const addedGuard =
 				original === undefined &&
 				((emitted?.whole === true &&
@@ -2080,6 +2083,40 @@ function guardEnding(
 		}),
 		...(!suffix && { guardPositions: positions }),
 	};
+}
+
+/**
+ * Whether the stored check `stored` is one or more `true()` conjuncts, each bare or in parentheses,
+ * ahead of `guard`, Nova's guard written exactly as Nova's publish prints it. Core evaluates
+ * `true() and G` as `G` (commcare-core `XPathBoolExpr.evalRaw`: a true left side gives the right
+ * side's value, and `QueryPrompt.isInvalidInput` casts it to a Boolean; every clause of Nova's
+ * guard is a `not(...)`), and Nova's publish of a check with no message whose rule is `true()`
+ * prints the guard alone (`searchPrompts.ts::buildValidation`), so the check holds as written and its
+ * publish drops the leading `true()` conjuncts, the respelling the lane's spelling rule
+ * `search-check-true-before-guard` erases. Only that respelling: a `true()` after the guard, the
+ * guard grouped or in another order, or the whole check in one group is written otherwise.
+ */
+function trueAheadOfGuard(stored: string, guard: string): boolean {
+	const read = readFormSyntax(stored);
+	if (!read.ok || !read.node) return false;
+	const conjuncts = writtenConjuncts(read.node);
+	const rest = conjuncts.findIndex((conjunct) => {
+		const at = core(conjunct);
+		return !(at.kind === "call" && at.name === "true" && at.args.length === 0);
+	});
+	const last = conjuncts.at(-1);
+	return (
+		rest > 0 &&
+		last !== undefined &&
+		stored.slice(conjuncts[rest].from, last.to) === guard
+	);
+}
+
+/** The conjuncts of an `and` chain as written: a group stays one conjunct, unlike `clauses`. */
+function writtenConjuncts(node: FormSyntax): FormSyntax[] {
+	return node.kind === "binary" && node.op === "and"
+		? [...writtenConjuncts(node.left), ...writtenConjuncts(node.right)]
+		: [node];
 }
 
 /** Only missing transport clauses may follow the source's own assertion. */

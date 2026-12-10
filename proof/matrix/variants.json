@@ -53698,6 +53698,84 @@
 		}
 	},
 	{
+		"id": "hq-search/quote-guard-after-true-with-no-message",
+		"base": "hq-search",
+		"entry": "case-search/a-required-or-validation-test-with-no-message-in-any-language",
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/searchInputs/0/validation/rule/kind",
+				"value": "match-all"
+			},
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/searchInputs/0/validation/message",
+				"value": null
+			}
+		],
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties/0/validations",
+			"value": [
+				{
+					"test": "true() and not(count(instance('search-input:results')/input/field[@name = 'client_name']) and contains(instance('search-input:results')/input/field[@name = 'client_name'], \"'\") and contains(instance('search-input:results')/input/field[@name = 'client_name'], '\"'))",
+					"text": {},
+					"doc_type": "Assertion"
+				}
+			]
+		}
+	},
+	{
+		"id": "hq-search/quote-guard-after-a-grouped-true-with-no-message",
+		"base": "hq-search",
+		"entry": "case-search/a-required-or-validation-test-with-no-message-in-any-language",
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/searchInputs/0/validation/rule/kind",
+				"value": "match-all"
+			},
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/searchInputs/0/validation/message",
+				"value": null
+			}
+		],
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties/0/validations",
+			"value": [
+				{
+					"test": "(true()) and not(count(instance('search-input:results')/input/field[@name = 'client_name']) and contains(instance('search-input:results')/input/field[@name = 'client_name'], \"'\") and contains(instance('search-input:results')/input/field[@name = 'client_name'], '\"'))",
+					"text": {},
+					"doc_type": "Assertion"
+				}
+			]
+		}
+	},
+	{
+		"id": "hq-search/quote-guard-grouped-after-true-with-no-message",
+		"base": "hq-search",
+		"entry": "case-search/a-check-with-no-message-on-a-field-nova-s-search-guards",
+		"standing": "not-yet",
+		"place": {
+			"kind": "search",
+			"menu": 0,
+			"name": "Clients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties/0/validations",
+			"value": [
+				{
+					"test": "true() and (not(count(instance('search-input:results')/input/field[@name = 'client_name']) and contains(instance('search-input:results')/input/field[@name = 'client_name'], \"'\") and contains(instance('search-input:results')/input/field[@name = 'client_name'], '\"')))",
+					"text": {},
+					"doc_type": "Assertion"
+				}
+			]
+		}
+	},
+	{
 		"id": "hq-search/guarded-name-checks-another-answer",
 		"base": "hq-search",
 		"entry": "case-search/a-required-or-validation-test-with-no-message-in-any-language",

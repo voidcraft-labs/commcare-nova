@@ -70,6 +70,7 @@ DOCUMENTS = (
     "case-list-local",
     "case-operation-sequence",
     "expander-conditional-required-generates-required-xpath-ae4797f7-0",
+    "hq-search",
     "media-only",
     "nested-menu-parent",
     "nested-menu-registration-children",

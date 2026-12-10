@@ -17,6 +17,11 @@ import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import { localizationWireFixture } from "@/lib/commcare/__tests__/localizationWireFixture";
+import {
+	promptLookupContext,
+	promptLookupNaming,
+	searchPromptFixture,
+} from "@/lib/commcare/__tests__/searchPromptFixture";
 import { compileCcz } from "@/lib/commcare/compiler";
 import { expandDoc } from "@/lib/commcare/expander";
 import {
@@ -27,7 +32,7 @@ import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { applyMutations } from "@/lib/doc/mutations";
 import { searchInputUpdateMutation } from "@/lib/doc/searchInputMutations";
-import { eq, input, literal } from "@/lib/domain/expression";
+import { eq, input, literal, matchAll } from "@/lib/domain/expression";
 import type { LookupColumnId, LookupTableId } from "@/lib/domain/lookupIds";
 import {
 	isSelectSearchInput,
@@ -42,10 +47,12 @@ import { runValidation } from "../../../validator/runner";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { patients, uuid } from "../../caseList/__tests__/fixtures";
+import { clauses } from "../../expressions/folds";
 import { heldAppOf } from "../../held";
 import { matchingResolver } from "../../identity";
 import { externalIdentityMap } from "../../identityMap";
 import { readHqApp } from "../../index";
+import { readFormSyntax } from "../../syntaxRead";
 import type { ReaderInput } from "../../types";
 
 type ReaderInputOf = ReaderInput;
@@ -1947,6 +1954,109 @@ describe("a check CommCare HQ holds with no message in any language", () => {
 		);
 	});
 
+	// Core evaluates `true() and G` as `G` (`XPathBoolExpr.evalRaw`), so a check with no message
+	// whose only rule ahead of Nova's guard is `true()` holds as the rule `true()`; Nova's publish
+	// prints the guard alone, a respelling the lane's `search-check-true-before-guard` erases, and
+	// no change the review lists.
+	it.each([["true() and {guard}"], ["(true()) and {guard}"]])(
+		"holds %s with no message as the rule true()",
+		async (template) => {
+			const baseline = await documentOf((body) => {
+				delete third(body).validations;
+			});
+			const [guard] = third(exportedBody(baseline.doc)).validations as {
+				test: string;
+			}[];
+			const stored = template.replace("{guard}", guard.test);
+			const { doc, rewrites } = await documentOf((body) => {
+				third(body).validations = [{ test: stored, text: {} }];
+			});
+			const input = doc.modules[
+				doc.moduleOrder[0]
+			].caseListConfig?.searchInputs.find(({ name }) => name === "status");
+			const validation =
+				input && "validation" in input ? input.validation : undefined;
+			expect(validation?.rule).toEqual(matchAll());
+			expect(validation && "message" in validation).toBe(false);
+			const published = third(exportedBody(doc)).validations;
+			expect(published).toEqual([{ test: guard.test, text: {} }]);
+			expect(rewrites.filter(({ id }) => id === "search-value-guards")).toEqual(
+				[],
+			);
+			expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+			const returned = await documentOf((body) => {
+				third(body).validations = published;
+			});
+			expect(third(exportedBody(returned.doc)).validations).toEqual(published);
+		},
+	);
+
+	// `false() and G` is a rule of its own: it refuses every answer, where the guard alone
+	// refuses only some, so it is never read as the guard.
+	it("keeps false() ahead of the guard as its own rule", async () => {
+		const baseline = await documentOf((body) => {
+			delete third(body).validations;
+		});
+		const [guard] = third(exportedBody(baseline.doc)).validations as {
+			test: string;
+		}[];
+		const stored = `false() and ${guard.test}`;
+		const { doc } = await documentOf((body) => {
+			third(body).validations = [{ test: stored, text: {} }];
+		});
+		expect(third(exportedBody(doc)).validations).toEqual([
+			{ test: stored, text: {} },
+		]);
+	});
+
+	// Only the leading `true()` is a respelling the lane erases. A `true()` after the guard
+	// publishes as stored, and a guard written otherwise than the publish prints it (grouped, or the
+	// whole check in one group) stays on the entry, where nothing would record its respelling.
+	it("publishes a true() after the guard as stored", async () => {
+		const baseline = await documentOf((body) => {
+			delete third(body).validations;
+		});
+		const [guard] = third(exportedBody(baseline.doc)).validations as {
+			test: string;
+		}[];
+		const stored = `${guard.test} and true()`;
+		const { doc, rewrites } = await documentOf((body) => {
+			third(body).validations = [{ test: stored, text: {} }];
+		});
+		expect(third(exportedBody(doc)).validations).toEqual([
+			{ test: stored, text: {} },
+		]);
+		expect(rewrites.filter(({ id }) => id === "search-value-guards")).toEqual(
+			[],
+		);
+	});
+
+	it.each([["true() and ({guard})"], ["(true() and {guard})"]])(
+		"reports %s with no message as a check Nova does not hold yet",
+		async (template) => {
+			const baseline = await documentOf((body) => {
+				delete third(body).validations;
+			});
+			const [guard] = third(exportedBody(baseline.doc)).validations as {
+				test: string;
+			}[];
+			const body = exportedBody(PROMPTS);
+			third(body).validations = [
+				{ test: template.replace("{guard}", guard.test), text: {} },
+			];
+			const outcome = readHqApp(await inputFor(body));
+			expect(outcome.defects).toEqual([]);
+			if (outcome.kind !== "account")
+				throw new Error("Expected the check to stay on its entry.");
+			expect(outcome.findings).toMatchObject([
+				{
+					code: `${S}a-check-with-no-message-on-a-field-nova-s-search-guards`,
+					detail: { name: "status" },
+				},
+			]);
+		},
+	);
+
 	it("keeps the authored clauses when a saved group spans the transport guard", async () => {
 		const upper = typedRule("status", "^[A-Z].*$");
 		const length = `string-length(${answer("status")}) < 20`;
@@ -3420,4 +3530,77 @@ describe("a Search field Nova cannot hold", () => {
 			found.filter(([code]) => code.startsWith(`${S}receiver-expression`)),
 		).toEqual([RECEIVED_ON_WIDGET]);
 	});
+});
+
+// A field whose answer Nova's search needs both guards (`prompt-guards`' months: no two kinds of
+// quote, a whole number) holds them as one check of two conjuncts. Held in the other order, the
+// two place among the field's own rule `true()` (`guardPositions`), so `G2 and G1 and true()`
+// holds and publishes as stored. `G2 and G1` with no message would read as that same document,
+// so the publish would add the `true()`: it stays on the entry.
+describe("Nova's guard of two conjuncts held in the other order with no message", () => {
+	const expand = { lookupNaming: promptLookupNaming };
+	const guardOf = async () => {
+		const stripped = exportedBody(searchPromptFixture("prompt-guards"), {
+			expand,
+		});
+		delete first(stripped).validations;
+		const outcome = readHqApp(await inputFor(stripped));
+		if (outcome.kind !== "read")
+			throw new Error("The guarded fields read without their checks.");
+		const [check] = first(exportedBody(outcome.draft.doc)).validations as {
+			test: string;
+		}[];
+		const read = readFormSyntax(check.test);
+		if (!read.ok || !read.node) throw new Error("The guard parses.");
+		const [one, two] = clauses(read.node, "and").map(({ from, to }) =>
+			check.test.slice(from, to),
+		);
+		if (one === undefined || two === undefined)
+			throw new Error("The months guard holds two conjuncts.");
+		return { one, two };
+	};
+	const read = async (stored: string) => {
+		const body = exportedBody(searchPromptFixture("prompt-guards"), {
+			expand,
+		});
+		first(body).validations = [{ test: stored, text: {} }];
+		const outcome = readHqApp(await inputFor(body));
+		expect(outcome.defects).toEqual([]);
+		return outcome;
+	};
+
+	it("holds a true() after the reordered guard and publishes it as stored", async () => {
+		const { one, two } = await guardOf();
+		const stored = `${two} and ${one} and true()`;
+		const outcome = await read(stored);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		const doc = outcome.draft.doc;
+		const input =
+			doc.modules[doc.moduleOrder[0]].caseListConfig?.searchInputs[0];
+		expect(
+			input && "validation" in input ? input.validation : undefined,
+		).toEqual({ rule: matchAll(), guardPositions: [1, 0] });
+		expect(first(exportedBody(doc, { expand })).validations).toEqual([
+			{ test: stored, text: {} },
+		]);
+		expect(runValidation(doc, promptLookupContext)).toEqual([]);
+	});
+
+	it.each([["{second} and {first}"], ["({second}) and ({first})"]])(
+		"reports %s as a check Nova does not hold yet",
+		async (template) => {
+			const { one, two } = await guardOf();
+			const outcome = await read(
+				template.replace("{first}", one).replace("{second}", two),
+			);
+			if (outcome.kind !== "account")
+				throw new Error("Expected the check to stay on its entry.");
+			expect(outcome.findings).toMatchObject([
+				{
+					code: `${S}a-check-with-no-message-on-a-field-nova-s-search-guards`,
+				},
+			]);
+		},
+	);
 });
