@@ -934,7 +934,7 @@ above keep explicit negative controls. The parent plan owns the shared release r
 | `questions` | `face-capture-image-face` | X1 |
 | `questions` | `android-app-callout-input-appearance-intent-id-bind-type-intent` | X1 |
 | `questions` | `itemset-sort-ref` | X4 |
-| `questions` | `itemset-filter-outside-predicate` | X4 |
+| `questions` | `itemset-filter-outside-predicate`, retired: every filter reads under `itemset-filter-lifting-into-predicate` or `queried-worker-choice-rows`, or under its expression's own entry | X4 |
 | `questions` | `itemset-over-casedb-or-another-instance-advanced-data-source` | X4 |
 | `questions` | `savetocase-block-outside-nova-s-own-block-shape` | X3 |
 | `questions` | `savetocase-case-type-given-as-an-xpath` | X3 |

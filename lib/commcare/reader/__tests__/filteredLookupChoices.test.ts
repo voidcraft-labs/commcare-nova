@@ -7,8 +7,7 @@
  * any other is read again as the question's choice query
  * (`provisional.ts::resolveFilteredChoices`), held under
  * `questions/queried-worker-choice-rows` or refused by its own expression's
- * entry. No reading refuses a filter under
- * `questions/itemset-filter-outside-predicate`.
+ * entry. No filter reads as anything Nova cannot hold yet.
  *
  * The plausible failure: a filter the lookup slot cannot hold refused as a
  * filter outside Nova's predicate, where the full choice query holds it.
@@ -20,7 +19,6 @@ import { lookupWireNaming } from "../../lookup/naming";
 import { readHqApp } from "../index";
 import { exportedBody, inputFor } from "./novaExport";
 
-const OUTSIDE = "questions/itemset-filter-outside-predicate";
 const LIFTED = "questions/itemset-filter-lifting-into-predicate";
 const QUERIED = "questions/queried-worker-choice-rows";
 
@@ -107,6 +105,15 @@ function entries(outcome: Awaited<ReturnType<typeof reading>>): string[] {
 	];
 }
 
+/** The entries a reading reports as something Nova can't hold yet. */
+function notYet(outcome: Awaited<ReturnType<typeof reading>>): string[] {
+	return outcome.kind === "account"
+		? outcome.findings
+				.filter((one) => one.standing === "not-yet")
+				.map((one) => one.code)
+		: [];
+}
+
 describe("a lookup question's filter", () => {
 	it.each(["code = /data/district", "position(/data/district) &lt; 3"])(
 		"keeps %s in the lookup source",
@@ -119,7 +126,7 @@ describe("a lookup question's filter", () => {
 				filter: expect.anything(),
 			});
 			expect(entries(outcome)).toContain(LIFTED);
-			expect(entries(outcome)).not.toContain(OUTSIDE);
+			expect(notYet(outcome)).toEqual([]);
 		},
 	);
 
@@ -140,8 +147,8 @@ describe("a lookup question's filter", () => {
 				rows: { kind: "table-rows", tableId: table.id },
 			});
 			expect(entries(outcome)).toContain(QUERIED);
-			expect(entries(outcome)).not.toContain(OUTSIDE);
 			expect(entries(outcome)).not.toContain(LIFTED);
+			expect(notYet(outcome)).toEqual([]);
 		},
 	);
 
@@ -156,7 +163,6 @@ describe("a lookup question's filter", () => {
 			if (outcome.kind !== "account")
 				throw new Error("A filter no slot holds was read.");
 			expect(outcome.findings.map((one) => one.code)).toEqual([entry]);
-			expect(entries(outcome)).not.toContain(OUTSIDE);
 		},
 	);
 });
