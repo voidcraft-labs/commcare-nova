@@ -2142,7 +2142,11 @@ export function withoutGrouping(text: string): string {
 		if (text.charCodeAt(index) > 0x7f) return text;
 	const read = readFormSyntax(text);
 	if (!read.ok || !read.node) return text;
-	const removed: FormSyntax[] = [];
+	const removed: {
+		readonly from: number;
+		readonly to: number;
+		readonly value: FormSyntax;
+	}[] = [];
 	const conjuncts = (node: FormSyntax): void => {
 		if (node.kind !== "binary" || node.op !== "and") return;
 		conjunct(node.left);
