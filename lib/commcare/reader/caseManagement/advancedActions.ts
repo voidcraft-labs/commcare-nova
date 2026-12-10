@@ -3396,7 +3396,7 @@ function readAutoSelectLoad(
  */
 function loadIndexNameClaim(
 	index: Readonly<Record<string, unknown>>,
-): Claim | undefined {
+): Claim<"refuse"> | undefined {
 	const name = index.reference_id;
 	if (typeof name !== "string" || isAdvancedCaseIndexIdentifier(name))
 		return undefined;

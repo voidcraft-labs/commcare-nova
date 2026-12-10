@@ -13,10 +13,7 @@
  * detail, which says the workers run it there.
  */
 import { describe, expect, it } from "vitest";
-import {
-	laneInputOf,
-	retainedBase,
-} from "@/__tests__/helpers/retainedHqApps";
+import { laneInputOf, retainedBase } from "@/__tests__/helpers/retainedHqApps";
 import { readForLane } from "@/proof/reader/laneReading";
 
 const READ = "instance('search-input:results')/input/field[@name = 'village']";
@@ -28,13 +25,15 @@ const MENU =
 	"expressions-and-data/search-input-results-read-in-a-menu-s-display-condition-or-badge";
 
 type AppJson = {
-	modules: Array<{
-		case_details: {
-			short: Record<string, unknown>;
-			long: Record<string, unknown>;
-		};
-		search_config: Record<string, unknown>;
-	} & Record<string, unknown>>;
+	modules: Array<
+		{
+			case_details: {
+				short: Record<string, unknown>;
+				long: Record<string, unknown>;
+			};
+			search_config: Record<string, unknown>;
+		} & Record<string, unknown>
+	>;
 };
 
 /** The base's reading with its first menu (Clients, a search that is not
