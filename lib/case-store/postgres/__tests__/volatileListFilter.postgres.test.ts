@@ -1,0 +1,131 @@
+// A case list whose filter draws `random()`, read through the production
+// compiler and the store's list read.
+//
+// CommCare tests each case of a list with a fresh draw as the list loads:
+// the filter is a predicate of the case nodeset, and `XPathRandomFunc`
+// draws a new value in [0, 1) each time it is evaluated (nothing caches it,
+// `rootExpressionTypeIsCacheable` is false). Preview reads the list from the
+// store, so the store draws once per listed case, and again on every read:
+// a list's page and its count are separate reads and need not agree, as
+// they need not on a device that loads the list again.
+//
+// Plausible failures: the draw made once for the whole read (Postgres runs a
+// subquery that reads nothing of the row once, as an InitPlan), which keeps
+// every case or none; or a draw outside [0, 1).
+
+import type { Kysely } from "kysely";
+import { beforeEach, describe, expect, it } from "vitest";
+import type { CaseType } from "@/lib/domain";
+import { gt, literal, lt, term } from "@/lib/domain/expression/builders";
+import { CASEDB_READING } from "@/lib/domain/expression/temporalType";
+import type { Expression } from "@/lib/domain/expression/types";
+import { proseText } from "@/lib/domain/prose";
+import { buildSimpleBlueprint } from "../../__tests__/fixtures/simpleBlueprint";
+import { HeuristicCaseGenerator } from "../../sample/heuristic";
+import { setupPerTestDatabase } from "../../sql/__tests__/perTestDatabase";
+import type { Database } from "../../sql/database";
+import { buildCaseTypeMap } from "../../store";
+import { PostgresCaseStore } from "../store";
+
+const database = setupPerTestDatabase({
+	schema: "migrated",
+	databaseNamePrefix: "volatile_filter_",
+});
+
+const APP = "volatile-app";
+const PROJECT = "volatile-project";
+const CASES = 40;
+
+beforeEach(async () => {
+	await database.pool.query(
+		`INSERT INTO apps (id, owner, project_id, app_name, app_name_lower)
+		VALUES ($1, 'actor', $2, 'Volatile', 'volatile')`,
+		[APP, PROJECT],
+	);
+});
+
+const HOUSEHOLD: CaseType = {
+	name: "household",
+	properties: [{ name: "code", label: proseText("code"), data_type: "text" }],
+};
+const SCHEMAS = buildCaseTypeMap(buildSimpleBlueprint([HOUSEHOLD], APP));
+
+async function seededStore(): Promise<PostgresCaseStore> {
+	const store = new PostgresCaseStore({
+		projectId: PROJECT,
+		actorUserId: "actor",
+		ownerId: "actor",
+		db: database.db as unknown as Kysely<Database>,
+		sampleGenerator: new HeuristicCaseGenerator(),
+	});
+	await store.applySchemaChange({
+		appId: APP,
+		caseType: HOUSEHOLD.name,
+		caseTypeSchemas: SCHEMAS,
+	});
+	for (let index = 0; index < CASES; index += 1)
+		await store.insert({
+			appId: APP,
+			row: {
+				case_type: HOUSEHOLD.name,
+				case_name: `Household ${index}`,
+				properties: { code: String(index) },
+			},
+		});
+	return store;
+}
+
+const RANDOM: Expression = { kind: "call", fn: "random", args: [] };
+const number = (value: number): Expression => term(literal(value));
+
+const base = {
+	appId: APP,
+	caseType: HOUSEHOLD.name,
+	reading: CASEDB_READING,
+	caseTypeSchemas: SCHEMAS,
+};
+
+/** The IDs one read of the list filtered by `predicate` holds, sorted. */
+async function listed(
+	store: PostgresCaseStore,
+	predicate: Expression,
+): Promise<string[]> {
+	const rows = await store.query({ ...base, predicate, limit: CASES + 10 });
+	return rows.map((row) => row.case_id).sort();
+}
+
+describe("a case list filter that draws random()", () => {
+	it("draws once for each case on each read, in [0, 1)", async () => {
+		const store = await seededStore();
+		const all = await listed(store, gt(number(1), number(0)));
+		expect(all).toHaveLength(CASES);
+		// Every draw is below 1 and none below 0.
+		expect(await listed(store, lt(RANDOM, number(1)))).toEqual(all);
+		expect(await listed(store, lt(RANDOM, number(0)))).toEqual([]);
+		// One draw for the whole read keeps all 40 cases or none: the chance a
+		// read of 40 fair draws does is 2 in 2^40, and the chance that five reads
+		// keep the same cases is 2^-160.
+		const reads: string[][] = [];
+		for (let read = 0; read < 5; read += 1) {
+			const kept = await listed(store, gt(RANDOM, number(0.5)));
+			expect(kept.every((id) => all.includes(id))).toBe(true);
+			expect(kept.length).toBeGreaterThan(0);
+			expect(kept.length).toBeLessThan(CASES);
+			reads.push(kept);
+		}
+		expect(new Set(reads.map((kept) => kept.join())).size).toBeGreaterThan(1);
+		// The count is a read of its own and draws again.
+		const counts: number[] = [];
+		for (let read = 0; read < 5; read += 1)
+			counts.push(
+				await store.count({
+					appId: APP,
+					caseType: HOUSEHOLD.name,
+					reading: CASEDB_READING,
+					caseTypeSchemas: SCHEMAS,
+					predicate: gt(RANDOM, number(0.5)),
+				}),
+			);
+		expect(counts.every((count) => count > 0 && count < CASES)).toBe(true);
+	});
+});

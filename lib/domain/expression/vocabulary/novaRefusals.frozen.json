@@ -816,7 +816,6 @@
 		"call:join-chunked",
 		"call:lower-case",
 		"call:normalize-space",
-		"call:random",
 		"call:replace",
 		"call:selected-at",
 		"call:sleep",

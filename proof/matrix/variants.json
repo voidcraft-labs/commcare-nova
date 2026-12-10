@@ -11020,6 +11020,28 @@
 		]
 	},
 	{
+		"id": "hq-case-lists/filter-keeps-a-random-share",
+		"base": "hq-case-lists",
+		"entry": "menus-and-case-lists/detail-filter-value-lifts-into-predicate",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/case_details/short/filter",
+			"value": "random() > 0.5"
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/filter/left/fn",
+				"value": "random"
+			}
+		]
+	},
+	{
 		"id": "hq-case-lists/filter-counts-more-than-one-restored-case",
 		"base": "hq-case-lists",
 		"entry": "menus-and-case-lists/detail-filter-value-lifts-into-predicate",

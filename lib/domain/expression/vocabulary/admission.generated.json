@@ -42,6 +42,7 @@
 			"serverSearch": "never",
 			"calls": "none",
 			"rowPosition": "never",
+			"caseRowDraw": false,
 			"ruleSet": "form"
 		},
 		"cells": {
@@ -135,6 +136,7 @@
 			"serverSearch": "never",
 			"calls": "none",
 			"rowPosition": "never",
+			"caseRowDraw": false,
 			"ruleSet": "form"
 		},
 		"cells": {
@@ -228,6 +230,7 @@
 			"serverSearch": "never",
 			"calls": "none",
 			"rowPosition": "in-scope",
+			"caseRowDraw": false,
 			"ruleSet": "record"
 		},
 		"cells": {
@@ -413,6 +416,7 @@
 			"serverSearch": "never",
 			"calls": "none",
 			"rowPosition": "never",
+			"caseRowDraw": false,
 			"ruleSet": "form"
 		},
 		"cells": {
@@ -509,6 +513,7 @@
 			"serverSearch": "never",
 			"calls": "none",
 			"rowPosition": "never",
+			"caseRowDraw": false,
 			"ruleSet": "record"
 		},
 		"cells": {
@@ -705,6 +710,7 @@
 			"serverSearch": "never",
 			"calls": "operation",
 			"rowPosition": "in-scope",
+			"caseRowDraw": false,
 			"ruleSet": "record"
 		},
 		"cells": {
@@ -887,6 +893,7 @@
 			"serverSearch": "never",
 			"calls": "write-value",
 			"rowPosition": "in-scope",
+			"caseRowDraw": false,
 			"ruleSet": "record"
 		},
 		"cells": {
@@ -1075,6 +1082,7 @@
 			"serverSearch": "when-searchable",
 			"calls": "column",
 			"rowPosition": "never",
+			"caseRowDraw": false,
 			"ruleSet": "record"
 		},
 		"cells": {
@@ -1414,6 +1422,7 @@
 			"serverSearch": "when-searchable",
 			"calls": "none",
 			"rowPosition": "never",
+			"caseRowDraw": false,
 			"ruleSet": "record"
 		},
 		"cells": {
@@ -1743,6 +1752,7 @@
 			"serverSearch": "when-searchable",
 			"calls": "none",
 			"rowPosition": "device",
+			"caseRowDraw": true,
 			"ruleSet": "record"
 		},
 		"cells": {
@@ -1850,6 +1860,7 @@
 					"call:number",
 					"call:pi",
 					"call:pow",
+					"call:random",
 					"call:round",
 					"call:sin",
 					"call:sqrt",
@@ -1873,7 +1884,6 @@
 					"call:join-chunked",
 					"call:lower-case",
 					"call:normalize-space",
-					"call:random",
 					"call:replace",
 					"call:selected-at",
 					"call:sleep",
@@ -2076,6 +2086,7 @@
 			"serverSearch": "never",
 			"calls": "none",
 			"rowPosition": "never",
+			"caseRowDraw": false,
 			"ruleSet": "record"
 		},
 		"cells": {
@@ -2255,6 +2266,7 @@
 			"serverSearch": "never",
 			"calls": "worker-search",
 			"rowPosition": "never",
+			"caseRowDraw": false,
 			"ruleSet": "record"
 		},
 		"cells": {
@@ -2439,6 +2451,7 @@
 			"serverSearch": "never",
 			"calls": "none",
 			"rowPosition": "never",
+			"caseRowDraw": false,
 			"ruleSet": "record"
 		},
 		"cells": {
@@ -2623,6 +2636,7 @@
 			"serverSearch": "never",
 			"calls": "none",
 			"rowPosition": "never",
+			"caseRowDraw": false,
 			"ruleSet": "form"
 		},
 		"cells": {
@@ -2717,6 +2731,7 @@
 			"serverSearch": "never",
 			"calls": "none",
 			"rowPosition": "never",
+			"caseRowDraw": false,
 			"ruleSet": "form"
 		},
 		"cells": {
@@ -2811,6 +2826,7 @@
 			"serverSearch": "never",
 			"calls": "worker-search",
 			"rowPosition": "in-scope",
+			"caseRowDraw": false,
 			"ruleSet": "record"
 		},
 		"cells": {
@@ -2994,6 +3010,7 @@
 			"serverSearch": "never",
 			"calls": "worker-search",
 			"rowPosition": "in-scope",
+			"caseRowDraw": false,
 			"ruleSet": "record"
 		},
 		"cells": {
@@ -3176,6 +3193,7 @@
 			"serverSearch": "never",
 			"calls": "worker-search",
 			"rowPosition": "never",
+			"caseRowDraw": false,
 			"ruleSet": "record"
 		},
 		"cells": {
@@ -3357,6 +3375,7 @@
 			"serverSearch": "never",
 			"calls": "none",
 			"rowPosition": "never",
+			"caseRowDraw": false,
 			"ruleSet": "form"
 		},
 		"cells": {
@@ -3451,6 +3470,7 @@
 			"serverSearch": "never",
 			"calls": "worker-search",
 			"rowPosition": "never",
+			"caseRowDraw": false,
 			"ruleSet": "record"
 		},
 		"cells": {
@@ -3629,6 +3649,7 @@
 			"serverSearch": "always",
 			"calls": "worker-search",
 			"rowPosition": "never",
+			"caseRowDraw": false,
 			"ruleSet": "record"
 		},
 		"cells": {
@@ -3808,6 +3829,7 @@
 			"serverSearch": "always",
 			"calls": "server-search",
 			"rowPosition": "never",
+			"caseRowDraw": false,
 			"ruleSet": "record"
 		},
 		"cells": {

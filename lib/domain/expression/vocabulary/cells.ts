@@ -137,6 +137,14 @@ export function siteCallCell(
 	if (facts.ruleSet === "form") return HELD;
 	if (CALL_READINGS[at.calls](row, facts)) return HELD;
 	if (facts.nodeTest && caseRowTest(row)) return HELD;
+	// HQ's case search registers no `random` (`csql-fn:*`), so a filter it reads stays out.
+	if (
+		fn === "random" &&
+		facts.nodeTest &&
+		at.caseRowDraw &&
+		!facts.serverSearch
+	)
+		return HELD;
 	if (facts.shape === "answer-condition") return HELD;
 	if (
 		facts.shape === "case-leaf-text" &&

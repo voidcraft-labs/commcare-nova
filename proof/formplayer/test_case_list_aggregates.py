@@ -134,6 +134,49 @@ def test_hq_keeps_a_case_filter_using_another_restored_types_count(
         assert [(form.unique_id, form.xmlns) for form in saved.get_forms()] == form_ids
 
 
+def test_web_apps_draws_a_random_filter_for_each_case_on_each_load(
+    hq, formplayer_runner, editor_driver, formplayer_documents, evidence,
+):
+    """A list filter of ``random() > 0.5``, saved by HQ's Case List tab, keeps the cases whose own draw passes:
+    Formplayer builds the list on each request (``EntityScreenHelper.java::initEntities``), testing each case of the
+    nodeset with the filter as its predicate, and ``XPathRandomFunc`` draws a fresh value each time it is evaluated.
+    One draw for the whole list would keep all eight cases or none, which eight requests all do with chance
+    (2/256)^8; eight requests that keep the same cases have chance below 256^-7."""
+    from proof.matrix.bases.case_lists import save_list
+
+    document = formplayer_documents["hq-case-lists"]
+    database = casedata.document_case_database(document)
+    sample = next(case for case in database.cases if case.case_type == "patient")
+    patients = tuple(replace(sample, case_id=f"random-patient-{i}") for i in range(8))
+    database = replace(database, cases=patients)
+    every = {case.case_id for case in patients}
+    with webapps_hq.authored_project(document, "A") as project:
+        app = operations.held_app(project.unit, project.app_id)
+        list_view = app.get_module(0).case_details.short
+        author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
+        columns = [column.to_json() for column in list_view.columns]
+        save_list(author, project.app_id, 0, columns=columns, sort_elements=[], filter="random() > 0.5")
+        with project.released(
+            formplayer_runner, driver=editor_driver,
+            saves=((pages.CASE_LIST, project.module_id(0)),), database=database,
+        ) as release, release.run("random-filter"):
+            assert release.doc["modules"][0]["case_details"]["short"]["filter"] == "random() > 0.5"
+            web = apps.web(formplayer_runner, release)
+            loads = []
+            for _ in range(8):
+                top = web.navigate()
+                titles = [command["displayText"] for command in top["commands"]]
+                response = web.navigate([str(titles.index("Patients"))])
+                if screen_kind(response) == "commands":
+                    response = web.navigate([*response["selections"], str(len(response["commands"]) - 1)])
+                assert screen_kind(response) == "entities", response
+                loads.append(sorted(entity["id"] for entity in response.get("entities") or []))
+    evidence("random-filter-loads", {"every": sorted(every), "loads": loads})
+    assert all(set(kept) <= every for kept in loads), loads
+    assert any(0 < len(kept) < len(every) for kept in loads), loads
+    assert len({tuple(kept) for kept in loads}) > 1, loads
+
+
 @pytest.mark.parametrize("screen", ["short", "long"])
 def test_hq_case_list_editor_and_build_with_a_null_column(
     hq, formplayer_documents, editor_driver, evidence, screen,
