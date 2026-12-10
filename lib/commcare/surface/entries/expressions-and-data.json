@@ -988,11 +988,11 @@
 		"id": "expressions-and-data/search-input-results-read-in-the-search-results-detail",
 		"area": "expressions-and-data",
 		"section": "Secondary instances",
-		"item": "`search-input:results[:…]` read in the search results detail of a search that is not inline",
+		"item": "`search-input:results[:…]` read on a menu whose search is not inline, in a slot of the search results detail (a column, sort, list action, callout, or a detail tab's condition, rows or nodeset filter), or in a menu slot outside the walked reads of `search-input-results-read-before-a-search-loads-it` and `search-input-results-read-in-a-menu-s-display-condition-or-badge`: a search filter's own rows, a menu with no search of its own, or an instance other than `search-input:results`",
 		"surfaceKeys": ["instance-scheme:search-input"],
 		"valueClass": "results-detail",
 		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: a typed search-input reference (typed expression model); step 7: Nova projects one case list onto both the module's list and its search results detail (`compiler.ts`)",
+		"dispositionCell": "**HELD-NEW**: a typed search-input reference (typed expression model); step 7: Nova projects one case list onto both the module's list and its search results detail (`compiler.ts`). A read outside the search results detail that no walk has decided stays here until one does: a search filter's own rows, a menu with no search of its own, a child menu's slots, or a Search's answers under another instance name (`surfaceUses.ts::beforeASearchClass`).",
 		"subject": "data-sources",
 		"owner": "case-list-and-detail",
 		"platforms": {
@@ -1008,6 +1008,58 @@
 		},
 		"emission": {
 			"cell": "path",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "expressions-and-data/search-input-results-read-before-a-search-loads-it",
+		"area": "expressions-and-data",
+		"section": "Secondary instances",
+		"item": "`search-input:results` read, on a menu whose own search is not inline, in a slot CommCare reads before a search has loaded the answers: the case list filter, the search button's display condition or the form context line",
+		"surfaceKeys": ["instance-scheme:search-input"],
+		"valueClass": "case-list-before-a-search",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: broken at runtime. No detail of the search holds these slots: the search results details are copies of the case list's two details (`models/modules.py::Module.search_detail`, `details.py::DetailContributor.build_detail`), while HQ writes the filter into the menu's own case list (`entries.py::EntriesHelper.get_filter_xpath`), the button's condition into the case list's search action alone (`details.py::DetailContributor._get_relevant_expression`), and the context line into its own detail (`details.py::DetailContributor._get_persistent_case_context_detail`). CommCare reads each where no search has loaded the answers. The filter stops the case list on Web Apps and Android, and on Web Apps it stops the case chosen after a search as well; the button's condition stops the case list on Web Apps and the app on Android; the context line stops opening the chosen case on Web Apps, and on Android it shows the worker an error, opens the form and stops its save, so the device keeps no record of it (`proof/webapps/test_search.py::test_formplayer_reads_search_answers_outside_the_results_detail`, `proof/android/test_case_lists.py::test_android_reads_search_answers_outside_the_results_detail`). A detail tab's nodeset filter, which the reader holds as the same slot as the case list filter, is copied into the search results detail and stays in that entry's class.",
+		"subject": "data-sources",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "Web Apps and Android can't use the case list or its form with this read, because no search has loaded the answers here."
+			}
+		],
+		"platforms": {
+			"kind": "none",
+			"cell": "—"
+		},
+		"emission": {
+			"cell": "—",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "expressions-and-data/search-input-results-read-in-a-menu-s-display-condition-or-badge",
+		"area": "expressions-and-data",
+		"section": "Secondary instances",
+		"item": "`search-input:results` read in a menu's display condition or badge, on a menu whose own search is not inline",
+		"surfaceKeys": ["instance-scheme:search-input"],
+		"valueClass": "menu-display-before-a-search",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: broken at runtime. CommCare reads both as it lists the app's menus, before any search has loaded the answers (`suite_xml/sections/menus.py::MenuContributor._generate_menu`; Core's `MenuLoader.getMenuDisplayables`). Web Apps stops at the read and shows none of the app's menus (`proof/webapps/test_search.py::test_formplayer_reads_search_answers_outside_the_results_detail`). On Android a display condition stops the menu loader, which lists no menu and shows the worker the error, and a badge shows the worker the error once it settles, whose dismissal closes the menu (`MenuAdapter.setupBadgeView`, `UserfacingErrorHandling.createErrorDialog`; `proof/android/test_case_lists.py::test_android_reads_search_answers_outside_the_results_detail`, walked from the app's first menu).",
+		"subject": "data-sources",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "Web Apps and Android can't show the app's menus with this read, because no search has loaded the answers when they list them."
+			}
+		],
+		"platforms": {
+			"kind": "none",
+			"cell": "—"
+		},
+		"emission": {
+			"cell": "—",
 			"markers": []
 		},
 		"gates": []

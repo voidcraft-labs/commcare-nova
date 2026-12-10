@@ -152,7 +152,9 @@ export const FINDING_COPY: Readonly<
 		Partial<Record<Exclude<FindingStanding, "fix-in-hq">, string>>
 	>
 > = {
-	"advanced-forms": {},
+	"advanced-forms": {
+		"not-yet": "This Advanced form is set up in a way Nova can't hold yet.",
+	},
 	"advanced-menus": {
 		"not-yet":
 			"This advanced menu is set up in a way Nova would change when it publishes, so Nova can't hold it yet.",
@@ -607,6 +609,12 @@ export const FIX_IN_HQ_ENTRY_SENTENCES: Readonly<Record<string, string>> = {
 		"This repeat creates a case link with a name Web Apps cannot save and Android cannot read. In CommCare HQ, you can use ordinary letters, digits or underscores for the link name.",
 	"forms-and-case-writes/index-identifier-outside-an-xml-element-name":
 		"Web Apps can't open this form because of the case link's name, and older supported Android versions can't read the link. This happens even when the case is never opened, because CommCare HQ adds the link to the form either way. In CommCare HQ, you can choose a link name that starts with an ASCII letter or underscore and uses only those characters and digits.",
+	"expressions-and-data/search-input-results-read-before-a-search-loads-it":
+		"This reads the worker's Search answers in a place CommCare reads before it has loaded them. In Web Apps the case list or the chosen case stops. On Android the case list doesn't load, or the worker sees an error and the form can't be saved. In CommCare HQ, you can read the answers in the search results instead, such as in a calculated column, or remove the read.",
+	"expressions-and-data/search-input-results-read-in-a-menu-s-display-condition-or-badge":
+		"This menu's display condition or badge reads the worker's Search answers, which CommCare hasn't loaded when it lists the app's menus. Web Apps shows none of the app's menus, and Android shows the worker an error in place of them. In CommCare HQ, you can remove the read from the condition or badge, or read the answers in the search results instead.",
+	"forms-and-case-writes/load-index-name-no-worker-runs-in-the-list-filter":
+		"Web Apps and Android can't use the case list this form chooses its case from, because of the case link name it follows. CommCare reads the name as part of that list's filter, and with this name the app doesn't install or the list doesn't load: the name is blank, holds characters CommCare can't read there, or is a star (*), a path or an attribute (@). In CommCare HQ, you can choose a link name that starts with a letter or underscore and uses only letters, digits or underscores, such as parent.",
 	"forms-and-case-writes/update-key-holding-a-non-ascii-core-name-character":
 		"Neither Web Apps nor older supported Android versions can use this case property name here. Web Apps can't save a form that writes a property name with letters outside ASCII. Older supported Android versions can't read some of this name's letters, and Web Apps can't either when the form only loads or reads the property. In CommCare HQ, you can choose a name made of unaccented letters, digits, underscores or hyphens. If existing cases use this property, you can move their values before switching the form to the new name.",
 	"forms-and-case-writes/basic-update-key-with-a-roman-numeral":
@@ -648,6 +656,8 @@ const NOT_YET_ENTRY_SENTENCES: Readonly<Record<string, string>> = {
 		"This change needs a link that identifies one destination case. In CommCare HQ, you can declare one destination case type for each link in the case-opening form. If the path can still reach more than one case of that type, select the destination case directly.",
 	"forms-and-case-writes/loadupdateaction-case-properties-key-with-on-a-load-with-no-case":
 		"This change saves through a link that starts at the worker’s own record, uses a link name Nova can’t write yet, or reaches a record CommCare keeps for case claims or case ownership. In CommCare HQ, you can save the change from the selected case that holds the link, or select the destination record directly.",
+	"forms-and-case-writes/load-index-name-a-worker-runs-that-nova-does-not-hold":
+		"This form chooses its case through a case link name Nova can't hold yet. If you'd like to bring the app in now, you can choose a link name in CommCare HQ made of letters, digits or underscores that Web Apps and Android both read, such as parent.",
 	"menus-and-case-lists/lookup-extra-with-a-fixed-integer-sum":
 		"This case list sends a saved calculation to its Android companion. Depending on how Android is set up, the companion receives the calculation as written or its result. Nova can't hold both behaviors yet.",
 };

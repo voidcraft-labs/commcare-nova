@@ -4172,6 +4172,127 @@ only action the editor links a load to (``advanced/actions.js``, the load's ``su
 action is ``forms-and-case-writes/case-index-tag-naming-no-action``'s, which HQ's build refuses."""
 
 
+_UNREAD = object()
+
+
+def _ascii_names(text):
+    """``text`` with each name Formplayer's lexer reads that holds a letter outside ASCII written as the ASCII name
+    ``n``, so this port of Core's lexer (which reads only ASCII) reads its tokens: a name starts at a character the
+    worker table holds as a name's first and runs over the characters it holds in a name. None where a character
+    outside every name is not ASCII, which Core's lexer refuses (its operators and punctuation are all ASCII), and
+    ``_UNREAD`` for a text with a quote mark, whose strings this does not read."""
+    if "'" in text or '"' in text:
+        return _UNREAD
+    web = _worker_name_ranges()[0]
+
+    def holds(character, ranges):
+        code = ord(character)
+        return any(low <= code <= high for low, high in zip(ranges[::2], ranges[1::2]))
+
+    spelled, i = [], 0
+    while i < len(text):
+        if holds(text[i], web["initial"]):
+            end = i + 1
+            while end < len(text) and (holds(text[end], web["initial"]) or holds(text[end], web["continuationOnly"])):
+                end += 1
+            run = text[i:end]
+            spelled.append(run if run.isascii() else "n")
+            i = end
+        elif text[i].isascii():
+            spelled.append(text[i])
+            i += 1
+        else:
+            return None
+    return "".join(spelled)
+
+
+def _load_index_filter(name):
+    """What the workers do with the list filter HQ's build writes for a chosen load's index name,
+    ``instance('casedb')/casedb/case[…][index/<name>=…]`` (``entries.py::EntriesHelper.get_parent_filter_by_ref_id``
+    writes the name as stored): ``fails`` where no worker runs it, ``runs`` for every other filter, None where this
+    port does not read the name. Each failing class is one both workers were walked over
+    (``proof/formplayer/test_advanced_index_unicode.py``): a filter that does not parse, a blank name included (Core
+    parses it while it reads the suite, ``EntityDatum``, ``XPathReference.getPathExpr``, so neither worker installs
+    the app); ``index/*`` (Core's case index lookup takes the step by its name, which a wildcard has none of,
+    ``CaseInstanceTreeElement.translateFilterExpr``); a path past an index or to an attribute of the index element
+    (no case holds the node, and the list stops there, ``XPathPathExpr.eval``). Both workers list cases for one
+    index name with Core's whitespace around it, a predicate on it and an ``or`` beside it, and no walk shows a
+    worker stopping on any other filter that parses. Android at the supported floor reads no name Formplayer's lexer
+    does not."""
+    if _worker_name_acceptance(name.strip(" \n\t\f\r"))[0]:
+        return "runs"
+    spelled = _ascii_names(name)
+    if spelled is None:
+        return "fails"
+    if spelled is _UNREAD:
+        return None
+    built = core_xpath_tree(
+        f"instance('casedb')/casedb/case[index/{spelled}=instance('commcaresession')/session/data/case_id]"
+    )
+    if built is None:
+        return "fails"
+    match built:
+        case ("path", "SLASH", ("call", "instance", (("str", "casedb"),)), (_, ("step", "child", "case", (where,)))):
+            pass
+        case _:
+            return "runs"
+    match where:
+        case ("EQ", ("path", None, None, (("step", "child", "index", ()), *rest)), _) if rest:
+            pass
+        case _:
+            return "runs"
+
+    def named(step, axes=("child",)):
+        return step[1] in axes and not step[3] and "*" not in step[2] and not step[2].endswith("()")
+
+    if len(rest) > 1:
+        return "fails" if all(named(step) for step in rest) else "runs"
+    step, = rest
+    if step == ("step", "child", "*", ()) or named(step, ("attribute",)):
+        return "fails"
+    return "runs"
+
+
+def _load_index_name_reading(action, loads):
+    """How the workers run the list filter HQ's build writes for a chosen load's index name (``_load_index_filter``):
+    ``held`` for a name both lexers read as one XML name, ``runs`` or ``fails`` as the filter does, and None for a load
+    that is no chosen load indexed to the load before it, a stored ``reference_id`` that is no text, and a name this
+    port does not read."""
+    if not _is_load(action, loads) or not _indices(action, loads) or _auto_selected(action):
+        return None
+    position = next(i for i, load in enumerate(loads) if load is action)
+    if position == 0 or action["case_index"].get("tag") != loads[position - 1].get("case_tag"):
+        return None
+    name = action["case_index"].get("reference_id", "parent")
+    if not isinstance(name, str):
+        return None
+    web, android = _worker_name_acceptance(name)
+    if web and android and _index_is_xml_name(name):
+        return "held"
+    return _load_index_filter(name)
+
+
+def _load_index_name_class(reading):
+    def test(at, form, loads, opens, action, index):
+        return _load_index_name_reading(action, loads) == reading
+
+    return test
+
+
+load_index_name_fails = _advanced_reader(_load_index_name_class("fails"))
+load_index_name_fails.__doc__ = """
+``forms-and-case-writes/load-index-name-no-worker-runs-in-the-list-filter``: a chosen load's
+``case_index.reference_id`` whose list filter ``[index/<name>=…]`` no worker runs (``_load_index_filter``): a filter
+that does not parse, a blank name included, ``*``, a path past an index, or an attribute of the index element."""
+
+load_index_name_runs = _advanced_reader(_load_index_name_class("runs"))
+load_index_name_runs.__doc__ = """
+``forms-and-case-writes/load-index-name-a-worker-runs-that-nova-does-not-hold``: a chosen load's
+``case_index.reference_id`` Nova does not hold whose list filter is not one no worker runs (``_load_index_filter``):
+one name Formplayer's lexer reads that Nova does not hold (a letter only its table holds, or no XML name), with or
+without whitespace around it, or a filter that parses as more than one name, such as a predicate or an operator."""
+
+
 def _open_action_slash_key(at, form, loads, opens, action, index):
     if _is_load(action, loads):
         return False
@@ -10348,6 +10469,67 @@ def legacy_after_query(use, manifest):
     while node is not None and _local(node) not in ("entry", "detail", "remote-request"):
         node = node.getparent()
     return node is not None and _local(node) in ("entry", "detail")
+
+
+def _search_answers_read_outside_the_results(use, slots):
+    """Whether a use of a Search's answers (``search-input:<id>``) reads ``search-input:results`` in one of ``slots``
+    (each ``(the slot's key, whether the use's place is that slot)``) on a menu whose own search is not inline: the
+    circumstance both workers were walked over (``proof/webapps/test_search.py``,
+    ``proof/android/test_case_lists.py``, ``test_*_reads_search_answers_outside_the_results_detail``). A menu offers
+    a search where its search has a field or a default (``util.py::module_offers_search``). None where the records
+    hold no parse of the use's expression. A suite's declaration of the instance is no read in these slots: the
+    class is decided where the app JSON holds the read, and Nova writes no such read (the results-detail entry it
+    sat under before was one Nova does not hold)."""
+    document, read = _instance_reads(use)
+    if document is None or document.kind != "app":
+        return False
+    if read is None:
+        return None
+    if "search-input:results" not in read:
+        return False
+    at = use.at
+    module = at.nearest(*MODULES)
+    config = module.get("search_config") if module is not None else None
+    if not isinstance(config, dict) or config.get("inline_search") is True:
+        return False
+    if not (config.get("properties") or config.get("default_properties")):
+        return False
+    return any(at.key == key and place(at, module) for key, place in slots)
+
+
+def _case_list_filter_of(at, module):
+    """Whether ``at`` is the filter of the menu's own case list, its short detail's, the one HQ's build writes
+    (``entries.py::EntriesHelper.get_filter_xpath``)."""
+    pair = module.get("case_details")
+    return isinstance(pair, dict) and pair.get("short") is at.owner
+
+
+def search_answers_read_before_a_search(use, manifest):
+    """``expressions-and-data/search-input-results-read-before-a-search-loads-it``: a read of ``search-input:results``
+    (``_search_answers_read_outside_the_results``) in the case list's filter, the search button's display condition
+    or the form context line. No detail of the search holds these: the search results details copy the case list's
+    two details (``models/modules.py::Module.search_detail``), while HQ writes the filter into the menu's own case
+    list (``entries.py::EntriesHelper.get_filter_xpath``), the button's condition into the case list's search
+    action alone (``details.py::DetailContributor._get_relevant_expression``) and the context line into its own
+    detail (``_get_persistent_case_context_detail``), and CommCare reads each before a search has loaded the
+    answers. A detail tab's nodeset filter is copied into the search results detail and is no use of this class."""
+    return _search_answers_read_outside_the_results(use, (
+        ("filter", _case_list_filter_of),
+        ("search_button_display_condition", lambda at, module: at.nearest("CaseSearch") is not None),
+        ("persistent_case_context_xml", lambda at, module: at.nearest("Detail") is not None),
+    ))
+
+
+def search_answers_read_in_a_menu_display(use, manifest):
+    """``expressions-and-data/search-input-results-read-in-a-menu-s-display-condition-or-badge``: a read of
+    ``search-input:results`` (``_search_answers_read_outside_the_results``) in a menu's display condition or its
+    badge (a ``CustomIcon`` whose form is ``badge``), which HQ writes on the menu
+    (``suite_xml/sections/menus.py::MenuContributor._generate_menu``) and CommCare reads as it lists the app's menus,
+    before any search has loaded the answers (``MenuLoader.getMenuDisplayables``)."""
+    return _search_answers_read_outside_the_results(use, (
+        ("module_filter", lambda at, module: at.owner is module),
+        ("xpath", lambda at, module: at.nearest("CustomIcon") is not None and at.owner.get("form") == "badge"),
+    ))
 
 
 def runtime_query_structure(use, manifest):
@@ -18408,6 +18590,8 @@ VALUE_CLASSES = {
     "forms-and-case-writes/loadupdateaction-case-index-tag-naming-a-load-other-than-the-one": (
         tag_names_other_than_previous_load
     ),
+    "forms-and-case-writes/load-index-name-no-worker-runs-in-the-list-filter": load_index_name_fails,
+    "forms-and-case-writes/load-index-name-a-worker-runs-that-nova-does-not-hold": load_index_name_runs,
     "forms-and-case-writes/advancedopencaseaction-case-properties-key-with-parent-p": open_action_slash_key,
     "forms-and-case-writes/a-write-of-the-worker-s-record-to-a-key-no-worker-property-takes": worker_record_key,
     "forms-and-case-writes/two-or-more-open-actions-whose-repeat-context-is-one-repeat": shared_block_in_repeat,
@@ -18641,6 +18825,10 @@ VALUE_CLASSES = {
         non_inline_search_form("search-input")
     ),
     "expressions-and-data/legacy-search-input-read-after-the-query-in-the-results-detail": legacy_after_query,
+    "expressions-and-data/search-input-results-read-before-a-search-loads-it": search_answers_read_before_a_search,
+    "expressions-and-data/search-input-results-read-in-a-menu-s-display-condition-or-badge": (
+        search_answers_read_in_a_menu_display
+    ),
     "expressions-and-data/commtrack-locations-hierarchical": hierarchical_locations,
     "case-search/instance-name-containing-casedb-ledgerdb-fixture-or-session": _scope_reader(
         ("CaseSearch",), lambda at, config: any(part in (config.get("instance_name") or "") for part in ("casedb", "ledgerdb", "fixture", "session"))

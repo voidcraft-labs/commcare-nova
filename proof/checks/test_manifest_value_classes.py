@@ -4373,6 +4373,8 @@ def _search_and_menus():
     module_input = ("instance-scheme:search-input", "/modules/0/module_filter")
     search_input = "instance('search-input:results')/input/field"
     legacy_input = "instance('search-input')/input/field"
+    # A search with a field, on its own screen: one HQ offers (``util.py::module_offers_search``).
+    searched = {"doc_type": "CaseSearch", "properties": [_prompt("village")]}
     return {
         # Case search
         "case-search/a-server-order-naming-a-property-nova-reserves": (
@@ -7145,6 +7147,81 @@ def _search_and_menus():
             ),
             accepted("app", read_in_slot(f"count({legacy_input}) > 0"), *module_input, readings=True),
         ),
+        # On a menu whose own search runs on its own screen, the case list's filter, the search button's condition
+        # and the form context line read the answers before a search loads them; a column and a detail tab's
+        # nodeset filter are in the search results detail, and a menu that offers no search or an inline one is
+        # not the walked circumstance.
+        "expressions-and-data/search-input-results-read-before-a-search-loads-it": (
+            refused(
+                "app", _app([_detail_module(short={"filter": f"village = {search_input}[@name = 'village']"},
+                                            search_config=searched)]),
+                "instance-scheme:search-input", f"{short}/filter", readings=True,
+            ),
+            refused(
+                "app", _app([_detail_module(search_config={
+                    **searched, "search_button_display_condition": f"count({search_input}) = 0",
+                })]),
+                "instance-scheme:search-input", f"{config}/search_button_display_condition", readings=True,
+            ),
+            refused(
+                "app", _app([_detail_module(short=lined(f"concat(name, count({search_input}))"),
+                                            search_config=searched)]),
+                "instance-scheme:search-input", f"{short}/persistent_case_context_xml", readings=True,
+            ),
+            accepted(
+                "app", _app([_detail_module(short={"filter": f"village = {search_input}[@name = 'village']"},
+                                            search_config={**searched, "inline_search": True})]),
+                "instance-scheme:search-input", f"{short}/filter", readings=True,
+            ),
+            accepted(
+                "app", _app([_detail_module(short={"filter": f"village = {search_input}[@name = 'village']"})]),
+                "instance-scheme:search-input", f"{short}/filter", readings=True,
+            ),
+            accepted(
+                "app", _app([_detail_module(columns=[_column(f"count({search_input})", useXpathExpression=True)],
+                                            search_config=searched)]),
+                "instance-scheme:search-input", f"{short}/columns/0/field", readings=True,
+            ),
+            accepted(
+                "app", _app([_detail_module(
+                    long_columns=[_column(), _column("village")], search_config=searched,
+                    long={"tabs": [tab(0), tab(1, has_nodeset=True, nodeset_case_type="patient",
+                                                nodeset_filter=f"village = {search_input}[@name = 'village']")]},
+                )]),
+                "instance-scheme:search-input", f"{long_}/tabs/1/nodeset_filter", readings=True,
+            ),
+            accepted("app", _app([_module(module_filter=f"count({search_input}) = 0", search_config=searched)]),
+                     *module_input, readings=True),
+            accepted(
+                "app", _app([_detail_module(short={"filter": f"count({legacy_input}) = 0"}, search_config=searched)]),
+                "instance-scheme:search-input", f"{short}/filter", readings=True,
+            ),
+            # A suite's declaration of the instance is no read in these slots.
+            accepted("suite", INPUTS_SUITE, "instance-scheme:search-input", "entry[1]/instance[1]/@id"),
+        ),
+        # A menu's display condition and badge are read as the app's menus are listed, before any search.
+        "expressions-and-data/search-input-results-read-in-a-menu-s-display-condition-or-badge": (
+            refused("app", _app([_module(module_filter=f"count({search_input}) = 0", search_config=searched)]),
+                    *module_input, readings=True),
+            refused(
+                "app", _app([_module(search_config=searched, custom_icons=[
+                    {"doc_type": "CustomIcon", "form": "badge", "text": {}, "xpath": f"count({search_input})"},
+                ])]),
+                "instance-scheme:search-input", "/modules/0/custom_icons/0/xpath", readings=True,
+            ),
+            accepted("app", read_in_slot(f"count({search_input}) = 0"), *module_input, readings=True),
+            accepted(
+                "app", _app([_module(module_filter=f"count({search_input}) = 0",
+                                     search_config={**searched, "inline_search": True})]),
+                *module_input, readings=True,
+            ),
+            accepted(
+                "app", _app([_detail_module(short={"filter": f"village = {search_input}[@name = 'village']"},
+                                            search_config=searched)]),
+                "instance-scheme:search-input", f"{short}/filter", readings=True,
+            ),
+            accepted("suite", INPUTS_SUITE, "instance-scheme:search-input", "entry[1]/instance[1]/@id"),
+        ),
         "expressions-and-data/a-media-reference-with-no-file-on-a-slot-android-s-install": (
             # With the verification on: a reference whose file the local archive lacks, and one it holds.
             refused(
@@ -9097,6 +9174,8 @@ def _held_new():
         index = _index("load_household_0", reference_id=identifier)
         return _advanced_app([household, _load("load_patient_1", case_index=index)])
 
+    load_reference = f"{loads}/1/case_index/reference_id"
+
     def search(**prompt):
         return _app([_search_module(properties=[_prompt(**prompt)])])
 
@@ -9410,6 +9489,42 @@ def _held_new():
             accepted("app", opened("µprobe"), reference, f"{opens}/0/case_indices/0/reference_id"),
             accepted("app", opened("my-parent"), reference, f"{opens}/0/case_indices/0/reference_id"),
             accepted("app", load_indexed("mét·rique"), reference, f"{loads}/1/case_index/reference_id"),
+        ),
+        # A chosen load's name reaches only its list filter, ``[index/<name>=…]``, so what the name does is what
+        # that filter does: no worker runs one that does not parse, ``index/*``, a path past an index, or an
+        # attribute of the index element; every other filter lists cases.
+        "forms-and-case-writes/load-index-name-no-worker-runs-in-the-list-filter": (
+            refused("app", load_indexed("me\u0301trique"), reference, load_reference),
+            refused("app", load_indexed("mét·rique"), reference, load_reference),
+            refused("app", load_indexed("1parent"), reference, load_reference),
+            refused("app", load_indexed(""), reference, load_reference),
+            refused("app", load_indexed("my parent"), reference, load_reference),
+            refused("app", load_indexed("*"), reference, load_reference),
+            refused("app", load_indexed("my/parent"), reference, load_reference),
+            refused("app", load_indexed("@relationship"), reference, load_reference),
+            accepted("app", load_indexed("my-parent"), reference, load_reference),
+            accepted("app", load_indexed("métrique"), reference, load_reference),
+            accepted("app", load_indexed("აprobe"), reference, load_reference),
+            accepted("app", load_indexed("parent "), reference, load_reference),
+            accepted("app", load_indexed("parent[1]"), reference, load_reference),
+            accepted("app", load_indexed("parent or true()"), reference, load_reference),
+            accepted("app", opened("me\u0301trique"), reference, f"{opens}/0/case_indices/0/reference_id"),
+        ),
+        "forms-and-case-writes/load-index-name-a-worker-runs-that-nova-does-not-hold": (
+            refused("app", load_indexed("აprobe"), reference, load_reference),
+            refused("app", load_indexed("ʰparent"), reference, load_reference),
+            refused("app", load_indexed("parent "), reference, load_reference),
+            refused("app", load_indexed(" ʰparent"), reference, load_reference),
+            refused("app", load_indexed("parent[1]"), reference, load_reference),
+            refused("app", load_indexed("parent or true()"), reference, load_reference),
+            accepted("app", load_indexed("my-parent"), reference, load_reference),
+            accepted("app", load_indexed("Ωprobe"), reference, load_reference),
+            accepted("app", load_indexed("1parent"), reference, load_reference),
+            accepted("app", load_indexed("me\u0301trique"), reference, load_reference),
+            accepted("app", load_indexed("*"), reference, load_reference),
+            accepted("app", load_indexed("my/parent"), reference, load_reference),
+            accepted("app", load_indexed("@relationship"), reference, load_reference),
+            accepted("app", opened("აprobe", index_tag="open_other"), reference, f"{opens}/0/case_indices/0/reference_id"),
         ),
         "case-search/prompt-key-outside-nova-s-name-grammar": (
             # HQ's build writes the label under the name, stripped and on one line of the app strings, and

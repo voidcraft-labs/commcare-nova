@@ -201,6 +201,164 @@ def test_web_only_georgian_advanced_connection_resolves_the_signed_worker_route(
             evidence("web-only-georgian-index", {"selected": witness, "form": form["title"]})
 
 
+# A load's ``case_index.reference_id`` reaches no form: HQ's build writes it only in the list's filter,
+# ``[index/<name>=<the previous load's case>]`` (``entries.py::EntriesHelper.get_parent_filter_by_ref_id``, which
+# writes the name as stored, a blank or padded name included), and Core parses that filter when it reads the suite,
+# before any menu shows (``EntityDatum``'s constructor, ``XPathReference.getPathExpr``). So what a name does is what
+# the filter it makes does. A filter that cannot parse stops the install on both workers. One that parses as
+# ``index/*`` stops the list on both: Core's case index lookup reads the step's name, which a wildcard has none of
+# (``CaseInstanceTreeElement.translateFilterExpr``). A filter whose path goes past an index, or to an attribute of
+# the index element, names a node no case holds, and the list stops there (``XPathPathExpr.eval``,
+# ``hasTemplatePath``). A filter that names one index, with spaces around the name or a predicate on it, lists the
+# chosen case's linked cases (the lexer skips the spaces; a step with a predicate is evaluated case by case), and a
+# filter that is an ``or`` of the index and a comparison lists every case the comparison or the index admits.
+LOAD_INDEX_NAMES = (
+    pytest.param("me\u0301trique", "install-stops", id="decomposed-accent"),
+    pytest.param("1parent", "install-stops", id="digit-first"),
+    pytest.param("", "install-stops", id="blank"),
+    pytest.param("*", "lookup-stops", id="any-connection"),
+    pytest.param("my/parent", "list-stops", id="longer-path"),
+    pytest.param("@relationship", "list-stops", id="index-attribute"),
+    pytest.param("parent ", "lists-linked", id="padded"),
+    pytest.param("parent[1]", "lists-linked", id="predicate"),
+    pytest.param("parent or true()", "lists-every-linked", id="or-operator"),
+)
+LINKED_REQUISITION = "linked-requisition"
+OTHER_REQUISITION = "other-requisition"
+# Each clinic's requisition, linked to it by ``parent``.
+REQUISITION_OF = {PARENT: LINKED_REQUISITION, "other-clinic": OTHER_REQUISITION}
+WILDCARD_LOOKUP = 'Cannot read field "name" because "matchingExpr.steps[1].name" is null'
+NOT_A_NODE = "which is not a valid question or value"
+
+
+def _stopped_at(name):
+    """The words Core's message names the node a list stopped at with."""
+    return f"Logic references index/{name}"
+
+
+def _listed(outcome, chosen):
+    """The requisitions a list that runs shows after ``chosen``'s clinic."""
+    return [REQUISITION_OF[chosen]] if outcome == "lists-linked" else sorted(REQUISITION_OF.values())
+
+
+def _load_index_app(state, name, *, web_apps):
+    app_id = publish_hq_app(state, ADVANCED_APP)
+    app = operations.held_app(state, app_id)
+    app.cloudcare_enabled = web_apps
+    receive = app.modules[1].forms[2]
+    assert receive.actions.load_update_cases[-1].case_index.tag == "load_clinic0"
+    receive.actions.load_update_cases[-1].case_index.reference_id = name
+    app.save()
+    return app_id
+
+
+def _load_index_database():
+    return _worker_database(
+        _worker_case(PARENT, "clinic", "Selected clinic"),
+        _worker_case("other-clinic", "clinic", "Other clinic"),
+        _worker_case(LINKED_REQUISITION, "requisition", "Linked requisition",
+                     indices=(("parent", "clinic", PARENT, "child"),)),
+        _worker_case(OTHER_REQUISITION, "requisition", "Other requisition",
+                     indices=(("parent", "clinic", "other-clinic", "child"),)),
+    )
+
+
+@pytest.mark.reader("formplayer")
+@pytest.mark.parametrize(("name", "outcome"), LOAD_INDEX_NAMES)
+def test_formplayer_runs_a_load_index_name_as_its_list_filter_does(
+    hq, formplayer_runner, evidence, name, outcome,
+):
+    from proof.formplayer.webapps import FormplayerRefused
+
+    with hq_check(Configuration(privileges={"CHILD_CASES", "CLOUDCARE"})) as (state, _):
+        app_id = _load_index_app(state, name, web_apps=True)
+        with serve(
+            state, None, app_id, runner=formplayer_runner, database=_load_index_database(), platforms={"web-apps"},
+        ) as served, served.run("load-index-name"):
+            web = apps.web(formplayer_runner, served)
+            try:
+                home = web.navigate()
+            except FormplayerRefused as refused:
+                home = {"status": "error", "exception": refused.exchange.response.body.decode("utf-8", "replace")}
+            if outcome == "install-stops":
+                failure = home.get("exception") or ""
+                evidence("load-index-name-stops-the-install", {"name": name, "reply": home})
+                assert screen_kind(home) != "commands", home
+                assert "Parse error in XPath path" in failure, home
+                assert f"[index/{name}=" in failure, home
+                return
+            menu = _open_command(web, home, "Manage Supply Points")
+            clinic = _open_command(web, menu, "Receive Requisition")
+            assert screen_kind(clinic) == "entities", clinic
+            requisition = web.navigate([*map(str, clinic["selections"]), PARENT])
+            evidence("load-index-name-list", {"name": name, "reply": requisition})
+            if outcome.startswith("lists"):
+                assert screen_kind(requisition) == "entities", requisition
+                assert sorted(row["id"] for row in requisition["entities"]) == _listed(outcome, PARENT), requisition
+                return
+            assert requisition.get("status") == "error", requisition
+            failure = requisition.get("exception", "")
+            if outcome == "lookup-stops":
+                assert WILDCARD_LOOKUP in failure, requisition
+            else:
+                assert _stopped_at(name) in failure and NOT_A_NODE in failure, requisition
+
+
+@pytest.mark.reader("android")
+@pytest.mark.parametrize(("name", "outcome"), LOAD_INDEX_NAMES)
+def test_installed_android_runs_a_load_index_name_as_its_list_filter_does(hq, evidence, name, outcome):
+    from proof.android import observe
+    from proof.android.client import AndroidReaderError
+    from proof.observe.record import Blobs
+
+    with hq_check(Configuration(privileges={"CHILD_CASES"})) as (state, _):
+        app_id = _load_index_app(state, name, web_apps=False)
+        with serve(state, None, app_id, database=_load_index_database(), platforms={"android"}) as served:
+            archive = observe.release_archive(served)
+            blobs = Blobs()
+            try:
+                result = observe.app(
+                    served, blobs, label="load-index-name", archive=archive, commands=["m1-f2"],
+                    installation_languages=("en",), install_diagnostics=True,
+                )
+            except AndroidReaderError as stopped:
+                # The device's list loader runs off the main thread, and a failure there ends the reader's JVM.
+                evidence("load-index-name-android-stopped", {"name": name, "error": str(stopped)[-4000:]})
+                assert outcome == "lookup-stops", stopped
+                assert "Loading entities failed" in str(stopped), stopped
+                assert WILDCARD_LOOKUP in str(stopped), stopped
+                return
+            observed = blobs.get_json(result["answer"])
+            evidence("load-index-name-android", {
+                "name": name, "install": observed.get("install"), "invalidResource": observed.get("invalidResource"),
+                "walk": observed.get("walks", {}).get("m1-f2"),
+            })
+            assert outcome != "lookup-stops", observed
+            if outcome != "install-stops":
+                assert observed["install"] == "Installed", observed
+                steps = observed["walks"]["m1-f2"]["steps"]
+            if outcome == "list-stops":
+                alerts = [step["alert"] for step in steps if step.get("alert")]
+                assert any(
+                    alert["title"] == "List failed to load" and _stopped_at(name) in alert["msg"]
+                    and NOT_A_NODE in alert["msg"] for alert in alerts
+                ), alerts
+                return
+            if outcome.startswith("lists"):
+                # The walk chooses the first clinic its list shows, then reads the requisitions listed after it.
+                listed_at = [step for step in steps if step.get("list")][:2]
+                assert not [step for step in listed_at if step.get("alert") or step["list"].get("alert")], steps
+                clinic, requisitions = (step["list"] for step in listed_at)
+                listed = _listed(outcome, clinic["chose"])
+                assert requisitions["count"] == len(listed), requisitions
+                assert requisitions["chose"] in listed, requisitions
+                return
+            assert observed["install"] == "InvalidResource", observed
+            message = observed["invalidResource"]["message"]
+            assert "Parse error in XPath path" in message, observed
+            assert f"[index/{name}=" in message, observed
+
+
 def _advanced_index_producer(state, name, *, web_apps):
     app_id = publish_hq_app(state, ADVANCED_APP)
     app = operations.held_app(state, app_id)

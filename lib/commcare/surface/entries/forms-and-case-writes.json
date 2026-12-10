@@ -6556,6 +6556,66 @@
 		"gates": []
 	},
 	{
+		"id": "forms-and-case-writes/load-index-name-no-worker-runs-in-the-list-filter",
+		"area": "forms-and-case-writes",
+		"section": "Advanced form actions",
+		"item": "`LoadUpdateAction.case_index.reference_id` on a chosen load linked to the load before it whose case list filter, which HQ's build writes as `[index/<reference_id>=…]`, no worker runs: a filter that does not parse (a blank name, one starting with a digit or holding a space, or a character Formplayer's lexer does not read in a name, such as a decomposed accent), `index/*`, a path past an index such as `my/parent`, or an attribute of the index element such as `@relationship`",
+		"surfaceKeys": [
+			"schema:LoadUpdateAction.case_index",
+			"schema:CaseIndex.reference_id"
+		],
+		"valueClass": "load-index-name-no-worker-runs-in-the-list-filter",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: broken at runtime. HQ's build writes the name only into the load's case list filter, as stored, a blank or padded name included (`entries.py::EntriesHelper.get_parent_filter_by_ref_id`), so the name does what that filter does. Core parses the filter while it reads the suite (`EntityDatum`, `XPathReference.getPathExpr`), so a filter that does not parse stops the install on Web Apps and Android. `index/*` stops Core's case index lookup on both, since a wildcard step has no name (`CaseInstanceTreeElement.translateFilterExpr`). A path past an index and an attribute of the index element are read case by case and stop the list on both at a node no case holds (`XPathPathExpr.eval`). Each class was walked on both workers (`proof/formplayer/test_advanced_index_unicode.py::test_formplayer_runs_a_load_index_name_as_its_list_filter_does`, `::test_installed_android_runs_a_load_index_name_as_its_list_filter_does`); the reader decides the class from the filter's parse (`advancedActions.ts::loadIndexFilterStops`).",
+		"subject": "advanced-forms",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "Neither Web Apps nor Android can use this case list: with this link name, the app doesn't install or the list doesn't load."
+			}
+		],
+		"platforms": {
+			"kind": "none",
+			"cell": "—"
+		},
+		"emission": {
+			"cell": "—",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "forms-and-case-writes/load-index-name-a-worker-runs-that-nova-does-not-hold",
+		"area": "forms-and-case-writes",
+		"section": "Advanced form actions",
+		"item": "`LoadUpdateAction.case_index.reference_id` on a chosen load linked to the load before it that Nova does not hold and whose case list filter, `[index/<reference_id>=…]`, is not one no worker runs: one name Formplayer's lexer reads outside the alphabet Nova holds for both workers (a letter only Formplayer's lexer reads, such as `აprobe`, or a name that is no XML name, such as `µparent`), a name with spaces around it, or a filter of more than one name, such as a predicate (`parent[1]`) or an `or` (`parent or true()`)",
+		"surfaceKeys": [
+			"schema:LoadUpdateAction.case_index",
+			"schema:CaseIndex.reference_id"
+		],
+		"valueClass": "load-index-name-a-worker-runs-that-nova-does-not-hold",
+		"disposition": "HELD-NEW",
+		"dispositionCell": "**HELD-NEW**: no walk shows a worker stopping on the list filter HQ's build writes for the name (`entries.py::EntriesHelper.get_parent_filter_by_ref_id`), and Nova's connection names hold only the alphabet both workers read as one XML name (`caseOperationIdentifiers.ts::isAdvancedCaseIndexIdentifier`). Web Apps lists the chosen case's children through a Georgian name (`proof/formplayer/test_advanced_index_unicode.py::test_web_only_georgian_advanced_connection_resolves_the_signed_worker_route`). Both workers list cases for a name with a space after it, a predicate on it and an `or` beside it (`::test_formplayer_runs_a_load_index_name_as_its_list_filter_does`, `::test_installed_android_runs_a_load_index_name_as_its_list_filter_does`). Android at the supported floor, API 23, reads no letter outside its own table (`proof/android/lookup_names/runtimes.json`), and Core parses the filter while it reads the suite, so an app whose name holds such a letter does not install there: read from the source, not walked.",
+		"subject": "advanced-forms",
+		"owner": "forms-and-case-management",
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / DIFFERENT (Android API 23 cannot install an app whose name holds a letter outside its own lexer, from the source; the other names walked run there)",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "different",
+				"note": "Android API 23 cannot install an app whose name holds a letter outside its own lexer, from the source; the other names walked run there"
+			}
+		},
+		"emission": {
+			"cell": "`case_index.reference_id`",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "forms-and-case-writes/an-index-on-the-first-chosen-load-naming-the-worker-s-record-loaded-before-it",
 		"area": "forms-and-case-writes",
 		"section": "Advanced form actions",

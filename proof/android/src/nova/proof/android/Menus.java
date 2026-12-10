@@ -102,6 +102,12 @@ final class Menus {
                 View badge = row.findViewById(R.id.badge_view);
                 TextView label = row.findViewById(R.id.badge_text);
                 shown.put("badge", badge.getVisibility() == View.VISIBLE ? label.getText().toString() : "");
+                // A badge whose evaluation fails shows the worker an error once it settles
+                // (MenuAdapter.setupBadgeView): the alert the screen holds then, where it holds one.
+                JSONObject badgeAlert = Views.alert(activity);
+                if (badgeAlert != null) {
+                    shown.put("badgeAlert", badgeAlert);
+                }
             }
             shown.put("texts", Views.texts(row));
             shown.put("image", media(((MenuDisplayable)item).getImageURI()));

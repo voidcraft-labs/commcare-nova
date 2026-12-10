@@ -224,6 +224,13 @@ export interface SurfaceUseFacts {
 	 *  the menu itself (`inline`), a child menu whose parent selection
 	 *  chooses a case from that menu's list (`child-of-inline`), or neither. */
 	readonly menu: "inline" | "child-of-inline" | "other";
+	/** Whether the slot's menu has a search of its own (`effectiveCaseSearchConfig`). */
+	readonly ownSearch?: boolean;
+	/** The stored key the slot's text was read from (`PendingExpression.key`),
+	 *  which tells apart two places one slot stands for: a case list's filter
+	 *  (`schema:Detail.filter`) and a detail tab's nodeset filter
+	 *  (`schema:DetailTab.nodeset_filter`), both read as `case_list_filter`. */
+	readonly wireKey?: string;
 	/** The source the slot's form declares for each instance id it names, by
 	 *  id; empty outside a form. */
 	readonly instanceSources: ReadonlyMap<string, string>;
@@ -324,6 +331,49 @@ export function formSearchAnswerClass(
 		: "non-inline-search-form";
 }
 
+/**
+ * The class of a Search answer read (`search-input:results`) on a menu whose
+ * own search is not inline, in a slot CommCare reads before a search has
+ * loaded the answers, or `undefined` for any other slot. The search results
+ * details are copies of the case list's two details
+ * (`models/modules.py::Module.search_detail`), written with their columns,
+ * sorts, tabs (each tab's display condition and nodeset filter among them),
+ * callout and list actions
+ * (`suite_xml/sections/details.py::DetailContributor.build_detail`), so a
+ * read in any of those stays in the results detail's class. These slots
+ * reach no detail of the search, and each was walked on both workers
+ * (`proof/webapps/test_search.py`, `proof/android/test_case_lists.py`):
+ *
+ * - the case list's filter, written into the menu's own case list alone
+ *   (`entries.py::EntriesHelper.get_filter_xpath`); a detail tab's nodeset
+ *   filter is read as the same slot and is told apart by its stored key;
+ * - the search button's condition, written into the case list's search
+ *   action alone (`_get_relevant_expression` gives the results detail none);
+ * - the form context line, in its own detail
+ *   (`_get_persistent_case_context_detail`);
+ * - a menu's display condition and badge, written on the menu
+ *   (`suite_xml/sections/menus.py::MenuContributor._generate_menu`).
+ */
+function beforeASearchClass(
+	slot: string,
+	wireKey: string | undefined,
+): string | undefined {
+	switch (slot) {
+		case "case_list_filter":
+			return wireKey === "schema:Detail.filter"
+				? "case-list-before-a-search"
+				: undefined;
+		case "search_button_display_condition":
+		case "case_form_context_line":
+			return "case-list-before-a-search";
+		case "module_display_condition":
+		case "module_badge":
+			return "menu-display-before-a-search";
+		default:
+			return undefined;
+	}
+}
+
 /** The class an instance of `id` is read in from the slot it stands in and
  *  where the slot's menu stands to a search. */
 function instanceClass(
@@ -392,10 +442,16 @@ function instanceClass(
 				context.slot.member.branch === "search-result"
 			)
 				return "scoped-results-detail";
-			if (inModule)
-				return facts.menu === "inline"
-					? "inline-search-list"
-					: "results-detail";
+			if (inModule) {
+				if (facts.menu === "inline") return "inline-search-list";
+				// The walked circumstance alone: the menu's own search, on its
+				// own screen, and the results instance it loads.
+				const before =
+					id === "search-input:results" && facts.ownSearch === true
+						? beforeASearchClass(slot, facts.wireKey)
+						: undefined;
+				return before ?? "results-detail";
+			}
 			return formSearchAnswerClass(id, context.form);
 		default:
 			return undefined;

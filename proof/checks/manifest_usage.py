@@ -801,6 +801,8 @@ def _slot_expression(cls, key, value, at, manifest, artifact, found, slot):
         return
     if _expression_slot(cls, key, slot):
         found.expression(artifact, at, value, grammar=True, at=slot)
+    elif _search_read_slot(cls, key, slot):
+        found.expression(artifact, at, value, at=slot, schemes_only=True, schemes=QUERY_BUILD_SCHEMES)
     if not _interpolated(cls, key, slot):
         return
     patterns = SHORTHANDS + ((FIXTURE_SHORTHAND,) if _fixture_named(cls, key, slot) else ())
@@ -823,6 +825,27 @@ def _expression_slot(cls, key, slot):
     if (cls, key) in (("DetailTab", "nodeset_filter"), ("Assertion", "test")):
         return _interpolated(cls, key, slot)
     return False
+
+
+# The app JSON slots HQ's build writes into the suite whose uses the check reads for one thing alone: the Search
+# answers they read (``search-input:<id>``), which CommCare reads there before a search has loaded them
+# (``manifest_value_classes.search_answers_read_before_a_search``, ``search_answers_read_in_a_menu_display``): the
+# search button's condition (``details.py::DetailContributor._get_relevant_expression``), the form context line
+# (``_get_persistent_case_context_detail``) and a menu's badge (``suite_xml/sections/menus.py``, a ``CustomIcon``
+# whose form is ``badge``). The observation parses each (``proof.observe.manifest``: ``APP_EXPRESSION_SLOTS``,
+# ``CASE_SCOPE_SLOTS``).
+SEARCH_READ_SLOTS = frozenset({
+    ("CaseSearch", "search_button_display_condition"),
+    ("Detail", "persistent_case_context_xml"),
+    ("CustomIcon", "xpath"),
+})
+
+
+def _search_read_slot(cls, key, slot):
+    """Whether a slot is one of ``SEARCH_READ_SLOTS``: a badge's only where its icon is the menu's badge."""
+    if (cls, key) not in SEARCH_READ_SLOTS:
+        return False
+    return cls != "CustomIcon" or slot.owner.get("form") == "badge"
 
 
 def _replaced_sort_element(slot):
