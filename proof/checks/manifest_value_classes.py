@@ -10393,6 +10393,31 @@ def legacy_after_query(use, manifest):
     return node is not None and _local(node) in ("entry", "detail")
 
 
+def search_answers_read_before_a_search(use, manifest):
+    """``expressions-and-data/search-input-results-read-before-a-search-loads-it``: a read of a Search's answers
+    (``search-input:<id>``), on a menu whose search is not inline, in a slot no detail of the search holds and that
+    CommCare reads before a search has loaded the answers: the case list filter (``entries.py::EntriesHelper.
+    get_filter_xpath`` writes it into the menu's own case list), the search button's display condition (the case
+    list's search action, ``details.py::DetailContributor._get_relevant_expression``) and the form context line
+    (``details.py::DetailContributor._get_persistent_case_context_detail``). The search results details copy the case
+    list's two details (``models/modules.py::Module.search_detail``), so a column, sort or tab reads elsewhere."""
+    document, read = _instance_reads(use)
+    if document is None or document.kind != "app":
+        return False if document is not None else None
+    if read is None:
+        return None
+    if not any(instance.startswith("search-input:") for instance in read):
+        return False
+    at = use.at
+    module = at.nearest(*MODULES)
+    config = module.get("search_config") if module is not None else None
+    if module is None or (isinstance(config, dict) and config.get("inline_search") is True):
+        return False
+    if at.key in ("filter", "persistent_case_context_xml"):
+        return at.nearest("Detail") is not None
+    return at.key == "search_button_display_condition" and at.nearest("CaseSearch") is not None
+
+
 def runtime_query_structure(use, manifest):
     """``case-search/property-names-operators-or-function-names-computed-at-runtime``: an ``_xpath_query``
     whose CSQL holds a value only the run time knows where a property or function name stands: HQ's CSQL
@@ -18686,6 +18711,7 @@ VALUE_CLASSES = {
         non_inline_search_form("search-input")
     ),
     "expressions-and-data/legacy-search-input-read-after-the-query-in-the-results-detail": legacy_after_query,
+    "expressions-and-data/search-input-results-read-before-a-search-loads-it": search_answers_read_before_a_search,
     "expressions-and-data/commtrack-locations-hierarchical": hierarchical_locations,
     "case-search/instance-name-containing-casedb-ledgerdb-fixture-or-session": _scope_reader(
         ("CaseSearch",), lambda at, config: any(part in (config.get("instance_name") or "") for part in ("casedb", "ledgerdb", "fixture", "session"))

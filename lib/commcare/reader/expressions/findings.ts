@@ -753,6 +753,14 @@ export const EXPRESSION_CLAIMS = defineClaims("expressions", {
 		"expressions-and-data/search-input-results-read-in-the-search-results-detail",
 		"instance-scheme:search-input",
 	),
+	"search-input-results-read-before-a-search-loads-it": refuse(
+		"expressions-and-data/search-input-results-read-before-a-search-loads-it",
+		"instance-scheme:search-input",
+	),
+	"search-input-results-read-in-a-menu-s-display-condition-or-badge": refuse(
+		"expressions-and-data/search-input-results-read-in-a-menu-s-display-condition-or-badge",
+		"instance-scheme:search-input",
+	),
 	"search-input-results-read-in-the-case-list-of-an-inline-search": take(
 		"expressions-and-data/search-input-results-read-in-the-case-list-of-an-inline-search",
 		"instance-scheme:search-input",

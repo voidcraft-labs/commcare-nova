@@ -7145,6 +7145,42 @@ def _search_and_menus():
             ),
             accepted("app", read_in_slot(f"count({legacy_input}) > 0"), *module_input, readings=True),
         ),
+        # A menu's own case list, its search action and its form context line read the answers before a search
+        # loads them; a column is in the search results detail, and a menu's display condition is read as it lists.
+        "expressions-and-data/search-input-results-read-before-a-search-loads-it": (
+            refused(
+                "app", _app([_detail_module(short={"filter": f"village = {search_input}[@name = 'village']"})]),
+                "instance-scheme:search-input", "/modules/0/case_details/short/filter", readings=True,
+            ),
+            refused(
+                "app", _app([_detail_module(short={
+                    "persist_case_context": True, "persistent_case_context_xml": f"count({search_input})",
+                })]),
+                "instance-scheme:search-input", "/modules/0/case_details/short/persistent_case_context_xml",
+                readings=True,
+            ),
+            refused(
+                "app", _app([_search_module(search_button_display_condition=f"count({search_input}) = 0")]),
+                "instance-scheme:search-input", "/modules/0/search_config/search_button_display_condition",
+                readings=True,
+            ),
+            accepted(
+                "app", _app([_detail_module(
+                    short={"filter": f"village = {search_input}[@name = 'village']"},
+                    search_config={"doc_type": "CaseSearch", "inline_search": True},
+                )]),
+                "instance-scheme:search-input", "/modules/0/case_details/short/filter", readings=True,
+            ),
+            accepted(
+                "app", _app([_detail_module(columns=[_column(f"count({search_input})", useXpathExpression=True)])]),
+                "instance-scheme:search-input", "/modules/0/case_details/short/columns/0/field", readings=True,
+            ),
+            accepted("app", read_in_slot(f"count({search_input}) = 0"), *module_input, readings=True),
+            accepted(
+                "app", _app([_detail_module(short={"filter": f"count({legacy_input}) = 0"})]),
+                "instance-scheme:search-input", "/modules/0/case_details/short/filter", readings=True,
+            ),
+        ),
         "expressions-and-data/a-media-reference-with-no-file-on-a-slot-android-s-install": (
             # With the verification on: a reference whose file the local archive lacks, and one it holds.
             refused(

@@ -165,6 +165,14 @@ CommCare HQ. A name with a letter only Web Apps reads, such as a Georgian
 letter, runs in Web Apps, and Nova can't hold it yet. A name such as `parent`,
 `my.parent` or `métrique` comes in as it is.
 
+A menu whose Search runs on its own screen keeps the worker's answers only for
+the search results. If the menu's case list filter, its search button's
+display condition or its form context line reads those answers, Web Apps and
+Android stop there, because no search has run yet, so the review lists it as
+something to change in CommCare HQ. A menu display condition or badge that
+reads them can't come in yet: Android reads them as no answers, and Web Apps
+can't show the app's menus.
+
 A Save to Case update or close in a Basic registration can refer to the same
 case Case Management creates. CommCare checks the authored block first and
 stops the submission if the new case does not exist yet. The review points to

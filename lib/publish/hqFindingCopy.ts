@@ -607,6 +607,8 @@ export const FIX_IN_HQ_ENTRY_SENTENCES: Readonly<Record<string, string>> = {
 		"This repeat creates a case link with a name Web Apps cannot save and Android cannot read. In CommCare HQ, you can use ordinary letters, digits or underscores for the link name.",
 	"forms-and-case-writes/index-identifier-outside-an-xml-element-name":
 		"Web Apps can't open this form because of the case link's name, and older supported Android versions can't read the link. This happens even when the case is never opened, because CommCare HQ adds the link to the form either way. In CommCare HQ, you can choose a link name that starts with an ASCII letter or underscore and uses only those characters and digits.",
+	"expressions-and-data/search-input-results-read-before-a-search-loads-it":
+		"This reads the worker's Search answers where no search has run yet, so Web Apps and Android stop here. In CommCare HQ, you can read the answers in the search results instead, such as in a calculated column, or remove the read.",
 	"forms-and-case-writes/load-index-name-no-worker-runs-in-the-list-filter":
 		"Web Apps and Android can't use the case list this form chooses its case from, because of the case link name it follows. CommCare reads the name as part of the list's filter, and this name stops the app's install or the list: it's blank, or it isn't one name CommCare can read there, such as a star (*) or a path. In CommCare HQ, you can choose a link name that starts with a letter or underscore and uses only letters, digits or underscores, such as parent.",
 	"forms-and-case-writes/update-key-holding-a-non-ascii-core-name-character":
@@ -650,6 +652,8 @@ const NOT_YET_ENTRY_SENTENCES: Readonly<Record<string, string>> = {
 		"This change needs a link that identifies one destination case. In CommCare HQ, you can declare one destination case type for each link in the case-opening form. If the path can still reach more than one case of that type, select the destination case directly.",
 	"forms-and-case-writes/loadupdateaction-case-properties-key-with-on-a-load-with-no-case":
 		"This change saves through a link that starts at the worker’s own record, uses a link name Nova can’t write yet, or reaches a record CommCare keeps for case claims or case ownership. In CommCare HQ, you can save the change from the selected case that holds the link, or select the destination record directly.",
+	"expressions-and-data/search-input-results-read-in-a-menu-s-display-condition-or-badge":
+		"This menu's display condition or badge reads the worker's Search answers before any search runs. Android reads them as no answers, and Web Apps can't show the app's menus. Nova can't hold this yet.",
 	"forms-and-case-writes/load-index-name-a-worker-runs-that-nova-does-not-hold":
 		"This form follows a case link name to choose its case that Web Apps reads and Nova can't hold yet. The name uses a letter older supported Android versions can't read, so they can't install the app. In CommCare HQ, you can choose a link name made of letters, digits or underscores that both Web Apps and Android read.",
 	"menus-and-case-lists/lookup-extra-with-a-fixed-integer-sum":

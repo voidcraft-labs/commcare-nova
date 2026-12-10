@@ -4512,4 +4512,6 @@ def test_formplayer_reads_search_answers_outside_the_results_detail(
         assert shown["followup"]["rows"] == ["north-client", "south-client"], shown
         assert shown["chosen"]["kind"] == "notification" and NOT_LOADED in shown["chosen"]["exception"], shown
     else:
-        pytest.fail(json.dumps(shown)[:6000])
+        # A menu's display condition and badge are read as Web Apps lists the app's menus, and it lists none.
+        assert shown["home"]["kind"] == "notification" and NOT_LOADED in shown["home"]["exception"], shown
+        assert "menu" not in shown, shown

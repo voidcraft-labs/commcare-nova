@@ -54886,6 +54886,72 @@
 		}
 	},
 	{
+		"id": "hq-search/search-button-shown-by-the-searched-village",
+		"base": "hq-search",
+		"entry": "expressions-and-data/search-input-results-read-before-a-search-loads-it",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "search",
+			"menu": 0,
+			"name": "Clients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/search_button_display_condition",
+			"value": "count(instance('search-input:results')/input/field[@name = 'village']) = 0"
+		}
+	},
+	{
+		"id": "hq-search/filter-reads-the-searched-village",
+		"base": "hq-search",
+		"entry": "expressions-and-data/search-input-results-read-before-a-search-loads-it",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "case-list",
+			"menu": 0,
+			"name": "Clients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/case_details/short/filter",
+			"value": "village = instance('search-input:results')/input/field[@name = 'village']"
+		},
+		"second": {
+			"entry": "menus-and-case-lists/detail-filter-value-outside-predicate",
+			"standing": "not-yet",
+			"place": {
+				"kind": "case-list",
+				"menu": 0,
+				"name": "Clients"
+			}
+		}
+	},
+	{
+		"id": "hq-search/menu-shown-by-the-searched-village",
+		"base": "hq-search",
+		"entry": "expressions-and-data/search-input-results-read-in-a-menu-s-display-condition-or-badge",
+		"standing": "not-yet",
+		"place": {
+			"kind": "menu",
+			"menu": 0,
+			"name": "Clients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/module_filter",
+			"value": "count(instance('search-input:results')/input/field[@name = 'village']) = 0"
+		},
+		"second": {
+			"entry": "menus-and-case-lists/navigation-condition-outside-typed-worker-context",
+			"standing": "never",
+			"place": {
+				"kind": "menu",
+				"menu": 0,
+				"name": "Clients"
+			}
+		}
+	},
+	{
 		"id": "hq-search/order-puts-the-searched-village-first",
 		"base": "hq-search",
 		"entry": "expressions-and-data/search-input-results-read-in-the-search-results-detail",
