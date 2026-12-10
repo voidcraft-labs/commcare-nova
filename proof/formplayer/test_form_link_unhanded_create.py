@@ -18,6 +18,8 @@ Management subcases outside a repeat). Three shapes on hq-case-management, each 
   ``member`` subcase. HQ writes no case block of a form whose list chooses several cases
   (``xform.py::XForm._create_casexml``) and still gives the subcase its session value, which the link matches by
   type, so the destination's ``case_id`` is a fresh id no case holds.
+- ``several-value``: the same link carrying that session value onto the destination's ``case_id`` by name, as the
+  link editor offers it (``workflow.py::_get_datums_matched_to_manual_values``), which writes the same frame.
 
 Contract: HQ's own build writes the frame each shape says; Formplayer runs the form's stack after the submission
 (``FormSubmissionHelper.processAndSubmitForm``) and walks the frame's screens again
@@ -51,9 +53,15 @@ SHAPES = {
     "follow-up": variants._linked_save_to_case_member_from_a_follow_up,
     "registration": variants._linked_save_to_case_member_from_a_registration,
     "several": variants._linked_subcase_of_a_several_case_follow_up,
+    "several-value": variants._linked_subcase_value_of_a_several_case_follow_up,
 }
 # The form each shape submits: its menu's command, its title, and whether it chooses a case first.
-SOURCE = {"follow-up": ("m0-f1", 1), "registration": ("m0-f0", 0), "several": ("m0-f2", 2)}
+SOURCE = {
+    "follow-up": ("m0-f1", 1),
+    "registration": ("m0-f0", 0),
+    "several": ("m0-f2", 2),
+    "several-value": ("m0-f2", 2),
+}
 
 
 def _landing(screen):
@@ -83,10 +91,11 @@ def _answers(form, shape):
         "follow-up": {"/data/visit_note": "Asha", "/data/members": "3"},
         "registration": {"/data/head_name": "Asha", "/data/first_member": "Ben"},
         "several": {"/data/visit_note": "Seen", "/data/new_member": "Ben", "/data/member_left": "2"},
+        "several-value": {"/data/visit_note": "Seen", "/data/new_member": "Ben", "/data/member_left": "2"},
     }[shape]
     answers = {fields[path]["ix"]: value for path, value in given.items() if path in fields}
     assert len(answers) == len(given), sorted(fields)
-    if shape == "several":
+    if shape.startswith("several"):
         answers[fields["/data/visited"]["ix"]] = "1"
     return answers
 
@@ -104,7 +113,7 @@ def _open(web, shape):
     screen = web.navigate(path)
     if screen_kind(screen) == "entities":
         chosen = screen["entities"][0]["id"]
-        if shape == "several":
+        if shape.startswith("several"):
             assert screen.get("multiSelect"), screen
             screen = web.navigate([*map(str, screen["selections"]), USE_SELECTED_VALUES], selected_values=[chosen])
         else:
@@ -197,6 +206,19 @@ def test_an_automatic_link_carrying_a_several_case_form_s_subcase_lands_on_the_d
     evidence("several", observed)
     # HQ matches the destination's case to the subcase's session value, and writes no case block for it.
     assert ("case_id", SESSION + "case_id_new_member_0") in observed["frame"], observed
+    assert observed["status"] == "success" and observed["received"] == 1, observed
+    assert observed["created"] == [], observed
+    landed, listed = observed["landed"], observed["listed"]
+    assert landed is not None and landed["kind"] == "entities" and landed["title"] == "Members", observed
+    assert listed is not None and listed["kind"] == "entities" and listed["entities"], observed
+
+
+def test_a_link_carrying_a_several_case_form_s_subcase_value_by_name_lands_on_the_destination_list(
+    hq, formplayer_runner, formplayer_documents, evidence
+):
+    observed = _walk("several-value", formplayer_documents[BASE], formplayer_runner)
+    evidence("several-value", observed)
+    assert observed["frame"] == [("case_id", SESSION + "case_id_new_member_0")], observed
     assert observed["status"] == "success" and observed["received"] == 1, observed
     assert observed["created"] == [], observed
     landed, listed = observed["landed"], observed["listed"]

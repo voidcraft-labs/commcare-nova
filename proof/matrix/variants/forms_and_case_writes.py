@@ -1480,13 +1480,24 @@ _STC_TRIM = "&apos;^[\\x00-\\x20]+|[\\x00-\\x20]+$&apos;, &apos;&apos;"
 _STC_MEMBER = "/data/nova_operations/new_member/case"
 _STC_GUARD = "/data/nova_operations/nova_guard_new_member_text/case"
 _STC_CREATED = "current()/../../../new_member/case/create/"
+# The end of the main instance in the base's builder output, where a declared instance is added after it.
+_INSTANCE_END = "\t\t\t</instance>\n"
 
 
-def _member_created_by_save_to_case(authoring, app_id, what, *, menu, form, name):
-    """The form at ``(menu, form)`` with a Save to Case create of a ``member`` named by the answer at ``name``."""
+def _member_created_by_save_to_case(authoring, app_id, what, *, menu, form, name, parent=None):
+    """The form at ``(menu, form)`` with a Save to Case create of a ``member`` named by the answer at ``name``; with
+    ``parent``, the member is a ``child`` of the form's own case of that type, indexed to the session's ``case_id`` as
+    Nova's export writes the link (``caseOps.ts``), which needs the session instance the form then declares."""
+    index = "" if parent is None else f'<index><parent case_type="{parent}" relationship="child"/></index>'
+    index_bind = (
+        ""
+        if parent is None
+        else f'<bind nodeset="{_STC_MEMBER}/index/parent"'
+        ' calculate="instance(&apos;commcaresession&apos;)/session/data/case_id"/>'
+    )
     data = (
         '<nova_operations><new_member vellum:role="SaveToCase" vellum:case_type="member">'
-        f"<case {_STC_CASE}><create><case_type/><case_name/><owner_id/></create></case></new_member>"
+        f"<case {_STC_CASE}><create><case_type/><case_name/><owner_id/></create>{index}</case></new_member>"
         '<nova_guard_new_member_text vellum:role="SaveToCase" vellum:case_type="member">'
         f"<case {_STC_CASE}><update><case_type/></update></case></nova_guard_new_member_text></nova_operations>\n"
     )
@@ -1494,6 +1505,7 @@ def _member_created_by_save_to_case(authoring, app_id, what, *, menu, form, name
         f'<bind nodeset="{_STC_MEMBER}/create/case_type" calculate="&apos;member&apos;"/>'
         f'<bind nodeset="{_STC_MEMBER}/create/case_name" calculate="replace({name}, {_STC_TRIM})"/>'
         f'<bind nodeset="{_STC_MEMBER}/create/owner_id" calculate="replace(/data/meta/userID, {_STC_TRIM})"/>'
+        f"{index_bind}"
         f'<bind type="xsd:dateTime" nodeset="{_STC_MEMBER}/@date_modified" calculate="/data/meta/timeEnd"/>'
         f'<bind nodeset="{_STC_MEMBER}/@user_id" calculate="/data/meta/userID"/>'
         f'<bind nodeset="{_STC_GUARD}/update/case_type" calculate="&apos;member&apos;"/>'
@@ -1505,11 +1517,15 @@ def _member_created_by_save_to_case(authoring, app_id, what, *, menu, form, name
         ' &apos;&apos;)"/>'
         f'<setvalue event="xforms-ready" ref="{_STC_MEMBER}/@case_id" value="uuid()"/>\n'
     )
+    session = () if parent is None else (
+        (_INSTANCE_END, _INSTANCE_END + '\t\t\t<instance src="jr://instance/session" id="commcaresession"/>\n', 1),
+    )
     _change(
         authoring,
         app_id,
         what,
         (_DATA_END, "\t\t\t\t\t" + data + _DATA_END, 1),
+        *session,
         (_ITEXT_START, "\t\t\t" + model + _ITEXT_START, 1),
         ("<h:body>", '<h:body>\n\t\t<group ref="/data/nova_operations"/>', 1),
         menu=menu,
@@ -1582,3 +1598,53 @@ def linked_member_from_a_registration(authoring, app_id):
     Management member and links automatically to the "Members" follow-up: HQ's link reads a ``case_id`` the
     registration's session does not hold, and both platforms stop on it once the form is sent."""
     _linked_save_to_case_member_from_a_registration(authoring, app_id)
+
+
+def _linked_save_to_case_child_member_from_a_follow_up(authoring, app_id):
+    """hq-case-management's first "Households" follow-up given a Save to Case create of a ``member`` that is a
+    ``child`` of the household the form opened on, named by its visit note, and an automatic link to the "Members"
+    follow-up. Nova could write such a create as HQ's subcase, yet as HQ holds it, in Save to Case, HQ's build gives it
+    no session value, so the link hands it on to nothing as it does the unlinked create's."""
+    _member_created_by_save_to_case(
+        authoring,
+        app_id,
+        "linked-save-to-case-child-member",
+        menu=0,
+        form=1,
+        name="/data/visit_note",
+        parent="household",
+    )
+    _linked_to_the_members_follow_up(authoring, app_id, menu=0, form=1)
+
+
+def _linked_subcase_value_of_a_several_case_follow_up(authoring, app_id):
+    """``_linked_subcase_of_a_several_case_follow_up`` with the link carrying the subcase's session value onto the
+    destination's ``case_id`` by name, as HQ's link editor offers it, in place of automatic matching."""
+    _linked_subcase_of_a_several_case_follow_up(authoring, app_id)
+    ops.set_json(
+        authoring,
+        app_id,
+        "/modules/0/forms/2/form_links/0/datums",
+        [
+            {
+                "doc_type": "FormDatum",
+                "name": "case_id",
+                "xpath": "instance('commcaresession')/session/data/case_id_new_member_0",
+            }
+        ],
+    )
+
+
+def linked_child_member_from_a_follow_up(authoring, app_id):
+    """hq-case-management's first "Households" follow-up creates a ``member`` child of its household by Save to Case
+    and links automatically to the "Members" follow-up: HQ's link hands the member on to nothing, as it does a
+    Save to Case create with no index (``linked_member_from_a_follow_up``)."""
+    _linked_save_to_case_child_member_from_a_follow_up(authoring, app_id)
+
+
+def linked_subcase_of_a_several_case_follow_up(authoring, app_id):
+    """hq-case-management's "Households" list chooses several households and its second follow-up links
+    automatically to the "Members" follow-up: HQ's link reads the session value of the follow-up's ``member`` subcase,
+    under which HQ's build creates no case, and Web Apps lands on the members list
+    (``proof/formplayer/test_form_link_unhanded_create.py``, ``several``)."""
+    _linked_subcase_of_a_several_case_follow_up(authoring, app_id)
