@@ -970,7 +970,8 @@ function severalHouseholds(change: (app: Json) => void) {
 describe("an automatic link HQ made from a follow-up to a follow-up of another type", () => {
 	it("reads under the entry for a link that reads the form's own case of another type", async () => {
 		const found = await retainedFindings(manualLink(1, "true()"));
-		expect(found.map(([code]) => code)).not.toContain(KIND);
+		// No kind difference and no defect: each would be `unrecognized`.
+		expect(found.filter(([code]) => code === "unrecognized")).toEqual([]);
 		expect(found.filter(([, , m, f]) => m === 0 && f === 1)).toEqual([
 			[OTHER_TYPE, "form", 0, 1],
 		]);
