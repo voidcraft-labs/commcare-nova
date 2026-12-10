@@ -1,10 +1,6 @@
 name: Android Preview proof
 
 on:
-  # Temporary: this branch's newer-Android probe, which a dispatch cannot start before the workflow is on main.
-  push:
-    branches: [scratch/rt-close-forms]
-    paths: [.github/workflows/android-preview-proof.yml]
   workflow_dispatch:
     inputs:
       emulator:
@@ -38,7 +34,7 @@ concurrency:
 
 jobs:
   android-preview:
-    if: ${{ github.event_name != 'push' && ((!inputs.nativeNavigation && !inputs.nativeCaseNames && !inputs.nativeCasePropertyNames && !inputs.nativeNewerCaseNames) || inputs.emulator) }}
+    if: ${{ (!inputs.nativeNavigation && !inputs.nativeCaseNames && !inputs.nativeCasePropertyNames && !inputs.nativeNewerCaseNames) || inputs.emulator }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -97,7 +93,7 @@ jobs:
             ${{ runner.temp }}/nova-android-preview/
 
   native-navigation:
-    if: github.event_name == 'push' || inputs.nativeNavigation || inputs.nativeCaseNames || inputs.nativeCasePropertyNames || inputs.nativeNewerCaseNames
+    if: inputs.nativeNavigation || inputs.nativeCaseNames || inputs.nativeCasePropertyNames || inputs.nativeNewerCaseNames
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -180,7 +176,7 @@ jobs:
           name: native-case-property-name-receipt
           path: ${{ runner.temp }}/nova-native-case-property-names
       - name: Open case forms through the Android 29 parser
-        if: github.event_name == 'push' || inputs.nativeNewerCaseNames
+        if: inputs.nativeNewerCaseNames
         uses: reactivecircus/android-emulator-runner@v2
         env:
           RUNTIME: ${{ steps.runtime.outputs.runtime }}
@@ -191,7 +187,7 @@ jobs:
           disable-animations: true
           script: bash proof/android/newer-index-name-device.sh
       - name: Open case forms through the Android 35 parser
-        if: always() && (github.event_name == 'push' || inputs.nativeNewerCaseNames)
+        if: always() && inputs.nativeNewerCaseNames
         uses: reactivecircus/android-emulator-runner@v2
         env:
           RUNTIME: ${{ steps.runtime.outputs.runtime }}
@@ -202,7 +198,7 @@ jobs:
           disable-animations: true
           script: bash proof/android/newer-index-name-device.sh
       - uses: actions/upload-artifact@v7
-        if: always() && (github.event_name == 'push' || inputs.nativeNewerCaseNames)
+        if: always() && inputs.nativeNewerCaseNames
         with:
           name: native-newer-connection-name-receipt
           path: ${{ runner.temp }}/nova-newer-connection-names
