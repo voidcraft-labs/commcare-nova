@@ -2175,10 +2175,27 @@ def test_android_reads_search_answers_outside_the_results_detail(
             except AndroidReaderError as stopped:
                 observation = {"stopped": str(stopped)[-5000:]}
     android_walk_evidence({"slot": slot, "searchFirst": search_first, **observation})
+    assert observation.get("install") == "Installed", observation
+    walk = observation["walk"]
+    steps = walk.get("steps", [])
+    screens = [step.get("screen") for step in steps]
+    alerts = [step["alert"] for step in steps if step.get("alert")]
+    detail_alerts = [
+        step["list"]["detail"]["alert"] for step in steps
+        if (step.get("list") or {}).get("detail") and step["list"]["detail"].get("alert")
+    ]
     if slot == "filter":
         # The menu's own case list fails where the answers were never loaded.
-        assert observation["install"] == "Installed", observation
-        alerts = [step["alert"] for step in observation["walk"]["steps"] if step.get("alert")]
         assert any(alert["title"] == "List failed to load" and NOT_LOADED in alert["msg"] for alert in alerts), alerts
-        return
-    pytest.fail(json.dumps(observation)[-6000:])
+    elif slot == "search-button-condition":
+        # The list's search action asks its condition as the list loads, and the app stops there.
+        assert walk["raised"]["class"] == "org.javarosa.xpath.XPathMissingInstanceException", walk.get("raised")
+        assert "Action.isRelevant" in walk["raised"]["stack"], walk.get("raised")
+    elif slot == "context-line":
+        # The line is read when the case is chosen: the worker is shown the error.
+        assert any(alert["title"] == "Error Occurred" and NOT_LOADED in alert["msg"] for alert in detail_alerts), steps
+    else:
+        # A menu's display condition and badge read the missing answers as none: the menu, its list and its
+        # form open as on any other menu.
+        assert alerts == [] and detail_alerts == [] and "raised" not in walk, walk
+        assert screens[:2] == ["EntitySelectActivity", "FormEntryActivity"], screens

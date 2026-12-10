@@ -4477,8 +4477,10 @@ def test_formplayer_reads_search_answers_outside_the_results_detail(
             with release.run("search-read"):
                 web = apps.web(formplayer_runner, release)
                 home = step("home", web.navigate)
-                menu = step("menu", lambda: web.navigate(opened(home, "Clients")))
-                follow = step("followup", lambda: web.navigate(opened(menu, "Followup Form")))
+                menu = opened(home, "Clients")
+                menu = step("menu", lambda: web.navigate(menu)) if menu is not None else None
+                follow = opened(menu, "Followup Form")
+                follow = step("followup", lambda: web.navigate(follow)) if follow is not None else None
                 query = None
                 if screen_kind(follow) == "query":
                     query = _query_data(follow["queryKey"], {"village": "north"})
@@ -4489,7 +4491,7 @@ def test_formplayer_reads_search_answers_outside_the_results_detail(
                     ))
     shown = {
         name: {"kind": screen_kind(screen), "rows": [row.get("id") for row in screen.get("entities") or []],
-               "exception": screen.get("exception"), "title": screen.get("title"),
+               "exception": screen.get("exception") or "", "title": screen.get("title"),
                "commands": [item.get("displayText") for item in screen.get("commands") or []]}
         for name, screen in observed.items()
     }
@@ -4500,6 +4502,14 @@ def test_formplayer_reads_search_answers_outside_the_results_detail(
         stop = shown["chosen"] if search_first else shown["followup"]
         if search_first:
             assert shown["results"]["rows"] == ["north-client"], shown
-        assert stop["kind"] == "notification" and NOT_LOADED in (stop["exception"] or ""), shown
-        return
-    pytest.fail(json.dumps(shown)[:6000])
+        assert stop["kind"] == "notification" and NOT_LOADED in stop["exception"], shown
+    elif slot == "search-button-condition":
+        # The case list's search action asks its condition before the list shows.
+        assert shown["followup"]["kind"] == "notification", shown
+        assert "does not exist in the form" in shown["followup"]["exception"], shown
+    elif slot == "context-line":
+        # The list shows; the line is read when the case is chosen, and the form does not open.
+        assert shown["followup"]["rows"] == ["north-client", "south-client"], shown
+        assert shown["chosen"]["kind"] == "notification" and NOT_LOADED in shown["chosen"]["exception"], shown
+    else:
+        pytest.fail(json.dumps(shown)[:6000])
