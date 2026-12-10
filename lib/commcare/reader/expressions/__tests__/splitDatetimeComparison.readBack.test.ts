@@ -24,8 +24,11 @@ import { planDatetimeSplit } from "@/lib/doc/datetimeSplit";
 import { applyMutations } from "@/lib/doc/mutations";
 import type { BlueprintDoc } from "@/lib/domain";
 import { literal, term } from "@/lib/domain/expression";
+import { wireTable } from "../../../lookup/__tests__/lookupWireCorpus";
+import { lookupWireNaming } from "../../../lookup/naming";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { readHqApp } from "../../caseManagement/__tests__/heldReading";
+import { readHqApp as readHqAppOverTables } from "../../index";
 
 const SOURCES = [
 	"/data/started_at > today()",
@@ -145,5 +148,148 @@ describe("a date and time compared with a date, after its question is split", ()
 			),
 		).toEqual([true, true, true, true, false, false]);
 		expect(await read(exportedBody(split)).then(calculations)).toEqual(held);
+	});
+});
+
+describe("a choice query ordering a date and time against a date, after its question is split", () => {
+	// A choice query's rows bind before the form's other slots (each row's
+	// label and value resolve in their row), so the failure this catches is
+	// the rows bound over a document that does not yet hold the Hidden
+	// Value's own calculation: the ordering then loses Core's own ordering
+	// and reads back as a refusal or a different tree.
+	const table = wireTable("zones", [
+		{ name: "code", type: "text" },
+		{ name: "label", type: "text" },
+		{ name: "opens", type: "date" },
+	]);
+	const nodeset = "instance(&apos;zones&apos;)/zones_list/zones";
+	const FILTERS = [
+		"string-length(label) &gt; 2 and /data/started_at &gt; today()",
+		"string-length(label) &gt; 2 and opens &lt;= /data/started_at",
+	] as const;
+
+	function survey(): BlueprintDoc {
+		return buildDoc({
+			modules: [
+				{
+					name: "Visit",
+					forms: [
+						{
+							name: "Site",
+							type: "survey",
+							fields: [
+								f({
+									kind: "datetime",
+									id: "started_at",
+									label: label("Started"),
+								}),
+								...FILTERS.map((_, index) =>
+									f({
+										kind: "single_select",
+										id: `site_${index}`,
+										label: label("Site"),
+										optionsSource: {
+											kind: "lookup",
+											tableId: table.id,
+											valueColumnId: table.columns[0].id,
+											labelColumnId: table.columns[1].id,
+										},
+									}),
+								),
+							],
+						},
+					],
+				},
+			],
+		});
+	}
+
+	async function readOver(
+		body: Record<string, unknown>,
+	): Promise<BlueprintDoc> {
+		const answer = readHqAppOverTables(
+			await inputFor(body, {
+				lookup: {
+					definitions: new Map([[table.id, table]]),
+					table: (name) =>
+						name === table.tag
+							? {
+									tableId: table.id,
+									column: (candidate) =>
+										table.columns.find(
+											(column) => column.wireName === candidate,
+										)?.id,
+								}
+							: undefined,
+				},
+			}),
+			{ claims: "full" },
+		);
+		if (answer.kind !== "read")
+			throw Error(
+				answer.findings
+					.map(({ code, detail }) => `${code} ${detail?.reason ?? ""}`)
+					.join(", "),
+			);
+		return answer.draft.doc;
+	}
+
+	const expand = { lookupNaming: lookupWireNaming([table]) };
+
+	/** Each select's choice query with field identities written as field
+	 *  ids, so two readings compare by what they read. */
+	function queries(doc: BlueprintDoc): readonly unknown[] {
+		const ids = new Map(
+			Object.values(doc.fields).map((field) => [field.uuid, field.id]),
+		);
+		return FILTERS.map((_, index) => {
+			const site = Object.values(doc.fields).find(
+				({ id }) => id === `site_${index}`,
+			);
+			const source =
+				site !== undefined && "optionsSource" in site
+					? site.optionsSource
+					: undefined;
+			if (source?.kind !== "query")
+				throw Error(`site_${index} holds no choice query.`);
+			return JSON.parse(
+				JSON.stringify(source.rows, (key, value) =>
+					key === "uuid" && typeof value === "string"
+						? (ids.get(value as never) ?? value)
+						: value,
+				),
+			);
+		});
+	}
+
+	it("reads each query's ordering over the Hidden Value joining a date and a time as the split document holds it", async () => {
+		const reading = await readOver(
+			exportedBody(survey(), {
+				expand,
+				xml: (xml) =>
+					FILTERS.reduce((written, filter) => {
+						if (!written.includes(`nodeset="${nodeset}"`))
+							throw Error("The export holds no itemset over the zones table.");
+						return written.replace(
+							`nodeset="${nodeset}"`,
+							() => `nodeset="${nodeset}[${filter}]"`,
+						);
+					}, xml),
+			}),
+		);
+		const started = Object.values(reading.fields).find(
+			({ id }) => id === "started_at",
+		);
+		if (started === undefined) throw Error("The reading holds started_at.");
+		const plan = planDatetimeSplit(reading, started.uuid);
+		if (!plan.ok) throw Error(plan.message);
+		const split = produce(reading, (draft) => {
+			applyMutations(draft, plan.mutations);
+		});
+		const held = queries(split);
+		expect(JSON.stringify(held)).toContain('"deviceNumeric":true');
+		expect(
+			await readOver(exportedBody(split, { expand })).then(queries),
+		).toEqual(held);
 	});
 });
