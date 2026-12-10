@@ -178,9 +178,9 @@ describe("the fixed case indexes built after the migration batch", () => {
 			VALUES ('app-twice', 'worker', 'project-twice', 'Twice', 'twice')`.execute(
 			db,
 		);
-		await sql`INSERT INTO cases (case_id, app_id, project_id, owner_id, case_type, case_name)
-			VALUES ('first', 'app-twice', 'project-twice', 'worker', 'household', 'First'),
-				('second', 'app-twice', 'project-twice', 'worker', 'household', 'Second')`.execute(
+		await sql`INSERT INTO cases (case_id, app_id, project_id, owner_id, case_type, case_name, properties)
+			VALUES ('first', 'app-twice', 'project-twice', 'worker', 'household', 'First', '{}'),
+				('second', 'app-twice', 'project-twice', 'worker', 'household', 'Second', '{}')`.execute(
 			db,
 		);
 		await sql`DROP INDEX cases_worker_profile_origin`.execute(db);
@@ -225,8 +225,8 @@ describe("the fixed case indexes built after the migration batch", () => {
 		await sql`DROP INDEX cases_worker_profile_origin`.execute(db);
 		const insert = (client: Client, id: string) =>
 			client.query(
-				`INSERT INTO cases (case_id, app_id, project_id, owner_id, case_type, case_name)
-				VALUES ($1, 'app-live', 'project-live', 'worker', 'household', $1)`,
+				`INSERT INTO cases (case_id, app_id, project_id, owner_id, case_type, case_name, properties)
+				VALUES ($1, 'app-live', 'project-live', 'worker', 'household', $1, '{}')`,
 				[id],
 			);
 		const open = new Client({ connectionString: dbHandle.uri });
