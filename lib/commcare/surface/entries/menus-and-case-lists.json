@@ -151,39 +151,6 @@
 		"gates": []
 	},
 	{
-		"id": "menus-and-case-lists/advanced-module-nova-would-write-as-a-basic-one",
-		"area": "menus-and-case-lists",
-		"section": "Module types",
-		"item": "`AdvancedModule` whose case selection or implicit parent chain cannot be written as saved",
-		"surfaceKeys": [
-			"parser:MenuParser/command",
-			"parser:MenuParser/command@id",
-			"parser:MenuParser/display",
-			"parser:MenuParser/menu",
-			"parser:MenuParser/menu@id",
-			"parser:MenuParser/text",
-			"parser:SuiteParser/menu",
-			"parser:TextParser/locale",
-			"parser:TextParser/locale@id",
-			"parser:TextParser/text",
-			"schema:AdvancedModule"
-		],
-		"valueClass": "advanced-with-a-kind-blocker",
-		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: an advanced module `lib/domain/advancedModule.ts::advancedKindBlockers` keeps Nova from writing advanced",
-		"subject": "advanced-menus",
-		"owner": "forms-and-case-management",
-		"platforms": {
-			"kind": "not-applicable",
-			"cell": "n/a"
-		},
-		"emission": {
-			"cell": "omit",
-			"markers": ["omit"]
-		},
-		"gates": []
-	},
-	{
 		"id": "menus-and-case-lists/advanced-manual-load-with-an-exact-parent-link",
 		"area": "menus-and-case-lists",
 		"section": "Module types",

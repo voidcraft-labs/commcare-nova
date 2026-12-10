@@ -29,6 +29,7 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { formCaseSelections } from "@/lib/domain/advancedEntryDatums";
+import { advancedKindBlockers } from "@/lib/domain/advancedModule";
 import { caseCreateNameFields } from "@/lib/domain/caseScalarTextGuard";
 import {
 	formField,
@@ -55,6 +56,8 @@ import { planPlacements } from "../../../placement";
 import { targetWireIdentity } from "../../../wireIdentity";
 import { buildXForm } from "../../../xform/builder";
 import { namingFromHqPages } from "../../__tests__/hqPageNames";
+import { readContext } from "../../__tests__/readerInput";
+import { readerDefect } from "../../defects";
 import { heldAppOf } from "../../held";
 import { matchingResolver } from "../../identity";
 import {
@@ -64,6 +67,7 @@ import {
 	readMenusOf as readMenusOfDoc,
 } from "../../menus/__tests__/menuReading";
 import {
+	guardAdvancedKind,
 	judgeLoads,
 	type StoredLoad,
 	settleAdvancedMenu,
@@ -2129,8 +2133,49 @@ describe("an advanced form's loads and open actions", () => {
 		).toBeUndefined();
 	});
 
-	it("raises one finding at an advanced menu Nova would write basic", async () => {
-		// Two index names between members and households: no one chain index.
+	/** `doc` with a member create linked to its household under each of two
+	 *  names in every follow-up: no one chain index, the `chain-index` blocker. */
+	const withTwoLinkNames = (doc: BlueprintDoc): BlueprintDoc => ({
+		...doc,
+		forms: {
+			...doc.forms,
+			...Object.fromEntries(
+				Object.entries(doc.forms).map(([uuid, form]) => [
+					uuid,
+					form.type === "registration" || form.type === "survey"
+						? form
+						: {
+								...form,
+								caseOperations: [
+									...(form.caseOperations ?? []),
+									...(["parent", "household"] as const).map(
+										(identifier): CaseOperation => ({
+											uuid: OP(`link-${uuid}-${identifier}`),
+											id: `link_${identifier}`,
+											action: "create",
+											caseType: "member",
+											target: { kind: "new" },
+											name: read("name"),
+											links: [
+												{
+													identifier,
+													targetType: "household",
+													target: { kind: "session" },
+													relationship: "child",
+												},
+											],
+										}),
+									),
+								],
+							},
+				]),
+			),
+		},
+	});
+
+	/** The members follow-up whose update names the household by `household`,
+	 *  read, with its members menu. */
+	const membersRead = async () => {
 		const { doc } = memberFollowup([
 			{
 				uuid: OP("parent"),
@@ -2147,49 +2192,58 @@ describe("an advanced form's loads and open actions", () => {
 		);
 		if (members === undefined)
 			throw new Error("The app holds the members menu.");
-		const blocked = {
-			...doc,
-			forms: {
-				...doc.forms,
-				...Object.fromEntries(
-					Object.entries(doc.forms).map(([uuid, form]) => [
-						uuid,
-						form.type === "registration" || form.type === "survey"
-							? form
-							: {
-									...form,
-									caseOperations: [
-										...(form.caseOperations ?? []),
-										...(["parent", "household"] as const).map(
-											(identifier): CaseOperation => ({
-												uuid: OP(`link-${uuid}-${identifier}`),
-												id: `link_${identifier}`,
-												action: "create",
-												caseType: "member",
-												target: { kind: "new" },
-												name: read("name"),
-												links: [
-													{
-														identifier,
-														targetType: "household",
-														target: { kind: "session" },
-														relationship: "child",
-													},
-												],
-											}),
-										),
-									],
-								},
-					]),
-				),
+		return { doc, reading, members };
+	};
+
+	// No source CommCare HQ holds reaches a kind blocker no entry refuses
+	// (`advancedModuleKind.retained.test.ts`): a document the settle leaves
+	// blocked is the reader's own defect, so the reading still refuses it. Each
+	// guard runs on a fresh context over the same input, whose books hold only
+	// what the guard raises.
+	it("makes an advanced menu Nova would write basic the reader's defect", async () => {
+		const { doc, reading, members } = await membersRead();
+		const blocked = withTwoLinkNames(doc);
+		const menu = { ...members, uuid: MEMBERS };
+		expect(
+			advancedKindBlockers(blocked, MEMBERS).map((one) => one.kind),
+		).toEqual(["chain-index"]);
+		const ctx = readContext(reading.ctx.input);
+		// The menu's own settle claims nothing for a menu sent back basic.
+		settleAdvancedMenu(ctx, blocked, menu);
+		expect(ctx.accounting.findings()).toEqual([]);
+		guardAdvancedKind(ctx, blocked, menu);
+		expect(
+			ctx.accounting
+				.findings()
+				.map((one) => [one.code, one.place, one.detail.name]),
+		).toEqual([["unrecognized", members.place, "schema:AdvancedModule"]]);
+		const { defects } = ctx.close();
+		expect(defects).toEqual([
+			{
+				place: members.place,
+				name: "schema:AdvancedModule",
+				why: readerDefect.advancedKindUnplaced(members.place, "chain-index"),
 			},
-		};
-		const before = reading.ctx.accounting.findings().length;
-		settleAdvancedMenu(reading.ctx, blocked, { ...members, uuid: MEMBERS });
-		const raised = reading.ctx.accounting.findings().slice(before);
-		expect(raised.map((one) => one.code)).toEqual([
-			"menus-and-case-lists/advanced-module-nova-would-write-as-a-basic-one",
 		]);
+	});
+
+	it("leaves a blocked advanced menu to a finding standing in it", async () => {
+		const { doc, reading, members } = await membersRead();
+		const form = members.forms[0];
+		if (form === undefined) throw new Error("The members menu holds a form.");
+		const ctx = readContext(reading.ctx.input);
+		// A finding at the menu's form: the reading is already an account.
+		ctx.accounting.circumstance("unrecognized", form.place, {
+			name: "schema:AdvancedForm",
+		});
+		guardAdvancedKind(ctx, withTwoLinkNames(doc), {
+			...members,
+			uuid: MEMBERS,
+		});
+		expect(ctx.accounting.findings().map((one) => one.place)).toEqual([
+			form.place,
+		]);
+		expect(ctx.close().defects).toEqual([]);
 	});
 
 	for (const [why, change, expected] of [

@@ -184,10 +184,6 @@ export const ADVANCED_CLAIMS = defineClaims("caseManagement.advancedActions", {
 		`${M}/advanced-manual-load-with-an-exact-parent-link`,
 		"schema:AdvancedModule.case_type",
 	),
-	kindBlocked: refuse(
-		`${M}/advanced-module-nova-would-write-as-a-basic-one`,
-		"schema:AdvancedModule",
-	),
 
 	// The form.
 	scheduleOff: drop(
@@ -4813,8 +4809,39 @@ function rootAdvancedInlineSearch(module: DraftModule): boolean {
 	);
 }
 
-/** Record the retained menu and diagnose changes of its emitted kind. */
+/** Record the retained menu's root inline Search, where the document sends
+ *  the menu back advanced (`guardAdvancedKind` judges a menu it would not). */
 export function settleAdvancedMenu(
+	ctx: ReadContext,
+	doc: BlueprintDoc,
+	module: DraftModule,
+): void {
+	if (
+		module.docType !== "AdvancedModule" ||
+		doc.modules[module.uuid] === undefined ||
+		advancedKindBlockers(doc, module.uuid).length > 0
+	)
+		return;
+	if (rootAdvancedInlineSearch(module))
+		ctx.accounting.claimEntryClass(
+			{ json: module.json, class: true },
+			ADVANCED_CLAIMS.advancedInlineSearchNoQuery.entry,
+			"schema:AdvancedModule",
+			module.place,
+		);
+}
+
+/**
+ * An advanced menu CommCare HQ holds that the document the reading holds
+ * would send back basic: a kind blocker holds on it
+ * (`lib/domain/advancedModule.ts::advancedKindBlockers`). No source CommCare
+ * HQ holds reads to one: each blocker a reading meets is refused under its
+ * own entry first (`__tests__/advancedModuleKind.retained.test.ts`). So where
+ * no finding stands anywhere in the menu, the reading would hold a menu whose
+ * kind changes with nothing said, and that is the reader's defect. Run once
+ * every form of the menu is settled, over the document the reading holds.
+ */
+export function guardAdvancedKind(
 	ctx: ReadContext,
 	doc: BlueprintDoc,
 	module: DraftModule,
@@ -4824,17 +4851,17 @@ export function settleAdvancedMenu(
 		doc.modules[module.uuid] === undefined
 	)
 		return;
-	if (advancedKindBlockers(doc, module.uuid).length > 0) {
-		ctx.accounting.finding(ADVANCED_CLAIMS.kindBlocked, module.place);
-		return;
-	}
-	if (rootAdvancedInlineSearch(module))
-		ctx.accounting.claimEntryClass(
-			{ json: module.json, class: true },
-			ADVANCED_CLAIMS.advancedInlineSearchNoQuery.entry,
-			"schema:AdvancedModule",
-			module.place,
-		);
+	const [blocker] = advancedKindBlockers(doc, module.uuid);
+	if (blocker === undefined) return;
+	const findingInMenu = ctx.accounting
+		.findings()
+		.some(({ place }) => "menu" in place && place.menu === module.index);
+	if (findingInMenu) return;
+	ctx.accounting.defect(
+		module.place,
+		"schema:AdvancedModule",
+		readerDefect.advancedKindUnplaced(module.place, blocker.kind),
+	);
 }
 
 function readExplicitAutoSource(

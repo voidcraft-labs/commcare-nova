@@ -89,9 +89,9 @@ import { sameXPathText } from "../syntaxCompare";
 import type { DraftField, ReadXForm } from "../xform";
 import { absolutePath } from "../xform/generated";
 import {
-	ADVANCED_CLAIMS,
 	advancedCaseNameReads,
 	claimParentIndicesAgainstSelections,
+	guardAdvancedKind,
 	listFormRulesPlace,
 	readAdvancedActions,
 	readAdvancedMenu,
@@ -1431,6 +1431,8 @@ function* settleCaseManagementForms(
 	settleWriterTypes(ctx, app, ctx.doc ?? doc);
 	claimParentIndicesAgainstSelections(ctx, ctx.doc ?? doc);
 	claimUnlikeDeclarations(ctx, app, ctx.doc ?? doc);
+	for (const module of app.modules)
+		guardAdvancedKind(ctx, ctx.doc ?? doc, module);
 }
 
 /**
@@ -1559,12 +1561,7 @@ export function* compareEntryFactsSteps(
 		place: DraftForm["place"],
 		module: DraftModule,
 		key: keyof HqEntryFacts | keyof HqMenuFacts,
-	) => {
-		if (key === "moduleKind") {
-			if (!ctx.accounting.hasFindingAt(place))
-				ctx.accounting.finding(ADVANCED_CLAIMS.kindBlocked, place);
-		} else differencesOf(ctx).push({ place, menu: module.index, key });
-	};
+	) => differencesOf(ctx).push({ place, menu: module.index, key });
 	for (const module of app.modules) {
 		const a = source.menus.get(module.uniqueId);
 		const b = emitted.menus.get(module.uniqueId);

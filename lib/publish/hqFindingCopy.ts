@@ -52,7 +52,6 @@ export const ACCOUNT_CHECK_AGAIN_LINE =
 
 export const SUBJECT_LABELS: Readonly<Record<Subject, string>> = {
 	"advanced-forms": "Advanced forms",
-	"advanced-menus": "Advanced menus",
 	"after-submit": "After a form is sent",
 	"android-app-dependencies": "Android app dependencies",
 	"answer-groups": "Groups that hold answers",
@@ -154,10 +153,6 @@ export const FINDING_COPY: Readonly<
 > = {
 	"advanced-forms": {
 		"not-yet": "This Advanced form is set up in a way Nova can't hold yet.",
-	},
-	"advanced-menus": {
-		"not-yet":
-			"This advanced menu is set up in a way Nova would change when it publishes, so Nova can't hold it yet.",
 	},
 	"after-submit": {
 		"not-yet":

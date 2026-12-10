@@ -60,7 +60,6 @@ export type FixCause = (typeof FIX_CAUSES)[number];
  */
 export const SUBJECTS = [
 	"advanced-forms",
-	"advanced-menus",
 	"after-submit",
 	"android-app-dependencies",
 	"answer-groups",
