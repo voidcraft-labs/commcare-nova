@@ -1,11 +1,12 @@
-"""Detail tabs as HQ's own Case Detail page saves them, read by Nova and published back, in Web Apps.
+"""Detail tabs whose stored display condition is blank, read by Nova and published back, in Web Apps.
 
-HQ's Case Detail tab serializes every tab with a ``relevant`` of ``""`` where it has no display condition
-(``details/bootstrap5/column.js::serialize``, the column model's ``relevant`` defaulted to ``""``), and its save view
-keeps it (``views/modules.py::edit_module_detail_screens``, ``DetailTab.wrap``). Its build writes a tab's condition
-only for a text that is not blank (``suite_xml/sections/details.py``: ``if tab.relevant``), so both tabs show on every
-case. The walk saves the ``hq-case-lists`` Patients detail with two tabs through the page itself in Chromium, checks
-the stored tabs hold ``""``, and reads Details in Web Apps before and after Nova reads the app and publishes it back.
+HQ's build writes a tab's condition only for a text that is not blank (``suite_xml/sections/details.py``:
+``if tab.relevant``), so a tab whose ``relevant`` is ``""`` shows on every case. HQ's own Case Detail page, saving
+tabs it loaded with no condition, stores no ``relevant`` at all: the walk saves the ``hq-case-lists`` Patients detail
+through the page in Chromium and checks that first. A blank ``relevant`` is still a value HQ keeps and serves
+(``DetailTab.relevant`` is a ``StringProperty``, and ``views/apps.py::app_source`` serves ``to_json``), so the walk
+then stores ``""`` on both tabs, checks HQ's source read serves it, and reads Details in Web Apps before and after
+Nova reads the app and publishes it back.
 
 The plausible failures: a reading that stops on the blank key (``unrecognized`` at ``schema:DetailTab.relevant``,
 as it did before the reader claimed it), or a publish that changes which tabs a worker sees.
@@ -54,7 +55,10 @@ def test_web_apps_shows_both_tabs_saved_with_blank_conditions_before_and_after_n
         stored = operations.held_app(project.unit, project.app_id).get_module(0).case_details.long.tabs
         evidence("stored-tabs", [tab.to_json() for tab in stored])
         assert [tab.header["en"] for tab in stored] == TABS
-        assert [tab.relevant for tab in stored] == ["", ""], [tab.to_json() for tab in stored]
+        # The page's own save of tabs with no condition stores none.
+        assert [tab.relevant for tab in stored] == [None, None], [tab.to_json() for tab in stored]
+        for index in range(len(TABS)):
+            ops.set_json(author, project.app_id, f"/modules/0/case_details/long/tabs/{index}/relevant", "")
 
         def observe(stage):
             with project.released(formplayer_runner, database=database) as release, \

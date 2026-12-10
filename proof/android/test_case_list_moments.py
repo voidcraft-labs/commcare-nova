@@ -8,9 +8,10 @@ text is false on every case (``XPathCmpExpr.evalRaw`` reads the moment's text as
 (``instant-comparison``), which hold for 2020 and not for 2999. Android runs the same Core evaluator in each slot:
 the filter as the predicate of the list's nodeset (``EntityLoaderHelper.kt::loadEntities``, ``expandReferenceList``),
 a sort key and a cell in each case's own context (``NodeEntityFactory.getEntity``), and a tab's display condition
-at the chosen case (``EntityDetailPagerAdapter``, ``Detail.getDisplayableChildDetails``, which gives the whole detail
-when no tab's condition holds). Each walk reads the list, its order and the chosen case's detail before and after
-the publish, as an installed HQ release.
+at the chosen case (``EntityDetailPagerAdapter``, ``Detail.getDisplayableChildDetails``). Where no tab's condition
+holds, Android's pager has no page (``EntityDetailPagerAdapter.getItemCount``), where Web Apps shows the whole detail
+as one (``EntityScreen.getLongDetailList``). Each walk reads the list, its order and the chosen case's detail before
+and after the publish, as an installed HQ release.
 
 The plausible failures: Nova's printed comparison answering otherwise on Android than in Web Apps and Preview (its
 ``format-date(now(), '%Y-%m-%dT%H:%M:%S.%3%Z')`` read back another way by Android's own date formatting), or a slot
@@ -131,8 +132,10 @@ def test_android_runs_nova_s_comparison_of_moments_in_each_list_slot(
             elif slot == "column":
                 assert shown == [""], shown
             else:
-                # No tab's condition holds: the whole detail, as one, under its own title.
-                assert len(shown) == 1 and shown[0] != TAB, shown
+                # No tab's condition holds: Android's detail pager has no page at all
+                # (``EntityDetailPagerAdapter.getItemCount`` counts the displayable tabs of a compound detail), where
+                # Web Apps shows the whole detail as one (``EntityScreen.getLongDetailList``).
+                assert shown == [], shown
 
         order, shown = observe_list("source")
         expect_false(order, shown)
