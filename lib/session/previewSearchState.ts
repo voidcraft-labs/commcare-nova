@@ -478,6 +478,10 @@ function searchRunAgainFor(
  * becomes that one, and the search counts what it found. The list on show
  * reads the same Search for the same document, so a Register action offered
  * after an empty Search is offered exactly where this run found nothing.
+ * The Details frame kept beside the run replaces the one kept before it, so
+ * a pinned tile reads the run the worker stands on; a run that kept none
+ * (it offers no case, or the menu's Details no longer read the Search)
+ * leaves none.
  */
 export function searchRanAgain(
 	state: PreviewSearchState | undefined,
@@ -486,17 +490,27 @@ export function searchRanAgain(
 		readonly document: string;
 		readonly resultReceipt: string;
 		readonly matchCount: number;
+		readonly resultDetailReceipt?: string;
 	},
 ): PreviewSearchState | undefined {
 	const search = searchRunAgainFor(state, run);
 	if (search === undefined) return state;
-	const { runAgainRefused: _refused, ...rest } = search;
+	const {
+		runAgainRefused: _refused,
+		resultDetailReceipt: _earlierDetail,
+		...rest
+	} = search;
+	const detail =
+		kept.resultDetailReceipt === undefined
+			? {}
+			: { resultDetailReceipt: kept.resultDetailReceipt };
 	return run.response === "results"
 		? {
 				...rest,
 				resultReceipt: kept.resultReceipt,
 				resultDocument: kept.document,
 				matchCount: kept.matchCount,
+				...detail,
 				ranAgain: true,
 			}
 		: {
@@ -504,6 +518,7 @@ export function searchRanAgain(
 				previousResultReceipt: kept.resultReceipt,
 				previousResultDocument: kept.document,
 				matchCount: kept.matchCount,
+				...detail,
 				ranAgain: true,
 			};
 }

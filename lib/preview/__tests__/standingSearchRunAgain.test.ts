@@ -30,6 +30,7 @@ import {
 } from "../engine/formOpeningMessages";
 import type { PreviewSearchSessionValues } from "../engine/identity";
 import { searchDeviceValuesSource } from "../engine/searchCsqlRuntime";
+import { pinnedTileSearchReading } from "../pinnedCaseTile";
 import {
 	standingSearchesToRunAgain,
 	standingSearchResponseStatus,
@@ -481,6 +482,56 @@ describe("after an edit, the standing Search runs again", () => {
 		expect(standingSearchResponseStatus(kept, "doc-after", true)).toEqual({
 			kind: "current",
 		});
+	});
+
+	/* The Details frame names the response its Details read and the document
+	 * that response ran on. A run again for the edited app keeps a frame
+	 * beside its own response, and the pinned tile reads that one; a run
+	 * that keeps none leaves none, never the frame of the run before. */
+	it("keeps the Details frame again with the run, so a pinned tile reads what it found", () => {
+		const run = {
+			submission: "maya",
+			response: "results" as const,
+			answers: { patient_name: "Maya" },
+		};
+		const listed: Completed = {
+			...empty,
+			matchCount: 1,
+			resultDetailReceipt: "detail-before",
+		};
+		const menu = before.modules[HOST_MODULE];
+		expect(pinnedTileSearchReading(menu, listed)?.detailOpening).toEqual({
+			receipt: "detail-before",
+			submission: "maya",
+		});
+		const kept = asCompleted(
+			searchRanAgain(listed, run, {
+				document: "doc-after",
+				resultReceipt: "after",
+				matchCount: 1,
+				resultDetailReceipt: "detail-after",
+			}),
+		);
+		expect(kept).toMatchObject({
+			resultReceipt: "after",
+			resultDocument: "doc-after",
+			resultDetailReceipt: "detail-after",
+		});
+		expect(pinnedTileSearchReading(menu, kept)?.detailOpening).toEqual({
+			receipt: "detail-after",
+			submission: "maya",
+		});
+		const keptNone = asCompleted(
+			searchRanAgain(listed, run, {
+				document: "doc-after",
+				resultReceipt: "after",
+				matchCount: 0,
+			}),
+		);
+		expect(keptNone).not.toHaveProperty("resultDetailReceipt");
+		expect(
+			pinnedTileSearchReading(menu, keptNone)?.detailOpening,
+		).toBeUndefined();
 	});
 
 	it("drops a run that settles after the search moved on", () => {

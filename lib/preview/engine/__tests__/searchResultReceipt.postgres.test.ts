@@ -35,7 +35,10 @@ import {
 	term,
 	whenInput,
 } from "@/lib/domain/expression";
-import { searchOwnerOverride } from "@/lib/domain/modules";
+import {
+	moduleFormsReadSearch,
+	searchOwnerOverride,
+} from "@/lib/domain/modules";
 import { createManagedLookupTablesInTransaction } from "@/lib/lookup/managed";
 import { createLookupTable, replaceLookupRows } from "@/lib/lookup/service";
 import { authorizeLookupWriteInTransaction } from "@/lib/lookup/writerTransaction";
@@ -3149,6 +3152,196 @@ it.each([
 	25_000,
 );
 
+/* A standing Search run again for an edited app keeps its Details frame
+ * again beside the new response (`keepStandingSearchAction`), so Details
+ * and a pinned tile read what the run for the edited app found, with the
+ * edited app's calculation. The frame kept before the edit still reads the
+ * run it was kept beside. */
+it("keeps the Details of an inline Search again when the Search runs again after an edit", async () => {
+	const input = JSON.parse(
+		readFileSync(
+			"proof/hq-reads/worker-choice-journeys/inline-default-name-search-result-calculation.json",
+			"utf8",
+		),
+	) as LaneReadInput;
+	const reading = await readForLane({ ...input, claims: "counts" });
+	if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
+	const lookup = await seedRetainedDistricts(reading.lookup);
+	const appId = "signed-inline-details-run-again";
+	const doc = { ...reading.doc, appId };
+	const [moduleUuid] = doc.moduleOrder;
+	expect(moduleFormsReadSearch(doc.modules[moduleUuid])).toBe(true);
+	const column = doc.modules[moduleUuid].caseListConfig?.columns.find(
+		(candidate) =>
+			candidate.kind === "calculated" &&
+			candidate.header === "Submitted village",
+	);
+	if (column?.kind !== "calculated" || !column.searchResultCalculation)
+		throw new Error("The HQ editor must supply the inline Search calculation.");
+	const config = doc.modules[moduleUuid].caseListConfig;
+	if (config === undefined) throw new Error("Missing Search configuration.");
+	await sql`INSERT INTO auth_session (id, token, "userId", "expiresAt", "updatedAt")
+		VALUES (${auth.sessionId}, ${auth.sessionId}, ${ACTOR}, now()+interval '1 hour', now())`.execute(
+		h.db(),
+	);
+	await h.seedAppWithBlueprint(doc, {
+		id: appId,
+		owner: ACTOR,
+		projectId: PROJECT,
+	});
+	const store = await withProjectContext(PROJECT, ACTOR, ACTOR);
+	await store.applySchemaChange({
+		appId,
+		caseType: "client",
+		caseTypeSchemas: buildCaseTypeMap(doc),
+	});
+	await store.insert({
+		appId,
+		row: {
+			case_id: "inline-client",
+			case_type: "client",
+			case_name: "Inline client",
+			properties: { last_visit: "2025-01-01" },
+		},
+	});
+	const saved = await setPreviewSearchSettings(
+		{ appId, projectId: PROJECT },
+		ACTOR,
+		LOCAL,
+		"0",
+		{
+			maximum: 500,
+			propertyMatchers: { ignoredText: [], fuzzyProperties: [] },
+		},
+	);
+	if (saved.kind !== "saved")
+		throw new Error(`Search settings refused: ${saved.kind}`);
+	const device = {
+		...webAppsDevice(),
+		searchConfiguration: {
+			target: LOCAL,
+			revision: resolvePreviewSearchFacts(saved.catalog, LOCAL).revision,
+		},
+	};
+	const session = previewSessionValues(
+		previewAsMe({ id: ACTOR, name: "Amara", email: "amara@dimagi.com" }),
+		device,
+	);
+	const inputs = config.searchInputs;
+	const opened = webSearchOpeningState(
+		inputs,
+		openSearchRunState(moduleUuid, inputs, session, {
+			doc,
+			moduleUuid,
+			lookup: previewLookupData({
+				definitions: lookup.definitions,
+				rowsByTable: lookup.rowsByTable,
+				projectRevision: "1",
+			}),
+		}),
+	);
+	const inputValues = Object.fromEntries(
+		new Map([...opened.defaults, ...opened.resolveHidden(true)]),
+	);
+	const previewRun = crypto.randomUUID();
+	const submission = crypto.randomUUID();
+	const list = await loadCasesAction({
+		appId,
+		moduleUuid,
+		caseType: "client",
+		blueprint: toRscSerializableDoc(doc),
+		caseListConfig: config,
+		search: true,
+		previewRun,
+		searchSubmission: submission,
+		device,
+		inputValues,
+		page: { offset: 0, limit: 50 },
+	});
+	if (list.kind !== "rows" || !list.resultDetailReceipt)
+		throw new Error(
+			`The inline Search did not keep its Details: ${JSON.stringify(list)}`,
+		);
+	const details = (blueprint: BlueprintDoc, receipt: string | undefined) =>
+		loadCaseDataAction(
+			appId,
+			"client",
+			"inline-client",
+			0,
+			blueprint.modules[moduleUuid].caseListConfig,
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			true,
+			undefined,
+			toRscSerializableDoc(blueprint),
+			moduleUuid,
+			true,
+			undefined,
+			device,
+			{},
+			undefined,
+			undefined,
+			receipt === undefined ? undefined : { previewRun, submission, receipt },
+		);
+	expect(await details(doc, list.resultDetailReceipt)).toMatchObject({
+		kind: "row",
+		row: { calculated: { [column.uuid]: "Found: Seeded on entry" } },
+	});
+	const edit = mutationCommitVerdict(
+		doc,
+		[
+			{
+				kind: "updateColumn",
+				moduleUuid,
+				uuid: column.uuid,
+				column: {
+					kind: column.kind,
+					header: column.header,
+					expression: column.expression,
+					searchResultCalculation: {
+						...column.searchResultCalculation,
+						expression: concat(
+							term(literal("Checked ")),
+							column.searchResultCalculation.expression,
+						),
+					},
+				},
+			},
+		],
+		{ kind: "available", ...lookup, projectId: PROJECT },
+	);
+	if (!edit.ok) throw new Error(JSON.stringify(edit.findings));
+	const edited = edit.nextDoc;
+	const again = await keepStandingSearchAction({
+		appId,
+		caseType: "client",
+		moduleUuid,
+		blueprint: toRscSerializableDoc(edited),
+		caseListConfig: edited.modules[moduleUuid].caseListConfig,
+		device,
+		inputValues,
+		searchSubmission: submission,
+		previewRun,
+	});
+	if (again.kind !== "kept") throw new Error(JSON.stringify(again));
+	expect(again.matchCount).toBe(1);
+	expect(again.resultDetailReceipt).toBeDefined();
+	expect(again.resultDetailReceipt).not.toBe(list.resultDetailReceipt);
+	expect(await details(edited, again.resultDetailReceipt)).toMatchObject({
+		kind: "row",
+		row: {
+			calculated: { [column.uuid]: "Checked Found: Seeded on entry" },
+		},
+	});
+	// The frame kept before the edit still reads the run it was kept beside.
+	expect(await details(edited, list.resultDetailReceipt)).toMatchObject({
+		kind: "row",
+		row: { calculated: { [column.uuid]: "Found: Seeded on entry" } },
+	});
+}, 25_000);
+
 it("keeps HQ-authored case column calculations in the signed list and Details after an edit", async () => {
 	const source = JSON.parse(
 		readFileSync(
@@ -3628,6 +3821,45 @@ it.each([
 				},
 			);
 			expect(detail).toMatchObject({
+				kind: "row",
+				row: { calculated: { [column.uuid]: "Picked Beta clinic" } },
+			});
+			/* An edit after the Search: the Details frame names the document
+			 * its response was kept for, and reads that response under it, so
+			 * the same Details still show what the Search returned. */
+			const later = mutationCommitVerdict(
+				doc,
+				[{ kind: "renameForm", uuid: form, newId: "Record the later visit" }],
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			if (!later.ok) throw new Error(JSON.stringify(later.findings));
+			const afterEdit = await loadCaseDataAction(
+				app,
+				"client",
+				"roster-beta",
+				0,
+				later.nextDoc.modules[module].caseListConfig,
+				undefined,
+				undefined,
+				undefined,
+				undefined,
+				true,
+				undefined,
+				toRscSerializableDoc(later.nextDoc),
+				module,
+				true,
+				undefined,
+				device,
+				{},
+				undefined,
+				undefined,
+				{
+					previewRun: run,
+					submission: request.searchSubmission,
+					receipt: list.resultDetailReceipt,
+				},
+			);
+			expect(afterEdit).toMatchObject({
 				kind: "row",
 				row: { calculated: { [column.uuid]: "Picked Beta clinic" } },
 			});
