@@ -145,6 +145,7 @@ import { androidCalloutInstanceScope } from "./androidCalloutInstanceScope";
 import {
 	androidCompanionListFrame,
 	androidCompanionListFrameTexts,
+	lookupArgumentsReadSearchResults,
 	lookupReadsEarlierCompanionResults,
 } from "./androidCompanionProtocol";
 import {
@@ -1671,11 +1672,14 @@ function searchResponseRetention(
 	let lookupSearchResults: SearchResultsSnapshot | undefined;
 	const holdsDetailRecords = doc && module && hasSearchRecordTabs(doc, module);
 	const androidDetailCalculations = androidResults && detailColumns.length > 0;
+	const deviceLookup = module?.caseListConfig?.deviceLookup;
 	const keepSearchInstance =
 		module !== undefined &&
 		(moduleFormsReadSearch(module) ||
 			holdsDetailRecords ||
-			androidDetailCalculations);
+			androidDetailCalculations ||
+			(deviceLookup !== undefined &&
+				lookupArgumentsReadSearchResults(deviceLookup)));
 	/* The document a kept response ran on, which the session holds
 	 * beside its receipt. */
 	const keptOn =

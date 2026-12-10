@@ -26,15 +26,20 @@ export function searchOutcomeFromLoad(
 			return {
 				kind: "completed",
 				matchCount: state.totalCount ?? state.rows.length,
-				...(state.resultReceipt !== undefined && {
-					resultReceipt: state.resultReceipt,
-				}),
+				/* A load that kept only a Details frame names it as its receipt
+				 * too (`readCases`); the search holds it as its Details frame
+				 * alone, never as a response a form or a companion reads. */
+				...(state.resultReceipt !== undefined &&
+					state.resultReceipt !== state.resultDetailReceipt && {
+						resultReceipt: state.resultReceipt,
+					}),
 				...(state.resultDetailReceipt && {
 					resultDetailReceipt: state.resultDetailReceipt,
 				}),
-				...(state.resultDocument !== undefined && {
-					resultDocument: state.resultDocument,
-				}),
+				...(state.resultReceipt !== state.resultDetailReceipt &&
+					state.resultDocument !== undefined && {
+						resultDocument: state.resultDocument,
+					}),
 			};
 		case "empty":
 			return {

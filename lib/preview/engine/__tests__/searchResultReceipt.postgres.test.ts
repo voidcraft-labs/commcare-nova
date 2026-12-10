@@ -6480,6 +6480,156 @@ it("opens a form on the Search run again for the saved edit", async () => {
 	}
 });
 
+/* Android keeps the response its step got (`platform.ts::formSearchRerun`
+ * is false there). A companion whose arguments read the Search's results
+ * reads that response, so the list keeps it for the document it ran on even
+ * where no form reads the Search; after an edit it reads nothing, and the
+ * worker is asked to search again. */
+it("keeps the Search response an Android companion's arguments read, for the app it ran on", async () => {
+	vi.stubEnv("BETTER_AUTH_SECRET", "android companion search results");
+	try {
+		await h.seedProjectMember(ACTOR, PROJECT, "owner");
+		await sql`INSERT INTO auth_session (id, token, "userId", "expiresAt", "createdAt", "updatedAt")
+			VALUES (${auth.sessionId}, ${auth.sessionId}, ${ACTOR}, now()+interval '1 hour', now(), now())`.execute(
+			h.db(),
+		);
+		const namePrompt = testUuid("companion-results-name");
+		const doc = buildDoc({
+			appId: APP,
+			caseTypes: [{ name: "patient", properties: [] }],
+			modules: [
+				{
+					name: "Patients",
+					caseType: "patient",
+					caseListMenuItem: {},
+					caseListConfig: {
+						...caseListConfig([{ field: "case_name", header: "Name" }]),
+						searchInputs: [
+							simpleSearchInputDef(
+								namePrompt,
+								"name",
+								"Name",
+								"text",
+								"case_name",
+							),
+						],
+						deviceLookup: {
+							action: "org.example.MATCH",
+							label: "Match",
+							responses: ["match"],
+							extras: [
+								{
+									name: "found",
+									uuid: testUuid("companion-results-found"),
+									formula: {
+										kind: "project",
+										of: { kind: "cases", source: "search-results" },
+										value: prop("patient", "case_name"),
+									},
+								},
+							],
+						},
+					},
+					forms: [
+						{
+							name: "Visit",
+							type: "followup",
+							fields: [f({ id: "note", kind: "text" })],
+						},
+					],
+				},
+			],
+		});
+		const moduleUuid = doc.moduleOrder[0];
+		expect(moduleFormsReadSearch(doc.modules[moduleUuid])).toBe(false);
+		await h.seedAppWithBlueprint(doc, {
+			id: APP,
+			owner: ACTOR,
+			projectId: PROJECT,
+		});
+		const store = await withProjectContext(PROJECT, ACTOR, ACTOR);
+		await store.applySchemaChange({
+			appId: APP,
+			caseType: "patient",
+			caseTypeSchemas: buildCaseTypeMap(doc),
+		});
+		await store.insert({
+			appId: APP,
+			row: {
+				case_id: "matched",
+				case_type: "patient",
+				case_name: "Esi",
+				properties: {},
+			},
+		});
+		const saved = await setPreviewSearchSettings(
+			{ appId: APP, projectId: PROJECT },
+			ACTOR,
+			LOCAL,
+			"0",
+			{
+				maximum: 500,
+				propertyMatchers: { ignoredText: [], fuzzyProperties: [] },
+			},
+		);
+		if (saved.kind !== "saved")
+			throw new Error(`Search settings refused: ${saved.kind}`);
+		const device = {
+			...androidDevice(),
+			searchConfiguration: {
+				target: LOCAL,
+				revision: resolvePreviewSearchFacts(saved.catalog, LOCAL).revision,
+			},
+		};
+		const submission = crypto.randomUUID();
+		const list = await loadCasesAction({
+			appId: APP,
+			caseType: "patient",
+			moduleUuid,
+			blueprint: toRscSerializableDoc(doc),
+			caseListConfig: doc.modules[moduleUuid].caseListConfig,
+			device,
+			inputValues: { name: "Esi" },
+			search: true,
+			searchSubmission: submission,
+			previewRun: crypto.randomUUID(),
+			page: { offset: 0, limit: 10 },
+		});
+		if (list.kind !== "rows") throw new Error(JSON.stringify(list));
+		expect(list.resultReceipt).toBeDefined();
+		expect(list.resultReceipt).not.toBe(list.resultDetailReceipt);
+		expect(list.resultDocument).toBe(await blueprintRevisionDigest(doc));
+		const companion = (blueprint: BlueprintDoc) =>
+			loadSearchResultsSnapshotAction({
+				appId: APP,
+				caseType: "patient",
+				moduleUuid,
+				blueprint: toRscSerializableDoc(blueprint),
+				caseListConfig: blueprint.modules[moduleUuid].caseListConfig,
+				device,
+				inputValues: { name: "Esi" },
+				searchSubmission: submission,
+				resultReceipt: list.resultReceipt,
+			});
+		const before = await companion(doc);
+		if (before.kind !== "data") throw new Error(JSON.stringify(before));
+		expect(before.snapshot.rows.map(({ case_id }) => case_id)).toEqual([
+			"matched",
+		]);
+		const edit = mutationCommitVerdict(
+			doc,
+			[{ kind: "setAppName", name: "Home visits" }],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (!edit.ok) throw new Error(JSON.stringify(edit.findings));
+		expect(await companion(edit.nextDoc)).toMatchObject({
+			kind: "invalid-search",
+		});
+	} finally {
+		vi.unstubAllEnvs();
+	}
+});
+
 /* A standing Search run again keeps only what the server's run of that
  * Search found. A read of named cases (the case a no-matches form
  * registered) skips the Search's checks and rows, so the action reads none:
