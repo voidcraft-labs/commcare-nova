@@ -28,6 +28,8 @@ export async function up(db: Kysely<unknown>): Promise<void> {
 		EXECUTE FUNCTION public.nova_clear_moved_preview_restore_order()`.execute(
 		db,
 	);
+	// The batch is one transaction: the bound ends with this migration.
+	await sql`SET LOCAL lock_timeout = 0`.execute(db);
 }
 
 export async function down(db: Kysely<unknown>): Promise<void> {

@@ -47,6 +47,8 @@ export async function up(db: Kysely<unknown>): Promise<void> {
 	await sql`REVOKE ALL ON FUNCTION public.nova_reclaim_expired_android_callouts() FROM PUBLIC`.execute(
 		db,
 	);
+	// The batch is one transaction: the bound ends with this migration.
+	await sql`SET LOCAL lock_timeout = 0`.execute(db);
 }
 
 export async function down(db: Kysely<unknown>): Promise<void> {
