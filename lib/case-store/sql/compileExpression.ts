@@ -809,6 +809,14 @@ export function compileCaseScalar(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
+	// A predicate that compares one operand in several arms (`in`'s items,
+	// `between`'s bounds) reads it here, not through `compileExpression`:
+	// share it the same way.
+	const sharing = sharingScope(ctx.sharedOperands, expr);
+	if (sharing !== undefined)
+		return sharedOperandRead(sharing, expr, operandRow(ctx), (enclosing) =>
+			compileCaseScalar(expr, { ...ctx, sharedOperands: enclosing }),
+		);
 	if (expr.kind === "call" && expr.fn === "index-of")
 		return compileCaseIndexOf(expr.args, ctx);
 	if (expr.kind === "call" && expr.fn === "cond")
@@ -832,12 +840,6 @@ export function compileCaseScalar(
 		if (chosen)
 			return sql`to_jsonb((${compileChosenCaseProperty(chosen, ctx, "stored-text")})::text)`;
 	}
-	if (
-		expr.kind === "term" &&
-		expr.term.kind === "field" &&
-		ctx.formFieldHeld?.get(expr.term.uuid) === "string"
-	)
-		return sql`to_jsonb((${compileTerm(expr.term, ctx)})::text)`;
 	if (
 		expr.kind === "term" &&
 		expr.term.kind === "field" &&
