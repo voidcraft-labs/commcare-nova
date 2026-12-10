@@ -3187,13 +3187,16 @@ it("keeps the Details of an inline Search again when the Search runs again after
 									term(literal("Local")),
 									{ notOnList: true, visibleInList: false },
 								),
-								searchResultDetail: {
-									inputUuid: namePrompt,
-									prefix: "[",
-									suffix: "]",
+								searchResultCalculation: {
+									expression: concat(
+										term(literal("[")),
+										term(searchInput(namePrompt)),
+										term(literal("]")),
+									),
 								},
 							},
 						],
+						listColumnOrder: [...list.listColumnOrder, searched],
 						detailColumnOrder: [...list.detailColumnOrder, searched],
 						searchInputs: [
 							simpleSearchInputDef(
