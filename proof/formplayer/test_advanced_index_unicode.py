@@ -265,7 +265,7 @@ def _load_index_database():
 
 @pytest.mark.reader("formplayer")
 @pytest.mark.parametrize(("name", "outcome"), LOAD_INDEX_NAMES)
-def test_formplayer_stops_a_load_index_name_that_is_not_one_name(
+def test_formplayer_runs_a_load_index_name_as_its_list_filter_does(
     hq, formplayer_runner, evidence, name, outcome,
 ):
     from proof.formplayer.webapps import FormplayerRefused
@@ -306,7 +306,7 @@ def test_formplayer_stops_a_load_index_name_that_is_not_one_name(
 
 @pytest.mark.reader("android")
 @pytest.mark.parametrize(("name", "outcome"), LOAD_INDEX_NAMES)
-def test_installed_android_stops_a_load_index_name_that_is_not_one_name(hq, evidence, name, outcome):
+def test_installed_android_runs_a_load_index_name_as_its_list_filter_does(hq, evidence, name, outcome):
     from proof.android import observe
     from proof.android.client import AndroidReaderError
     from proof.observe.record import Blobs

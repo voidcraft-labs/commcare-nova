@@ -600,13 +600,22 @@ describe("an advanced form's loads and open actions", () => {
 		["ʰparent", RUNS],
 		["*", NO_WORKER],
 		["my/parent", NO_WORKER],
+		["@relationship", NO_WORKER],
+		["parent ", RUNS],
+		[" ʰparent", RUNS],
+		["parent[1]", RUNS],
+		["parent or true()", RUNS],
+		["µparent", RUNS],
+		["ns:*", RUNS],
 	])(
 		"reads the chosen load's connection %j as %s, once",
 		async (identifier, entry) => {
 			// HQ's build writes the name only into the load's case list filter,
-			// `[index/<name>=…]`: Web Apps runs a name its lexer reads as one
-			// name, and no worker runs any other (the filter does not parse, `*`
-			// stops Core's case index lookup, a longer path stops the list).
+			// `[index/<name>=…]`, so the name does what that filter does: no
+			// worker runs one that does not parse, `index/*` (Core's case index
+			// lookup stops), a path past an index or an attribute of the index
+			// element (the list stops at a node no case holds); every other
+			// filter lists cases (`proof/formplayer/test_advanced_index_unicode.py`).
 			const { doc } = advancedFixture({
 				formType: "registration",
 				heldKind: true,

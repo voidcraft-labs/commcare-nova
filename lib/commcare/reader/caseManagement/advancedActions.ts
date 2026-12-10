@@ -86,6 +86,7 @@ import {
 	generatedBaseName,
 	planGeneratedNodes,
 } from "../../xform/generatedNodes";
+import { anyNameTest, type FormSyntax } from "../../xpath/formSyntax";
 import type { Admitted } from "../accounting";
 import { withCandidate } from "../candidate";
 import { type Claim, defineClaims, drop, refuse, take } from "../claims";
@@ -103,6 +104,7 @@ import { whereText } from "../place";
 import { readProjectionInputs } from "../projectionInputs";
 import { provisionalDocument } from "../provisional";
 import { sameXPathText } from "../syntaxCompare";
+import { readFormSyntax } from "../syntaxRead";
 import { holdsWorkerActionKey } from "../worldEntities";
 import type { DraftField } from "../xform";
 import { isAllocatedName } from "../xform/generated";
@@ -3384,15 +3386,11 @@ function readAutoSelectLoad(
  * The finding of a chosen load's index name Nova does not hold, or `undefined`
  * for one it holds (`isAdvancedCaseIndexIdentifier`) and for a stored value
  * that is no text. HQ's build writes the name only into the load's list
- * filter, `[index/<reference_id>=…]`, as stored, a blank name included
- * (`entries.py::EntriesHelper.get_parent_filter_by_ref_id`). Core parses the
- * filter while it reads the suite (`EntityDatum`'s constructor,
- * `XPathReference.getPathExpr`) and runs it through its case index lookup
- * only where the name is one name step
- * (`CaseInstanceTreeElement.translateFilterExpr`). So Web Apps runs a name
- * its lexer reads as one name, and no worker runs any other: a filter that
- * does not parse stops the install, `*` stops the lookup, and a longer path
- * stops the list at a node no case holds.
+ * filter, `[index/<reference_id>=…]`, as stored, a blank or padded name
+ * included (`entries.py::EntriesHelper.get_parent_filter_by_ref_id`), so what
+ * the name does is what that filter does: `loadIndexFilterStops` decides it.
+ * A name whose filter no worker runs is refused; every other name is one Nova
+ * can't hold yet.
  */
 function loadIndexNameClaim(
 	index: Readonly<Record<string, unknown>>,
@@ -3400,9 +3398,69 @@ function loadIndexNameClaim(
 	const name = index.reference_id;
 	if (typeof name !== "string" || isAdvancedCaseIndexIdentifier(name))
 		return undefined;
-	return isPortableName(name, ["web-apps"])
-		? ADVANCED_CLAIMS.caseIndexNameNotHeld
-		: ADVANCED_CLAIMS.caseIndexNameNoWorker;
+	return loadIndexFilterStops(name)
+		? ADVANCED_CLAIMS.caseIndexNameNoWorker
+		: ADVANCED_CLAIMS.caseIndexNameNotHeld;
+}
+
+/** `node` without the parentheses around it. */
+function ungrouped(node: FormSyntax): FormSyntax {
+	return node.kind === "group" ? ungrouped(node.value) : node;
+}
+
+/** The steps of a relative path of child steps, in order, or `undefined`
+ *  for any other expression. */
+function childSteps(node: FormSyntax): FormSyntax[] | undefined {
+	const at = ungrouped(node);
+	if (at.kind !== "child")
+		return at.kind === "name" || at.kind === "axis" ? [at] : undefined;
+	if (at.descendant || at.left === undefined) return undefined;
+	const left = childSteps(at.left);
+	return left === undefined ? undefined : [...left, at.step];
+}
+
+/**
+ * Whether no worker runs the list filter HQ's build writes for a chosen
+ * load's index name, `instance('casedb')/casedb/case[…][index/<name>=…]`,
+ * read as Formplayer's lexer reads it (`readFormSyntax`; Android at the
+ * supported floor reads no name Formplayer does not). Each class is one
+ * both workers were walked over
+ * (`proof/formplayer/test_advanced_index_unicode.py`):
+ *
+ * - a filter that does not parse, a blank name included: Core parses the
+ *   filter while it reads the suite (`EntityDatum`'s constructor,
+ *   `XPathReference.getPathExpr`), so neither worker installs the app;
+ * - `index/*`: Core's case index lookup takes the step by its name, which a
+ *   wildcard has none of (`CaseInstanceTreeElement.translateFilterExpr`);
+ * - a path past an index (`index/my/parent`) or to an attribute of the index
+ *   element (`index/@x`): no case holds that node, and the list stops there
+ *   (`XPathPathExpr.eval`, `hasTemplatePath`).
+ *
+ * Every other name is one Nova can't hold yet. Both workers list cases for
+ * one index name with spaces around it, for a predicate on it and for an
+ * `or` beside it (walked as well), and no walk shows a worker stopping on
+ * any other.
+ */
+function loadIndexFilterStops(name: string): boolean {
+	const read = readFormSyntax(
+		`instance('casedb')/casedb/case[index/${name}=instance('commcaresession')/session/data/case_id]`,
+	);
+	if (!read.ok || read.node === undefined) return true;
+	const filter = ungrouped(read.node);
+	if (filter.kind !== "filter") return false;
+	const where = ungrouped(filter.where);
+	if (where.kind !== "binary" || where.op !== "=") return false;
+	const steps = childSteps(where.left);
+	const [first, ...rest] = steps ?? [];
+	if (first?.kind !== "name" || first.name !== "index" || rest.length === 0)
+		return false;
+	const names = rest.every((step) => step.kind === "name" && !step.wildcard);
+	if (rest.length > 1) return names;
+	const [step] = rest;
+	if (step.kind === "name") return step.wildcard && anyNameTest(step);
+	if (step.kind !== "axis" || step.axis !== "attribute") return false;
+	const attribute = ungrouped(step.value);
+	return attribute.kind === "name" && !attribute.wildcard;
 }
 
 /** The index name a load's `case_index` gives the case it chooses: its
