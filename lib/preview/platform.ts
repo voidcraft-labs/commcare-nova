@@ -684,6 +684,22 @@ export interface PreviewPlatformRules {
 	 * `getEntityPoints`).
 	 */
 	readonly caseMap: "switched-first-address" | "address-and-layers";
+	/**
+	 * A case the worker chooses on a list, checked against the list's filter.
+	 * Web Apps tests it again when it is chosen (`tests-again`): Formplayer
+	 * finds the chosen id in the list's nodeset, expanded anew with the filter
+	 * (`EntityScreen.setSelectedEntity`, `EntityDatum.getEntityFromID`), so a
+	 * filter that draws `random()` draws again and may refuse a case the list
+	 * showed, with "Could not select case" (the walk
+	 * `proof/formplayer/test_case_list_aggregates.py::test_web_apps_draws_a_random_filter_for_each_case_on_each_load`
+	 * refused 11 of 24 chosen cases). Android keeps the case its list showed
+	 * (`kept-as-listed`): `EntitySelectActivity.onEntitySelected` returns the
+	 * list's own reference and `HomeScreenBaseActivity.processSuccessfulGetCase`
+	 * sets the datum with it, testing nothing again. Preview plays
+	 * `kept-as-listed` for a filter that draws `random()`; any other filter
+	 * keeps its live check.
+	 */
+	readonly chosenCaseFilter: "tests-again" | "kept-as-listed";
 }
 
 /** The one table. Both members are frozen, and the `satisfies` makes a field
@@ -821,6 +837,7 @@ export const PREVIEW_PLATFORM_RULES = {
 		menuBadge: "whole",
 		gridMenuAudio: "none",
 		caseMap: "switched-first-address",
+		chosenCaseFilter: "tests-again",
 	}),
 	android: Object.freeze({
 		recentFormActivity: false,
@@ -954,6 +971,7 @@ export const PREVIEW_PLATFORM_RULES = {
 		menuBadge: "shortened",
 		gridMenuAudio: "hold",
 		caseMap: "address-and-layers",
+		chosenCaseFilter: "kept-as-listed",
 	}),
 } as const satisfies Readonly<Record<Platform, PreviewPlatformRules>>;
 

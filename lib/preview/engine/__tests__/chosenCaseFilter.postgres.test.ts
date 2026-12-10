@@ -1,0 +1,183 @@
+/**
+ * A case chosen on a list, checked against the list's filter as each platform
+ * checks it when the form opens (`formOpeningAction.ts`, the menu's own
+ * selection; `platform.ts::PreviewPlatformRules.chosenCaseFilter`).
+ *
+ * Contract: Web Apps tests the chosen case against the list's filter again
+ * (`EntityDatum.getEntityFromID` over the nodeset expanded anew), so a filter
+ * that draws `random()` draws again and a case the filter alone now refuses
+ * answers `record-not-selectable`, Web Apps' "Could not select case"; Android
+ * keeps the case its list showed (`EntitySelectActivity.onEntitySelected`),
+ * so a filter that draws `random()` is left out of its check. A filter that
+ * draws nothing keeps its live check on Android, and a case the worker's
+ * device does not hold is unavailable on both.
+ *
+ * `random() < 0` keeps no case on any draw and `random() < 2` keeps every
+ * case, so the two platforms are told apart with no chance in the test. The
+ * plausible failures: Android refusing a case its list showed because a
+ * second draw left it out, Web Apps opening a case its own check refuses, or
+ * Web Apps naming that refusal as a record that moved out of reach.
+ */
+import { afterEach, expect, it, vi } from "vitest";
+import { testUuid } from "@/__tests__/helpers/uuid";
+import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
+import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
+import type { Expression } from "@/lib/domain/expression";
+import { blueprintRevisionDigest } from "../caseDataBindingClient";
+import { readFormOpeningAction } from "../formOpeningAction";
+import { androidDevice, webAppsDevice } from "./fixtures/previewDevices";
+
+const member = vi.hoisted(() => ({
+	id: "chosen-case-filter-member",
+	session: "chosen-case-filter-auth-session",
+	email: "worker@example.invalid",
+}));
+vi.mock("@/lib/auth-utils", async (original) => ({
+	...(await original<typeof import("@/lib/auth-utils")>()),
+	getSession: async () => ({
+		user: { id: member.id, name: "Practice worker", email: member.email },
+		session: { id: member.session },
+	}),
+}));
+const h = setupAppStateTestDb("chosen_case_filter_", {
+	authSchema: "migrated",
+	poolMax: 4,
+});
+const project = "chosen-case-filter-project";
+afterEach(() => {
+	vi.unstubAllEnvs();
+});
+
+const draw = (bound: number): Expression => ({
+	kind: "lt",
+	left: { kind: "call", fn: "random", args: [] },
+	right: { kind: "term", term: { kind: "literal", value: bound } },
+});
+const named = (name: string): Expression => ({
+	kind: "eq",
+	left: {
+		kind: "term",
+		term: { kind: "prop", property: "case_name", caseType: "person" },
+	},
+	right: { kind: "term", term: { kind: "literal", value: name } },
+});
+
+let seeded = 0;
+
+/** An app whose Visits list holds `filter`, with one person case on the
+ *  worker's device, opened on `bound` as `device` chose it. */
+async function openChosen(
+	filter: Expression,
+	device: ReturnType<typeof webAppsDevice>,
+	bound = "first",
+) {
+	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic chosen case filter secret");
+	seeded += 1;
+	const app = `chosen-case-filter-${seeded}`;
+	const doc = buildDoc({
+		appId: app,
+		caseTypes: [
+			{ name: "person", properties: [] },
+			{ name: "visitor", properties: [] },
+		],
+		modules: [
+			{
+				name: "Visits",
+				caseType: "person",
+				caseListConfig: {
+					...caseListConfig([{ field: "case_name", header: "Name" }]),
+					filter,
+				},
+				forms: [
+					{
+						name: "Follow up",
+						type: "followup",
+						fields: [{ kind: "text", id: "note", label: "Note" }],
+					},
+				],
+			},
+			{
+				name: "Visitors",
+				caseType: "visitor",
+				caseListConfig: caseListConfig([
+					{ field: "case_name", header: "Name" },
+				]),
+				forms: [
+					{
+						name: "Visit visitor",
+						type: "followup",
+						fields: [{ kind: "text", id: "seen", label: "Seen" }],
+					},
+				],
+			},
+		],
+	});
+	await h.seedProjectMember(member.id, project, "editor");
+	await h.seedAppWithBlueprint(doc, {
+		id: app,
+		owner: member.id,
+		projectId: project,
+	});
+	const pool = h.pool();
+	await pool.query(
+		`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+		VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')
+		ON CONFLICT (id) DO NOTHING`,
+		[member.session, member.id],
+	);
+	await pool.query(
+		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+		VALUES ($1,$2,'first','person','First record','open',$3,'{}'),
+		       ($1,$2,'visiting','visitor','Visitor','open',$3,'{}')`,
+		[app, project, member.id],
+	);
+	const module = doc.moduleOrder[0];
+	return readFormOpeningAction(
+		{
+			app,
+			module,
+			form: doc.formOrder[module][0],
+			entry: testUuid(`chosen-case-filter-entry-${seeded}`),
+			run: testUuid(`chosen-case-filter-run-${seeded}`),
+			blueprintDigest: await blueprintRevisionDigest(doc),
+			bound: [bound],
+		},
+		device,
+	);
+}
+
+it.each([
+	[
+		"draws random() and keeps no case",
+		draw(0),
+		"record-not-selectable",
+		"opening",
+	],
+	["draws random() and keeps every case", draw(2), "opening", "opening"],
+	[
+		"draws nothing and keeps another case",
+		named("Other"),
+		"record-not-selectable",
+		"record-unavailable",
+	],
+	[
+		"draws nothing and keeps the chosen case",
+		named("First record"),
+		"opening",
+		"opening",
+	],
+] as const)(
+	"opens a chosen case whose list filter %s as each platform checks it",
+	async (_filter, filter, webApps, android) => {
+		expect((await openChosen(filter, webAppsDevice())).kind).toBe(webApps);
+		expect((await openChosen(filter, androidDevice())).kind).toBe(android);
+	},
+	120_000,
+);
+
+it("answers a chosen case the worker's device does not hold as unavailable on both platforms", async () => {
+	for (const device of [webAppsDevice(), androidDevice()])
+		expect(await openChosen(draw(2), device, "visiting")).toEqual({
+			kind: "record-unavailable",
+		});
+}, 120_000);
