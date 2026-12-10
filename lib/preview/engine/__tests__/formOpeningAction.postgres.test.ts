@@ -23,6 +23,7 @@ import {
 	formLinkProjectionContext,
 } from "@/lib/commcare/formLinkProjection";
 import { evaluateCommit } from "@/lib/commcare/validator/gate";
+import { runValidation } from "@/lib/commcare/validator/runner";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import {
 	claimAndroidPreviewCallout,
@@ -41,6 +42,8 @@ import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import {
+	type BlueprintDoc,
+	type CaseOperation,
 	effectiveCaseTypes,
 	type FormSelectionSource,
 	NEW_APP_SETTINGS,
@@ -12237,25 +12240,61 @@ it.each([
 	},
 );
 
-// The same repeat beside the Advanced worker load's own update of the
-// worker's record: no walk on Formplayer or Android shows that shape yet, so
-// the reading names the form not yet held under its entry (decided
-// 2026-12-09: order rows without a native walk that ran and passed are
-// HELD-NEW), and the gate still admits a document that holds it
-// (`reader/caseManagement/index.ts::workerUpdatesBesideAnother`).
-it("names the retained Advanced worker load's own update beside a repeat's worker updates not yet held", async () => {
-	const fixture = JSON.parse(
-		readFileSync(
-			"proof/hq-reads/worker-choice-journeys/repeat-and-advanced-worker-source.json",
-			"utf8",
-		),
-	) as LaneReadInput;
-	const imported = await readForLane(fixture);
-	if (imported.kind !== "account") throw Error(JSON.stringify(imported));
-	expect([...new Set(imported.findings.map(({ code }) => code))]).toEqual([
-		"questions/a-savetocase-update-of-commcare-user-beside-an-advanced-action-of-the-form-on-the-worker-s-record",
-	]);
-});
+// The Advanced worker load's own update of the worker's record beside a
+// repeat's Save to Case updates of it (`managed`). The app made in CommCare
+// HQ's editor reads not yet held under
+// `questions/a-savetocase-update-of-commcare-user-beside-an-advanced-action-of-the-form-on-the-worker-s-record`
+// (`proof/reader/__tests__/workerBesideAdvanced.test.ts`), so this row runs
+// the same shape as a Nova document the gate admits: the retained alias
+// reading with its alias block given to the Advanced worker load.
+function withManagedWorkerLoad(doc: BlueprintDoc): BlueprintDoc {
+	const [, module] = doc.moduleOrder;
+	const [form] = doc.formOrder[module];
+	const operations = doc.forms[form].caseOperations ?? [];
+	const alias = operations.find((op) => op.id === "worker_alias");
+	if (alias?.action !== "update" || alias.placement?.kind !== "save-to-case")
+		throw Error("The retained alias reading has no worker alias block.");
+	const managed: CaseOperation = {
+		uuid: testUuid("advanced-worker-managed-load"),
+		id: "commcare_user",
+		placement: { kind: "advanced", tag: "autoload_commcare_user0" },
+		action: "update",
+		caseType: "commcare-user",
+		target: alias.target,
+		writes: alias.writes,
+	};
+	const located = new Set(
+		Object.values(doc.fields)
+			.filter(
+				(field) =>
+					field.kind === "case_change" && field.operationUuid === alias.uuid,
+			)
+			.map((field) => field.uuid),
+	);
+	return {
+		...doc,
+		fields: Object.fromEntries(
+			Object.entries(doc.fields).filter(([uuid]) => !located.has(uuid)),
+		) as BlueprintDoc["fields"],
+		fieldOrder: Object.fromEntries(
+			Object.entries(doc.fieldOrder).map(([parent, order]) => [
+				parent,
+				order.filter((uuid) => !located.has(uuid)),
+			]),
+		) as BlueprintDoc["fieldOrder"],
+		forms: {
+			...doc.forms,
+			[form]: {
+				...doc.forms[form],
+				// Advanced actions stand in the form's root scope, ahead of the
+				// repeat's blocks; HQ's build appends their case blocks after.
+				caseOperations: operations.flatMap((op) =>
+					op === alias ? [] : op.id === "worker" ? [managed, op] : [op],
+				),
+			},
+		},
+	};
+}
 
 it.each([
 	["name", "always", "New worker name"],
@@ -12270,6 +12309,8 @@ it.each([
 	["name", "edit", "  "],
 	["owner_id", "always", "  "],
 	["owner_id", "edit", "  "],
+	["visits", "always", "Final note from the worker load", 0, "managed"],
+	["visits", "always", "Final note from the worker load", 2, "managed"],
 	["visits", "always", "Final note from the worker load", 0, "selected-worker"],
 	["visits", "always", "Final note from the worker load", 2, "selected-worker"],
 	[
@@ -12284,12 +12325,13 @@ it.each([
 ] as const)(
 	"runs the retained Advanced worker %s write (%s, %j, repeat rows %s, alias %s) through signed Preview",
 	async (facet, mode, note, repeatRows?: 0 | 2, alias?:
+		| "managed"
 		| "selected-worker"
 		| "conditional-selected-worker") => {
 		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic advanced worker opening proof");
 		const fixtureName =
 			facet === "visits"
-				? `repeat-and-advanced-worker-${alias}-reader-source`
+				? `repeat-and-advanced-worker-${alias === "managed" ? "selected-worker" : alias}-reader-source`
 				: `advanced-worker-${facet}-${mode}-source`;
 		const fixture = JSON.parse(
 			readFileSync(
@@ -12300,7 +12342,12 @@ it.each([
 		const imported = await readForLane(fixture);
 		if (imported.kind !== "read") throw Error(JSON.stringify(imported));
 		const app = "signed-hq-advanced-worker";
-		const source = { ...imported.doc, appId: app };
+		const read =
+			alias === "managed" ? withManagedWorkerLoad(imported.doc) : imported.doc;
+		expect(
+			runValidation(read, LOOKUP_CONTEXT_UNAVAILABLE).map(({ code }) => code),
+		).toEqual([]);
+		const source = { ...read, appId: app };
 		const [households, module] = source.moduleOrder;
 		const [form] = source.formOrder[module];
 		const field = source.fieldOrder[form].find(
