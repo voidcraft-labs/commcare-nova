@@ -472,9 +472,11 @@ test("a case selected by ID exposes literal children and metadata attributes on 
 		["external_id", false, "external-7"],
 		["category", true, "current-category"],
 		["state", true, "legacy-state"],
-		// These are restored UTC days, including through a calculated case ID.
+		// The opening is the UTC day HQ restores, including through a
+		// calculated case ID; the last change is the device's own day of the
+		// instant HQ restores, 23:57 on 29 September in Los Angeles.
 		["date_opened", false, "2026-09-30"],
-		["last_modified", false, "2026-09-30"],
+		["last_modified", false, "2026-09-29"],
 		["score", false, "007"],
 	];
 	const result = await db
@@ -1002,9 +1004,10 @@ test("casedb calculations read calendar metadata through self, parent and nested
 	await seed(db);
 	// SQL session timezone must never decide the worker's calendar date.
 	await pgClient.query("SET LOCAL TIME ZONE 'Asia/Kolkata'");
-	for (const [zone, rawClock] of [
-		["America/Los_Angeles", "2026-09-29 23:57"],
-		["UTC", "2026-09-30 06:57"],
+	// The parent's last change is the device's own day of HQ's instant.
+	for (const [zone, rawClock, modifiedDay] of [
+		["America/Los_Angeles", "2026-09-29 23:57", "2026-09-29"],
+		["UTC", "2026-09-30 06:57", "2026-09-30"],
 	]) {
 		const ctx = context(db, zone);
 		const opened = term(prop("visit", "date_opened"));
@@ -1051,8 +1054,8 @@ test("casedb calculations read calendar metadata through self, parent and nested
 			])
 			.executeTakeFirstOrThrow();
 		expect(row.opened).toBe("2026-09-30 00:00");
-		expect(row.parent).toBe("2026-09-30 00:00");
-		expect(row.branch).toBe("2026-09-30");
+		expect(row.parent).toBe(`${modifiedDay} 00:00`);
+		expect(row.branch).toBe(modifiedDay);
 		expect(Number(row.count)).toBe(2);
 		expect(row.tomorrow).toBe("2026-10-01 00:00");
 		expect(row.custom).toBe(rawClock);
@@ -1527,9 +1530,10 @@ test("one store read gives its filter and its columns their own readings, in ord
 		"2026-09-30",
 		"2026-09-30",
 	]);
+	// The last change is the worker's own day of HQ's instant.
 	expect(browse.map((row) => row.calculated[clock.uuid])).toEqual([
-		"2026-09-30 00:00",
-		"2026-09-30 00:00",
+		"2026-09-29 00:00",
+		"2026-09-29 00:00",
 	]);
 	// The stored row keeps its instant.
 	expect(browse[0].opened_on).toEqual(INSTANT);
