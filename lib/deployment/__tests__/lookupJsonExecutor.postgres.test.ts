@@ -642,6 +642,7 @@ it("leaves a request its publisher sends while another publish judges it unable 
 		null,
 	);
 	if (created.kind !== "admitted") throw new Error("Expected the admission.");
+	const { operationId } = created;
 	/* The second publish reads the request when its hold has passed by its
 	 * own clock; while it reads CommCare HQ, the first publisher's request
 	 * leaves, which starts its hold again. */
@@ -649,7 +650,7 @@ it("leaves a request its publisher sends while another publish judges it unable 
 		override async listTables() {
 			if (this.sent.length === 0 && !this.dispatched) {
 				this.dispatched = true;
-				expect(await journal.dispatch(created.operationId, [])).toBe("sending");
+				expect(await journal.dispatch(operationId, [])).toBe("sending");
 			}
 			return super.listTables();
 		}
@@ -669,7 +670,7 @@ it("leaves a request its publisher sends while another publish judges it unable 
 	});
 	expect(hq.sent).toEqual([]);
 	expect((await journal.read()).open).toMatchObject({
-		id: created.operationId,
+		id: operationId,
 		state: "admitted",
 	});
 });
