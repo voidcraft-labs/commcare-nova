@@ -6,9 +6,12 @@
 // the read, whatever order the planner joins in, and a sort key that reads no
 // row is never computed for an empty list. A page's display columns are
 // computed only for the rows the page holds, so one that fails for a row
-// before or after the page cannot fail it.
+// before or after the page cannot fail it, and a read that shows every row
+// keeps one level. Every sorted page ends its order with creation time and
+// the case ID, so paging through rows that share a sort value shows each row
+// exactly once.
 
-import type { Kysely } from "kysely";
+import { Kysely, PostgresDialect, type PostgresPool } from "kysely";
 import { beforeEach, describe, expect, it } from "vitest";
 import { asUuid, type CaseType } from "@/lib/domain";
 import {
@@ -59,12 +62,12 @@ beforeEach(async () => {
 	);
 });
 
-function store() {
+function store(db: Kysely<Database> = h.db as unknown as Kysely<Database>) {
 	return new PostgresCaseStore({
 		projectId: PROJECT_ID,
 		actorUserId: "member",
 		ownerId: WORKER,
-		db: h.db as unknown as Kysely<Database>,
+		db,
 		sampleGenerator: new HeuristicCaseGenerator(),
 	});
 }
@@ -233,6 +236,15 @@ describe("a page computes its display columns only for the rows it holds", () =>
 			blanks: "last",
 		},
 	];
+	const SMALLEST_FIRST: SortKey[] = [
+		{
+			kind: "expression",
+			expression: term(prop("household", "size")),
+			comparator: "integer",
+			direction: "asc",
+			blanks: "last",
+		},
+	];
 
 	beforeEach(async () => {
 		// Opened in this order, so the default order is the same as the
@@ -319,6 +331,84 @@ describe("a page computes its display columns only for the rows it holds", () =>
 		await expect(grouped(1)).rejects.toThrow(/division by zero/);
 	});
 
+	it.each([
+		["sorted", SMALLEST_FIRST],
+		["in the default order", undefined],
+	] as const)(
+		"leaves a failing column to the rows before the page, %s",
+		async (_, sort) => {
+			// The empty household comes first in either order.
+			await h.pool.query(
+				`UPDATE cases SET opened_on = timestamp '2026-01-01' WHERE case_id = 'empty'`,
+			);
+			await expect(
+				store()
+					.query({
+						...list,
+						sort: sort && [...sort],
+						calculated,
+						offset: 1,
+						limit: 2,
+					})
+					.then((rows) => rows.map((row) => row.case_id)),
+			).resolves.toEqual(
+				sort === undefined ? ["eights", "quarters"] : ["halves", "quarters"],
+			);
+		},
+	);
+
+	// Which shape each kind of read takes, from the statement the store
+	// sends: a window of the list computes its display columns around the
+	// page (`) as "c"`, the page under the case's alias), and a read that
+	// shows every row keeps one level.
+	it.each([
+		["a list page", { limit: 2, offset: 2 }, "page"],
+		["a first page", { limit: 2 }, "page"],
+		["rows skipped with no limit", { offset: 1 }, "page"],
+		[
+			"a Search result read with no limit (offset 0)",
+			{ offset: 0 },
+			"one level",
+		],
+		["a read of named cases", {}, "one level"],
+	] as const)("%s takes the %s shape", async (_, window, shape) => {
+		for (const sort of [LARGEST_FIRST, undefined]) {
+			const sent: string[] = [];
+			const db = new Kysely<Database>({
+				dialect: new PostgresDialect({
+					pool: h.pool as unknown as PostgresPool,
+				}),
+				log: (event) => {
+					if (event.level === "query") sent.push(event.query.sql);
+				},
+			});
+			try {
+				await store(db).query({
+					...list,
+					...window,
+					sort: sort && [...sort],
+					calculated: [
+						{
+							uuid: PER_PERSON,
+							expression: term(prop("household", "size")),
+						},
+					],
+				});
+			} finally {
+				await db.destroy();
+			}
+			const read = sent.find((statement) =>
+				statement.includes(`__nova_calc__${PER_PERSON}`),
+			);
+			expect(
+				read !== undefined && /\) as "c"(?: order by [\s\S]*)?$/.test(read)
+					? "page"
+					: "one level",
+				`${sort ? "sorted" : "unsorted"}: ${read}`,
+			).toBe(shape);
+		}
+	});
+
 	it("still fails a page that holds the failing row", async () => {
 		await expect(
 			store().query({
@@ -329,5 +419,69 @@ describe("a page computes its display columns only for the rows it holds", () =>
 				offset: 2,
 			}),
 		).rejects.toThrow(/division by zero/);
+	});
+});
+
+describe("pages of rows that share a sort value", () => {
+	const BY_SIZE: SortKey[] = [
+		{
+			kind: "expression",
+			expression: term(prop("household", "size")),
+			comparator: "integer",
+			direction: "asc",
+			blanks: "last",
+		},
+	];
+	const COUNT = 60;
+
+	beforeEach(async () => {
+		// One size for every household, each under a village of its own, all
+		// opened at one moment: only the case ID tells them apart.
+		await h.pool.query(
+			`INSERT INTO cases (case_id, app_id, project_id, owner_id, case_type, case_name, status, opened_on, properties)
+			 SELECT 'tie-' || md5(n::text), $1, $2, $3, 'household', 'Tie ' || n, 'open', timestamp '2026-01-01', '{"size": "5"}'::jsonb
+			 FROM generate_series(1, $4::int) AS n`,
+			[APP_ID, PROJECT_ID, WORKER, COUNT],
+		);
+		await h.pool.query(
+			`INSERT INTO case_indices (case_id, ancestor_id, target_case_type, identifier, relationship, depth)
+			 SELECT case_id, 'village-' || case_id, 'village', 'parent', 'child', 1
+			 FROM cases WHERE app_id = $1`,
+			[APP_ID],
+		);
+		await crowd();
+	});
+
+	it("shows each row on exactly one page", async () => {
+		const seen: string[] = [];
+		for (let offset = 0; offset < COUNT; offset += 7)
+			for (const row of await store().query({
+				...list,
+				sort: BY_SIZE,
+				offset,
+				limit: 7,
+			}))
+				seen.push(row.case_id);
+		expect(seen).toHaveLength(COUNT);
+		expect(new Set(seen).size).toBe(COUNT);
+		expect(seen).toEqual([...seen].sort());
+	});
+
+	it("shows each group on exactly one grouped page", async () => {
+		const seen: string[] = [];
+		for (let groupOffset = 0; groupOffset < COUNT; groupOffset += 7)
+			for (const group of (
+				await store().queryGrouped({
+					...list,
+					sort: BY_SIZE,
+					indexIdentifier: "parent",
+					groupOffset,
+					groupLimit: 7,
+				})
+			).groups)
+				seen.push(...group.rows.map((row) => row.case_id));
+		expect(seen).toHaveLength(COUNT);
+		expect(new Set(seen).size).toBe(COUNT);
+		expect(seen).toEqual([...seen].sort());
 	});
 });

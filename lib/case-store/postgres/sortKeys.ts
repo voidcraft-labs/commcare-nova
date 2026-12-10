@@ -171,14 +171,15 @@ export interface SortTerm {
 
 /**
  * A list's order, in two halves. `columns` are hidden columns the caller
- * selects on its fully filtered read: each sort key's value, and `leading`
- * where a datum's own order comes ahead of the sort. Postgres computes a
- * select-list column only for a row every join and filter kept, so a value
- * that reads the row (or a stable function such as `today()`) is never
- * computed for a held case, a case the restore leaves out, or a list that
- * holds no case. A value Postgres folds while it plans the statement (one
- * built only from literals and bound inputs under immutable operators) is
- * computed then, whatever rows the list holds, so such a value that fails
+ * selects on its fully filtered read: each sort key's value, with `leading`
+ * values ahead of the sort (a datum's own order) and `trailing` ones after it
+ * (the tie-breaks that make the order total), each ascending. Postgres
+ * computes a select-list column only for a row every join and filter kept,
+ * so a value that reads the row (or a stable function such as `today()`) is
+ * never computed for a held case, a case the restore leaves out, or a list
+ * that holds no case. A value Postgres folds while it plans the statement
+ * (one built only from literals and bound inputs under immutable operators)
+ * is computed then, whatever rows the list holds, so such a value that fails
  * fails every read of the list, empty or not. The caller selects from that
  * read under `SORTED_ROWS` with `OFFSET 0` on it, which keeps Postgres from
  * merging the two levels, and orders by `terms`, which read the columns
@@ -192,7 +193,10 @@ export function sortedBy(
 	sort: readonly SortKey[],
 	exprCtx: ExpressionCompileContext,
 	caseType: string,
-	leading?: AliasableExpression<unknown>,
+	order: {
+		readonly leading?: readonly AliasableExpression<unknown>[];
+		readonly trailing?: readonly AliasableExpression<unknown>[];
+	} = {},
 ): {
 	readonly columns: AliasedRawBuilder<unknown, string>[];
 	readonly terms: SortTerm[];
@@ -201,35 +205,30 @@ export function sortedBy(
 } {
 	const columns: AliasedRawBuilder<unknown, string>[] = [];
 	const keys: ((rows: string) => SortTerm[])[] = [];
-	if (leading !== undefined) {
-		columns.push(sql<unknown>`(${leading})`.as(LEADING_ORDER_ALIAS));
-		keys.push((rows) => [
-			{
-				expression: sql.ref(`${rows}.${LEADING_ORDER_ALIAS}`),
-				direction: "asc",
-			},
-		]);
-	}
+	const aliases: string[] = [];
+	const ascending = (
+		values: readonly AliasableExpression<unknown>[] | undefined,
+		position: string,
+	) =>
+		values?.forEach((value, index) => {
+			const alias = `${ORDER_VALUE_ALIAS}_${position}_${index}`;
+			columns.push(sql<unknown>`(${value})`.as(alias));
+			aliases.push(alias);
+			keys.push((rows) => [
+				{ expression: sql.ref(`${rows}.${alias}`), direction: "asc" },
+			]);
+		});
+	ascending(order.leading, "leading");
 	sort.forEach((key, index) => {
-		const compiled = compileSortKey(
-			key,
-			exprCtx,
-			caseType,
-			`${SORT_VALUE_ALIAS}_${index}`,
-		);
+		const alias = `${SORT_VALUE_ALIAS}_${index}`;
+		const compiled = compileSortKey(key, exprCtx, caseType, alias);
 		columns.push(compiled.column);
+		aliases.push(alias);
 		keys.push(compiled.termsOver);
 	});
+	ascending(order.trailing, "trailing");
 	const termsOver = (rows: string) => keys.flatMap((terms) => terms(rows));
-	return {
-		columns,
-		terms: termsOver(SORTED_ROWS),
-		termsOver,
-		aliases: [
-			...(leading === undefined ? [] : [LEADING_ORDER_ALIAS]),
-			...sort.map((_, index) => `${SORT_VALUE_ALIAS}_${index}`),
-		],
-	};
+	return { columns, terms: termsOver(SORTED_ROWS), termsOver, aliases };
 }
 
 /** The filtered read, as the query that orders it selects from it. */
@@ -237,5 +236,5 @@ export const SORTED_ROWS = "__nova_sorted_rows";
 
 /** A sort key's value column: private to the read, like the window columns. */
 const SORT_VALUE_ALIAS = "__nova_sort_value";
-/** The order a datum gives its rows ahead of the sort. */
-const LEADING_ORDER_ALIAS = "__nova_leading_order";
+/** An order value ahead of the sort or after it. */
+const ORDER_VALUE_ALIAS = "__nova_order_value";

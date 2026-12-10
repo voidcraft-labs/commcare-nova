@@ -561,6 +561,20 @@ const HELD_ON_DEVICE_ALIAS = "__nova_held_on_device";
 /** A page of a list's rows, as its display columns read the case: under the
  *  case's own alias. */
 const PAGE_ROWS = "c";
+/** The order a page with no sort carries for the query around it. */
+const PAGE_ORDER_ALIAS = "__nova_page_order";
+
+/**
+ * Whether a read shows a window of its list: a limit, or rows skipped. A read
+ * with neither shows every row, so it keeps one level and its display columns
+ * beside its order.
+ */
+export function readsAPage(args: {
+	readonly limit?: number;
+	readonly offset?: number;
+}): boolean {
+	return args.limit !== undefined || (args.offset ?? 0) > 0;
+}
 
 /**
  * `query` as a subquery of a statement that declares the same CTEs (the
@@ -1586,27 +1600,35 @@ export class PostgresCaseStore implements CaseStore {
 	): Promise<CaseRowWithCalculated[]> {
 		// Each sort value is a hidden column of the filtered read, so it is
 		// computed only for the rows the list holds; the query around it
-		// orders and pages (`sortKeys.ts::sortedBy`).
+		// orders and pages (`sortKeys.ts::sortedBy`). Creation time and then
+		// the case ID end the order, so it is total and every page of one list
+		// is a window of one order: no row shows on two pages or on none.
 		const sorted = args.sort?.length
-			? sortedBy(args.sort, exprCtx, args.caseType, datumOrder)
+			? sortedBy(args.sort, exprCtx, args.caseType, {
+					...(datumOrder !== undefined && { leading: [datumOrder] }),
+					trailing: [sql.ref("c.opened_on"), sql.ref("c.case_id")],
+				})
 			: undefined;
-		/** The order with no sort: a datum's own, or the default. */
-		const unsortedOrder = (rows: string): SortTerm[] | undefined =>
-			datumOrder !== undefined
-				? [{ expression: sql`${datumOrder}`, direction: "asc" }]
-				: args.sort === undefined
-					? // The durable default ordering fact: creation time, then
-						// the id purely as a deterministic total-order key.
-						// Authored opaque ids carry no timestamp, so heap order
-						// and id order are both wrong as an "insertion order"
-						// claim.
-						[
-							{ expression: sql.ref(`${rows}.opened_on`), direction: "asc" },
-							{ expression: sql.ref(`${rows}.case_id`), direction: "asc" },
-						]
-					: undefined;
+		// The order with no sort, each value ascending: a datum's own, or the
+		// durable default ordering fact (creation time, then the id purely as
+		// a deterministic total-order key; authored opaque ids carry no
+		// timestamp, so heap order and id order are both wrong as an
+		// "insertion order" claim).
+		const unsorted: RawBuilder<unknown>[] =
+			sorted !== undefined
+				? []
+				: datumOrder !== undefined
+					? [datumOrder]
+					: args.sort === undefined
+						? [sql.ref("c.opened_on"), sql.ref("c.case_id")]
+						: [];
+		const paged = readsAPage(args);
+		/** The unsorted order's values, carried by a page for the query around it. */
+		const pageOrder = unsorted.map(
+			(_, index) => `${PAGE_ORDER_ALIAS}_${index}`,
+		);
 		const read = async (): Promise<unknown[]> => {
-			if (args.limit !== undefined || args.offset !== undefined) {
+			if (paged) {
 				// A page: the rows are chosen, ordered and windowed with no
 				// display column, and the query around them computes the
 				// display columns for the page's rows alone. A calculated,
@@ -1632,14 +1654,22 @@ export class PostgresCaseStore implements CaseStore {
 						page = page.orderBy(part.expression, part.direction);
 					outerOrder = sorted.termsOver(PAGE_ROWS);
 				} else {
-					page = rows as unknown as typeof page;
-					for (const part of unsortedOrder("c") ?? [])
-						page = page.orderBy(part.expression, part.direction);
-					// A datum's order reads the case ID, which the page keeps.
-					outerOrder = unsortedOrder(PAGE_ROWS) ?? [];
+					// Each order value is computed once, as a hidden column the
+					// page orders by and carries for the query around it.
+					page = rows.select(
+						unsorted.map((value, index) =>
+							sql`${value}`.as(pageOrder[index] as string),
+						),
+					) as unknown as typeof page;
+					for (const alias of pageOrder)
+						page = page.orderBy(sql.ref(alias), "asc");
+					outerOrder = pageOrder.map((alias) => ({
+						expression: sql.ref(`${PAGE_ROWS}.${alias}`),
+						direction: "asc",
+					}));
 				}
 				if (args.limit !== undefined) page = page.limit(args.limit);
-				if (args.offset !== undefined) page = page.offset(args.offset);
+				if (args.offset) page = page.offset(args.offset);
 				let qb = creator
 					.selectFrom(withoutCtes(page).as(PAGE_ROWS))
 					.selectAll(PAGE_ROWS);
@@ -1648,6 +1678,7 @@ export class PostgresCaseStore implements CaseStore {
 					qb = qb.orderBy(part.expression, part.direction);
 				return qb.execute();
 			}
+			// Every row is shown: one level, display columns and all.
 			if (sorted !== undefined) {
 				let qb = exprCtx.db
 					.selectFrom(
@@ -1656,13 +1687,10 @@ export class PostgresCaseStore implements CaseStore {
 					.selectAll(SORTED_ROWS);
 				for (const part of sorted.terms)
 					qb = qb.orderBy(part.expression, part.direction);
-				if (args.limit !== undefined) qb = qb.limit(args.limit);
-				if (args.offset !== undefined) qb = qb.offset(args.offset);
 				return qb.execute();
 			}
 			let qb = base;
-			for (const part of unsortedOrder("c") ?? [])
-				qb = qb.orderBy(part.expression, part.direction);
+			for (const value of unsorted) qb = qb.orderBy(value, "asc");
 			return qb.execute();
 		};
 
@@ -1680,7 +1708,7 @@ export class PostgresCaseStore implements CaseStore {
 			this.shapeCaseRow(
 				row,
 				calcAliases,
-				sorted?.aliases ?? [],
+				sorted?.aliases ?? (paged ? pageOrder : []),
 				args.searchPopulation !== undefined,
 				args.caseTypeSchemas,
 			),
@@ -2268,7 +2296,11 @@ export class PostgresCaseStore implements CaseStore {
 			.selectAll("c")
 			.select(groupKey.as(GROUP_KEY_ALIAS));
 		const sorted = args.sort?.length
-			? sortedBy(args.sort, exprCtx, args.caseType)
+			? sortedBy(args.sort, exprCtx, args.caseType, {
+					// Creation time and the case ID end the order, as the
+					// ungrouped default does, so the ordinal is total.
+					trailing: [sql.ref("c.opened_on"), sql.ref("c.case_id")],
+				})
 			: undefined;
 		const windowOrder = (terms: readonly SortTerm[]) =>
 			sql<number>`row_number() over (order by ${sql.join(
