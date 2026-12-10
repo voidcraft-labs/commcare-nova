@@ -1,3 +1,1 @@
-lib/case-store
-lib/preview
-lib/db
+scripts/ci/__tests__/smokePartition.test.ts
