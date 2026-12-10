@@ -48,6 +48,7 @@ import {
 	previewCaseListReturn,
 	previewMenuCaseContext,
 	previewSearchAgainReturn,
+	searchListParentCase,
 } from "@/lib/preview/menuProjection";
 import { previewPlatformRules } from "@/lib/preview/platform";
 import {
@@ -516,7 +517,9 @@ function ConfiguredFormEntry({
 							 * (`workerModule.ts::searchResultsDocument`). */
 							const status = standingSearchResponseStatus(
 								standingSearches[menu],
-								await documentDigest(searchResultsDocument(doc, menu).doc),
+								await documentDigest(
+									searchResultsDocument(doc, menu, screen.moduleUuid).doc,
+								),
 								runsAgain,
 							);
 							if (status.kind === "running-again") return { kind: "loading" };
@@ -533,7 +536,11 @@ function ConfiguredFormEntry({
 					if (!stored && calculationSearches && searchFrames?.replays.length) {
 						for (const { menu, search } of searchFrames.replays) {
 							/* The document the menu's Results list ran its Search on. */
-							const listed = searchResultsDocument(doc, menu);
+							const listed = searchResultsDocument(
+								doc,
+								menu,
+								screen.moduleUuid,
+							);
 							const mod = listed.menu;
 							/* The cases the worker chose on the list the earlier
 							 * response served, which Web Apps keeps confirmed. */
@@ -558,11 +565,11 @@ function ConfiguredFormEntry({
 									mod.caseSearchConfig?.excludedOwnerIds,
 								inputValues: { ...search.answers },
 								csqlRuntime: search.deviceValues?.value,
-								parentCase: parentCaseConstraint(
-									doc,
+								parentCase: searchListParentCase(
+									menuSource,
 									menu,
-									previewMenuCaseContext(menuSource, menu, selections)
-										.parentCase,
+									selections,
+									screen.moduleUuid,
 								),
 								viewerTimeZone: viewerTimeZone(),
 								personaUuid: persona,
@@ -593,7 +600,11 @@ function ConfiguredFormEntry({
 							search,
 							run: starting,
 						} of searchFrames.returns) {
-							const listed = searchResultsDocument(doc, menu);
+							const listed = searchResultsDocument(
+								doc,
+								menu,
+								screen.moduleUuid,
+							);
 							const mod = listed.menu;
 							if (starting.kind === "refused")
 								return { kind: "data-refused", reason: starting.reason };
@@ -616,11 +627,11 @@ function ConfiguredFormEntry({
 									excludedOwnerIdsExpression:
 										mod.caseSearchConfig?.excludedOwnerIds,
 									...startingSearchRequest(doc, menu, starting),
-									parentCase: parentCaseConstraint(
-										doc,
+									parentCase: searchListParentCase(
+										menuSource,
 										menu,
-										previewMenuCaseContext(menuSource, menu, selections)
-											.parentCase,
+										selections,
+										screen.moduleUuid,
 									),
 									viewerTimeZone: viewerTimeZone(),
 									personaUuid: persona,

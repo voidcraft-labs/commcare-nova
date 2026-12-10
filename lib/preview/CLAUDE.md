@@ -2357,14 +2357,22 @@ Search settings and the document the Search ran on
 holds). A search runs on that document's own settings for its menu: a read
 that leaves out the menu's list settings or its owner exclusion is refused,
 not read as having none (`caseDataBinding.ts::candidateSearchEnvironment`).
-That document is the one the menu's Results list sends
-(`workerModule.ts::searchResultsDocument`): the app as the builder holds it,
-except that a menu listing another menu's forms carries the case type and
-selection of the menu it lists. Every reader of a kept response, in the
-browser (`StandingSearchKeeper`, `useSearchResultsSnapshot`,
-`FormEntryScreen`) and on the server (`submissionSearchFrames.ts`), names
-that menu's document, never the app's whole digest, so such a menu's
-response is found and stays current until the app changes.
+That document is the one the menu's Results list sends, and the list and
+every reader of its response name it through one function
+(`workerModule.ts::searchResultsDocument`), given the menu whose entry the
+worker is on and the list's purpose: the app as the builder holds it, except
+that a menu listing another menu's forms carries the case type and selection
+of the menu it lists, and the parent list of such a menu's entry, where its
+own parent menu differs from the listed menu's, carries the listed menu's
+parent's (`workerModule.ts::searchSelectionSource`, the source
+`listedForms.ts::basicMenuSelectionPath` names) and sends that parent's
+parent case (`menuProjection.ts::searchListParentCase`). Every reader of a
+kept response, in the browser (`StandingSearchKeeper`, which takes the entry
+from the screen on show through `standingSearchRunAgain.ts::previewSearchRoute`,
+`useSearchResultsSnapshot`, `FormEntryScreen`, `FormScreen`) and on the
+server (`submissionSearchFrames.ts`, with the form's own menu), names that
+document, never the app's whole digest, so such a menu's response is found
+and stays current until the app changes.
 Preview runs a Search on the app as the builder has it, saved or not;
 a form opens on that response, and a submission reads it, only where the
 saved app is that document. The session holds the document each kept

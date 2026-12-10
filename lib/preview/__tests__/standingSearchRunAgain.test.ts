@@ -8,13 +8,21 @@
 
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import {
+	admitNoMatchesDoc,
 	HOST_MODULE,
 	noMatchesDoc,
 	REGISTER_FORM,
 } from "@/lib/commcare/__tests__/noMatchesWireFixture";
-import type { BlueprintDoc } from "@/lib/domain";
+import {
+	type BlueprintDoc,
+	type Expression,
+	NEW_APP_SETTINGS,
+	simpleSearchInputDef,
+} from "@/lib/domain";
 import { eq, prop, sessionUser } from "@/lib/domain/expression";
+import { count, input, term } from "@/lib/domain/expression/builders";
 import {
 	beginSearch,
 	noMatchesActionAvailable,
@@ -36,8 +44,10 @@ import { searchOutcomeFromLoad } from "../engine/searchPhase";
 import { pinnedTileSearchReading } from "../pinnedCaseTile";
 import { previewPlatformRules } from "../platform";
 import {
+	previewSearchRoute,
 	standingSearchesToRunAgain,
 	standingSearchResponseStatus,
+	withSearchDocumentDigests,
 } from "../standingSearchRunAgain";
 import { searchResultsDocument, workerListDocument } from "../workerModule";
 
@@ -746,5 +756,261 @@ describe("a menu listing another menu's forms keeps its Search on its own docume
 				worker,
 			),
 		).toEqual({ run: [], changed: [] });
+	});
+});
+
+/*
+ * A menu listing another menu's forms chooses its parent on its own parent
+ * menu's screen, over the cases of the listed menu's parent
+ * (`listedForms.ts::basicMenuSelectionPath`). Where that own parent menu has
+ * its forms read its Search, the worker runs that Search on the parent list,
+ * which sends its own document (`workerModule.ts::searchResultsDocument`
+ * with the entry's menu), and the response is kept for it.
+ */
+describe("the parent list of a listing menu's entry keeps its Search on the document it sends", () => {
+	const HOUSEHOLDS = testUuid("standing-parent-households");
+	const VILLAGES = testUuid("standing-parent-villages");
+	const MEMBERS = testUuid("standing-parent-members");
+	const VISIT = testUuid("standing-parent-visit");
+	const LISTED = testUuid("standing-parent-listed-visits");
+	const VILLAGE_NAME = testUuid("standing-parent-village-name");
+
+	/** "Members" chooses its household on "Households"; "Listed visits"
+	 *  lists Members' forms and chooses its parent on "Villages". Both parent
+	 *  menus have their forms read their Search. Visit reads `reads`, where
+	 *  given. */
+	function parentListDoc(reads?: Expression): BlueprintDoc {
+		const list = () => caseListConfig([{ field: "case_name", header: "Name" }]);
+		const followup = (uuid: string) => ({
+			uuid: testUuid(uuid),
+			name: "Follow up",
+			type: "followup" as const,
+			fields: [f({ kind: "text", id: "notes" })],
+		});
+		const doc = buildDoc({
+			appName: "Parents",
+			caseTypes: [
+				{ name: "household", properties: [] },
+				{ name: "village", properties: [] },
+				{ name: "member", parent_type: "household", properties: [] },
+			],
+			appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
+			modules: [
+				{
+					uuid: HOUSEHOLDS,
+					name: "Households",
+					caseType: "household",
+					caseSearchConfig: { formsReadSearch: true },
+					caseListConfig: {
+						...list(),
+						searchInputs: [
+							simpleSearchInputDef(
+								testUuid("standing-parent-household-name"),
+								"household_name",
+								"Household",
+								"text",
+								"case_name",
+							),
+						],
+					},
+					forms: [followup("standing-parent-households-followup")],
+				},
+				{
+					uuid: VILLAGES,
+					name: "Villages",
+					caseType: "village",
+					caseSearchConfig: { formsReadSearch: true },
+					caseListConfig: {
+						...list(),
+						searchInputs: [
+							simpleSearchInputDef(
+								VILLAGE_NAME,
+								"village_name",
+								"Village",
+								"text",
+								"case_name",
+							),
+						],
+					},
+					forms: [followup("standing-parent-villages-followup")],
+				},
+				{
+					uuid: MEMBERS,
+					name: "Members",
+					caseType: "member",
+					parentCaseModuleUuid: HOUSEHOLDS,
+					caseListConfig: list(),
+					forms: [
+						{
+							uuid: VISIT,
+							name: "Visit",
+							type: "followup",
+							fields: [
+								reads === undefined
+									? f({ kind: "text", id: "notes" })
+									: f({ kind: "hidden", id: "read", calculate: reads }),
+							],
+						},
+					],
+				},
+			],
+		});
+		return {
+			...doc,
+			modules: {
+				...doc.modules,
+				[HOUSEHOLDS]: {
+					...doc.modules[HOUSEHOLDS],
+					searchResultsName: "households",
+				},
+				[VILLAGES]: { ...doc.modules[VILLAGES], searchResultsName: "villages" },
+				[LISTED]: {
+					uuid: LISTED,
+					id: "listed_visits",
+					name: "Listed visits",
+					formsFromMenu: { menuUuid: MEMBERS },
+					parentCaseModuleUuid: VILLAGES,
+					caseListConfig: list(),
+				},
+			},
+			moduleOrder: [...doc.moduleOrder, LISTED],
+			formOrder: { ...doc.formOrder, [LISTED]: [] },
+		};
+	}
+
+	const searched: Completed = {
+		kind: "completed",
+		attempt: 1,
+		submission: "north",
+		answers: { village_name: "North" },
+		matchCount: 1,
+		resultReceipt: "north",
+	};
+
+	it("names the households the parent list shows on Villages' screen", () => {
+		const doc = parentListDoc();
+		admitNoMatchesDoc(doc);
+		const read = searchResultsDocument(doc, VILLAGES, LISTED);
+		expect(read.selectionSource).toBe(HOUSEHOLDS);
+		expect(read.menu?.caseType).toBe("household");
+		expect(read.doc).toEqual(
+			workerListDocument(doc, VILLAGES, undefined, true, HOUSEHOLDS),
+		);
+		// Villages' own entry, and a reader naming no entry, read Villages.
+		const own = searchResultsDocument(doc, VILLAGES, VILLAGES);
+		expect(own.selectionSource).toBeUndefined();
+		expect(own.doc).toBe(doc);
+		expect(searchResultsDocument(doc, VILLAGES).doc).toBe(doc);
+	});
+
+	it("takes the entry from the parent list another menu asked for", () => {
+		const request = {
+			selectingModuleUuid: VILLAGES,
+			returnModuleUuids: [LISTED],
+		};
+		expect(
+			previewSearchRoute({ kind: "cases", moduleUuid: VILLAGES }, request),
+		).toBe(LISTED);
+		expect(
+			previewSearchRoute({ kind: "cases", moduleUuid: VILLAGES }, undefined),
+		).toBe(VILLAGES);
+		expect(
+			previewSearchRoute(
+				{ kind: "form", moduleUuid: LISTED, formUuid: VISIT },
+				undefined,
+			),
+		).toBe(LISTED);
+		expect(previewSearchRoute({ kind: "home" }, request)).toBeUndefined();
+	});
+
+	it("runs nothing again for the app the response was kept for", async () => {
+		const doc = parentListDoc();
+		const sent = await blueprintRevisionDigest(
+			searchResultsDocument(doc, VILLAGES, LISTED).doc,
+		);
+		const kept: Completed = { ...searched, resultDocument: sent };
+		const plan = async (route: string | undefined) => {
+			const digest = await blueprintRevisionDigest(
+				searchResultsDocument(doc, VILLAGES, route as never).doc,
+			);
+			return standingSearchesToRunAgain(
+				doc,
+				{ [VILLAGES]: kept },
+				() => digest,
+				worker,
+			);
+		};
+		const route = previewSearchRoute(
+			{ kind: "cases", moduleUuid: VILLAGES },
+			{ selectingModuleUuid: VILLAGES, returnModuleUuids: [LISTED] },
+		);
+		expect(await plan(route)).toEqual({ run: [], changed: [] });
+		// Named without the entry, the response would read as kept for
+		// another app, and Villages' Search would run again at once over
+		// villages, replacing the households the worker chose from.
+		expect((await plan(undefined)).run).toHaveLength(1);
+	});
+
+	it("is the only entry where the parent list's Search differs, and no form reads it there", () => {
+		// The listed form is checked in every entry that offers it, so a
+		// read of the Search before it must name one Search in all of them
+		// (`entryDatumSupplies.ts::sharedFormDatumSupplies`: Households' in
+		// Members' entry, Villages' in Listed visits'), and a read of Search
+		// answers names only a Search its own menu's entry runs
+		// (`expression/context.ts` `searchSuppliers`). Villages runs in
+		// Listed visits' entry only, so no read of it is admitted, and no
+		// form opening or submission stands on its response.
+		const results = {
+			kind: "cases" as const,
+			source: "search-results" as const,
+			where: [],
+		};
+		for (const reads of [
+			count(results),
+			count({ ...results, supplier: VILLAGES }),
+			term({ ...input(VILLAGE_NAME), supplier: VILLAGES }),
+		])
+			expect(() => admitNoMatchesDoc(parentListDoc(reads))).toThrow(
+				/SEARCH_RESULTS_NOT_SUPPLIED|INVALID_SEARCH_REF/,
+			);
+	});
+});
+
+describe("the digests the keeper plans by", () => {
+	it("keeps every menu's digest while a menu that comes to hold a response joins", () => {
+		const doc = noMatchesDoc();
+		const first = withSearchDocumentDigests(undefined, doc, HOST_MODULE, [
+			[HOST_MODULE, "host"],
+		]);
+		const joined = withSearchDocumentDigests(first, doc, HOST_MODULE, [
+			[HOST_MODULE, "host"],
+			["other", "other"],
+		]);
+		expect(joined.digests).toEqual({ [HOST_MODULE]: "host", other: "other" });
+		// Nothing new: the same record, so the plan and its runs stay.
+		expect(
+			withSearchDocumentDigests(joined, doc, HOST_MODULE, [["other", "other"]]),
+		).toBe(joined);
+		// A search being run again stays in the plan throughout.
+		const kept: Completed = { ...empty, resultDocument: "doc-before" };
+		const planned = (digests: Readonly<Record<string, string>>) =>
+			standingSearchesToRunAgain(
+				doc,
+				{ [HOST_MODULE]: kept },
+				(menu) => digests[menu],
+				worker,
+			).run.map((run) => run.moduleUuid);
+		expect(planned(first.digests)).toEqual([HOST_MODULE]);
+		expect(planned(joined.digests)).toEqual([HOST_MODULE]);
+		// Another document or entry starts again.
+		const edited = noMatchesDoc();
+		expect(
+			withSearchDocumentDigests(joined, edited, HOST_MODULE, [["other", "o2"]])
+				.digests,
+		).toEqual({ other: "o2" });
+		expect(
+			withSearchDocumentDigests(joined, doc, undefined, [["other", "o3"]])
+				.digests,
+		).toEqual({ other: "o3" });
 	});
 });

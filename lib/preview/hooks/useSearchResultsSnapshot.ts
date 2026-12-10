@@ -55,7 +55,7 @@ import {
 	type StandingSearchResponseStatus,
 	standingSearchResponseStatus,
 } from "../standingSearchRunAgain";
-import { searchResultsDocument } from "../workerModule";
+import { searchResultsDocument, type WorkerListPurpose } from "../workerModule";
 import { useDocumentDigest } from "./useDocumentDigest";
 import { useRegistrationReturnSearch } from "./useRegistrationReturnSearch";
 import {
@@ -215,6 +215,11 @@ export function useSearchResultsSnapshot(args: {
 	readonly appId: string | undefined;
 	readonly doc: BlueprintDoc;
 	readonly moduleUuid: Uuid | undefined;
+	/** The menu whose form or list the worker is on, where it is not
+	 *  `moduleUuid`, and the purpose of the list that ran the Search: with
+	 *  them, the document that list sent (`workerModule.ts::searchResultsDocument`). */
+	readonly route?: Uuid;
+	readonly purpose?: WorkerListPurpose;
 	readonly formUuid?: Uuid;
 	readonly searchState: PreviewSearchState | undefined;
 	readonly keptFrame?: import("../engine/formOpeningSnapshot").FormSearchFrameReference;
@@ -226,10 +231,19 @@ export function useSearchResultsSnapshot(args: {
 	const personaUuid = usePreviewPersonaUuid();
 	const device = usePreviewDevice();
 	const [retries, setRetries] = useState(0);
-	const module =
+	/* The document the menu's Results list ran its Search on, which its
+	 * kept response names, and the menu as it reads there: a menu listing
+	 * another menu's forms reads that menu's case type. */
+	const listed =
 		args.moduleUuid === undefined
 			? undefined
-			: args.doc.modules[args.moduleUuid];
+			: searchResultsDocument(
+					args.doc,
+					args.moduleUuid,
+					args.route,
+					args.purpose,
+				);
+	const module = listed?.menu;
 	const completed =
 		args.searchState?.kind === "completed" ? args.searchState : undefined;
 	const stepSession = useCaseListStepSession(args.doc, args.moduleUuid);
@@ -298,12 +312,8 @@ export function useSearchResultsSnapshot(args: {
 		!completed.rerunPastList &&
 		completed.registeredCaseId === undefined &&
 		completed.resultReceipt !== undefined;
-	/* The document the menu's Search ran on, which its kept response names
-	 * (`workerModule.ts::searchResultsDocument`). */
 	const document = useDocumentDigest(
-		readsKeptResponse && args.moduleUuid !== undefined
-			? searchResultsDocument(args.doc, args.moduleUuid).doc
-			: undefined,
+		readsKeptResponse ? listed?.doc : undefined,
 	);
 	const responseStatus: StandingSearchResponseStatus | { kind: "waiting" } =
 		!readsKeptResponse
@@ -351,9 +361,12 @@ export function useSearchResultsSnapshot(args: {
 		let current = true;
 		const input = latest.current;
 		if (input.appId === undefined || input.moduleUuid === undefined) return;
-		/* The document the menu's Results list ran its Search on: a menu
-		 * listing another menu's forms reads that menu's case type there. */
-		const listed = searchResultsDocument(input.doc, input.moduleUuid);
+		const listed = searchResultsDocument(
+			input.doc,
+			input.moduleUuid,
+			input.route,
+			input.purpose,
+		);
 		const mod = listed.menu;
 		const search =
 			input.searchState?.kind === "completed" ? input.searchState : undefined;

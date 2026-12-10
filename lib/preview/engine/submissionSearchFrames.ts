@@ -2,7 +2,6 @@ import "server-only";
 
 import { CaptureSubmissionRejectedError } from "@/lib/case-store/errors";
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
-import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import { afterEmptySearchRegistrationFormOf } from "@/lib/domain/menuForms";
 import { searchResultsDocument } from "../workerModule";
 import { formSearchFrameReferencesSchema } from "./formOpeningSnapshot";
@@ -114,7 +113,12 @@ export async function readSubmissionSearchFrames(args: {
 			if (offeredOnEmpty) throw invalid(menu);
 			continue;
 		}
-		const caseType = menuWithInheritedCaseSettings(args.doc, menu)?.caseType;
+		/* The document the menu's Results list ran its Search on in this
+		 * form's entry, and its case type there: a menu listing another
+		 * menu's forms, or the parent list of such a menu's entry, runs it on
+		 * its own (`workerModule.ts::searchResultsDocument`). */
+		const listed = searchResultsDocument(args.doc, menu, formMenu);
+		const caseType = listed.menu?.caseType;
 		if (!caseType) throw invalid(menu);
 		const snapshot = await readKeptSearchResult(
 			{
@@ -122,11 +126,7 @@ export async function readSubmissionSearchFrames(args: {
 				moduleUuid: menu,
 				caseType,
 				submission: request.submission,
-				/* The document the menu's Results list ran its Search on: a
-				 * menu listing another menu's forms runs it on its own. */
-				document: searchDocumentDigest(
-					searchResultsDocument(args.doc, menu).doc,
-				),
+				document: searchDocumentDigest(listed.doc),
 			},
 			context,
 			request.resultReceipt,

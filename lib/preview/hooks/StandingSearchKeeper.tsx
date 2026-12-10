@@ -16,6 +16,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { toRscSerializableDoc } from "@/lib/doc/ownRecords";
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { previewPlatformRules } from "@/lib/preview/platform";
+import { useLocation } from "@/lib/routing/hooks";
 import { previewSearchesOnEntry } from "@/lib/routing/previewSearchHistory";
 import {
 	readCurrentPreviewSearchContexts,
@@ -27,6 +28,7 @@ import {
 	useEditMode,
 	usePreviewDevice,
 	usePreviewMenuCaseSelections,
+	usePreviewParentCaseRequest,
 	usePreviewPersonaUuid,
 	usePreviewSessionId,
 } from "@/lib/session/hooks";
@@ -37,12 +39,12 @@ import {
 } from "@/lib/session/previewSearchState";
 import { useBuilderSessionApi } from "@/lib/session/provider";
 import type { PreviewSearchState } from "@/lib/session/types";
-import { parentCaseConstraint } from "../caseSelectionNavigation";
 import {
 	type KeepStandingSearchResult,
 	keepStandingSearchAction,
 } from "../engine/caseDataBinding";
 import { viewerTimeZone } from "../engine/caseDataBindingClient";
+import type { ParentCaseSelection } from "../engine/caseDataBindingTypes";
 import {
 	SEARCH_RUN_AGAIN_FAILED,
 	STANDING_SEARCH_CHANGED,
@@ -52,9 +54,10 @@ import {
 	previewSessionValues,
 } from "../engine/identity";
 import { withNavigationWidth } from "../engine/previewDevice";
-import { previewMenuCaseContext } from "../menuProjection";
+import { searchListParentCase } from "../menuProjection";
 import { previewStandingSearch } from "../searchStanding";
 import {
+	previewSearchRoute,
 	type StandingSearchToRunAgain,
 	standingSearchesToRunAgain,
 } from "../standingSearchRunAgain";
@@ -102,12 +105,16 @@ export function StandingSearchKeeper() {
 			? [menu as Uuid]
 			: [],
 	);
-	/* Each menu's Search runs on a document of its own
-	 * (`workerModule.ts::searchResultsDocument`), which its kept response
-	 * names. */
+	/* Each menu's Search runs on a document of its own for the entry the
+	 * worker is on (`workerModule.ts::searchResultsDocument`), which its
+	 * kept response names. */
+	const location = useLocation();
+	const parentRequest = usePreviewParentCaseRequest();
+	const route = previewSearchRoute(location, parentRequest);
 	const documents = useSearchDocumentDigests(
 		previewing && holding.length > 0 && runsAgain ? doc : undefined,
 		holding,
+		route,
 	);
 	/* The worker's values the search's device values read, as the recorder
 	 * reads them (`useSubmittedSearchDeviceValues`): nothing is planned until
@@ -186,17 +193,15 @@ export function StandingSearchKeeper() {
 						])}
 						run={run}
 						doc={doc}
+						route={route}
 						document={document}
 						appId={appId}
 						persona={persona}
-						parentCase={parentCaseConstraint(
-							doc,
+						parentCase={searchListParentCase(
+							menuSource,
 							run.moduleUuid as Uuid,
-							previewMenuCaseContext(
-								menuSource,
-								run.moduleUuid as Uuid,
-								selections,
-							).parentCase,
+							selections,
+							route,
 						)}
 						onSettled={apply}
 					/>,
@@ -209,6 +214,7 @@ export function StandingSearchKeeper() {
 function StandingSearchRunAgainJob({
 	run,
 	doc,
+	route,
 	document,
 	appId,
 	persona,
@@ -217,10 +223,11 @@ function StandingSearchRunAgainJob({
 }: {
 	readonly run: StandingSearchToRunAgain;
 	readonly doc: BlueprintDoc;
+	readonly route: Uuid | undefined;
 	readonly document: string;
 	readonly appId: string;
 	readonly persona: string | undefined;
-	readonly parentCase: ReturnType<typeof parentCaseConstraint>;
+	readonly parentCase: ParentCaseSelection | undefined;
 	readonly onSettled: (
 		moduleUuid: string,
 		reduce: (
@@ -237,7 +244,7 @@ function StandingSearchRunAgainJob({
 	const [request] = useState(() => {
 		/* The document the menu's Results list ran its Search on: a menu
 		 * listing another menu's forms reads that menu's case type there. */
-		const listed = searchResultsDocument(doc, run.moduleUuid as Uuid);
+		const listed = searchResultsDocument(doc, run.moduleUuid as Uuid, route);
 		const menu = listed.menu;
 		return menu?.caseType === undefined
 			? undefined

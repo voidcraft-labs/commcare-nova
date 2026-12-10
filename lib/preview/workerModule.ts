@@ -39,6 +39,7 @@ import {
 	localizeTranslationUnit,
 	snapshotTranslationUnits,
 } from "@/lib/domain/translationUnits";
+import { previewCaseSelectionPath } from "./caseSelectionNavigation";
 import { type RuntimeMessage, runtimeMessage } from "./runtimeMessages";
 
 /** Authored copy wins; platform defaults use the same catalog as form controls.
@@ -398,39 +399,73 @@ export function workerListDocument(
 	};
 }
 
+/** The menu whose cases a list on `moduleUuid` chooses from where it
+ * serves `route`'s entry: on a menu listing another menu's forms, the
+ * parent's list is that menu's parent selection shown on the listing
+ * menu's own parent screen (`listedForms.ts::basicMenuSelectionPath`), so
+ * it lists the source parent's case type and selection. `undefined` where
+ * the list chooses from its own menu. */
+export function searchSelectionSource(
+	doc: BlueprintDoc,
+	moduleUuid: Uuid,
+	route: Uuid | undefined,
+): Uuid | undefined {
+	if (route === undefined || route === moduleUuid) return undefined;
+	const source = previewCaseSelectionPath(doc, route).find(
+		({ detail }) => detail === moduleUuid,
+	)?.source;
+	return source === moduleUuid ? undefined : source;
+}
+
 const searchResultsDocuments = new WeakMap<
 	BlueprintDoc,
-	Map<Uuid, SearchResultsDocument>
+	Map<string, SearchResultsDocument>
 >();
 
-/** The document a menu's Search runs on and its response is kept for, and
- * the menu as it reads there. */
+/** The document a menu's Search runs on and its response is kept for, the
+ * menu as it reads there, and the menu whose cases its list chooses from
+ * where that is another one (`searchSelectionSource`). */
 export interface SearchResultsDocument {
 	readonly doc: BlueprintDoc;
 	readonly menu: Module | undefined;
+	readonly selectionSource: Uuid | undefined;
 }
 
-/** The document a menu's Search results are read under, and the menu as it
- * reads there: the document its Results list sends (`workerListDocument`).
- * A menu listing another menu's forms reads that menu's case type and
- * selection, and a kept response is found under the document the list ran
- * its Search on, so a response's document is compared with this one's
- * digest. Any other menu reads the document as it is. One object per
- * document and menu, so its digest is worked out once. */
+/** The document a menu's Results list sends for its Search
+ * (`workerListDocument`), and so the one its kept response is read under,
+ * for the entry of `route` (the menu whose form or list the worker is on:
+ * the menu itself where omitted) and the list's purpose. The Results list
+ * and every reader of its response name it through this one function, so a
+ * response's document is compared with this one's digest. A menu listing
+ * another menu's forms reads that menu's case type and selection; the
+ * parent list of such a menu's entry reads its source parent's
+ * (`searchSelectionSource`); any other list reads the document as it is.
+ * One object per document, menu, route and purpose, so its digest is
+ * worked out once. */
 export function searchResultsDocument(
 	doc: BlueprintDoc,
 	moduleUuid: Uuid,
+	route?: Uuid,
+	purpose?: WorkerListPurpose,
 ): SearchResultsDocument {
-	let byMenu = searchResultsDocuments.get(doc);
-	if (byMenu === undefined) {
-		byMenu = new Map();
-		searchResultsDocuments.set(doc, byMenu);
+	let byList = searchResultsDocuments.get(doc);
+	if (byList === undefined) {
+		byList = new Map();
+		searchResultsDocuments.set(doc, byList);
 	}
-	let read = byMenu.get(moduleUuid);
+	const selectionSource = searchSelectionSource(doc, moduleUuid, route);
+	const key = JSON.stringify([moduleUuid, selectionSource, purpose]);
+	let read = byList.get(key);
 	if (read === undefined) {
-		const listed = workerListDocument(doc, moduleUuid);
-		read = { doc: listed, menu: listed.modules[moduleUuid] };
-		byMenu.set(moduleUuid, read);
+		const listed = workerListDocument(
+			doc,
+			moduleUuid,
+			purpose,
+			true,
+			selectionSource,
+		);
+		read = { doc: listed, menu: listed.modules[moduleUuid], selectionSource };
+		byList.set(key, read);
 	}
 	return read;
 }

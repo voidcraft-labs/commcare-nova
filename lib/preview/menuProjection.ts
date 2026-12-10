@@ -46,7 +46,11 @@ import type {
 	PreviewFormChosenAfterCase,
 	PreviewMenuCaseSelection,
 } from "@/lib/session/types";
-import { previewCaseSelectionPath } from "./caseSelectionNavigation";
+import {
+	parentCaseConstraint,
+	previewCaseSelectionPath,
+} from "./caseSelectionNavigation";
+import type { ParentCaseSelection } from "./engine/caseDataBindingTypes";
 import {
 	formDisplayVisibility,
 	moduleDisplayVisibility,
@@ -59,6 +63,7 @@ import type { PreviewSearchSessionValues } from "./engine/identity";
 import type { PreviewScreen } from "./engine/types";
 import type { PreviewLookupStatus } from "./engine/useLookupPreviewData";
 import { previewPlatformRules } from "./platform";
+import { searchSelectionSource } from "./workerModule";
 
 export interface PreviewMenuSource extends ModuleHierarchySource {
 	readonly doc?: BlueprintDoc;
@@ -877,6 +882,26 @@ export function previewMenuCaseContext(
 		parentModuleUuid: parentSelectionModuleUuid,
 		requiredParentCase: undefined,
 	};
+}
+
+/** The parent case a list on `moduleUuid` sends with its Search where it
+ * serves `route`'s entry (the menu itself where omitted), as that list
+ * sends it: the parent of the menu whose cases it chooses from
+ * (`workerModule.ts::searchSelectionSource`). Every reader that runs the
+ * Search again sends the same one. */
+export function searchListParentCase(
+	source: PreviewMenuSource & { readonly doc: BlueprintDoc },
+	moduleUuid: Uuid,
+	selections: Readonly<Record<string, PreviewMenuCaseSelection>>,
+	route?: Uuid,
+): ParentCaseSelection | undefined {
+	const requesting = route === moduleUuid ? undefined : route;
+	return parentCaseConstraint(
+		source.doc,
+		searchSelectionSource(source.doc, moduleUuid, requesting) ?? moduleUuid,
+		previewMenuCaseContext(source, moduleUuid, selections, requesting)
+			.parentCase,
+	);
 }
 
 export function moduleHasChildren(

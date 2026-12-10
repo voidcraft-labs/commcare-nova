@@ -33,8 +33,10 @@
 
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { moduleFormsReadSearch } from "@/lib/domain/modules";
+import type { Location } from "@/lib/routing/types";
 import type { StandingSearchRunAgain } from "@/lib/session/previewSearchState";
 import type {
+	PreviewParentCaseRequest,
 	PreviewSearchAnswers,
 	PreviewSearchDeviceValues,
 	PreviewSearchState,
@@ -44,6 +46,24 @@ import type { PreviewSearchSessionValues } from "./engine/identity";
 import { searchDeviceValuesSource } from "./engine/searchCsqlRuntime";
 
 type CompletedSearch = Extract<PreviewSearchState, { kind: "completed" }>;
+
+/** The menu whose entry the worker is on, which decides the document each
+ *  standing Search ran on (`workerModule.ts::searchResultsDocument`): the
+ *  menu that asked for a parent case while its list is on show, as that
+ *  list names it (`CaseListScreen`'s `requestingModuleUuid`), else the menu
+ *  of the screen on show. */
+export function previewSearchRoute(
+	location: Location,
+	parentRequest: PreviewParentCaseRequest | undefined,
+): Uuid | undefined {
+	if (!("moduleUuid" in location)) return undefined;
+	if (
+		location.kind === "cases" &&
+		parentRequest?.selectingModuleUuid === location.moduleUuid
+	)
+		return parentRequest.returnModuleUuids.at(-1) ?? location.moduleUuid;
+	return location.moduleUuid;
+}
 
 /** The response a completed search's forms open on, and the document it was
  *  kept for: the one that served its list once history ran the query again
@@ -85,6 +105,43 @@ export function standingSearchResponseStatus(
 	if (!runsAgain)
 		return { kind: "refused", message: SEARCH_RAN_ON_EARLIER_APP };
 	return { kind: "running-again" };
+}
+
+/** The digests of the documents the standing Searches run on for one
+ *  document the builder holds and one entry (`previewSearchRoute`), by menu
+ *  (`hooks/useDocumentDigest.ts::useSearchDocumentDigests`). */
+export interface SearchDocumentDigests {
+	readonly doc: BlueprintDoc;
+	readonly route: Uuid | undefined;
+	readonly digests: Readonly<Record<string, string>>;
+}
+
+/** `previous` with the digests just worked out for `doc` and `route` added,
+ *  by menu: every digest already worked out for the same document and entry
+ *  stays, so a menu that comes to hold a response never takes the others
+ *  out of the plan (`StandingSearchKeeper` would unmount their runs in
+ *  flight and send them again). `previous` itself where nothing is new;
+ *  only the new ones for another document or entry. */
+export function withSearchDocumentDigests(
+	previous: SearchDocumentDigests | undefined,
+	doc: BlueprintDoc,
+	route: Uuid | undefined,
+	worked: readonly (readonly [string, string])[],
+): SearchDocumentDigests {
+	const kept =
+		previous !== undefined && previous.doc === doc && previous.route === route
+			? previous
+			: undefined;
+	if (
+		kept !== undefined &&
+		worked.every(([menu, digest]) => kept.digests[menu] === digest)
+	)
+		return kept;
+	return {
+		doc,
+		route,
+		digests: { ...kept?.digests, ...Object.fromEntries(worked) },
+	};
 }
 
 /** One standing search to run again for the edited app, with what it ran
