@@ -1534,16 +1534,6 @@ function admission(
 	if (!("profile" in ctx)) return undefined;
 	const profile = ctx.profile;
 	if (
-		"deviceNumeric" in expression &&
-		expression.deviceNumeric &&
-		ctx.ruleSet !== "form"
-	)
-		return refusal(
-			"arm-unavailable",
-			"This numeric comparison uses CommCare’s form runtime. Choose a form calculation or a rule in the form.",
-			"device-numeric-ordering",
-		);
-	if (
 		expression.kind === "cases" &&
 		expression.currentSearchResultRow &&
 		!(
@@ -6616,7 +6606,7 @@ export function heldOf(
  * `:`, as NaN (`time-ordering`). Which of these an author's text binds as
  * Core's ordering is `authorsDeviceNumericOrdering`'s.
  */
-export function usesDeviceNumericOrdering(
+function usesDeviceNumericOrdering(
 	expression: {
 		readonly kind: "gt" | "gte" | "lt" | "lte";
 		readonly left: Expression;
@@ -6645,10 +6635,11 @@ export function usesDeviceNumericOrdering(
  * a Date (`heldDate`), which Core orders by its day. A date and time held as
  * text orders as NaN, never true, so an author's ordering of one keeps
  * Nova's typed comparison and its refusal, which suggests `date()`; a
- * reading of CommCare HQ's source binds Core's ordering wherever
- * `usesDeviceNumericOrdering` holds, so the worker's answer is kept.
+ * reading of CommCare HQ's source keeps Core's ordering wherever
+ * `usesDeviceNumericOrdering` holds (`heldCoreOrdering`), so the worker's
+ * answer is kept.
  */
-export function authorsDeviceNumericOrdering(
+function authorsDeviceNumericOrdering(
 	expression: {
 		readonly kind: "gt" | "gte" | "lt" | "lte";
 		readonly left: Expression;
@@ -6670,6 +6661,85 @@ export function authorsDeviceNumericOrdering(
 	);
 }
 
+/**
+ * Whether a comparison runs as Core's own numeric ordering, printed as the
+ * bare operator. It is a fact of the operands' types where the comparison
+ * stands, so it is worked out wherever the comparison is checked, printed
+ * or read, and never stored: an operand retyped later changes it with
+ * nothing to keep in step. A form ordering is Core's where an author's text
+ * binds it so (`authorsDeviceNumericOrdering`, a literal operand typed by
+ * its shape alone), and, where `usesDeviceNumericOrdering` still holds, where
+ * a reading of CommCare HQ's source kept Core's ordering
+ * (`heldCoreOrdering`), the one fact an author's text cannot restate.
+ */
+export function coreNumericOrdering(
+	expression: Expression,
+	ctx: TypingContext,
+): boolean {
+	if (
+		ctx.ruleSet !== "form" ||
+		(expression.kind !== "gt" &&
+			expression.kind !== "gte" &&
+			expression.kind !== "lt" &&
+			expression.kind !== "lte")
+	)
+		return false;
+	return coreNumericOrderingOf(
+		{ ...expression, kind: expression.kind },
+		typeOf(expression.left, ctx),
+		typeOf(expression.right, ctx),
+	);
+}
+/** An ordering, as `coreNumericOrdering` reads one. */
+export interface FormOrdering {
+	readonly kind: "gt" | "gte" | "lt" | "lte";
+	readonly left: Expression;
+	readonly right: Expression;
+	readonly heldCoreOrdering?: true;
+}
+function coreNumericOrderingOf(
+	expression: FormOrdering,
+	leftNode: NodeType | Pick<NodeType, "data" | "caseIdOf"> | undefined,
+	rightNode: NodeType | Pick<NodeType, "data" | "caseIdOf"> | undefined,
+): boolean {
+	const leftType = scalarDataType(leftNode?.data);
+	const rightType = scalarDataType(rightNode?.data);
+	if (!usesDeviceNumericOrdering(expression, leftType, rightType)) return false;
+	if (expression.heldCoreOrdering) return true;
+	const literal = (operand: Expression) =>
+		operand.kind === "term" && operand.term.kind === "literal";
+	return authorsDeviceNumericOrdering(
+		expression,
+		literal(expression.left) ? undefined : leftType,
+		literal(expression.right) ? undefined : rightType,
+		{ left: heldOf(leftNode), right: heldOf(rightNode) },
+	);
+}
+/**
+ * Whether a reading of CommCare HQ's source keeps Core's own ordering that
+ * an author's same text would not bind (`coreNumericOrdering`): a date and
+ * time Core holds as text, or a literal Nova's typed ordering reads as no
+ * number or no moment. Only such a reading stores `heldCoreOrdering`.
+ */
+export function readingHoldsCoreOrdering(
+	expression: FormOrdering,
+	leftNode: NodeType | Pick<NodeType, "data" | "caseIdOf"> | undefined,
+	rightNode: NodeType | Pick<NodeType, "data" | "caseIdOf"> | undefined,
+): boolean {
+	const authored = {
+		kind: expression.kind,
+		left: expression.left,
+		right: expression.right,
+	};
+	return (
+		usesDeviceNumericOrdering(
+			authored,
+			scalarDataType(leftNode?.data),
+			scalarDataType(rightNode?.data),
+		) && !coreNumericOrderingOf(authored, leftNode, rightNode)
+	);
+}
+
 const DATE_DATETIME_MESSAGE =
 	"This compares a date with a date and time. CommCare compares a date by its day and a date and time by its moment, so the two don't line up. You can wrap the date and time in date() to compare days.";
 const DATETIME_ORDERING_MESSAGE =
@@ -6679,9 +6749,8 @@ const DATETIME_EQUALITY_MESSAGE =
 
 /**
  * The form rule set's comparison refusals, one finding per comparison, in
- * order: Core's own numeric ordering (`deviceNumeric`) where
- * `usesDeviceNumericOrdering` does not hold it, and none past it; then,
- * for Nova's typed comparison, a time ordered (Core orders by `toNumeric`,
+ * order: none for Core's own numeric ordering (`coreNumericOrdering`);
+ * then, for Nova's typed comparison, a time ordered (Core orders by `toNumeric`,
  * and a time is text, so NaN), a date ordered against a date and time, a
  * date and time ordered against a value that is none, a provably
  * non-numeric literal in an ordering, and the instant comparisons a device
@@ -6706,29 +6775,18 @@ function checkFormComparison(
 	const rightNode = infer(expression.right, ctx).type;
 	const leftType = scalarDataType(leftNode?.data);
 	const rightType = scalarDataType(rightNode?.data);
-	if (
-		expression.deviceNumeric &&
-		(expression.kind === "eq" ||
-			expression.kind === "neq" ||
-			!usesDeviceNumericOrdering(
-				{ ...expression, kind: expression.kind },
-				leftType,
-				rightType,
-			))
-	) {
-		errors.push(
-			refusal(
-				"incompatible-values",
-				"This numeric ordering needs a text value, a choice answer, or a date and time against a value of another kind.",
-				"device-numeric-ordering",
-			),
-		);
-		return;
-	}
 	// Core's own numeric ordering prints as the bare operator and runs as
 	// `XPathCmpExpr` runs it, so no rule of Nova's typed comparison of
 	// moments applies to it.
-	if (expression.deviceNumeric) return;
+	if (
+		ordering &&
+		coreNumericOrderingOf(
+			{ ...expression, kind: expression.kind },
+			leftNode,
+			rightNode,
+		)
+	)
+		return;
 	const { left, right } = formComparisonOperandTypes(
 		expression,
 		leftType,
@@ -6789,7 +6847,7 @@ function checkFormComparison(
 	// prints is the one Core runs.
 	// A literal its shape types is a date or a date and time, not a number
 	// written as text (`FunctionUtils.toNumeric` reads date text as its day).
-	if (ordering && !expression.deviceNumeric) {
+	if (ordering) {
 		if (left === leftType) numericLiteral(expression.left, ["left"], errors);
 		if (right === rightType)
 			numericLiteral(expression.right, ["right"], errors);

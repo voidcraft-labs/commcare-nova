@@ -23,7 +23,9 @@ import { serializeXmlValue } from "@/lib/commcare/serializeXml";
 import { planDatetimeSplit } from "@/lib/doc/datetimeSplit";
 import { applyMutations } from "@/lib/doc/mutations";
 import type { BlueprintDoc } from "@/lib/domain";
-import { literal, term } from "@/lib/domain/expression";
+import { type Expression, literal, term } from "@/lib/domain/expression";
+import { slotContext } from "@/lib/domain/expression/context";
+import { coreNumericOrdering } from "@/lib/domain/expression/typeChecker";
 import { wireTable } from "../../../lookup/__tests__/lookupWireCorpus";
 import { lookupWireNaming } from "../../../lookup/naming";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
@@ -137,15 +139,25 @@ describe("a date and time compared with a date, after its question is split", ()
 		expect(
 			Object.values(split.fields).find(({ id }) => id === "started_at")?.kind,
 		).toBe("hidden");
-		// The orderings are Core's own, by each side's day; the equalities
-		// compare days as Core's text of a Date does.
+		// The orderings are Core's own, by each side's day, over the split
+		// document's types; the equalities compare days as Core's text of a
+		// Date does.
 		const held = calculations(split);
 		expect(
-			held.map(
-				(tree) =>
-					(tree as { cond: { deviceNumeric?: true } }).cond.deviceNumeric ===
-					true,
-			),
+			SOURCES.map((_, index) => {
+				const result = Object.values(split.fields).find(
+					({ id }) => id === `result_${index}`,
+				);
+				if (result?.kind !== "hidden" || result.calculate?.kind !== "if")
+					throw Error(`result_${index} holds no if().`);
+				const ctx = slotContext(
+					split,
+					{ entity: "field", uuid: result.uuid, slot: "calculate" },
+					new Map(),
+				);
+				if (ctx === undefined) throw Error(`result_${index} has no slot.`);
+				return coreNumericOrdering(result.calculate.cond as Expression, ctx);
+			}),
 		).toEqual([true, true, true, true, false, false]);
 		expect(await read(exportedBody(split)).then(calculations)).toEqual(held);
 	});
@@ -287,9 +299,13 @@ describe("a choice query ordering a date and time against a date, after its ques
 			applyMutations(draft, plan.mutations);
 		});
 		const held = queries(split);
-		expect(JSON.stringify(held)).toContain('"deviceNumeric":true');
-		expect(
-			await readOver(exportedBody(split, { expand })).then(queries),
-		).toEqual(held);
+		// Each ordering prints as the bare operator Core runs, as written.
+		const exported = exportedBody(split, { expand });
+		const xform = Object.values(
+			exported._attachments as Record<string, string>,
+		).join("\n");
+		expect(xform).toContain("/data/started_at &gt; today()");
+		expect(xform).toContain("opens &lt;= /data/started_at");
+		expect(await readOver(exported).then(queries)).toEqual(held);
 	});
 });
