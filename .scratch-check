@@ -1,2 +1,1 @@
-lib/commcare/surface/__tests__/entryCoverage.test.ts lib/publish/__tests__/hqFindingCopy.test.ts lib/commcare/reader/__tests__/rewrites.test.ts lib/commcare/reader/search/__tests__/promptRefusals.test.ts lib/commcare/reader/caseManagement/__tests__/operationOrder.test.ts
-lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts
+lib/commcare/reader/search/__tests__/promptRefusals.test.ts lib/commcare/reader/search/__tests__/checkGrouping.test.ts lib/commcare/reader/expressions/__tests__/csqlRead.test.ts lib/commcare/reader/expressions/__tests__/expressionReadBack.fixedPoint.test.ts lib/commcare/surface/__tests__/entryCoverage.test.ts lib/commcare/reader/expressions/__tests__/findings.test.ts
