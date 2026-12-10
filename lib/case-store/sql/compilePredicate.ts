@@ -2094,11 +2094,11 @@ function compileMatch(
 						)
 					: eb.cast<string>(compileValueExprOperand(pred.value, ctx), "text");
 
-	// Every mode but a written fuzzy date reads the value in each reading's
-	// test, and a search's similar match tests it first; every mode reads a
-	// calculated property. Each is read once (`readOnce`), in the order the
-	// inline form evaluates them: a similar or fuzzy date match reads the
-	// value first, a prefix or phonetic match the property.
+	// A prefix, similar or computed fuzzy date match reads the value in each
+	// reading's test, and a search's similar match tests it first; every mode
+	// reads a calculated property. Each is read once (`readOnce`), in the
+	// order the inline form evaluates them: a similar or fuzzy date match
+	// reads the value first, a prefix or phonetic match the property.
 	const compileWith = (
 		valueRead: AliasableExpression<string>,
 		readings: readonly AliasableExpression<string>[],
@@ -2128,11 +2128,12 @@ function compileMatch(
 						valueRead,
 						ctx,
 						exactNeedle,
+						valueSql,
 					);
 					return sql<boolean>`coalesce(${matched}, ${ctx.searchBound === "possible"})`;
 				}
 				case "phonetic":
-					return sql<boolean>`${phoneticWords(propRead)} && ${phoneticWords(valueRead)}`;
+					return sql<boolean>`${phoneticWords(propRead)} && ${askedWords}`;
 				case "fuzzy-date":
 					// Keep the literal fast path: it validates the authoring-time value and
 					// binds only the surviving permutations. Dynamic expressions use the
@@ -2176,19 +2177,24 @@ function compileMatch(
 				then ${searchIndexedPropertyMissing(readings)} else ${hit} end`;
 		return hit;
 	};
-	const writtenFuzzyDate =
-		pred.mode === "fuzzy-date" &&
-		pred.value.kind === "term" &&
-		pred.value.term.kind === "literal" &&
-		typeof pred.value.term.value === "string";
+	// A phonetic match reads the value only through its words, computed once
+	// for every reading; unbound, the words of a value that reads no row are
+	// computed once per query.
+	const askedWords = phoneticWords(valueSql);
+	const unboundValue =
+		pred.mode === "phonetic" ||
+		(pred.mode === "fuzzy-date" &&
+			pred.value.kind === "term" &&
+			pred.value.term.kind === "literal" &&
+			typeof pred.value.term.value === "string");
 	const withValue = (
 		body: (value: AliasableExpression<string>) => Expression<SqlBool>,
 	): Expression<SqlBool> =>
-		writtenFuzzyDate
+		unboundValue
 			? body(valueSql)
-			: (readOnce("match_value", valueSql, (bound) =>
+			: readOnce("match_value", valueSql, (bound) =>
 					body(bound as AliasableExpression<string>),
-				) as Expression<SqlBool>);
+				);
 	const withReadings = (
 		body: (
 			readings: readonly AliasableExpression<string>[],
@@ -2196,9 +2202,9 @@ function compileMatch(
 	): Expression<SqlBool> =>
 		calculated === undefined
 			? body(storedReadings ?? [])
-			: (readOnce("match_property", calculated, (bound) =>
+			: readOnce("match_property", calculated, (bound) =>
 					body([bound as AliasableExpression<string>]),
-				) as Expression<SqlBool>);
+				);
 	return pred.mode === "fuzzy" || pred.mode === "fuzzy-date"
 		? withValue((value) =>
 				withReadings((readings) => compileWith(value, readings)),

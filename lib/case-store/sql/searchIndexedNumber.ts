@@ -18,7 +18,7 @@ const JAVA_NUMBER = `^[+-]?(?:${DECIMAL_MANTISSA}|0[xX]${HEX_MANTISSA}[pP][+-]?[
 /** PostgreSQL rejects a finite literal when strtod rounds it to zero. Java
  * indexes that zero. A spelling that overflows instead has no numeric index.
  * The approximate exponent only distinguishes those two extreme cases. */
-function underflowsDouble(spelling: Expression<string>) {
+function underflowsDouble(spelling: Expression<unknown>) {
 	const signed = sql<string>`ltrim(${spelling}, '+-')`;
 	const hexadecimal = sql<boolean>`lower(left(${signed}, 2)) = '0x'`;
 	const significand = sql<string>`case when ${hexadecimal}

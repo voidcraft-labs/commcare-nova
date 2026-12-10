@@ -323,8 +323,12 @@ parameters. The Java zone helpers (`javaZone.ts`), `compilePinnedInstant`,
 days, text compared with a number (`compileTextAsNumberEquality`), a month or
 year quantity, and a case mapping's value each bind their operand, as do a
 division's divisor and dividend (`compileArith`), a similar match's query,
-stored value, tokens and term (`certifiedFuzzyMatch.ts`), a match's value and
-calculated property (`compileMatch`, in the order each mode evaluates them), a
+stored value, tokens and term (`certifiedFuzzyMatch.ts`; its count of the
+Project's terms within reach reads the query as written, so a query that reads
+no row is counted once per query, not per row), a prefix, similar or computed
+fuzzy date match's value and a calculated property (`compileMatch`, in the
+order each mode evaluates them; a phonetic match computes its value's words
+once, unbound, for the same reason), a
 distance's property text, center and normalized center
 (`compileWithinDistance`, each behind the shape test that reaches it), a
 calculated selection and its text (`compileMultiSelectContains`), Search's
@@ -338,7 +342,9 @@ order the inline form evaluates them. `readOnce` skips a value that already is
 a bound reference, a column or a parameter. A binding whose operand reads no
 column of the row is an uncorrelated subquery that Postgres evaluates once per
 query, so a function that draws a fresh value or waits (`random`, `uuid`,
-`sleep`), which no list slot compiles today, must never be bound.
+`sleep`), which no list slot compiles today, must never be bound. The converse
+holds too: a subquery that reads no row is evaluated once per query, and
+moving it inside a binding the row's test reads makes it run for every row.
 
 A predicate whose arms each read one operand (`in`'s equalities, `between`'s
 two bounds, the typed and both-blank arms of a two-operand `=`) compiles it

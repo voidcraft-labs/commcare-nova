@@ -23,7 +23,12 @@
 // list slot compiles one today (none has a case-store group), and a compile
 // path that admits one must not bind it.
 
-import { type AliasableExpression, type RawBuilder, sql } from "kysely";
+import {
+	type AliasableExpression,
+	type Expression,
+	type RawBuilder,
+	sql,
+} from "kysely";
 
 /** References `bindOnce` handed out: binding one again would only add a subquery. */
 const boundReferences = new WeakSet<object>();
@@ -35,8 +40,8 @@ const boundReferences = new WeakSet<object>();
  */
 export function bindOnce<T>(
 	alias: string,
-	value: AliasableExpression<unknown>,
-	body: (bound: RawBuilder<unknown>) => AliasableExpression<T>,
+	value: Expression<unknown>,
+	body: (bound: RawBuilder<unknown>) => Expression<T>,
 ): RawBuilder<T> {
 	const bound = sql.ref(`${alias}.value`);
 	boundReferences.add(bound);
@@ -49,15 +54,23 @@ export function bindOnce<T>(
  */
 export function readOnce<T>(
 	alias: string,
-	value: AliasableExpression<unknown>,
-	body: (bound: AliasableExpression<unknown>) => AliasableExpression<T>,
-): AliasableExpression<T> {
+	value: Expression<unknown>,
+	body: (bound: AliasableExpression<unknown>) => Expression<T>,
+): RawBuilder<T> {
 	const kind = value.toOperationNode().kind;
 	return boundReferences.has(value) ||
 		kind === "ReferenceNode" ||
 		kind === "ValueNode"
-		? body(value)
+		? sql<T>`${body(isAliasable(value) ? value : sql`${value}`)}`
 		: bindOnce(alias, value, body);
+}
+
+function isAliasable(
+	value: Expression<unknown>,
+): value is AliasableExpression<unknown> {
+	return (
+		typeof (value as Partial<AliasableExpression<unknown>>).as === "function"
+	);
 }
 
 /**

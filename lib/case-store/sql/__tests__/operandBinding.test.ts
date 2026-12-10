@@ -353,7 +353,13 @@ function sortKeysOver(value: Expression): readonly SortKey[] {
 			],
 			...order,
 		},
-		{ kind: "distance", expression: value, comparator: "decimal", ...order },
+		{
+			kind: "distance",
+			valueId: "distance",
+			expression: value,
+			comparator: "decimal",
+			...order,
+		},
 	];
 }
 
@@ -576,23 +582,36 @@ const VALUE_SHAPES: readonly [string, Expression, readonly CaseReading[]][] = [
 	],
 ];
 
-/** Conditions over an operand, by the readings that compile each. */
+/** Conditions over an operand, by the readings that compile each, and how
+ *  many times each names it: once, but a similar match also counts the
+ *  Project's terms within reach of the query as written, so that the count
+ *  of a query that reads no row runs once per query rather than per row. */
 const CONDITION_SHAPES: readonly [
 	string,
 	(operand: Expression) => Expression,
 	readonly CaseReading[],
+	number?,
 ][] = [
 	...MATCH_MODES.flatMap(
-		(mode): [string, (operand: Expression) => Expression, CaseReading[]][] => [
+		(
+			mode,
+		): [
+			string,
+			(operand: Expression) => Expression,
+			CaseReading[],
+			number,
+		][] => [
 			[
 				`a ${mode} match of it`,
 				(operand) => match(operand, "2026-03-01", mode),
 				["casedb", "results", "search"],
+				1,
 			],
 			[
 				`a ${mode} match against it`,
 				(operand) => match(prop("patient", "note"), operand, mode),
 				["casedb", "results", "search"],
+				mode === "fuzzy" ? 2 : 1,
 			],
 		],
 	),
@@ -642,7 +661,7 @@ describe.each(["casedb", "results", "search"] as const)(
 
 		it.each(
 			CONDITION_SHAPES.filter(([, , readings]) => readings.includes(reading)),
-		)("reads the operand once in %s", (label, shape) => {
+		)("reads the operand once in %s", (label, shape, _readings, names = 1) => {
 			for (const [compile, form] of [
 				[compilePredicate, "a condition"],
 				[compileListFilter, "a list filter"],
@@ -651,7 +670,7 @@ describe.each(["casedb", "results", "search"] as const)(
 				expect(
 					embeddings(query, operand),
 					`${label} as ${form}: operand embedded`,
-				).toBe(1);
+				).toBe(names);
 				// The same condition over the same operand of an uncounted
 				// property names each counted key as often: the operand adds
 				// its one read.
@@ -666,7 +685,7 @@ describe.each(["casedb", "results", "search"] as const)(
 				expect(
 					keyNames(query),
 					`${label} as ${form}: property key named`,
-				).toBeLessThanOrEqual(keyNames(plain) + keyNames(operand));
+				).toBeLessThanOrEqual(keyNames(plain) + names * keyNames(operand));
 			}
 		});
 	},
