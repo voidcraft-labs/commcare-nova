@@ -1,3 +1,2 @@
 # Removed before the PR heads.
-e2e/tests/app/preview-sort-by.spec.ts
-e2e/tests/app/case-list-menu-item.spec.ts
+e2e/tests/app/preview-sort-by.spec.ts e2e/tests/app/case-list-menu-item.spec.ts
