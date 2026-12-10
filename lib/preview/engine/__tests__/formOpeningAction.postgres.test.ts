@@ -12263,7 +12263,7 @@ function withManagedWorkerLoad(doc: BlueprintDoc): BlueprintDoc {
 		target: alias.target,
 		writes: alias.writes,
 	};
-	const located = new Set(
+	const located = new Set<string>(
 		Object.values(doc.fields)
 			.filter(
 				(field) =>
