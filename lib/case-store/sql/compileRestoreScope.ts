@@ -119,6 +119,23 @@ export interface RestoreScopeQuery {
 }
 
 /**
+ * The edges of one case, read from the case a hop starts at.
+ *
+ * Over the submitted-device overlay (`postgres/deviceCaseRead.ts`)
+ * `case_indices` and `cases` are views, a union of the table and the device's
+ * own rows. Postgres can push a lookup's key into each arm of such a view and
+ * reach the table's index there, but it cannot use a join's key that way:
+ * joined, the view is read whole for every row of the other side. A lateral
+ * subquery carries the key inside it, and `offset 0` keeps Postgres from
+ * flattening it back into a join (a lookup by `case_id` alone uses `limit 1`
+ * instead, as `next_case` does). Over the plain table the same lookup is one
+ * index probe per case.
+ */
+function edgesOf<QB extends { offset: (offset: number) => QB }>(query: QB): QB {
+	return query.offset(0);
+}
+
+/**
  * The one place a case's openness is decided.
  *
  * `cases.status` is nullable with no database default and the insert shape
@@ -226,24 +243,42 @@ function buildLiveCaseScope(
 				//
 				// `union`, never `unionAll`: two hosts of one extension make the
 				// graph a diamond, and only the distinct union terminates.
+				//
+				// Each hop is a lookup from the row it starts at (see `edgesOf`):
+				// over the device overlay `case_indices` and `cases` are views,
+				// and a plain join to a view cannot use the tables' indexes.
 				.union((eb) =>
 					eb
 						.selectFrom("avail")
-						.innerJoin("case_indices as ci", (join) =>
-							join
-								.onRef("ci.case_id", "=", "avail.case_id")
-								.on("ci.depth", "=", 1)
-								.on("ci.relationship", "=", "extension"),
+						.innerJoinLateral(
+							(lateral) =>
+								edgesOf(
+									lateral
+										.selectFrom("case_indices as ci")
+										.select("ci.ancestor_id")
+										.whereRef("ci.case_id", "=", "avail.case_id")
+										.where("ci.depth", "=", 1)
+										.where("ci.relationship", "=", "extension"),
+								).as("ci"),
+							(join) => join.onTrue(),
 						)
-						.innerJoin("cases as host", (join) => {
-							const host = join
-								.onRef("host.case_id", "=", "ci.ancestor_id")
-								.on("host.app_id", "=", appId)
-								.on("host.project_id", "=", projectId);
-							return withoutWorkerProfileRecords
-								? host.on("host.worker_profile_origin_id", "is", null)
-								: host;
-						})
+						.innerJoinLateral(
+							(lateral) =>
+								lateral
+									.selectFrom("cases as host")
+									.select(["host.case_id", "host.status"])
+									.whereRef("host.case_id", "=", "ci.ancestor_id")
+									.where("host.app_id", "=", appId)
+									.where("host.project_id", "=", projectId)
+									.$if(withoutWorkerProfileRecords === true, (query) =>
+										query.where("host.worker_profile_origin_id", "is", null),
+									)
+									// `case_id` is the key; the limit keeps the lookup
+									// from being flattened back into a join.
+									.limit(1)
+									.as("host"),
+							(join) => join.onTrue(),
+						)
 						.select((inner) => [
 							"host.case_id",
 							inner("host.status", "is distinct from", CLOSED)
@@ -317,29 +352,44 @@ function buildLiveCaseScope(
 						),
 					),
 				)
-				// Propagation. ONE join over `case_indices` with an OR rather than a
-				// union of three arms: Postgres allows the recursive name exactly
+				// Propagation. ONE lookup over `case_indices` with an OR rather than
+				// a union of three arms: Postgres allows the recursive name exactly
 				// once in the recursive term, and this shape also lets the planner
 				// reach the edge table through a bitmap OR of its two indexes, which
 				// is what keeps the walk proportional to the live set instead of the
-				// tenant's edge count.
+				// tenant's edge count. It is a fenced lookup per live case
+				// (`edgesOf`), never a join: an OR is no hash key, so a join to
+				// the overlay's view would compare every live case with every
+				// edge.
 				.union((eb) =>
 					eb
 						.selectFrom("live")
-						.innerJoin("case_indices as ci", (join) =>
-							join.on("ci.depth", "=", 1).on((on) =>
-								on.or([
-									// live is the subordinate: step up to its parent or
-									// host, whatever the relationship and whatever the
-									// ancestor's status.
-									on(on.ref("ci.case_id"), "=", on.ref("live.case_id")),
-									// live is the host: step down to its extension.
-									on.and([
-										on(on.ref("ci.ancestor_id"), "=", on.ref("live.case_id")),
-										on("ci.relationship", "=", "extension"),
-									]),
-								]),
-							),
+						.innerJoinLateral(
+							(lateral) =>
+								edgesOf(
+									lateral
+										.selectFrom("case_indices as ci")
+										.select(["ci.case_id", "ci.ancestor_id"])
+										.where("ci.depth", "=", 1)
+										.where((on) =>
+											on.or([
+												// live is the subordinate: step up to its parent
+												// or host, whatever the relationship and whatever
+												// the ancestor's status.
+												on(on.ref("ci.case_id"), "=", on.ref("live.case_id")),
+												// live is the host: step down to its extension.
+												on.and([
+													on(
+														on.ref("ci.ancestor_id"),
+														"=",
+														on.ref("live.case_id"),
+													),
+													on("ci.relationship", "=", "extension"),
+												]),
+											]),
+										),
+								).as("ci"),
+							(join) => join.onTrue(),
 						)
 						// The next case is looked up per edge, never joined. Its key
 						// is a `CASE` over the edge and the live row, so as a join

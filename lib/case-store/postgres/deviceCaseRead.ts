@@ -111,8 +111,14 @@ export async function withSubmittedDeviceCases(
 			(cte) => cte("case_indices").notMaterialized(),
 			() => sql<Selectable<CaseIndicesTable>>`(
 			SELECT base.* FROM ${indices} AS base
-			JOIN cases AS source ON source.case_id = base.case_id
-			WHERE base.case_id <> ALL(${patchedIds}::text[])
+			WHERE base.case_id <> ALL(${suppressedIds}::text[])
+				/* The source row's tenant, read from the table by its key: a
+				   join to the shadowing view could not use the table's index. */
+				AND EXISTS (
+					SELECT 1 FROM ${physical} AS source
+					WHERE source.case_id = base.case_id
+						AND source.app_id = ${appId} AND source.project_id = ${projectId}
+				)
 			UNION ALL
 			SELECT local.* FROM jsonb_populate_recordset(
 				NULL::${indices}, ${JSON.stringify(patch.indices)}::jsonb

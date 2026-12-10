@@ -54,16 +54,16 @@ function rowsRead(node: PlanNode): number {
 	);
 }
 
-/** The plan's scans, with how often each ran and what each read in all. */
-function scans(node: PlanNode, out: string[] = []): string[] {
-	if (node["Node Type"].endsWith("Scan"))
-		out.push(
-			`${node["Node Type"]} ${node["CTE Name"] ?? ""} ${node.Alias ?? ""} loops=${node["Actual Loops"]} read=${
-				((node["Actual Rows"] ?? 0) + (node["Rows Removed by Filter"] ?? 0)) *
-				(node["Actual Loops"] ?? 1)
-			}`,
-		);
-	for (const child of node.Plans ?? []) scans(child, out);
+/** The plan's nodes, indented, with how often each ran and what each read in
+ * all. */
+function planLines(node: PlanNode, out: string[] = [], depth = 0): string[] {
+	out.push(
+		`${"  ".repeat(depth)}${node["Node Type"]} ${node["CTE Name"] ?? ""} ${node.Alias ?? ""} loops=${node["Actual Loops"]} read=${
+			((node["Actual Rows"] ?? 0) + (node["Rows Removed by Filter"] ?? 0)) *
+			(node["Actual Loops"] ?? 1)
+		}`,
+	);
+	for (const child of node.Plans ?? []) planLines(child, out, depth + 1);
 	return out;
 }
 
@@ -144,5 +144,5 @@ it("reads a worker's restore over the device overlay in time that grows with the
 	const tenant = OWNED + OTHERS;
 	// A linear read touches each tenant row a bounded number of times: the
 	// overlay, the restore closure's passes and the read of each restored row.
-	expect(rowsRead(plan), scans(plan).join("\n")).toBeLessThan(40 * tenant);
+	expect(rowsRead(plan), planLines(plan).join("\n")).toBeLessThan(40 * tenant);
 });
