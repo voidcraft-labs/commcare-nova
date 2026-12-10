@@ -129,8 +129,8 @@ function withSorts(doc: BlueprintDoc, sorts: CalculatedSort[]): BlueprintDoc {
 
 const sort = (extra: Partial<CalculatedSort>): CalculatedSort => ({
 	uuid: SORT,
-	expression: prop("patient", "age"),
-	direction: "ascending",
+	expression: term(prop("patient", "age")),
+	direction: "asc",
 	priority: 0,
 	...extra,
 });
