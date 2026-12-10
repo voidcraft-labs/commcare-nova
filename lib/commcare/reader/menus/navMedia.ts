@@ -4,7 +4,8 @@
  * of both the full app and installations limited to selected languages.
  */
 
-import { existsOne, textContent } from "domutils";
+import { type Element, isTag } from "domhandler";
+import { textContent } from "domutils";
 import {
 	type BlueprintDoc,
 	effectiveAppLocalization,
@@ -43,6 +44,7 @@ import { readLocaleValueAsCore } from "../../localeFile";
 import { addCaseDetailFiles } from "../../multimedia/hqFileReferences";
 import { keyAsVariable } from "../../suite/case-list/keyVariable";
 import { uploadedLogoPaths } from "../../targetLogoRefs";
+import { chargeWork } from "../../workMeter";
 import { applicationReading, type HeldTranslationKey } from "../appShell";
 import { withCandidate } from "../candidate";
 import {
@@ -954,25 +956,152 @@ function mappedNavigationFile(
 	);
 }
 
-function xmlSourcesExcludeFile(ctx: ReadContext, path: string): boolean {
-	return ctx.input.source.modules.every((source, index) => {
+/** Where a local media path is named in the source, outside the file
+ * inventory: a top-level value, a menu with its forms aside, a part of a
+ * form (its image map, its audio map, the rest), or a form's XML. */
+type MentionSite =
+	| { readonly kind: "root" }
+	| { readonly kind: "menu" }
+	| {
+			readonly kind: "form";
+			readonly menu: number;
+			readonly form: number;
+			readonly part: "media_image" | "media_audio" | "other";
+	  }
+	| { readonly kind: "xml" };
+
+/** Every local media path named in the source, once per reading: each run
+ * that starts at `jr://file/commcare/` and holds only a local path's
+ * characters, sorted, with its site. A path a caller asks about is a local
+ * image or audio path (`localImagePath`, `localAudioPath`), so a text names
+ * it exactly where one of its runs starts with it. */
+interface PathMentions {
+	readonly runs: readonly {
+		readonly text: string;
+		readonly site: MentionSite;
+	}[];
+	/** Every form that holds XML was read, so the XML sites are complete. */
+	readonly xmlComplete: boolean;
+	/** Every menu is an object whose forms are a list of objects. */
+	readonly wellFormedMenus: boolean;
+}
+
+const LOCAL_PATH_PREFIX = "jr://file/commcare/";
+const localPathCharacter = /[A-Za-z0-9_./-]/;
+const pathMentionsOf = new WeakMap<ReadContext, PathMentions>();
+
+function pathMentions(ctx: ReadContext): PathMentions {
+	const known = pathMentionsOf.get(ctx);
+	if (known !== undefined) return known;
+	const runs: { text: string; site: MentionSite }[] = [];
+	const add = (text: string | undefined, site: MentionSite) => {
+		if (text === undefined) return;
+		chargeWork("compare", text.length);
+		for (
+			let at = text.indexOf(LOCAL_PATH_PREFIX);
+			at >= 0;
+			at = text.indexOf(LOCAL_PATH_PREFIX, at + 1)
+		) {
+			let to = at + LOCAL_PATH_PREFIX.length;
+			while (to < text.length && localPathCharacter.test(text[to] as string))
+				to++;
+			runs.push({ text: text.slice(at, to), site });
+		}
+	};
+	const source = ctx.input.source;
+	let wellFormedMenus = Array.isArray(source.raw.modules);
+	for (const [key, value] of Object.entries(source.raw)) {
+		if (fileInventoryKeys.has(key)) continue;
+		if (key !== "modules" || !Array.isArray(value)) {
+			add(JSON.stringify(value), { kind: "root" });
+			continue;
+		}
+		for (const [menu, module] of value.entries()) {
+			if (!isJsonObject(module)) {
+				wellFormedMenus = false;
+				add(JSON.stringify(module), { kind: "menu" });
+				continue;
+			}
+			const { forms, ...rest } = module;
+			add(JSON.stringify(rest), { kind: "menu" });
+			if (!Array.isArray(forms)) {
+				wellFormedMenus = false;
+				add(JSON.stringify(forms), { kind: "menu" });
+				continue;
+			}
+			for (const [form, stored] of forms.entries()) {
+				if (!isJsonObject(stored)) {
+					wellFormedMenus = false;
+					add(JSON.stringify(stored), {
+						kind: "form",
+						menu,
+						form,
+						part: "other",
+					});
+					continue;
+				}
+				const { media_image, media_audio, ...other } = stored;
+				for (const [part, held] of [
+					["media_image", media_image],
+					["media_audio", media_audio],
+					["other", other],
+				] as const)
+					add(JSON.stringify(held), { kind: "form", menu, form, part });
+			}
+		}
+	}
+	let xmlComplete = true;
+	source.modules.forEach((stored, index) => {
 		const menu = ctx.draft.modules.find((one) => one.index === index);
-		return source.forms.every((form, formIndex) => {
-			if (form.docType === "ShadowForm" && form.attachment === null)
-				return true;
+		stored.forms.forEach((form, formIndex) => {
+			if (form.docType === "ShadowForm" && form.attachment === null) return;
 			const html = menu?.forms.find((one) => one.index === formIndex)?.xform
 				?.parsed.html;
-			return (
-				html !== undefined &&
-				!textContent(html).includes(path) &&
-				!existsOne(
-					(node) =>
-						Object.values(node.attribs).some((value) => value.includes(path)),
-					[html],
-				)
-			);
+			if (html === undefined) {
+				xmlComplete = false;
+				return;
+			}
+			add(textContent(html), { kind: "xml" });
+			const elements: Element[] = [html];
+			for (let element = elements.pop(); element; element = elements.pop()) {
+				chargeWork("visit", 1);
+				for (const value of Object.values(element.attribs))
+					add(value, { kind: "xml" });
+				elements.push(...element.children.filter(isTag));
+			}
 		});
 	});
+	runs.sort((a, b) => (a.text < b.text ? -1 : a.text > b.text ? 1 : 0));
+	const index = { runs, xmlComplete, wellFormedMenus };
+	pathMentionsOf.set(ctx, index);
+	return index;
+}
+
+/** The sites that name `path`, a local image or audio path. */
+function sitesNaming(ctx: ReadContext, path: string): MentionSite[] {
+	const { runs } = pathMentions(ctx);
+	let low = 0;
+	let high = runs.length;
+	while (low < high) {
+		const middle = (low + high) >>> 1;
+		if ((runs[middle] as { text: string }).text < path) low = middle + 1;
+		else high = middle;
+	}
+	const sites: MentionSite[] = [];
+	for (let at = low; at < runs.length; at++) {
+		const run = runs[at] as { text: string; site: MentionSite };
+		if (!run.text.startsWith(path)) break;
+		sites.push(run.site);
+	}
+	chargeWork("visit", 1 + sites.length);
+	return sites;
+}
+
+function xmlSourcesExcludeFile(ctx: ReadContext, path: string): boolean {
+	return (
+		pathMentions(ctx).xmlComplete &&
+		!sitesNaming(ctx, path).some((site) => site.kind === "xml")
+	);
 }
 
 const mentionsPath = (value: unknown, path: string) =>
@@ -987,12 +1116,7 @@ const fileInventoryKeys = new Set([
  * full app requests the path. Require a complete source inventory and leave
  * any other mention to its own carrier's reader. */
 function noOrdinaryCarrier(ctx: ReadContext, path: string): boolean {
-	return (
-		!Object.entries(ctx.input.source.raw).some(
-			([key, value]) =>
-				!fileInventoryKeys.has(key) && mentionsPath(value, path),
-		) && xmlSourcesExcludeFile(ctx, path)
-	);
+	return pathMentions(ctx).xmlComplete && sitesNaming(ctx, path).length === 0;
 }
 
 function menuAudioOnlyInMediaMap(ctx: ReadContext, path: string): boolean {
@@ -1035,42 +1159,39 @@ function menuFileOutsideInstallation(
 		!selectedFiles[code]
 	)
 		return false;
-	if (
-		Object.entries(source.raw).some(
-			([key, value]) =>
-				key !== "modules" &&
-				!fileInventoryKeys.has(key) &&
-				mentionsPath(value, path),
-		)
-	)
-		return false;
+	if (!pathMentions(ctx).wellFormedMenus) return false;
+	const carriers = new Set<string>();
+	for (const site of sitesNaming(ctx, path)) {
+		if (site.kind === "xml") continue;
+		if (site.kind !== "form" || site.part !== key) return false;
+		carriers.add(`${site.menu}/${site.form}`);
+	}
 	const carrierLanguages = new Set<string>();
-	for (const module of modules) {
-		if (!isJsonObject(module)) return false;
-		const { forms, ...menu } = module;
-		if (mentionsPath(menu, path) || !Array.isArray(forms)) return false;
-		for (const form of forms) {
-			if (!isJsonObject(form)) return false;
-			const { [key]: files, ...other } = form;
-			if (mentionsPath(other, path)) return false;
-			if (!mentionsPath(files, path)) continue;
+	for (const carrier of carriers) {
+		const [menuIndex, formIndex] = carrier.split("/").map(Number);
+		const menu = modules[menuIndex as number] as Readonly<
+			Record<string, unknown>
+		>;
+		const form = (menu.forms as readonly Readonly<Record<string, unknown>>[])[
+			formIndex as number
+		] as Readonly<Record<string, unknown>>;
+		const files = form[key];
+		if (
+			menu.doc_type !== "Module" ||
+			form.doc_type !== "Form" ||
+			form[FOR_ALL[key]] === true ||
+			!isJsonObject(files)
+		)
+			return false;
+		for (const [language, value] of Object.entries(files)) {
+			if (!mentionsPath(value, path)) continue;
 			if (
-				menu.doc_type !== "Module" ||
-				form.doc_type !== "Form" ||
-				form[FOR_ALL[key]] === true ||
-				!isJsonObject(files)
+				value !== path ||
+				language === code ||
+				!source.langs.includes(language)
 			)
 				return false;
-			for (const [language, value] of Object.entries(files)) {
-				if (!mentionsPath(value, path)) continue;
-				if (
-					value !== path ||
-					language === code ||
-					!source.langs.includes(language)
-				)
-					return false;
-				carrierLanguages.add(language);
-			}
+			carrierLanguages.add(language);
 		}
 	}
 	return (
@@ -1380,6 +1501,34 @@ function navigationLocale(
 	return `modules.m${place.menu}`;
 }
 
+const generatedKeysByName = new WeakMap<
+	ReadContext,
+	ReadonlyMap<string, readonly HeldTranslationKey[]>
+>();
+
+/** The held generated keys named `key`, from one index of them a reading
+ * builds once: each carrier asks for its own key. */
+function generatedKeysNamed(
+	ctx: ReadContext,
+	key: string,
+): readonly HeldTranslationKey[] {
+	let index = generatedKeysByName.get(ctx);
+	if (index === undefined) {
+		const reading = applicationReading(ctx);
+		if (reading === undefined) return [];
+		const built = new Map<string, HeldTranslationKey[]>();
+		chargeWork("visit", reading.generatedKeys.length);
+		for (const one of reading.generatedKeys) {
+			const named = built.get(one.key);
+			if (named === undefined) built.set(one.key, [one]);
+			else named.push(one);
+		}
+		index = built;
+		generatedKeysByName.set(ctx, index);
+	}
+	return index.get(key) ?? [];
+}
+
 /** Resolve authored locale overrides separately from the map whose default
  * remains active when the installation omits the override's language. */
 function readOverrides(
@@ -1397,9 +1546,8 @@ function readOverrides(
 	const app = applicationReading(ctx);
 	const key = `${locale}.${mediaKind === "image" ? "icon" : "audio"}`;
 	const logoPaths = uploadedLogoPaths(ctx.input.source.logoRefs);
-	for (const held of app?.generatedKeys ?? []) {
+	for (const held of generatedKeysNamed(ctx, key)) {
 		if (
-			held.key !== key ||
 			typeof held.value !== "string" ||
 			!held.value ||
 			held.value === strictFile(held.language)
@@ -1636,7 +1784,15 @@ function readMap(
 		node.take(key, paths.size > 1 ? differs : same, () => undefined).value;
 		// Without the ordinary file no language reads the generated key after a
 		// publish (`NavMenuItemMediaMixin.uses_image`), so no override stands.
-		for (const held of applicationReading(ctx)?.generatedKeys ?? []) {
+		// Only this carrier's own key holds its overrides (`readOverrides`).
+		const own =
+			locale === undefined
+				? []
+				: generatedKeysNamed(
+						ctx,
+						`${locale}.${mediaKind === "image" ? "icon" : "audio"}`,
+					);
+		for (const held of own) {
 			const override = acceptedOverrides.get(held);
 			if (
 				override?.place === place &&

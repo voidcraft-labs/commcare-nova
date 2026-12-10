@@ -17,7 +17,7 @@
  */
 
 import { produce } from "immer";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
@@ -1583,6 +1583,69 @@ describe("an override of a generated media key in `translations`", () => {
 		expect(form.mediaByLanguage?.eng?.audioLabelOverride).toBe(
 			testMediaAssetId("other-audio"),
 		);
+	});
+
+	it("looks for each translated menu recording's other carriers without walking the whole app again", async () => {
+		// Each override asks where else the app names its file; the answer comes
+		// from one index of the source a reading builds once, so the source
+		// text a reading writes out grows with the app, not with its square.
+		const menus = (count: number) =>
+			inSpanish(
+				buildDoc({
+					modules: Array.from({ length: count }, (_, index) => ({
+						name: `Visits ${index}`,
+						forms: [
+							{
+								name: `Visit ${index}`,
+								type: "survey" as const,
+								fields: [f({ kind: "text", id: "q", label: proseText("Q") })],
+							},
+						],
+					})),
+				}),
+				new Map(),
+			);
+		const written = async (count: number) => {
+			const stringify = JSON.stringify;
+			let characters = 0;
+			const spy = vi
+				.spyOn(JSON, "stringify")
+				.mockImplementation((...args: Parameters<typeof stringify>) => {
+					const text = stringify(...args);
+					characters += text?.length ?? 0;
+					return text;
+				});
+			try {
+				const outcome = await readWithMedia(menus(count), (json) => {
+					json.langs = ["en", "es"];
+					const overrides: Record<string, string> = {};
+					json.modules.forEach((menu, index) => {
+						menu.media_audio = { en: OTHER_AUDIO };
+						(menu.forms[0] as Record<string, unknown>).media_audio = {
+							es: FORM_AUDIO,
+						};
+						overrides[`modules.m${index}.audio`] = FORM_AUDIO;
+					});
+					json.multimedia_map = {
+						[FORM_AUDIO]: {
+							media_type: "CommCareAudio",
+							multimedia_id: "mapped-audio",
+						},
+					};
+					Object.assign(json, {
+						build_profiles: { field: { name: "Field", langs: ["en"] } },
+					});
+					overriding(json, overrides);
+				});
+				expect(findings(outcome)).toEqual([]);
+				return characters;
+			} finally {
+				spy.mockRestore();
+			}
+		};
+		const small = await written(6);
+		const large = await written(24);
+		expect(large).toBeLessThanOrEqual(5 * small);
 	});
 
 	it.each([
