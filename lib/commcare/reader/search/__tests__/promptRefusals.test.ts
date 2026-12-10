@@ -54,6 +54,7 @@ import { externalIdentityMap } from "../../identityMap";
 import { readHqApp } from "../../index";
 import { readFormSyntax } from "../../syntaxRead";
 import type { ReaderInput } from "../../types";
+import { withoutGrouping } from "../settings";
 
 type ReaderInputOf = ReaderInput;
 
@@ -2047,9 +2048,7 @@ describe("a check CommCare HQ holds with no message in any language", () => {
 		]);
 	});
 
-	// Only the leading `true()` is a respelling the lane erases. A `true()` after the guard
-	// publishes as stored, and a guard written otherwise than the publish prints it (grouped, or the
-	// whole check in one group) stays on the entry, where nothing would record its respelling.
+	// A `true()` after the guard is no respelling the lane erases: it publishes as stored.
 	it("publishes a true() after the guard as stored", async () => {
 		const baseline = await documentOf((body) => {
 			delete third(body).validations;
@@ -2069,29 +2068,45 @@ describe("a check CommCare HQ holds with no message in any language", () => {
 		);
 	});
 
-	it.each([["true() and ({guard})"], ["(true() and {guard})"]])(
-		"reports %s with no message as a check Nova does not hold yet",
-		async (template) => {
+	// Core builds a parenthesized expression as the expression it holds (`Parser.parseParens`), so
+	// Nova's guard held in parentheses is the guard, alone or after `true()`, and Nova's publish
+	// prints it without them: the respelling the lane's `search-check-grouping` erases, ahead of
+	// `search-check-true-before-guard`.
+	it.each([
+		["({guard})", undefined],
+		["(({guard}))", undefined],
+		["true() and ({guard})", matchAll()],
+		["(true() and {guard})", matchAll()],
+		["(true()) and (({guard}))", matchAll()],
+		["(true() and ({guard}))", matchAll()],
+	])(
+		"holds %s with no message and publishes the guard without its grouping",
+		async (template, rule) => {
 			const baseline = await documentOf((body) => {
 				delete third(body).validations;
 			});
 			const [guard] = third(exportedBody(baseline.doc)).validations as {
 				test: string;
 			}[];
-			const body = exportedBody(PROMPTS);
-			third(body).validations = [
-				{ test: template.replace("{guard}", guard.test), text: {} },
-			];
-			const outcome = readHqApp(await inputFor(body));
-			expect(outcome.defects).toEqual([]);
-			if (outcome.kind !== "account")
-				throw new Error("Expected the check to stay on its entry.");
-			expect(outcome.findings).toMatchObject([
-				{
-					code: `${S}a-check-with-no-message-on-a-field-nova-s-search-guards`,
-					detail: { name: "status" },
-				},
-			]);
+			const stored = template.replace("{guard}", guard.test);
+			const { doc, rewrites } = await documentOf((body) => {
+				third(body).validations = [{ test: stored, text: {} }];
+			});
+			const input = doc.modules[
+				doc.moduleOrder[0]
+			].caseListConfig?.searchInputs.find(({ name }) => name === "status");
+			const validation =
+				input && "validation" in input ? input.validation : undefined;
+			expect(validation).toBeDefined();
+			if (rule !== undefined) expect(validation?.rule).toEqual(rule);
+			expect(validation && "message" in validation).toBe(false);
+			expect(withoutGrouping(stored)).not.toBe(stored);
+			const published = third(exportedBody(doc)).validations;
+			expect(published).toEqual([{ test: guard.test, text: {} }]);
+			expect(rewrites.filter(({ id }) => id === "search-value-guards")).toEqual(
+				[],
+			);
+			expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 		},
 	);
 
@@ -3624,6 +3639,36 @@ describe("Nova's guard of two conjuncts held in the other order with no message"
 		]);
 		expect(runValidation(doc, promptLookupContext)).toEqual([]);
 	});
+
+	// Grouped in the order the publish prints, the two hold as the guard, and the publish prints
+	// them without the grouping, the respelling the lane's `search-check-grouping` erases.
+	it.each([
+		["({first}) and ({second})"],
+		["({first} and {second})"],
+		["(({first}) and ({second}))"],
+		["true() and ({first}) and ({second})"],
+		["(true() and {first}) and {second}"],
+	])(
+		"holds %s and publishes the guard without its grouping",
+		async (template) => {
+			const { one, two } = await guardOf();
+			const stored = template.replace("{first}", one).replace("{second}", two);
+			const outcome = await read(stored);
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
+			const doc = outcome.draft.doc;
+			const input =
+				doc.modules[doc.moduleOrder[0]].caseListConfig?.searchInputs[0];
+			const validation =
+				input && "validation" in input ? input.validation : undefined;
+			expect(validation).toBeDefined();
+			expect(validation && "message" in validation).toBe(false);
+			expect(first(exportedBody(doc, { expand })).validations).toEqual([
+				{ test: `${one} and ${two}`, text: {} },
+			]);
+			expect(runValidation(doc, promptLookupContext)).toEqual([]);
+		},
+	);
 
 	// `settleUntoldChecks` keeps every guarded check that is blank in every language with Core's
 	// own message (`usesNativeMessage`), so none is left there as a check with no message: the
