@@ -102,6 +102,7 @@ import {
 	type ReservedScalarColumn,
 	STORED_INSTANT_TEXT_PATTERN,
 } from "./dataTypeTokens";
+import { javaLocalTimestamp } from "./javaZone";
 import {
 	caseStatusAt,
 	caseTypeAt,
@@ -1100,8 +1101,16 @@ function compilePropertyRef(
  * The reading's class for a system date, applied outside the scalar subquery
  * so parent reads take it too:
  *
- * - `casedb`: a calendar day as HQ restores it. The signed submission
- *   projection supplies the device's date when that case was edited locally.
+ * - `casedb`: `date_opened` is the calendar day HQ's restore writes, the
+ *   UTC date of `opened_on` (`casexml/apps/case/xml/generator.py`'s
+ *   `date_to_xml_string`), which Core parses as a date
+ *   (`CaseXmlParser.updateCase`). `last_modified` is the viewer's calendar
+ *   day of the case's instant: the restore writes `date_modified` as a
+ *   date and time in UTC (`datetime_to_xml_string`), Core parses it as an
+ *   instant (`CaseXmlParser`'s `DateUtils.parseDateTime`) and casedb holds
+ *   it as `DateData`, the device's local day of that instant
+ *   (`CaseChildElement`, `DateUtils.roundDate`), read as `java.util.TimeZone`
+ *   reads the zone (`javaLocalTimestamp`).
  * - `results`: `date_opened` is the UTC calendar date of `opened_on`, the
  *   text HQ's results instance carries (`json_format_date`); `last_modified`
  *   stays its instant.
@@ -1114,7 +1123,11 @@ function compileReadingDate(
 	ctx: TermCompileContext,
 ): AliasableExpression<unknown> {
 	if (!isCalendarPropertyUnder(ctx.reading, property)) return value;
-	// Both dates in a fresh device snapshot derive from HQ's UTC restore.
+	if (ctx.reading === "casedb" && property === "last_modified")
+		return eb.cast(
+			javaLocalTimestamp(sqlViewerTimeZone(ctx.bindings.viewerTimeZone), value),
+			"date",
+		);
 	return eb.cast(eb.fn<Date>("timezone", [eb.val("UTC"), value]), "date");
 }
 

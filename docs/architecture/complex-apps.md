@@ -4717,7 +4717,9 @@ introduce `nova_count_*` columns. No blueprint migration is needed.
 Core's `CaseChildElement` exposes `date_opened` and `last_modified` with
 `DateData`, which rounds to a calendar date before suite Results/Details
 expressions read them. Nova retains real datetime storage and server-search
-semantics. A fresh restore reads both calendar days from HQ's UTC wire dates.
+semantics. A fresh restore reads `date_opened` as the UTC calendar day HQ's
+restore writes, and `last_modified` as the device's own day of the
+`date_modified` instant HQ restores (`CaseXmlParser`'s `parseDateTime`).
 For an unsynced device transaction the opening day of a newly created case
 and the last modification day come from the local submission date. A signed
 Preview continuation carries these dates into the next form until a fresh

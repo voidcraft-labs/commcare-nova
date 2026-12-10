@@ -926,6 +926,20 @@ test("each reading gives the system dates the class its runtime holds them in, a
 		openedType: "date",
 		modifiedType: "date",
 	});
+	// HQ restores the last change as an instant (`date_modified`), which the
+	// device's casedb holds as its own day of that instant: 22:00 on
+	// 1 January in New York (`CaseChildElement`'s `DateData`).
+	const casedbModified = compileExpression(
+		modified,
+		context(db, "America/New_York", "casedb"),
+	);
+	expect(
+		await db
+			.selectFrom("cases as c")
+			.where("c.case_id", "=", caseId)
+			.select(sql<string>`${casedbModified}::text`.as("modified"))
+			.executeTakeFirstOrThrow(),
+	).toEqual({ modified: "2026-01-01" });
 	// HQ's results instance writes `date_opened` as the UTC day and
 	// `last_modified` as its instant text.
 	expect(await read("results")).toEqual({

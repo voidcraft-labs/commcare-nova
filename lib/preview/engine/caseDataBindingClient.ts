@@ -303,12 +303,7 @@ export function caseRowDisplaySourceValue(
 				""
 			);
 		if (field === "last_modified")
-			return (
-				deviceCaseDate(
-					row.modified_on,
-					row.deviceLocalModifiedOn,
-				)?.toISOString() ?? ""
-			);
+			return deviceCaseDate(row.modified_on, true)?.toISOString() ?? "";
 		return restoredCaseValue(row, field, raw);
 	}
 	if (reading === "results") {
