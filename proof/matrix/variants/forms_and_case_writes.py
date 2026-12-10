@@ -1466,3 +1466,104 @@ def load_writes_a_label_with_a_default_value(authoring, app_id):
     ``parser.js`` reads the setvalue into it)."""
     load_writes_a_label(authoring, app_id)
     _change(authoring, app_id, "seen-label-default", *_default_value("seen_label", "notes"), menu=1, form=0)
+
+
+# A Save to Case create of a ``member`` named by an answer, in the shape Nova's own export writes one for an
+# ordinary form (``lib/commcare/xform/caseOps.ts``): its trimmed name and owner, the guard block that refuses a blank
+# or long name or owner, and its case id drawn when the form opens. HQ's build gives such a create no session value
+# (``entries.py::EntriesHelper.get_new_case_id_datums_meta`` lists an ordinary form's ``open_case`` and its subcases
+# outside a repeat only), so an automatic link to a follow-up of ``member`` matches it to nothing
+# (``workflow.py::_get_datums_matched_to_source``) and writes the destination's case as the session's value of the
+# same name (``WorkflowDatumMeta.to_stack_datum``).
+_STC_CASE = 'case_id="" date_modified="" user_id="" xmlns="http://commcarehq.org/case/transaction/v2"'
+_STC_TRIM = "&apos;^[\\x00-\\x20]+|[\\x00-\\x20]+$&apos;, &apos;&apos;"
+_STC_MEMBER = "/data/nova_operations/new_member/case"
+_STC_GUARD = "/data/nova_operations/nova_guard_new_member_text/case"
+_STC_CREATED = "current()/../../../new_member/case/create/"
+
+
+def _member_created_by_save_to_case(authoring, app_id, what, *, menu, form, name):
+    """The form at ``(menu, form)`` with a Save to Case create of a ``member`` named by the answer at ``name``."""
+    data = (
+        '<nova_operations><new_member vellum:role="SaveToCase" vellum:case_type="member">'
+        f"<case {_STC_CASE}><create><case_type/><case_name/><owner_id/></create></case></new_member>"
+        '<nova_guard_new_member_text vellum:role="SaveToCase" vellum:case_type="member">'
+        f"<case {_STC_CASE}><update><case_type/></update></case></nova_guard_new_member_text></nova_operations>\n"
+    )
+    model = (
+        f'<bind nodeset="{_STC_MEMBER}/create/case_type" calculate="&apos;member&apos;"/>'
+        f'<bind nodeset="{_STC_MEMBER}/create/case_name" calculate="replace({name}, {_STC_TRIM})"/>'
+        f'<bind nodeset="{_STC_MEMBER}/create/owner_id" calculate="replace(/data/meta/userID, {_STC_TRIM})"/>'
+        f'<bind type="xsd:dateTime" nodeset="{_STC_MEMBER}/@date_modified" calculate="/data/meta/timeEnd"/>'
+        f'<bind nodeset="{_STC_MEMBER}/@user_id" calculate="/data/meta/userID"/>'
+        f'<bind nodeset="{_STC_GUARD}/update/case_type" calculate="&apos;member&apos;"/>'
+        f'<bind type="xsd:dateTime" nodeset="{_STC_GUARD}/@date_modified" calculate="/data/meta/timeEnd"/>'
+        f'<bind nodeset="{_STC_GUARD}/@user_id" calculate="/data/meta/userID"/>'
+        f'<bind nodeset="{_STC_GUARD}/@case_id" calculate="if(string-length({_STC_CREATED}case_name) &gt; 0 and'
+        f" string-length({_STC_CREATED}case_name) &lt;= 255 and string-length({_STC_CREATED}owner_id) &gt; 0 and"
+        f" string-length({_STC_CREATED}owner_id) &lt;= 255, current()/../../../new_member/case/@case_id,"
+        ' &apos;&apos;)"/>'
+        f'<setvalue event="xforms-ready" ref="{_STC_MEMBER}/@case_id" value="uuid()"/>\n'
+    )
+    _change(
+        authoring,
+        app_id,
+        what,
+        (_DATA_END, "\t\t\t\t\t" + data + _DATA_END, 1),
+        (_ITEXT_START, "\t\t\t" + model + _ITEXT_START, 1),
+        ("<h:body>", '<h:body>\n\t\t<group ref="/data/nova_operations"/>', 1),
+        menu=menu,
+        form=form,
+    )
+
+
+def _linked_to_the_members_follow_up(authoring, app_id, *, menu, form):
+    """The form at ``(menu, form)`` sent on after submit to hq-case-management's "Members" follow-up by one link
+    with no condition and no carried values, so HQ's build matches the destination's case to the form's own
+    session (``workflow.py::EndOfFormNavigationWorkflow._get_link_frame``)."""
+    ops.set_json(authoring, app_id, f"/modules/{menu}/forms/{form}/post_form_workflow", "form")
+    ops.set_json(
+        authoring,
+        app_id,
+        f"/modules/{menu}/forms/{form}/form_links",
+        [
+            {
+                "doc_type": "FormLink",
+                "xpath": "true()",
+                "form_id": {"$form": [1, 0]},
+                "form_module_id": {"$menu": 1},
+                "module_unique_id": None,
+                "datums": [],
+            }
+        ],
+    )
+
+
+def _linked_save_to_case_member_from_a_follow_up(authoring, app_id):
+    """hq-case-management's first "Households" follow-up given a Save to Case create of a ``member`` named by its
+    visit note, and an automatic link to the "Members" follow-up."""
+    _member_created_by_save_to_case(
+        authoring, app_id, "linked-save-to-case-member", menu=0, form=1, name="/data/visit_note"
+    )
+    _linked_to_the_members_follow_up(authoring, app_id, menu=0, form=1)
+
+
+def _linked_save_to_case_member_from_a_registration(authoring, app_id):
+    """hq-case-management's household registration with its Case Management member taken out, a Save to Case
+    create of a ``member`` named by its first member's answer in its place, and an automatic link to the "Members"
+    follow-up: the registration's session holds no ``case_id``."""
+    ops.set_json(authoring, app_id, "/modules/0/forms/0/actions/subcases", [])
+    _member_created_by_save_to_case(
+        authoring, app_id, "linked-save-to-case-member-registration", menu=0, form=0, name="/data/first_member"
+    )
+    _linked_to_the_members_follow_up(authoring, app_id, menu=0, form=0)
+
+
+def _linked_subcase_of_a_several_case_follow_up(authoring, app_id):
+    """hq-case-management's "Households" list made to choose several households (the case list page's
+    ``multi_select``), its second follow-up keeping its Case Management ``member`` subcase outside any repeat, and
+    an automatic link from that follow-up to the "Members" follow-up. HQ's build writes no case block of a form whose
+    list chooses several cases (``xform.py::XForm._create_casexml``, ``default_case_management``) and still gives the
+    subcase its session value (``get_new_case_id_datums_meta``), which the link matches by type."""
+    ops.set_json(authoring, app_id, "/modules/0/case_details/short/multi_select", True)
+    _linked_to_the_members_follow_up(authoring, app_id, menu=0, form=2)
