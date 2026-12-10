@@ -775,11 +775,30 @@ export function sourceNavigationMediaReading(
 			`case_lists.m${owner.menu}`,
 		) ??
 		mediaOf(
-			registration.form_id && block(menu).put_in_root !== true
+			registration.form_id &&
+				(block(menu).put_in_root !== true || tileMountsRegister(block(menu)))
 				? registration
 				: undefined,
 			`case_list_form.m${owner.menu}`,
 		)
+	);
+}
+
+/** A menu's case list is a tile that shows the Register button itself, so the
+ * button shows on a Display Only Forms menu too: HQ adds the register action
+ * to every tile but `person_simple` (`case_tiles.py`,
+ * `DetailContributor.add_register_action`), and the reader holds only these
+ * two templates (`caseList/tile.ts`). */
+export function tileMountsRegister(
+	menu: Readonly<Record<string, unknown>>,
+): boolean {
+	const details = isJsonObject(menu.case_details)
+		? menu.case_details
+		: NO_ENTRIES;
+	const short = isJsonObject(details.short) ? details.short : NO_ENTRIES;
+	return (
+		typeof short.case_tile_template === "string" &&
+		["custom", "icon_text_grid"].includes(short.case_tile_template)
 	);
 }
 

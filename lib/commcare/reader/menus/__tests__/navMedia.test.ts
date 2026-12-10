@@ -61,7 +61,7 @@ import {
 } from "../../__tests__/readerInput";
 import { readHqApp } from "../../index";
 import type { ReaderMediaResolution } from "../../types";
-import { shownNavMedia } from "../navMedia";
+import { shownNavMedia, sourceNavigationMediaReading } from "../navMedia";
 import { type AppJson, formNamed, inSpanish, moduleNamed } from "./menuReading";
 
 const MENU_ICON = "jr://file/commcare/image/menu.png";
@@ -2350,6 +2350,39 @@ describe("an override of a generated media key in `translations`", () => {
 				kind: "always",
 				mediaByLanguage: { eng: { iconAddressOverride: address } },
 			});
+		},
+	);
+
+	it.each([
+		["a list of rows", undefined, { kind: "unread" }],
+		["a custom tile", "custom", { kind: "shows", value: MENU_ICON }],
+		["an icon tile", "icon_text_grid", { kind: "shows", value: MENU_ICON }],
+	] as const)(
+		"reads the Register icon key on a Display Only Forms menu with %s as the screen does",
+		(_, template, reading) => {
+			// HQ's tile adds the Register action whatever `put_in_root` says
+			// (`case_tiles.py`, `DetailContributor.add_register_action`), and the
+			// action reads `case_list_form.m0.icon`; a list of rows on such a
+			// menu shows no Register button, so no screen reads the key.
+			const modules = [
+				{
+					put_in_root: true,
+					case_details: {
+						short:
+							template === undefined ? {} : { case_tile_template: template },
+					},
+					case_list_form: {
+						form_id: "register",
+						media_image: { en: MENU_ICON },
+					},
+				},
+			];
+			expect(
+				sourceNavigationMediaReading(modules, ["en"], {
+					key: "case_list_form.m0.icon",
+					language: "en",
+				}),
+			).toEqual(reading);
 		},
 	);
 
