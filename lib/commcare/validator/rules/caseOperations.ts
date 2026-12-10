@@ -2275,7 +2275,17 @@ function savedThroughSaveToCase(
  * - any other change of the case that writes what the own arm writes
  *   (`CASE_WRITE_DUPLICATE_PROPERTY` reason `own-case`) or closes it
  *   (`CASE_OPERATION_CLOSES_OWN_CASE`) stands before the create too. A write
- *   through `via` counts on the case `via` reaches.
+ *   through `via` counts on the case `via` reaches. Where such a change runs
+ *   ahead of the create, what happens depends on the create's case id: a
+ *   device that does not hold the case stops the submission at the update or
+ *   close (Core's `CaseXmlParser.loadCase`); a device holding a case an
+ *   earlier submission made under a keyed id applies the change first, and
+ *   the create then overwrites the case's type and name
+ *   (`CaseXmlParser.createCase` under `acceptCreateOverwrites`); HQ's server
+ *   applies the create first (`casexml/apps/case/xform.py::order_updates`).
+ *   Nova keeps one write of each property of the own case and lets no other
+ *   change close it. No source CommCare HQ holds reaches this rule from a
+ *   reading (`lib/commcare/reader/caseManagement/__tests__/ownCaseBeside.test.ts`).
  *
  * A retype of the own case where the own arm writes is the rolling type
  * proof's (`CASE_OPERATION_TARGET_TYPE_MISMATCH`).

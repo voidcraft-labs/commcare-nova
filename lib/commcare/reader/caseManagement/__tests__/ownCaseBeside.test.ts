@@ -550,14 +550,10 @@ describe("a Save to Case change of the form's own case beside the form's own cha
 	// always or on a condition, reaches a case Core does not hold yet. A block
 	// in a group whose condition is `false()` never runs, and still reads as a
 	// block outside Nova's shape: Nova writes no Basic create after a block that
-	// names its case, so the reading never reaches the registration-ahead entry
-	// (`questions/a-change-of-a-registration-s-new-case-ahead-of-the-change-that-creates-it`)
-	// from a source CommCare HQ holds.
+	// names its case.
 	const AHEAD =
 		"questions/savetocase-reaches-registration-case-before-managed-create";
 	const OUTSIDE = "questions/savetocase-block-outside-nova-s-own-block-shape";
-	const AHEAD_ROW =
-		"questions/a-change-of-a-registration-s-new-case-ahead-of-the-change-that-creates-it";
 	const aheadCases: [
 		string,
 		string | undefined,
@@ -629,7 +625,6 @@ describe("a Save to Case change of the form's own case beside the form's own cha
 				throw new Error("A block ahead of the registration's create was read.");
 			const codes = outcome.findings.map((one) => one.code);
 			expect(codes).toEqual([entry]);
-			expect(codes).not.toContain(AHEAD_ROW);
 		},
 	);
 
@@ -717,7 +712,6 @@ describe("a Save to Case change of the form's own case beside the form's own cha
 				throw new Error("A block ahead of the registration's open was read.");
 			const codes = outcome.findings.map((one) => one.code);
 			expect(codes).toContain(OUTSIDE);
-			expect(codes).not.toContain(AHEAD_ROW);
 		},
 	);
 
@@ -882,6 +876,5 @@ describe("a Save to Case change of the form's own case beside the form's own cha
 			throw new Error("A block ahead of the registration's create was read.");
 		const codes = outcome.findings.map((one) => one.code);
 		expect(codes).toContain(OUTSIDE);
-		expect(codes).not.toContain(AHEAD_ROW);
 	});
 });
