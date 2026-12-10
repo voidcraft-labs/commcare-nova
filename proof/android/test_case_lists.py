@@ -42,12 +42,14 @@ finds.
   (``proof.observe.casedata.document_case_database``), as Formplayer's tests
   of them do. Each list-first menu opens on the worker's own cases, and the
   device's record of what it asked HQ (``observe.app``'s ``hq``) holds no
-  search in the walk that reaches the list and none outside the two walks
-  that press Search. In each of those, the screen records how many requests
-  HQ had answered the device just before the press and just after it
-  (``Queries.java``, ``Peer.sent``), and the walk's one search falls between
-  the two: none before the press (the screen opening, or a probe of it), one
-  sent by the press, and the screen finishing with ``RESULT_OK``.
+  search in the walk that reaches the list and none outside the walks that
+  press Search (the two that end on the results, and each that goes on past
+  them to a case or a form, which presses Search again in a fork of its
+  own). In each of those, the screen records how many requests HQ had
+  answered the device just before the press and just after it
+  (``Queries.java``, ``Peer.sent``), and every search of the walk falls
+  between the two, exactly one a press: none before it (the screen opening,
+  or a probe of it), and the screen finishing with ``RESULT_OK``.
   Android's search screen never runs a query's default search itself:
   ``QueryRequestActivity`` sends a query only from its Search button
   (``QueryRequestUiController.kt``, ``makeQueryRequest``), and nothing in the
@@ -250,12 +252,30 @@ def test_list_first_waits_for_search_on_android_with_either_default_results_pref
         walks = held["answer"]["walks"]
         exchanges = held["hq"]
         searched = {}
-        for exchange in exchanges:
+        for index, exchange in enumerate(exchanges):
             if exchange["url_name"] in SEARCHES:
-                searched.setdefault(exchange["walk"], []).append(exchange["url"])
-        presses = {f"{menu}/@action:0" for menu in ("m0", "m1")}
-        # No walk but the two that press Search sent one: not the walks to the lists, nor a sign-in at the base.
-        assert set(searched) <= presses, (label, searched)
+                searched.setdefault(exchange["walk"], []).append(index)
+        # A walk that goes on past a Search (to a case it found, a form of it) presses Search again on its way, in
+        # a fork of its own. No other walk sends one: not the walks to the lists, nor a sign-in at the base.
+        presses = tuple(f"{menu}/@action:0" for menu in ("m0", "m1"))
+        assert all(walk in presses or walk.startswith(tuple(f"{press}/" for press in presses)) for walk in searched), (
+            label, searched,
+        )
+        assert all(press in searched for press in presses), (label, searched)
+        # Where each press falls among the requests HQ answered the device (Queries.java, Peer.sent): every search
+        # of a walk is placed between the counts just before and just after a press of that walk, one a press, so
+        # a search the screen sent when it opened, or a probe of it sent, is told from the one the press sent.
+        for walk, indices in searched.items():
+            queries = [step["query"] for step in walks[walk]["steps"] if step["screen"] == "QueryRequestActivity"]
+            assert queries, (label, walk, indices)
+            windows = [(query["hqAnsweredBeforePress"], query["hqAnsweredAfterPress"]) for query in queries]
+            assert all(0 <= before <= after <= len(exchanges) for before, after in windows), (label, walk, windows)
+            outside = [index for index in indices if not any(before <= index < after for before, after in windows)]
+            assert outside == [], (label, walk, windows, indices)
+            per_press = [len([index for index in indices if before <= index < after]) for before, after in windows]
+            assert per_press == [1] * len(windows), (label, walk, windows, indices)
+            # HQ's answer reached the screen, which handed its result back as a search that found cases does.
+            assert all(query["finishing"] and query["resultCode"] == RESULT_OK for query in queries), (label, walk)
         for menu in ("m0", "m1"):
             browse = walks[menu]["steps"]
             assert browse[-1]["screen"] == LIST, (label, menu, browse)
@@ -268,21 +288,7 @@ def test_list_first_waits_for_search_on_android_with_either_default_results_pref
             [query] = [step["query"] for step in walks[pressed]["steps"] if step["screen"] == "QueryRequestActivity"]
             assert query["finishingBeforePress"] is False, (label, menu, query)
             assert query["opened"] and "patient_name" in query["prompts"], (label, menu, query)
-            # Where the press falls among the requests HQ answered the device (Queries.java, Peer.sent): every
-            # search of the walk is placed before or after it, so a search the screen sent when it opened, or a
-            # probe of it sent, is told from the one the press sent.
-            before, after = query["hqAnsweredBeforePress"], query["hqAnsweredAfterPress"]
-            assert 0 <= before <= after <= len(exchanges), (label, menu, before, after, len(exchanges))
-            placed = [
-                (index, exchange["url"])
-                for index, exchange in enumerate(exchanges)
-                if exchange["walk"] == pressed and exchange["url_name"] in SEARCHES
-            ]
-            assert [url for index, url in placed if index < before] == [], (label, menu, before, placed)
-            assert len([url for index, url in placed if before <= index < after]) == 1, (label, menu, before, after, placed)
-            assert len(placed) == 1, (label, menu, before, after, placed)
-            # HQ's answer reached the screen, which handed its result back as a search that found cases does.
-            assert query["finishing"] and query["resultCode"] == RESULT_OK, (label, menu, query)
+            assert len(searched[pressed]) == 1, (label, menu, searched[pressed])
 
 
 # The first rule's values, set by hand so its order is the reverse of the names'.
