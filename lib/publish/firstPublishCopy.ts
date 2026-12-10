@@ -55,7 +55,7 @@ export const FIRST_PUBLISH_SENTENCES: Readonly<
 	"validation-messages-composed":
 		"A validation message that shows an answer now shows exactly that answer. Where the answer can't be read, workers see CommCare's own message.",
 	"instant-comparison":
-		"An expression that compares two dates and times is now written so it compares the same moment in every time zone. In CommCare HQ's form builder these expressions will look longer.",
+		"An expression that compares two dates and times now compares the moments themselves, the same in every time zone. Where one side is a date and time written as text or read from a case, CommCare answered an earlier-or-later comparison false every time, so it can now be true. In CommCare HQ's form builder these expressions will look longer.",
 	"empty-rows-guard":
 		"An expression that reads a lookup table, your places or a search answer now reads blank when there is nothing to read. Before, it stopped the form.",
 	"absent-session-value-guard":
