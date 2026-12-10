@@ -10477,10 +10477,12 @@ def _search_answers_read_outside_the_results(use, slots):
     circumstance both workers were walked over (``proof/webapps/test_search.py``,
     ``proof/android/test_case_lists.py``, ``test_*_reads_search_answers_outside_the_results_detail``). A menu offers
     a search where its search has a field or a default (``util.py::module_offers_search``). None where the records
-    hold no parse of the use's expression."""
+    hold no parse of the use's expression. A suite's declaration of the instance is no read in these slots: the
+    class is decided where the app JSON holds the read, and Nova writes no such read (the results-detail entry it
+    sat under before was one Nova does not hold)."""
     document, read = _instance_reads(use)
     if document is None or document.kind != "app":
-        return False if document is not None else None
+        return False
     if read is None:
         return None
     if "search-input:results" not in read:

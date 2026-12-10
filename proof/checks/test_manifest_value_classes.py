@@ -7196,6 +7196,8 @@ def _search_and_menus():
                 "app", _app([_detail_module(short={"filter": f"count({legacy_input}) = 0"}, search_config=searched)]),
                 "instance-scheme:search-input", f"{short}/filter", readings=True,
             ),
+            # A suite's declaration of the instance is no read in these slots.
+            accepted("suite", INPUTS_SUITE, "instance-scheme:search-input", "entry[1]/instance[1]/@id"),
         ),
         # A menu's display condition and badge are read as the app's menus are listed, before any search.
         "expressions-and-data/search-input-results-read-in-a-menu-s-display-condition-or-badge": (
@@ -7218,6 +7220,7 @@ def _search_and_menus():
                                             search_config=searched)]),
                 "instance-scheme:search-input", f"{short}/filter", readings=True,
             ),
+            accepted("suite", INPUTS_SUITE, "instance-scheme:search-input", "entry[1]/instance[1]/@id"),
         ),
         "expressions-and-data/a-media-reference-with-no-file-on-a-slot-android-s-install": (
             # With the verification on: a reference whose file the local archive lacks, and one it holds.
