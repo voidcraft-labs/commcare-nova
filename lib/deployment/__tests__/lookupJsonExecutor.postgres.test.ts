@@ -13,6 +13,7 @@
  * plan, and a publish that ends with CommCare HQ's rows out of Nova's order.
  */
 
+import { sql } from "kysely";
 import { v7 } from "uuid";
 import { describe, expect, it, vi } from "vitest";
 import { withHttpPeer } from "@/__tests__/helpers/httpPeer";
@@ -1937,5 +1938,49 @@ describe("a table published through CommCare HQ's JSON resources", () => {
 				);
 		expect(await create(null)).toMatchObject({ kind: "journaled" });
 		expect(await create(null)).toEqual({ kind: "busy" });
+	});
+
+	it("journals a write from any transaction while no rewrite window is open, and only under the window's binding while one is", async () => {
+		const { key, hq } = await setup();
+		await publish(hq, journalFor(key), rows("a"));
+		const binding = "b".repeat(64);
+		const journalAgain = (rewriteBinding?: string) =>
+			h
+				.db()
+				.transaction()
+				.execute(async (tx) => {
+					if (rewriteBinding !== undefined)
+						await sql`SELECT set_config('nova.lookup_rewrite_binding', ${rewriteBinding}, true)`.execute(
+							tx,
+						);
+					const inserted = await sql`
+						INSERT INTO public.lookup_json_operations
+							(project_id, server, domain, table_id, app_id, actor_user_id, kind,
+							 row_id, remote_id, intended, before, state, result_remote_id, settled_at)
+						SELECT project_id, server, domain, table_id, app_id, actor_user_id, kind,
+							row_id, remote_id, intended, before, state, result_remote_id, settled_at
+						FROM public.lookup_json_operations
+						WHERE table_id = ${key.tableId} AND kind = 'create-row' AND state = 'applied'
+						LIMIT 1`.execute(tx);
+					return Number(inserted.numAffectedRows);
+				});
+		await expect(journalAgain()).resolves.toBe(1);
+		await h
+			.db()
+			.updateTable("lookup_json_destinations")
+			.set({
+				rewrite_window: JSON.stringify({
+					binding,
+					actorId: ACTOR,
+					expiresAt: new Date(Date.now() + HOLD_MS).toISOString(),
+				}),
+			})
+			.where("project_id", "=", key.projectId)
+			.where("table_id", "=", key.tableId)
+			.execute();
+		await expect(journalAgain()).rejects.toThrow(
+			"The lookup rewrite needs its approved window",
+		);
+		await expect(journalAgain(binding)).resolves.toBe(1);
 	});
 });

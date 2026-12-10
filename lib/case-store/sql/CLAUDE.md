@@ -70,8 +70,13 @@ keeps the submitted type for Search and server processing. PostgreSQL
 keeps that spelling on the row. The existing exact type index covers
 ordinary rows and a partial index covers only types Core trims on restore.
 
-Under `casedb`, `date_opened` and `last_modified` read as the date of
-`javaLocalTimestamp(viewerTimeZone, stored_timestamp)`, Core's casedb `DateData`. Under
+Under `casedb`, `date_opened` and `last_modified` read as the UTC calendar
+date of the stored instant in every viewer zone (`compileTerm.ts::compileReadingDate`):
+Core's casedb `DateData` keeps the day of HQ's UTC wire text on a fresh restore
+(`proof/native/core/RestoredCaseDayRuntimeTest.java`). The one exception is a
+case the device wrote before syncing, whose submitted-device row reads the
+device's local day (`compileTerm.ts::reservedColumnRead`, the
+`deviceLocalOpenedOn` / `deviceLocalModifiedOn` metadata). Under
 `results`, `date_opened` is the UTC calendar date of `opened_on` (HQ's
 `json_format_date`) and `last_modified` its instant, whose text (a sort key,
 an interval column's key) is HQ's `json_format_datetime` built at UTC

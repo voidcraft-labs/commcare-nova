@@ -4,3 +4,4 @@ lib/commcare/validator lib/doc lib/domain lib/publish
 lib/preview
 lib/deployment/reading lib/deployment/hqChanges lib/deployment/__tests__/publishSequence.postgres.test.ts
 lib/mcp
+lib/case-store/migrations/__tests__/migrationBatch.postgres.test.ts lib/case-store/postgres/__tests__/restoreOrderRetry.postgres.test.ts lib/case-store/postgres/__tests__/deviceRestorePlan.postgres.test.ts lib/case-store/sql/__tests__/compileTerm.harness.postgres.test.ts lib/deployment/__tests__/lookupJsonExecutor.postgres.test.ts
