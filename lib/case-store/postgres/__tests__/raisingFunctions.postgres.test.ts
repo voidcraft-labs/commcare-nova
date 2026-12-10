@@ -741,6 +741,116 @@ describe("a page's display columns, computed only for the cases the page holds",
 		},
 	);
 
+	it.each([
+		["sorted", true],
+		["in the default order", false],
+	] as const)(
+		"leaves a failing column to the cases before the page, %s",
+		async (_, sorted) => {
+			const store = storeOver();
+			await applySchemas(store);
+			// The letters come first in either order.
+			await database.pool.query(
+				`UPDATE cases SET opened_on = timestamp '2025-12-31' WHERE case_id = 'z-letters'`,
+			);
+			const rows = await store.query({
+				...list,
+				...(sorted && {
+					sort: [{ ...(byName[0] as SortKey), direction: "desc" as const }],
+				}),
+				calculated,
+				offset: 1,
+				limit: 2,
+			});
+			expect(shown(rows)).toEqual(
+				sorted
+					? [
+							["b-second", true],
+							["a-first", true],
+						]
+					: [
+							["a-first", true],
+							["b-second", true],
+						],
+			);
+		},
+	);
+
+	it("leaves a failing column to the cases before a callout's page", async () => {
+		const store = storeOver();
+		await applySchemas(store);
+		// The callout's own order: the letters first.
+		const matched = await store.queryAndroidCalloutMatches(
+			{ ...list, calculated, offset: 1, limit: 2 },
+			{ kind: "record-id" },
+			new Map([
+				["z-letters", "1"],
+				["a-first", "2"],
+				["b-second", "3"],
+			]),
+		);
+		expect(shown(matched.rows)).toEqual([
+			["a-first", true],
+			["b-second", true],
+		]);
+	});
+
+	// Which shape each kind of read takes, from the statement the store
+	// sends: a window of the list computes its display columns around the
+	// page (`) as "c"`, the page under the case's alias), and a read that
+	// shows every row keeps one level.
+	it.each([
+		["a list page", { limit: 2, offset: 2 }, "page"],
+		["a first page", { limit: 2 }, "page"],
+		["rows skipped with no limit", { offset: 1 }, "page"],
+		[
+			"a Search result read with no limit (offset 0)",
+			{ offset: 0 },
+			"one level",
+		],
+		["a read of named cases", {}, "one level"],
+	] as const)("%s takes the %s shape", async (_, window, shape) => {
+		const sent: string[] = [];
+		const db = new Kysely<Database>({
+			dialect: new PostgresDialect({
+				pool: database.pool as unknown as PostgresPool,
+			}),
+			log: (event) => {
+				if (event.level === "query") sent.push(event.query.sql);
+			},
+		});
+		try {
+			const store = storeOver(db);
+			await applySchemas(store);
+			for (const sort of [byName, undefined]) {
+				sent.length = 0;
+				await store.query({
+					...list,
+					...window,
+					sort: sort && [...sort],
+					calculated: [
+						{
+							uuid: VALUE_COLUMN,
+							expression: term(prop("household", "code")),
+							deviceText: true,
+						},
+					],
+				});
+				const read = sent.find((statement) =>
+					statement.includes(`__nova_calc__${VALUE_COLUMN}`),
+				);
+				expect(
+					read !== undefined && /\) as "c"(?: order by [\s\S]*)?$/.test(read)
+						? "page"
+						: "one level",
+					`${sort ? "sorted" : "unsorted"}: ${read}`,
+				).toBe(shape);
+			}
+		} finally {
+			await db.destroy();
+		}
+	});
+
 	it("leaves a failing column to the groups past a grouped page", async () => {
 		const store = storeOver();
 		await applySchemas(store);
@@ -773,6 +883,45 @@ describe("a page's display columns, computed only for the cases the page holds",
 		await expect(grouped(1)).rejects.toThrow(/decimal digits/);
 	});
 
+	// The device's own submitted cases are CTEs that shadow the case tables.
+	// The page beneath a detail's display columns names them, and the query
+	// around it declares them again, so the sort, the page and the column all
+	// read the device's copy.
+	it("reads a detail's page through the cases the device submitted", async () => {
+		const store = storeOver();
+		await applySchemas(store);
+		const device = await store.readCaseDatabasePatch({
+			appId: APP,
+			caseIds: ["a-first"],
+		});
+		const rows = await store.readDetailCaseRows({
+			...detail({ offset: 0, limit: 2 }),
+			selected: {
+				...list,
+				deviceCasePatch: {
+					...device,
+					rows: device.rows.map((row) => ({
+						...row,
+						case_name: "Local before syncing",
+					})),
+				},
+			},
+			calculated: [
+				{
+					uuid: VALUE_COLUMN,
+					expression: term(prop("household", "case_name")),
+					deviceText: true,
+				},
+			],
+		});
+		expect(
+			rows.map((row) => [row.case_id, row.calculated[VALUE_COLUMN]]),
+		).toEqual([
+			["b-second", "b-second"],
+			["a-first", "Local before syncing"],
+		]);
+	});
+
 	it("leaves a failing column to the cases past a detail's page", async () => {
 		const store = storeOver();
 		await applySchemas(store);
@@ -785,6 +934,82 @@ describe("a page's display columns, computed only for the cases the page holds",
 		await expect(
 			store.readDetailCaseRows(detail({ offset: 2, limit: 1 })),
 		).rejects.toThrow(/decimal digits/);
+	});
+});
+
+describe("pages of cases that share a sort value", () => {
+	const WORKER = "actor";
+	const COUNT = 60;
+	const list = {
+		appId: APP,
+		caseType: "household",
+		reading: CASEDB_READING,
+		caseTypeSchemas: SCHEMAS,
+		restoreScope: { ownerIds: [WORKER] },
+	};
+	const byCode: SortKey[] = [
+		{
+			kind: "expression",
+			expression: term(prop("household", "code")),
+			comparator: "text",
+			direction: "asc",
+			blanks: "last",
+		},
+	];
+
+	beforeEach(async () => {
+		// One code for every household, each under a village of its own, all
+		// opened at one moment: only the case ID tells them apart.
+		await database.pool.query(
+			`INSERT INTO cases (case_id, app_id, project_id, owner_id, case_type, case_name, opened_on, properties)
+			SELECT 'tie-' || md5(n::text), $1, $2, $3, 'household', 'Tie ' || n, timestamp '2026-01-01', '{"code": "5"}'::jsonb
+			FROM generate_series(1, $4::int) AS n`,
+			[APP, PROJECT, WORKER, COUNT],
+		);
+		await database.pool.query(
+			`INSERT INTO case_indices (case_id, ancestor_id, target_case_type, identifier, relationship, depth)
+			SELECT case_id, 'village-' || case_id, 'village', 'parent', 'child', 1
+			FROM cases WHERE app_id = $1`,
+			[APP],
+		);
+		await sql`ANALYZE cases`.execute(kysely());
+	});
+
+	it("shows each case on exactly one page", async () => {
+		const store = storeOver();
+		await applySchemas(store);
+		const seen: string[] = [];
+		for (let offset = 0; offset < COUNT; offset += 7)
+			for (const row of await store.query({
+				...list,
+				sort: byCode,
+				offset,
+				limit: 7,
+			}))
+				seen.push(row.case_id);
+		expect(seen).toHaveLength(COUNT);
+		expect(new Set(seen).size).toBe(COUNT);
+		expect(seen).toEqual([...seen].sort());
+	});
+
+	it("shows each group on exactly one grouped page", async () => {
+		const store = storeOver();
+		await applySchemas(store);
+		const seen: string[] = [];
+		for (let groupOffset = 0; groupOffset < COUNT; groupOffset += 7)
+			for (const group of (
+				await store.queryGrouped({
+					...list,
+					sort: byCode,
+					indexIdentifier: "parent",
+					groupOffset,
+					groupLimit: 7,
+				})
+			).groups)
+				seen.push(...group.rows.map((row) => row.case_id));
+		expect(seen).toHaveLength(COUNT);
+		expect(new Set(seen).size).toBe(COUNT);
+		expect(seen).toEqual([...seen].sort());
 	});
 });
 

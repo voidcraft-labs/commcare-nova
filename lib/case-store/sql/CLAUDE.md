@@ -368,9 +368,12 @@ so one that fails fails every read of the list. The read is wrapped with
 those columns (`postgres/sortKeys.ts::sortedBy`). An order that comes ahead of
 the sort (a completed Search's datum order, a callout's) and a read's
 tie-breaks after it (a detail's creation time and ID, a lookup row's order) are
-columns of the same read. The page, grouped, detail case and detail fixture
-reads and a Preview selection all order this way. A page (a case list read
-with a limit or an offset, every grouped read, and the detail case and fixture
+columns of the same read; a case list page and a grouped read end with
+creation time then the case ID, so the order is total and pages of one list
+never show a row twice or skip one. The page, grouped, detail case and detail
+fixture reads and a Preview selection all order this way. A page (a case list
+read with a limit or a positive offset, `postgres/store.ts::readsAPage`, every
+grouped read, and the detail case and fixture
 reads) chooses, orders, clusters and windows its rows with no display column,
 then computes the calculated, related-case, count, distance, callout strength
 and held-on-device columns in a query around those rows alone, ordering them

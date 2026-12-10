@@ -194,14 +194,14 @@ export interface SortTerm {
  * A list's order, in two halves. `columns` are hidden columns the caller
  * selects on its fully filtered read: each sort key's value, with `leading`
  * values ahead of the sort (a datum's own order) and `trailing` ones after it
- * (a read's tie-breaks), each ascending. Postgres computes a select-list
- * column only for a row every join and filter kept, so a value that reads
- * the row (or a stable function such as `today()`) is never computed for a
- * held case, a case the restore leaves out, or a list that holds no case. A
- * value Postgres folds while it plans the statement (one built only from
- * literals and bound inputs under immutable operators) is computed then,
- * whatever rows the list holds, so such a value that fails fails every read
- * of the list, empty or not. The caller selects from that read under
+ * (the tie-breaks that make the order total), each ascending. Postgres
+ * computes a select-list column only for a row every join and filter kept,
+ * so a value that reads the row (or a stable function such as `today()`)
+ * is never computed for a held case, a case the restore leaves out, or a
+ * list that holds no case. A value Postgres folds while it plans the
+ * statement (one built only from literals and bound inputs under immutable
+ * operators) is computed then, whatever rows the list holds, so such a
+ * value that fails fails every read of the list, empty or not. The caller selects from that read under
  * `SORTED_ROWS` with `OFFSET 0` on it, which keeps Postgres from merging the
  * two levels, and orders by `terms`, which read the columns there; each
  * value is computed once for all of its key's terms. `termsOver` gives the
@@ -303,7 +303,7 @@ export function sortedPage(args: {
 	for (const part of args.sorted.terms)
 		page = page.orderBy(part.expression, part.direction);
 	if (args.limit !== undefined) page = page.limit(args.limit);
-	if (args.offset !== undefined) page = page.offset(args.offset);
+	if (args.offset) page = page.offset(args.offset);
 	return displayedRows(
 		args.statement,
 		page,

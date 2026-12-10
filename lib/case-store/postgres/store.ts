@@ -629,6 +629,18 @@ const HELD_ON_DEVICE_ALIAS = "__nova_held_on_device";
 const PAGE_ROWS = "c";
 /** The order a page with no sort carries for the query around it. */
 const PAGE_ORDER_ALIAS = "__nova_page_order";
+
+/**
+ * Whether a read shows a window of its list: a limit, or rows skipped. A read
+ * with neither shows every row, so it keeps one level and its display columns
+ * beside its order.
+ */
+export function readsAPage(args: {
+	readonly limit?: number;
+	readonly offset?: number;
+}): boolean {
+	return args.limit !== undefined || (args.offset ?? 0) > 0;
+}
 /** A list's filtered read, and an order that comes ahead of any other: the
  *  order a completed Search's datum gives its rows, or a callout's. */
 type CaseSelect = ReturnType<PostgresCaseStore["buildCaseSelect"]> & {
@@ -2503,6 +2515,10 @@ export class PostgresCaseStore implements CaseStore {
 			!positioned && args.sort?.length
 				? sortedBy(args.sort, exprCtx, args.caseType, {
 						leading: leadingOrder && [leadingOrder],
+						// Creation time and then the case ID end the order, so it
+						// is total and every page of one list is a window of one
+						// order: no row shows on two pages or on none.
+						trailing: [sql.ref("c.opened_on"), sql.ref("c.case_id")],
 					})
 				: undefined;
 		// The order with no sort, each value ascending: a leading order, then
@@ -2522,7 +2538,7 @@ export class PostgresCaseStore implements CaseStore {
 								? [sql.ref("c.opened_on"), sql.ref("c.case_id")]
 								: []),
 					];
-		const paged = args.limit !== undefined || args.offset !== undefined;
+		const paged = readsAPage(args);
 		/** The unsorted order's values, carried by a page for the query around it. */
 		const pageOrder = unsorted.map(
 			(_, index) => `${PAGE_ORDER_ALIAS}_${index}`,
@@ -2550,9 +2566,12 @@ export class PostgresCaseStore implements CaseStore {
 						sql`${value}`.as(pageOrder[index] as string),
 					),
 				);
-				for (const value of unsorted) page = page.orderBy(value, "asc");
+				// Each order value is computed once, as a hidden column the page
+				// orders by and carries for the query around it.
+				for (const alias of pageOrder)
+					page = page.orderBy(sql.ref(alias), "asc");
 				if (args.limit !== undefined) page = page.limit(args.limit);
-				if (args.offset !== undefined) page = page.offset(args.offset);
+				if (args.offset) page = page.offset(args.offset);
 				return displayedRows(
 					creator,
 					page,
@@ -3407,7 +3426,11 @@ export class PostgresCaseStore implements CaseStore {
 			.selectAll("c")
 			.select(selectedKeys.as(GROUP_CONNECTIONS_ALIAS));
 		const sorted = args.sort?.length
-			? sortedBy(args.sort, exprCtx, args.caseType)
+			? sortedBy(args.sort, exprCtx, args.caseType, {
+					// Creation time and the case ID end the order, as the
+					// ungrouped default does, so the ordinal is total.
+					trailing: [sql.ref("c.opened_on"), sql.ref("c.case_id")],
+				})
 			: undefined;
 		const windowOrder = (terms: readonly SortTerm[]) =>
 			sql<number>`row_number() over (order by ${sql.join(
