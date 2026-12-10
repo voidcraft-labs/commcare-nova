@@ -46,18 +46,29 @@ export function functionAvailability(name: FunctionName): {
 } {
 	const held: string[] = [];
 	const refused: string[] = [];
-	for (const { site, cell } of functionSites(name)) {
+	for (const { site, cell, withSearch } of functionSites(name)) {
 		const label = SITE_LABELS[site];
-		if (cell.verdict !== "held") refused.push(label);
-		else if (site === "server-search")
-			held.push(`${label}, where CommCare HQ's case search reads it`);
-		else if (cell.within === "row-position")
-			held.push(`${label}, reading the source row`);
-		else if (cell.within === "datetime-starting-value")
-			held.push(`${label}, for a Date and time question`);
-		else if (cell.within === "search-results")
-			held.push(`${label}, over Search results`);
-		else held.push(label);
+		if (cell.verdict !== "held") {
+			refused.push(label);
+			continue;
+		}
+		const within =
+			site === "server-search"
+				? `${label}, where CommCare HQ's case search reads it`
+				: cell.within === "row-position"
+					? `${label}, reading the source row`
+					: cell.within === "datetime-starting-value"
+						? `${label}, for a Date and time question`
+						: cell.within === "search-results"
+							? `${label}, over Search results`
+							: label;
+		// A menu's Search sends what it reads here as its search condition
+		// when it has none of its own, and CommCare HQ's case search refuses it.
+		held.push(
+			withSearch !== undefined && withSearch.verdict !== "held"
+				? `${within}, unless the menu's Search also uses it as the search condition`
+				: within,
+		);
 	}
 	return { held, refused };
 }

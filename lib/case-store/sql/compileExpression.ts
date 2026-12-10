@@ -565,6 +565,8 @@ export function compileExpression(
 					return query.select(aggregate.as("n"));
 				}
 			}
+			if (expr.kind === "call" && expr.fn === "random")
+				return compileCaseRowDraw(ctx);
 			if (expr.kind === "call" && expr.fn === "uuid") {
 				const [length] = expr.args;
 				if (length === undefined) return sql<string>`gen_random_uuid()::text`;
@@ -1149,6 +1151,19 @@ function compileCaseCompressedId(
 	return sql`public.nova_device_id_compress(${caseNodeTestJavaInt32(input, ctx)},
 		${compileCaseUtf16Value(growth, ctx)}, ${compileCaseUtf16Value(lead, ctx)},
 		${compileCaseUtf16Value(body, ctx)}, ${caseNodeTestJavaInt32(width, ctx)})`;
+}
+
+/**
+ * `random()` where a device case list's filter reads it, the one place the
+ * admission table holds it in a record rule (`cells.ts`, `caseRowDraw`): Core
+ * draws a fresh value in [0, 1) each time it tests a case
+ * (`XPathRandomFunc.evalBody`), as Postgres's `random()` does. A subquery that
+ * reads nothing of the row is an InitPlan Postgres runs once for the whole
+ * read, which would draw once for every case, so the draw reads the listed
+ * row's ID and runs again for each row.
+ */
+function compileCaseRowDraw(ctx: ExpressionCompileContext) {
+	return sql<number>`(random() + 0 * length(${sql.ref(`${ctx.anchorAlias}.case_id`)}))`;
 }
 
 function randomBase36(length: Expression<unknown>) {

@@ -523,7 +523,7 @@ CommCare stops with an error when List is a number, a yes or no or a date. You c
 
 **Arguments:** 0 to 1 (Question).
 
-**Works in:** form logic and form text; a question's starting value; a queried choice list's filter, reading the source row; a form's entry values and form links; a case change's conditions and targets, reading the source row; the value a case change writes, reading the source row; the case list filter, reading the source row; a device lookup's result key; a value a device lookup sends; a Search field's required condition and check, reading the source row; a Search field's default and hidden value, reading the source row; a Search field's queried choices; a Search field's own condition and the search condition, where CommCare HQ's case search reads it.
+**Works in:** form logic and form text; a question's starting value; a queried choice list's filter, reading the source row; a form's entry values and form links; a case change's conditions and targets, reading the source row; the value a case change writes, reading the source row; the case list filter, reading the source row, unless the menu's Search also uses it as the search condition; a device lookup's result key; a value a device lookup sends; a Search field's required condition and check, reading the source row; a Search field's default and hidden value, reading the source row; a Search field's queried choices; a Search field's own condition and the search condition, where CommCare HQ's case search reads it.
 
 **Not offered in:** a menu's or form's display condition and badge; a case list's calculated column; a case list's calculated sort and ID mapping; a case list button's condition; the Search button's condition; a case detail tab's condition, rows and filter; a Search field's table choice filter; a search filter's value and a project search's parameter; the owners a search leaves out. The builder leaves it out of the menu there, and a formula that uses it explains why.
 
@@ -647,9 +647,9 @@ CommCare stops with an error when Place or Area is a number, a yes or no or a da
 
 **Arguments:** 0.
 
-**Works in:** form logic and form text; a question's starting value; a form's entry values and form links; a device lookup's result key; a value a device lookup sends; a Search field's queried choices; a Search field's own condition and the search condition, where CommCare HQ's case search reads it.
+**Works in:** form logic and form text; a question's starting value; a form's entry values and form links; the case list filter, unless the menu's Search also uses it as the search condition; a device lookup's result key; a value a device lookup sends; a Search field's queried choices; a Search field's own condition and the search condition, where CommCare HQ's case search reads it.
 
-**Not offered in:** a queried choice list's filter; a menu's or form's display condition and badge; a case change's conditions and targets; the value a case change writes; a case list's calculated column; a case list's calculated sort and ID mapping; the case list filter; a case list button's condition; the Search button's condition; a case detail tab's condition, rows and filter; a Search field's required condition and check; a Search field's default and hidden value; a Search field's table choice filter; a search filter's value and a project search's parameter; the owners a search leaves out. The builder leaves it out of the menu there, and a formula that uses it explains why.
+**Not offered in:** a queried choice list's filter; a menu's or form's display condition and badge; a case change's conditions and targets; the value a case change writes; a case list's calculated column; a case list's calculated sort and ID mapping; a case list button's condition; the Search button's condition; a case detail tab's condition, rows and filter; a Search field's required condition and check; a Search field's default and hidden value; a Search field's table choice filter; a search filter's value and a project search's parameter; the owners a search leaves out. The builder leaves it out of the menu there, and a formula that uses it explains why.
 
 ### Unique ID
 

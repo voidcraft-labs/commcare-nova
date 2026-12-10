@@ -3734,6 +3734,100 @@ describe("each entry", () => {
 		expect(applies(id, android)).toBe(false);
 	});
 
+	it("places a list's left-out earlier sort row at the row left out and at each row it moves up", {
+		timeout: 60_000,
+	}, async () => {
+		// HQ's build keeps the later of two rows over `name`, so the stored row
+		// at 2 moves up to 1: one cause, two stored rows the first publish changes.
+		const row = (field: string, direction = "ascending") => ({
+			doc_type: "SortElement",
+			field,
+			type: "plain",
+			direction,
+			blanks: "first",
+			display: {},
+			sort_calculation: "",
+		});
+		const facts = await editedPair(
+			() => patients([plainColumn(uuid(1), "case_name", "Name")]),
+			onMenu((menu) => {
+				menu.case_details.short.sort_elements = [
+					row("notes"),
+					row("name"),
+					row("name", "descending"),
+				];
+			}),
+		).on();
+		const [placed] = firstPublishChangePlaces(facts, [
+			"list-settings-respelled",
+		]);
+		expect(placed?.places).toEqual(
+			expect.arrayContaining([
+				"/menu/0/case_details/short/sort_elements/1",
+				"/menu/0/case_details/short/sort_elements/2",
+			]),
+		);
+		expect(placed?.places).not.toContain(
+			"/menu/0/case_details/short/sort_elements/0",
+		);
+		expect(
+			facts.facts.sameStateRewrites.filter(
+				(record) => record.register === "list-settings-respelled",
+			),
+		).toHaveLength(1);
+	});
+
+	it("lists a list's left-out earlier sort row again when HQ later edits a row it moves up, not only the first", {
+		timeout: 60_000,
+	}, async () => {
+		// The row over `name` at 1 is left out, so the rows at 2 and 3 move up:
+		// one record at 1, with 2 and 3 beside it. HQ's later edit of the row
+		// at 3 alone changes what the first publish writes over.
+		const row = (field: string, direction = "ascending") => ({
+			doc_type: "SortElement",
+			field,
+			type: "plain",
+			direction,
+			blanks: "first",
+			display: {},
+			sort_calculation: "",
+		});
+		const doc = patients([plainColumn(uuid(1), "case_name", "Name")]);
+		const subjects = async (lastDirection: string) => {
+			const facts = factsOf(
+				await readAs(
+					doc,
+					onMenu((menu) => {
+						menu.case_details.short.sort_elements = [
+							row("notes"),
+							row("name"),
+							row("name", "descending"),
+							row("age", lastDirection),
+						];
+					}),
+				),
+			);
+			const records = facts.facts.sameStateRewrites.filter(
+				(record) => record.register === "list-settings-respelled",
+			);
+			expect(records).toHaveLength(1);
+			expect(records[0]?.alsoAt).toContain(
+				"/modules/0/case_details/short/sort_elements/3",
+			);
+			return [
+				...(publishChangeSubjects(facts, ["list-settings-respelled"])
+					.get("list-settings-respelled")
+					?.keys() ?? []),
+			].sort();
+		};
+		const before = await subjects("ascending");
+		// The same stored list read again names the same subjects.
+		expect(await subjects("ascending")).toEqual(before);
+		const after = await subjects("descending");
+		expect(after.length).toBe(before.length);
+		expect(after).not.toEqual(before);
+	});
+
 	it("records a label whose instance( CommCare HQ's build reads, held as text in the source, at the pointer of its form", {
 		timeout: 60_000,
 	}, async () => {

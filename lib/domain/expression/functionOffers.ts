@@ -232,6 +232,10 @@ export function offeredXPathFunctions(
 export interface FunctionSiteSummary {
 	readonly site: ExpressionSite;
 	readonly cell: Cell;
+	/** At a site CommCare HQ's case search reads only on a menu that searches
+	 *  with no search condition of its own (`when-searchable`), the cell
+	 *  there; `cell` is the device's. */
+	readonly withSearch?: Cell;
 }
 
 /** A site's facts for a call with no special shape: its own rule set, no
@@ -250,13 +254,21 @@ function siteFacts(site: ExpressionSite): CallFacts {
 export function functionSites(
 	name: FunctionName,
 ): readonly FunctionSiteSummary[] {
-	return (Object.keys(SITE_FACTS) as ExpressionSite[]).map((site) => ({
-		site,
-		cell:
-			name === "here"
-				? siteHereCell(site)
-				: siteCallCell(name, site, siteFacts(site)),
-	}));
+	return (Object.keys(SITE_FACTS) as ExpressionSite[]).map((site) => {
+		if (name === "here") return { site, cell: siteHereCell(site) };
+		const facts = siteFacts(site);
+		const cell = siteCallCell(name, site, facts);
+		return SITE_FACTS[site].serverSearch === "when-searchable"
+			? {
+					site,
+					cell,
+					withSearch: siteCallCell(name, site, {
+						...facts,
+						serverSearch: true,
+					}),
+				}
+			: { site, cell };
+	});
 }
 
 /** The slots that evaluate at `site`, in slot order. */

@@ -118,6 +118,11 @@ export interface SiteFacts {
 	 *  (`typeChecker.ts::rowPositionInScope`). `device` holds it only while
 	 *  CommCare HQ's case search does not read the slot. */
 	readonly rowPosition: "never" | "in-scope" | "device";
+	/** `random()` as a test of each device case row: the device draws once
+	 *  per case it tests (Core's `XPathRandomFunc`, which nothing caches), and
+	 *  the case store draws once per listed row
+	 *  (`compileExpression.ts::compileCaseRowDraw`). */
+	readonly caseRowDraw: boolean;
 }
 
 /** The Android and CLI registrations of `here()` on an entity list. */
@@ -143,6 +148,7 @@ const site = (
 	serverSearch: "never",
 	calls: "none",
 	rowPosition: "never",
+	caseRowDraw: false,
 	...facts,
 });
 
@@ -178,6 +184,7 @@ export const SITE_FACTS: Readonly<Record<ExpressionSite, SiteFacts>> = {
 		here: { kind: "unverified", by: [] },
 		serverSearch: "when-searchable",
 		rowPosition: "device",
+		caseRowDraw: true,
 	}),
 	"detail-action": site({
 		ruleSet: "record",

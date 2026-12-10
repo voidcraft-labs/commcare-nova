@@ -546,6 +546,12 @@ export interface SameStateRewrite {
 	readonly entry: string;
 	readonly path: string;
 	readonly register: SameStateRegister;
+	/** The other stored values the same one application of the rule changes, as JSON Pointers
+	 *  over the same app: a case list whose earlier sort rows HQ's build leaves out moves each
+	 *  later row up, so the change stands at every such row, from one cause. The change's places
+	 *  hold them (`firstPublishChanges.ts::recordedPlaces`); a review names the cause once, at
+	 *  `path`. */
+	readonly alsoAt?: readonly string[];
 	/** Inputs the first publish drops at this place, by source identity. A
 	 * later comparison distinguishes another fixture or another default at
 	 * the same form or field. No such evidence is stored in the blueprint. */

@@ -1,0 +1,504 @@
+/**
+ * Where an ordinary menu CommCare HQ holds reads when Nova's emission would
+ * write it advanced: the other reach of
+ * `menus-and-case-lists/advanced-module-nova-would-write-as-a-basic-one`
+ * beside the blockers `advancedModuleKind.retained.test.ts` probes.
+ *
+ * Contract: `compareEntryFactsSteps` raises the entry for a `moduleKind`
+ * difference with no finding at the menu's place. For an ordinary menu HQ
+ * holds, Nova's emission writes it advanced only where an
+ * `advancedEntryDatums.ts::advancedKindTriggers` trigger holds and no blocker
+ * does. Each trigger an ordinary menu could carry is set here, and the test
+ * holds the exact findings each reads with:
+ *
+ * - several map locations (on the list or on the case detail), the worker's
+ *   record as the menu's case type and automatic selection: the reader
+ *   refuses each on an ordinary menu under its own entry, so the document
+ *   never holds the trigger;
+ * - a tile row across tabs: refused on an ordinary menu under
+ *   `a-custom-long-tile-row-mixing-fields-of-two-tabs-in-a-basic-or`, which
+ *   the lane's row `hq-case-lists/case-detail-tile-row-across-two-tabs`
+ *   witnesses;
+ * - opening choices, computed values and opening assignments from another
+ *   case (`form-entry`): read only from an advanced form's actions, and an
+ *   ordinary form's opening values are its own case's (`heldBasicOpening`);
+ * - a held kind: recorded only for a menu HQ holds as advanced;
+ * - a create an automatic link carries: a subcase HQ's ordinary form gives a
+ *   session value carries with that value and reads with no finding; an
+ *   extension subcase reads under its own entries; a Save to Case create,
+ *   which HQ's ordinary form gives no session value, so HQ's link leaves the
+ *   worker to choose, does not read: both the form's actions and the block's
+ *   case ID stand `unrecognized`;
+ * - a create a link's manual value or condition reads by its session value
+ *   (`case_id_new_<type>_<n>`, `forms.py::session_var_for_action`): the
+ *   registration's own case and a registration's or a follow-up's subcase
+ *   are carried and keep their basic session value, so the menu stays
+ *   ordinary; a subcase in a repeat, which HQ's build gives no session value,
+ *   reads under its own entries.
+ *
+ * Not set here: a field-written child of a several-case form kept as HQ's
+ * subcase beside a Save to Case block (`basicCaseSlots.ts`, `inSource`),
+ * which needs a form of several cases this base does not hold.
+ *
+ * None reaches the entry. The plausible failure: a trigger that does, which
+ * a reading would raise with wording about a blocker the menu does not have.
+ */
+import { describe, expect, it } from "vitest";
+import { laneInputOf, retainedBase } from "@/__tests__/helpers/retainedHqApps";
+import { testUuid } from "@/__tests__/helpers/uuid";
+import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import type { BlueprintDoc, CaseOperation } from "@/lib/domain";
+import {
+	advancedKindTriggers,
+	carriedCreates,
+} from "@/lib/domain/advancedEntryDatums";
+import { formField, term } from "@/lib/domain/expression";
+import { readForLane } from "@/proof/reader/laneReading";
+import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
+import { exportedBody, inputFor } from "../../__tests__/novaExport";
+import { heldAppOf } from "../../held";
+import { matchingResolver } from "../../identity";
+import { externalIdentityMap } from "../../identityMap";
+import { readHqApp } from "./heldReading";
+
+const KIND =
+	"menus-and-case-lists/advanced-module-nova-would-write-as-a-basic-one";
+
+type Json = Record<string, unknown>;
+
+/** `hq-case-management`'s Members menu and its one follow-up form, as HQ
+ *  stores them in the app's source. */
+const MEMBERS = "be2ea931f2b0484aad4cece892f99e41";
+const MEMBER_FOLLOWUP = "2fbf51e3850e4336b962654d1893754f";
+
+function menu(app: Json, index: number): Json {
+	return (app.modules as Json[])[index] as Json;
+}
+
+function form(app: Json, menuIndex: number, formIndex: number): Json {
+	return (menu(app, menuIndex).forms as Json[])[formIndex] as Json;
+}
+
+/** A reading's findings by code and the place's kind, menu and form. */
+function placed(
+	findings: readonly { readonly code: string; readonly place: unknown }[],
+) {
+	return findings.map((finding) => {
+		const place = finding.place as {
+			kind: string;
+			menu?: number;
+			form?: number;
+		};
+		return [finding.code, place.kind, place.menu, place.form];
+	});
+}
+
+/** The findings of `hq-case-management` with `change` made to its source. */
+async function retainedFindings(change: (app: Json) => void) {
+	const input = laneInputOf(retainedBase("hq-case-management"));
+	const body = input.source.body;
+	if (body === undefined) throw new Error("The base holds its app source.");
+	const app = JSON.parse(body) as Json;
+	change(app);
+	const reading = await readForLane({
+		...input,
+		source: { ...input.source, body: JSON.stringify(app) },
+	});
+	if (reading.kind === "read") return [];
+	if (reading.kind !== "account")
+		throw new Error(`Expected a reading, the reading was ${reading.kind}.`);
+	return placed(reading.findings);
+}
+
+/** `hq-case-management` with `change` made to its source, read. */
+async function retainedReading(change: (app: Json) => void) {
+	const input = laneInputOf(retainedBase("hq-case-management"));
+	const body = input.source.body;
+	if (body === undefined) throw new Error("The base holds its app source.");
+	const app = JSON.parse(body) as Json;
+	change(app);
+	return readForLane({
+		...input,
+		source: { ...input.source, body: JSON.stringify(app) },
+	});
+}
+
+const HOUSEHOLDS = "a1aab6ec306f492ab6ab9d2020bbeffc";
+const HOUSEHOLD_FOLLOWUP = "7a3d480c7f3d4afda260124910c665d3";
+
+/** A session value a form of Households makes, as HQ's build names it
+ *  (`forms.py::session_var_for_action`). */
+const session = (name: string) =>
+	`instance('commcaresession')/session/data/${name}`;
+
+/** Households' form `index` sent on to `form_id` by a link with `condition`
+ *  and, where `datum` is given, a manual `case_id` reading that value. */
+function manualLink(
+	index: number,
+	condition: string,
+	datum?: string,
+	formId = MEMBER_FOLLOWUP,
+	menuId = MEMBERS,
+) {
+	return (app: Json) => {
+		const source = form(app, 0, index);
+		source.post_form_workflow = "form";
+		source.form_links = [
+			{
+				xpath: condition,
+				form_id: formId,
+				form_module_id: menuId,
+				module_unique_id: null,
+				datums:
+					datum === undefined
+						? []
+						: [
+								{
+									name: "case_id",
+									xpath: session(datum),
+									doc_type: "FormDatum",
+								},
+							],
+				doc_type: "FormLink",
+			},
+		];
+	};
+}
+
+/** Households' form `index` sent on to Members' follow-up by an automatic
+ *  link (no carried values), its first subcase changed by `subcase`. */
+function linkedToMembers(
+	index: number,
+	subcase: (one: Json) => void = () => {},
+) {
+	return (app: Json) => {
+		const source = form(app, 0, index);
+		source.post_form_workflow = "form";
+		source.form_links = [
+			{
+				xpath: "true()",
+				form_id: MEMBER_FOLLOWUP,
+				form_module_id: MEMBERS,
+				module_unique_id: null,
+				datums: [],
+				doc_type: "FormLink",
+			},
+		];
+		const [first] = (source.actions as Json).subcases as Json[];
+		if (first === undefined) throw new Error("The form makes a subcase.");
+		subcase(first);
+	};
+}
+
+/** Members' list with its first column copied as two `address` ones. */
+function twoAddresses(app: Json) {
+	const short = (menu(app, 1).case_details as Json).short as Json;
+	const columns = short.columns as Json[];
+	const [first] = columns;
+	if (first === undefined) throw new Error("The list holds a column.");
+	columns.splice(
+		0,
+		1,
+		{ ...first, format: "address", field: "home" },
+		{ ...first, format: "address", field: "work" },
+	);
+}
+
+/** Members' case detail with its first column copied as two `address` ones. */
+function twoAddressesOnTheDetail(app: Json) {
+	const long = (menu(app, 1).case_details as Json).long as Json;
+	const columns = long.columns as Json[];
+	const [first] = columns;
+	if (first === undefined) throw new Error("The detail holds a column.");
+	columns.splice(
+		0,
+		1,
+		{ ...first, format: "address", field: "home" },
+		{ ...first, format: "address", field: "work" },
+	);
+}
+
+const VISIT = testUuid("ordinary-menu-visit");
+const NOTE = testUuid("ordinary-menu-note");
+
+/** Patients' follow-up Visit, which makes a photo case by Save to Case, and
+ *  Photos' follow-up Look. */
+function photoApp(): BlueprintDoc {
+	const create: CaseOperation = {
+		uuid: testUuid("ordinary-menu-photo"),
+		id: "photo",
+		action: "create",
+		caseType: "photo",
+		target: { kind: "new" },
+		name: term(formField(NOTE)),
+	};
+	return buildDoc(
+		{
+			appId: "app-1",
+			caseTypes: [
+				{ name: "patient", properties: [] },
+				{ name: "photo", properties: [] },
+			],
+			modules: [
+				{
+					name: "Patients",
+					caseType: "patient",
+					forms: [
+						{
+							uuid: VISIT,
+							name: "Visit",
+							type: "followup",
+							fields: [f({ kind: "text", id: "note", uuid: NOTE })],
+						},
+					],
+				},
+				{
+					name: "Photos",
+					caseType: "photo",
+					forms: [
+						{
+							name: "Look",
+							type: "followup",
+							fields: [f({ kind: "text", id: "seen" })],
+						},
+					],
+				},
+			],
+		},
+		(built) => {
+			built.forms[VISIT] = {
+				...built.forms[VISIT],
+				caseOperations: [create],
+			} as never;
+		},
+	);
+}
+
+/** The findings of `photoApp`'s export, both menus ordinary, with Visit sent
+ *  on to Look by an automatic link where `linked`. */
+async function photoFindings(linked: boolean) {
+	const doc = photoApp();
+	const body = exportedBody(doc, {
+		modules: (modules) => {
+			expect(modules.map((one) => one.doc_type)).toEqual(["Module", "Module"]);
+			if (!linked) return modules;
+			const visit = form({ modules }, 0, 0);
+			const photos = menu({ modules }, 1);
+			visit.post_form_workflow = "form";
+			visit.form_links = [
+				{
+					xpath: "true()",
+					form_id: form({ modules }, 1, 0).unique_id,
+					form_module_id: photos.unique_id,
+					module_unique_id: null,
+					datums: [],
+					doc_type: "FormLink",
+				},
+			];
+			return modules;
+		},
+	});
+	const outcome = readHqApp(
+		await inputFor(body, {
+			resolver: matchingResolver(
+				"app-1",
+				externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
+			),
+			held: heldAppOf(doc),
+		}),
+	);
+	return outcome.kind === "read" ? [] : placed(outcome.findings);
+}
+
+describe("an ordinary menu Nova's emission would write advanced", () => {
+	it.each([
+		[
+			"two map locations on the list",
+			twoAddresses,
+			[
+				[
+					"menus-and-case-lists/more-than-one-address-column-or-more-than-one-image-or-geo",
+					"case-list",
+					1,
+					undefined,
+				],
+			],
+		],
+		[
+			"two map locations on the case detail",
+			twoAddressesOnTheDetail,
+			[
+				[
+					"menus-and-case-lists/more-than-one-address-column-or-more-than-one-image-or-geo",
+					"case-detail",
+					1,
+					undefined,
+				],
+			],
+		],
+		[
+			"a repeat's subcase a link's manual value names",
+			(app: Json) => {
+				manualLink(2, "true()", "case_id_new_member_0")(app);
+				const [first] = (form(app, 0, 2).actions as Json).subcases as Json[];
+				if (first === undefined) throw new Error("The form makes a subcase.");
+				first.repeat_context = "/data/members";
+			},
+			// HQ's build gives a subcase in a repeat no session value.
+			[
+				[
+					"expressions-and-data/session-data-datum-the-entry-does-not-supply",
+					"form",
+					0,
+					2,
+				],
+				[
+					"forms-and-case-writes/subcases-repeat-context-other-than-the-name-question-s-innermost",
+					"form",
+					0,
+					2,
+				],
+			],
+		],
+		[
+			"automatic selection on the list",
+			(app: Json) => {
+				const short = (menu(app, 1).case_details as Json).short as Json;
+				short.auto_select = true;
+			},
+			[
+				[
+					"menus-and-case-lists/detail-auto-select-true-on-a-single-select-basic-list",
+					"case-list",
+					1,
+					undefined,
+				],
+			],
+		],
+		[
+			"the worker's record as the menu's case type",
+			(app: Json) => {
+				menu(app, 1).case_type = "commcare-user";
+			},
+			// Households' two subcases make members, and no menu lists them now.
+			[
+				[
+					"forms-and-case-writes/subcase-type-not-any-module-s-case-type-and-not-commcare-user",
+					"form",
+					0,
+					0,
+				],
+				[
+					"forms-and-case-writes/subcase-type-not-any-module-s-case-type-and-not-commcare-user",
+					"form",
+					0,
+					2,
+				],
+				[
+					"menus-and-case-lists/case-type-commcare-user-or-user-owner-mapping-case-on-a-basic",
+					"menu",
+					1,
+					undefined,
+				],
+			],
+		],
+		["a follow-up's subcase an automatic link carries", linkedToMembers(2), []],
+		[
+			"a registration's subcase an automatic link carries",
+			linkedToMembers(0),
+			[],
+		],
+		[
+			"an extension subcase an automatic link carries",
+			linkedToMembers(2, (one) => {
+				one.relationship = "extension";
+			}),
+			[
+				[
+					"forms-and-case-writes/form-links-datums-that-leave-the-target-s-case-id-empty",
+					"form",
+					0,
+					2,
+				],
+				["forms-and-case-writes/subcases-relationship-extension", "form", 0, 2],
+			],
+		],
+	] as const)(
+		"reads %s under its own entries",
+		async (_shape, change, findings) => {
+			const found = await retainedFindings(change);
+			expect(found.map(([code]) => code)).not.toContain(KIND);
+			expect(found).toEqual(findings);
+		},
+		180_000,
+	);
+
+	it("reads a Save to Case create an automatic link carries as unrecognized, never under the entry", async () => {
+		expect(await photoFindings(false)).toEqual([]);
+		const found = await photoFindings(true);
+		expect(found.map(([code]) => code)).not.toContain(KIND);
+		expect(found).toEqual([
+			["unrecognized", "form", 0, 0],
+			["unrecognized", "question", 0, 0],
+		]);
+	}, 180_000);
+});
+
+describe("a create a link's own reading carries on an ordinary menu", () => {
+	it.each([
+		[
+			"a registration's subcase a manual value names",
+			manualLink(0, "true()", "case_id_new_member_1"),
+			0,
+		],
+		[
+			"a follow-up's subcase a manual value names",
+			manualLink(2, "true()", "case_id_new_member_0"),
+			2,
+		],
+		[
+			"a registration's own case its condition reads",
+			manualLink(
+				0,
+				`${session("case_id_new_household_0")} != ''`,
+				undefined,
+				HOUSEHOLD_FOLLOWUP,
+				HOUSEHOLDS,
+			),
+			0,
+		],
+		[
+			"a registration's subcase its condition reads",
+			manualLink(0, `${session("case_id_new_member_1")} != ''`),
+			0,
+		],
+		[
+			"a follow-up's subcase its condition reads",
+			manualLink(2, `${session("case_id_new_member_0")} != ''`),
+			2,
+		],
+	] as const)(
+		"reads %s with no finding, the create given its basic session value",
+		async (_shape, change, formIndex) => {
+			const reading = await retainedReading(change);
+			if (reading.kind !== "read")
+				throw new Error(
+					`Expected a reading, the reading was ${reading.kind}: ${JSON.stringify(
+						reading.kind === "account" ? placed(reading.findings) : reading,
+					)}`,
+				);
+			const { doc } = reading;
+			const households = doc.moduleOrder[0];
+			const formUuid =
+				households === undefined
+					? undefined
+					: doc.formOrder[households]?.[formIndex];
+			if (households === undefined || formUuid === undefined)
+				throw new Error("The reading holds Households' form.");
+			// The link carries the create, and the menu stays ordinary.
+			expect(carriedCreates(doc, formUuid).size).toBeGreaterThan(0);
+			expect(advancedKindTriggers(doc, households)).toEqual([]);
+		},
+		180_000,
+	);
+});

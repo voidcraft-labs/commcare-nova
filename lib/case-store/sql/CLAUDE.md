@@ -342,7 +342,10 @@ order the inline form evaluates them. `readOnce` skips a value that already is
 a bound reference, a column or a parameter. A binding whose operand reads no
 column of the row is an uncorrelated subquery that Postgres evaluates once per
 query, so a function that draws a fresh value or waits (`random`, `uuid`,
-`sleep`), which no list slot compiles today, must never be bound. The converse
+`sleep`) must never be bound reading nothing of the row. The one such call a
+list slot compiles, `random()` in a device list's filter, reads the listed
+row's ID (`compileExpression.ts::compileCaseRowDraw`), so it draws for each
+row wherever it stands. The converse
 holds too: a subquery that reads no row is evaluated once per query, and
 moving it inside a binding the row's test reads makes it run for every row.
 

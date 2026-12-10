@@ -34487,6 +34487,8 @@
 			"call:pi/typed",
 			"call:pow/literal",
 			"call:pow/typed",
+			"call:random/literal",
+			"call:random/typed",
 			"call:sin/literal",
 			"call:sin/typed",
 			"call:sqrt/literal",
@@ -34764,6 +34766,7 @@
 			"call:pi/node-test",
 			"call:position/node-test",
 			"call:pow/node-test",
+			"call:random/node-test",
 			"call:round/node-test",
 			"call:sin/node-test",
 			"call:sqrt/node-test",
@@ -34899,11 +34902,6 @@
 		"arm-unavailable:call>menus-and-case-lists/detail-filter-value-outside-predicate(call:position)": [
 			"call:position/arity-1",
 			"call:position/arity-1-typed"
-		],
-		"arm-unavailable:call>menus-and-case-lists/detail-filter-value-outside-predicate(call:random)": [
-			"call:random/literal",
-			"call:random/typed",
-			"call:random/node-test"
 		],
 		"arm-unavailable:call>menus-and-case-lists/detail-filter-value-outside-predicate(call:replace)": [
 			"call:replace/literal",
@@ -59064,6 +59062,8 @@
 			"call:pi/typed",
 			"call:pow/literal",
 			"call:pow/typed",
+			"call:random/literal",
+			"call:random/typed",
 			"call:sin/literal",
 			"call:sin/typed",
 			"call:sqrt/literal",
@@ -59341,6 +59341,7 @@
 			"call:pi/node-test",
 			"call:position/node-test",
 			"call:pow/node-test",
+			"call:random/node-test",
 			"call:round/node-test",
 			"call:sin/node-test",
 			"call:sqrt/node-test",
@@ -59476,11 +59477,6 @@
 		"arm-unavailable:call>menus-and-case-lists/detail-filter-value-outside-predicate(call:position)": [
 			"call:position/arity-1",
 			"call:position/arity-1-typed"
-		],
-		"arm-unavailable:call>menus-and-case-lists/detail-filter-value-outside-predicate(call:random)": [
-			"call:random/literal",
-			"call:random/typed",
-			"call:random/node-test"
 		],
 		"arm-unavailable:call>menus-and-case-lists/detail-filter-value-outside-predicate(call:replace)": [
 			"call:replace/literal",

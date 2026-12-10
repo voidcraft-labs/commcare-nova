@@ -313,3 +313,52 @@ def test_retained_advanced_manual_loads_keep_their_selected_link_beside_a_second
             entry, = suite.xpath("./entry[form=$xmlns]", xmlns=form.xmlns)
             nodeset, = entry.xpath("./session/datum[@id='case_id_load_member1']/@nodeset")
             assert "[index/parent=" in nodeset and "my-parent" not in nodeset
+
+
+def test_inline_results_draw_a_random_list_filter_for_each_case_on_each_load(
+    hq, core_runner, formplayer_runner, formplayer_documents, evidence,
+):
+    """A searching menu's list filter of ``random() > 0.5`` over an inline Search's results: HQ's build puts the
+    filter on the results nodeset (``entries.py::EntriesHelper.get_datum_meta_module``, the inline arm, which is not
+    a case search endpoint's), never in the request (``remote_requests.py::_build_datum_nodeset``), and Formplayer
+    tests each result with a fresh ``XPathRandomFunc`` draw as it builds the list. All 24 results found, the list
+    keeps a strict, non-empty share on every request (a single draw for the list keeps all or none) and a different
+    share across requests. Plausible failure: HQ's search reads the filter and refuses the call, or the list draws
+    once."""
+    stamp = "2025-12-01T08:00:00.000Z"
+    database = casedata.CaseDatabase(
+        casedata.USER_ID, casedata.USERNAME, (), tuple(
+            casedata.CaseRecord(
+                f"drawn-{i}", "patient", f"drawn-{i}", casedata.USER_ID, stamp, stamp, None, (("code", "keep"),),
+            )
+            for i in range(24)
+        ),
+    )
+    every = {case.case_id for case in database.cases}
+
+    def with_random_filter(body):
+        _with_inline_columns(body)
+        body["modules"][0]["case_details"]["short"]["filter"] = "random() > 0.5"
+        return body
+
+    loads = []
+    with apps.published(formplayer_documents["case-list-inline"], core_runner) as published:
+        with apps.served(published, formplayer_runner, label="inline-random-filter", change=with_random_filter,
+                         database=database) as served:
+            with served.run("random-filter"):
+                web = apps.web(formplayer_runner, served)
+                for _ in range(8):
+                    opening = web.navigate(["0"])
+                    assert screen_kind(opening) == "query", opening
+                    # One page holds every result the request keeps (Web Apps' own page size is ten).
+                    results = web.navigate(
+                        ["0"], query_data=_query_data(opening["queryKey"], {"code": "keep"}), cases_per_page=50,
+                    )
+                    assert screen_kind(results) == "entities", results
+                    assert results["pageCount"] <= 1, results
+                    loads.append(sorted(row["id"] for row in results.get("entities") or []))
+            assert not served.hq.failures(), served.hq.failures()
+    evidence("inline-random-filter-loads", {"every": sorted(every), "loads": loads})
+    assert all(set(kept) <= every for kept in loads), loads
+    assert all(0 < len(kept) < len(every) for kept in loads), loads
+    assert len({tuple(kept) for kept in loads}) > 1, loads

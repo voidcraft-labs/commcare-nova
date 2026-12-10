@@ -647,15 +647,18 @@ function formsAdding(
 	);
 }
 
-/** The places of the stored values the reading records under `register` (`ReadFacts.sameStateRewrites`). */
+/** The places of the stored values the reading records under `register` (`ReadFacts.sameStateRewrites`),
+ *  each record's own and every other value its one cause changes (`alsoAt`). */
 function recordedPlaces(
 	facts: FirstPublishFacts,
 	register: FirstPublishChangeId,
 ): string[] {
 	return facts.facts.sameStateRewrites.flatMap((record) => {
 		if (record.register !== register) return [];
-		const place = placeOfStoredPointer(facts.positions, record.path);
-		return place === null ? [] : [place];
+		return [record.path, ...(record.alsoAt ?? [])].flatMap((path) => {
+			const place = placeOfStoredPointer(facts.positions, path);
+			return place === null ? [] : [place];
+		});
 	});
 }
 
@@ -2889,16 +2892,23 @@ export function publishChangeSubjects(
 		if (record.removedInputs?.length) {
 			for (const item of record.removedInputs)
 				subjects.set(canonicalJsonDigest([reviewPlace(place), ...item]), place);
-		} else if (!record.path.startsWith("/_attachments/")) {
-			let key = storedOperands.get(place);
+			continue;
+		}
+		if (record.path.startsWith("/_attachments/")) continue;
+		// One cause can change several stored values (`alsoAt`); each is an
+		// operand of the change, so a later edit in HQ to any of them lists it again.
+		for (const path of [record.path, ...(record.alsoAt ?? [])]) {
+			const at = placeOfStoredPointer(facts.positions, path);
+			if (!at) continue;
+			let key = storedOperands.get(at);
 			if (key === undefined) {
 				key = canonicalJsonDigest([
-					reviewPlace(place),
-					storedSubjectValue(facts, place) ?? null,
+					reviewPlace(at),
+					storedSubjectValue(facts, at) ?? null,
 				]);
-				storedOperands.set(place, key);
+				storedOperands.set(at, key);
 			}
-			subjects.set(key, place);
+			subjects.set(key, at);
 		}
 	}
 	for (const { position, form } of facts.generatedByForm) {

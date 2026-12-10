@@ -1,0 +1,84 @@
+/**
+ * `random()` in a case list's filter, over the retained `hq-case-lists` base
+ * (Patients, a list the device filters) and the retained `hq-search` base
+ * (menus that search: one whose results open after the list, one whose
+ * Search is inline, one with a search condition of its own that matches
+ * every case).
+ *
+ * Contract: a filter that draws `random()` per case is held as CommCare runs
+ * it (the 2026-12-08 ruling on volatile functions): both workers test each
+ * case with a fresh draw as the list loads (`XPathRandomFunc.evalBody`; the
+ * walks `proof/formplayer/test_case_list_aggregates.py::test_web_apps_draws_a_random_filter_for_each_case_on_each_load`,
+ * `proof/formplayer/test_inline_result_column.py::test_inline_results_draw_a_random_list_filter_for_each_case_on_each_load`
+ * and `proof/android/test_case_lists.py::test_android_draws_a_random_filter_for_each_case`),
+ * so the reading holds the call under the held filter entry and no finding
+ * stands. HQ's build never sends a list filter to its case search
+ * (`remote_requests.py::_build_datum_nodeset`), so a menu that searches holds
+ * it too, with its search condition kept apart from the filter. The
+ * plausible failure: the filter refused as a value outside Nova's predicate
+ * (`detail-filter-value-outside-predicate`, `call:random`), which held what
+ * Nova checks against what CommCare runs, or, on a menu that searches,
+ * judged as the search's condition before the search is read.
+ */
+import { describe, expect, it } from "vitest";
+import { laneInputOf, retainedBase } from "@/__tests__/helpers/retainedHqApps";
+import { slotContext } from "@/lib/domain/expression/context";
+import { readForLane } from "@/proof/reader/laneReading";
+
+type Json = Record<string, unknown>;
+
+async function readWithFilter(base: string, menu: number, filter: string) {
+	const input = laneInputOf(retainedBase(base));
+	const body = input.source.body;
+	if (body === undefined) throw new Error("The base holds its app source.");
+	const app = JSON.parse(body) as { modules: Json[] };
+	const stored = app.modules[menu];
+	if (stored === undefined) throw new Error(`The base holds menu ${menu}.`);
+	const short = (stored.case_details as Json).short as Json;
+	short.filter = filter;
+	return readForLane({
+		...input,
+		source: { ...input.source, body: JSON.stringify(app) },
+	});
+}
+
+const DRAWN = {
+	kind: "gt",
+	left: { kind: "call", fn: "random", args: [] },
+	right: { kind: "term", term: { kind: "literal", value: 0.5 } },
+};
+
+describe("a case list filter that draws random()", () => {
+	it.each([
+		["hq-case-lists", 0, "a list with no search"],
+		["hq-search", 0, "a menu whose search results open after the list"],
+		["hq-search", 2, "a menu whose Search is inline"],
+		["hq-search", 4, "a menu whose own search condition matches every case"],
+	] as const)(
+		"holds random() > 0.5 as the list's filter of %s menu %i (%s), with no finding",
+		async (base, index, _why) => {
+			const reading = await readWithFilter(base, index, "random() > 0.5");
+			if (reading.kind !== "read")
+				throw new Error(
+					`Expected the filter held, the reading was ${reading.kind}: ${JSON.stringify(
+						reading.kind === "account"
+							? reading.findings.map((one) => [one.code, one.detail])
+							: reading,
+					)}`,
+				);
+			const uuid = reading.doc.moduleOrder[index];
+			const menu = uuid === undefined ? undefined : reading.doc.modules[uuid];
+			expect(menu?.caseListConfig?.filter).toEqual(DRAWN);
+			if (uuid === undefined) return;
+			// The search, where there is one, never sends the filter: its condition
+			// is its own, so the gate holds the call as the device runs it.
+			const context = slotContext(
+				reading.doc,
+				{ entity: "module", uuid, slot: "case_list_filter" },
+				new Map(),
+			);
+			expect(context?.profile.targets.has("CS")).toBe(false);
+		},
+		180_000,
+	);
+});

@@ -11,7 +11,10 @@
  * app's menus and stop at, read under the menu refusal
  * (`proof/webapps/test_search.py`, `proof/android/test_case_lists.py`). A
  * read no walk decided (a menu with no search of its own) stays under the
- * results-detail entry. The plausible failures: a slot outside the search
+ * results-detail entry. Each read is named once: the slot's own finding of the
+ * unknown instance folds into the read's entry, whether that entry refuses
+ * the read or does not hold it yet (`expressions/index.ts::withRefusingInstanceUse`).
+ * The plausible failures: a slot outside the search
  * details reported as a read of the results detail, which says the workers
  * run it there, and a slot HQ copies into the results detail (a tab's
  * nodeset filter, which the reader holds as the case list filter's slot)
@@ -102,7 +105,7 @@ describe("a Search answer read outside an inline search", () => {
 				];
 			},
 			DETAIL,
-			false,
+			true,
 		],
 		[
 			"a nodeset tab's filter, in tabs Nova reads only for their uses",
@@ -143,7 +146,7 @@ describe("a Search answer read outside an inline search", () => {
 				menu.case_details.short.filter = `village = ${READ}`;
 			},
 			DETAIL,
-			false,
+			true,
 		],
 		[
 			"the search button's condition",
@@ -194,8 +197,9 @@ describe("a Search answer read outside an inline search", () => {
 			expect(codes.filter((code) => code === entry)).toHaveLength(1);
 			for (const other of [DETAIL, BEFORE, MENU])
 				if (other !== entry) expect(codes).not.toContain(other);
-			// A read that stops the slot owns the slot's own refusal of the
-			// unknown instance, so the review names it once.
+			// The read's own entry, a refusal or a read Nova does not hold yet,
+			// owns the slot's own finding of the unknown instance, so the
+			// review names the cause once.
 			if (alone) expect(codes).toEqual([entry]);
 		},
 		180_000,
