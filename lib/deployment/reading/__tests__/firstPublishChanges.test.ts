@@ -3734,6 +3734,49 @@ describe("each entry", () => {
 		expect(applies(id, android)).toBe(false);
 	});
 
+	it("places a list's left-out earlier sort row at the row left out and at each row it moves up", {
+		timeout: 60_000,
+	}, async () => {
+		// HQ's build keeps the later of two rows over `name`, so the stored row
+		// at 2 moves up to 1: one cause, two stored rows the first publish changes.
+		const row = (field: string, direction = "ascending") => ({
+			doc_type: "SortElement",
+			field,
+			type: "plain",
+			direction,
+			blanks: "first",
+			display: {},
+			sort_calculation: "",
+		});
+		const facts = await editedPair(
+			() => patients([plainColumn(uuid(1), "case_name", "Name")]),
+			onMenu((menu) => {
+				menu.case_details.short.sort_elements = [
+					row("notes"),
+					row("name"),
+					row("name", "descending"),
+				];
+			}),
+		).on();
+		const [placed] = firstPublishChangePlaces(facts, [
+			"list-settings-respelled",
+		]);
+		expect(placed?.places).toEqual(
+			expect.arrayContaining([
+				"/menu/0/case_details/short/sort_elements/1",
+				"/menu/0/case_details/short/sort_elements/2",
+			]),
+		);
+		expect(placed?.places).not.toContain(
+			"/menu/0/case_details/short/sort_elements/0",
+		);
+		expect(
+			facts.facts.sameStateRewrites.filter(
+				(record) => record.register === "list-settings-respelled",
+			),
+		).toHaveLength(1);
+	});
+
 	it("records a label whose instance( CommCare HQ's build reads, held as text in the source, at the pointer of its form", {
 		timeout: 60_000,
 	}, async () => {

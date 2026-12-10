@@ -357,8 +357,9 @@ describe("CommCare HQ's sort elements", () => {
 
 	// Leaving the earlier row out moves the later one up a position, so the
 	// first publish writes nothing where the stored list keeps it: the change
-	// stands at the moved row as well as at the row left out.
-	it("records the row a left-out earlier row moves up, and no row before it", async () => {
+	// stands at the moved row as well as at the row left out, from one cause,
+	// which the reading records once.
+	it("records the row a left-out earlier row moves up beside it, once, and no row before it", async () => {
 		const doc = patients([plainColumn(uuid(1), "case_name", "Name")]);
 		const reading = await readLists(doc, {
 			edit: (app) => {
@@ -377,14 +378,11 @@ describe("CommCare HQ's sort elements", () => {
 				.filter((fact) =>
 					fact.entry.endsWith("/sort-elements-sharing-a-join-text"),
 				)
-				.map((fact) => [fact.path, fact.register]),
+				.map((fact) => [fact.path, fact.alsoAt, fact.register]),
 		).toEqual([
 			[
 				"/modules/0/case_details/short/sort_elements/1",
-				"list-settings-respelled",
-			],
-			[
-				"/modules/0/case_details/short/sort_elements/2",
+				["/modules/0/case_details/short/sort_elements/2"],
 				"list-settings-respelled",
 			],
 		]);

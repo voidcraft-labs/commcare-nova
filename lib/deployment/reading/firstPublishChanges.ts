@@ -647,15 +647,18 @@ function formsAdding(
 	);
 }
 
-/** The places of the stored values the reading records under `register` (`ReadFacts.sameStateRewrites`). */
+/** The places of the stored values the reading records under `register` (`ReadFacts.sameStateRewrites`),
+ *  each record's own and every other value its one cause changes (`alsoAt`). */
 function recordedPlaces(
 	facts: FirstPublishFacts,
 	register: FirstPublishChangeId,
 ): string[] {
 	return facts.facts.sameStateRewrites.flatMap((record) => {
 		if (record.register !== register) return [];
-		const place = placeOfStoredPointer(facts.positions, record.path);
-		return place === null ? [] : [place];
+		return [record.path, ...(record.alsoAt ?? [])].flatMap((path) => {
+			const place = placeOfStoredPointer(facts.positions, path);
+			return place === null ? [] : [place];
+		});
 	});
 }
 

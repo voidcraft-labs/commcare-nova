@@ -587,21 +587,27 @@ function sortDifference(
 	] as const;
 	// Leaving an earlier row out moves each row after it up one, so the
 	// stored row at each later position, a kept one too, stands where the
-	// first publish writes another or none.
+	// first publish writes another or none. HQ's build folds the list's
+	// earlier rows once (`util.py::get_sort_and_sort_only_columns`), so the
+	// reading records that one cause once, at the first row it changes, and
+	// names every other row it changes beside it.
 	const firstLeftOut = stored.findIndex((_, index) => !keptIndices.has(index));
-	stored.forEach((row, index) => {
+	const changed = stored.flatMap((row, index) => {
 		if (keptIndices.has(index) && (firstLeftOut < 0 || index < firstLeftOut))
-			return;
+			return [];
 		const emitted = ours[index];
 		if (emitted && sortKeys.every((key) => sameJson(row[key], emitted[key])))
-			return;
-		sameState(
-			ctx,
-			ORDER_CLAIMS.earlier.entry,
-			`${reading.short.pointer}/sort_elements/${index}`,
-			"list-settings-respelled",
-		);
+			return [];
+		return [`${reading.short.pointer}/sort_elements/${index}`];
 	});
+	const [firstChanged, ...alsoAt] = changed;
+	if (firstChanged !== undefined)
+		ctx.facts.sameStateRewrites.push({
+			entry: ORDER_CLAIMS.earlier.entry,
+			path: firstChanged,
+			register: "list-settings-respelled",
+			...(alsoAt.length > 0 ? { alsoAt } : {}),
+		});
 	const keyOf = (element: JsonObject) =>
 		element.field === "" ? element.sort_calculation : element.field;
 	const lastField = new Map<unknown, number>();
