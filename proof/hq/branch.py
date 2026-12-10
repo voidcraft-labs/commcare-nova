@@ -705,6 +705,11 @@ class Unit:
         self._functions = database.template_functions()
         connection.ensure_connection()
         self._connection = connections[DEFAULT_DB_ALIAS]
+        # Django keeps the last error that marked a transaction for rollback on the process's connection
+        # (``transaction.mark_for_rollback_on_error``) and never clears it, and every later
+        # TransactionManagementError is raised from it (``validate_no_broken_transaction``), whichever error broke
+        # the later transaction. An error of an earlier unit is no cause of this one's.
+        self._connection.rollback_exc = None
         _OPEN.append(self)
         try:
             with ExitStack() as stack:
