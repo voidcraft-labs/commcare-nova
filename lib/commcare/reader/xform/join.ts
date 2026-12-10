@@ -39,7 +39,7 @@ import {
 	splitName,
 	VELLUM_NS,
 } from "../../xmlNamespaces";
-import { visitSyntax } from "../../xpath/formSyntax";
+import type { FormSyntax } from "../../xpath/formSyntax";
 import type { Accounting } from "../accounting";
 import type { Claim } from "../claims";
 import type { GeneratedValue } from "../expressions";
@@ -306,12 +306,130 @@ function modelExpressionStepNames(
 				continue;
 			const syntax = sharedFormSyntax(text);
 			if (syntax.ok && syntax.node)
-				visitSyntax(syntax.node, (node) => {
-					if (node.kind === "name") reads.add(node.wildcard ? "*" : node.name);
-				});
+				collectMainInstanceNames(syntax.node, reads, false, false);
 		}
 	}
 	return reads;
+}
+
+/** A path's rows are another instance's: `instance('...')` roots it, or it
+ * is relative to a context that is (`external`). `current()` and `/` start
+ * at the form's own instance. Any other call counts as the form's own. */
+function pathIsExternal(node: FormSyntax, external: boolean): boolean {
+	switch (node.kind) {
+		case "call":
+			return node.name === "instance";
+		case "name":
+		case "self":
+		case "parent":
+		case "axis":
+			return external;
+		case "child":
+			return node.left === undefined
+				? false
+				: pathIsExternal(node.left, external);
+		case "filter":
+			return pathIsExternal(node.base, external);
+		case "group":
+			return pathIsExternal(node.value, external);
+		default:
+			return false;
+	}
+}
+
+/** A step that names its node: a name test other than a wildcard. */
+function namedStep(node: FormSyntax): boolean {
+	switch (node.kind) {
+		case "name":
+			return !node.wildcard;
+		case "filter":
+			return namedStep(node.base);
+		case "group":
+			return namedStep(node.value);
+		default:
+			return false;
+	}
+}
+
+/** The element names a form expression can select in the form's own
+ * instance, `*` for a wildcard step that can select a leaf. A name test in
+ * a path over another instance (`instance('casedb')/casedb/case/index/*`)
+ * selects none of the form's nodes, nor does an attribute name test or a
+ * wildcard followed by a named child step (a root wildcard in front of
+ * `show` selects the data root, then `show`): a generated node is a leaf,
+ * so it is never the wildcard's match there. A predicate's relative paths
+ * start at the rows of the path it filters. */
+function collectMainInstanceNames(
+	node: FormSyntax,
+	reads: Set<string>,
+	external: boolean,
+	followedByNamedChild: boolean,
+): void {
+	switch (node.kind) {
+		case "name":
+			if (!external && !(node.wildcard && followedByNamedChild))
+				reads.add(node.wildcard ? "*" : node.name);
+			return;
+		case "axis":
+			if (node.axis !== "attribute")
+				collectMainInstanceNames(
+					node.value,
+					reads,
+					external,
+					followedByNamedChild,
+				);
+			return;
+		case "group":
+			collectMainInstanceNames(
+				node.value,
+				reads,
+				external,
+				followedByNamedChild,
+			);
+			return;
+		case "negative":
+			collectMainInstanceNames(node.value, reads, external, false);
+			return;
+		case "child":
+			if (node.left !== undefined)
+				collectMainInstanceNames(
+					node.left,
+					reads,
+					external,
+					namedStep(node.step),
+				);
+			collectMainInstanceNames(
+				node.step,
+				reads,
+				node.left === undefined ? false : pathIsExternal(node.left, external),
+				followedByNamedChild,
+			);
+			return;
+		case "filter":
+			collectMainInstanceNames(
+				node.base,
+				reads,
+				external,
+				followedByNamedChild,
+			);
+			collectMainInstanceNames(
+				node.where,
+				reads,
+				pathIsExternal(node.base, external),
+				false,
+			);
+			return;
+		case "binary":
+			collectMainInstanceNames(node.left, reads, external, false);
+			collectMainInstanceNames(node.right, reads, external, false);
+			return;
+		case "call":
+			for (const argument of node.args)
+				collectMainInstanceNames(argument, reads, external, false);
+			return;
+		default:
+			return;
+	}
 }
 
 export function joinForm(input: JoinInput): JoinedForm {

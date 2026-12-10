@@ -888,6 +888,43 @@ describe("a case write's siblings, proposed for the case management stage", () =
 		});
 	});
 
+	it.each([
+		"count(instance('casedb')/casedb/case[@case_id = /data/show]/index/*) > 0",
+		"count(instance('casedb')/casedb/case[*]) > 0",
+		"count(/*/show) > 0",
+	])(
+		"keeps the generated link beside %s, a wildcard that selects none of the form's leaves",
+		async (relevant) => {
+			// Nova prints each of these: a linked case read (`index/*`), a
+			// row with any child, and a field read with a root wildcard.
+			const doc = caseCaptureFixture("multiple");
+			const source = bindEdited(
+				sourceHolding(doc, "nova_url_thepicture"),
+				"/data/show",
+				"relevant",
+				relevant,
+			);
+			for (const name of ["nova_url_thepicture", "nova_url_scan"])
+				expect(await roleAt(source, name)).toMatchObject({
+					kind: "generated-candidate",
+					purpose: "url",
+				});
+		},
+	);
+
+	it("keeps the link a person's Hidden Value where a wildcard in the form's own instance can select it", async () => {
+		const doc = caseCaptureFixture("multiple");
+		const observed = bindEdited(
+			sourceHolding(doc, "nova_url_thepicture"),
+			"/data/show",
+			"relevant",
+			"count(/data/details/*) > 0",
+		);
+		expect(await roleAt(observed, "nova_url_thepicture")).toMatchObject({
+			kind: "field",
+		});
+	});
+
 	it("proposes an advanced open action's owner node, and settles a candidate left open as a field", async () => {
 		const doc = extensionCaseFixture("registration");
 		const source = sourceHolding(doc, "nova_owner_episode");
