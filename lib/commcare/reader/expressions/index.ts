@@ -24,6 +24,11 @@ import type {
 	LookupDefinitionIndex,
 } from "@/lib/domain/expression/context";
 import { slotContext } from "@/lib/domain/expression/context";
+import {
+	comparisonOperands,
+	comparisonPlan,
+	instantLeaves,
+} from "@/lib/domain/expression/instantOperand";
 import { canonicalizeRelationPath } from "@/lib/domain/expression/normalizeRelationEvaluationScopes";
 import {
 	type CheckError,
@@ -1370,10 +1375,22 @@ export function* readExpressionsSteps(
 				withhold: WITHHOLD_ALL,
 				reached: (id) => reached.add(id),
 			});
-			const found =
+			const levelFound =
 				withheld.kind === "bound" && withheld.equal
 					? { level: { kind: "withheld" } as const, withheld: reached }
 					: siteLevel(current, registration, env, bound);
+			// A number ordered against a moment Core holds as a Date is Core's
+			// day count (`XPathCmpExpr.evalRaw`, `FunctionUtils.toNumeric`), and
+			// Nova's comparison of moments reads the number as microseconds: no
+			// level holds what the source means, so the slot is not held yet,
+			// under its own entry.
+			const slotContextNow = contextOf(current, registration.ref);
+			const found =
+				levelFound?.withheld.has("instant-comparison") &&
+				slotContextNow !== undefined &&
+				ordersNumberAgainstMoment(bound.candidate, slotContextNow)
+					? undefined
+					: levelFound;
 			if (found !== undefined) {
 				// The slot stores what Nova's own print reads back as, at the
 				// level found for the bound candidate (`readBack`).
@@ -2481,6 +2498,41 @@ function siteLevel(
 		now = best;
 	}
 	return undefined;
+}
+
+/** Whether `tree` orders a number literal against a moment where a device
+ *  compares the two as moments (`instantOperand.ts::comparisonPlan`,
+ *  `lowered`). Core orders the number against the moment's day count, as
+ *  `now() > 20000` asks whether today is after day 20000; Nova's comparison
+ *  of moments reads the same number as microseconds since 1970. */
+function ordersNumberAgainstMoment(
+	tree: Expression,
+	context: ExpressionContext,
+): boolean {
+	let found = false;
+	walkExpressionNodes(tree, (node) => {
+		if (
+			found ||
+			(node.kind !== "gt" &&
+				node.kind !== "gte" &&
+				node.kind !== "lt" &&
+				node.kind !== "lte")
+		)
+			return;
+		const operands = comparisonOperands(node, context);
+		if (comparisonPlan(node.kind, operands.left, operands.right) !== "lowered")
+			return;
+		found = [operands.left, operands.right].some((side) =>
+			instantLeaves(side).some(
+				(leaf) =>
+					leaf.class === "not-instant" &&
+					leaf.value.kind === "term" &&
+					leaf.value.term.kind === "literal" &&
+					typeof leaf.value.term.value === "number",
+			),
+		);
+	});
+	return found;
 }
 
 /** The tree a slot's unwithheld print `P` reads back as: the tree acceptance's

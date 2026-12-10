@@ -82,3 +82,51 @@ describe("a case list filter that draws random()", () => {
 		180_000,
 	);
 });
+
+/**
+ * `now()` ordered against a number in a case list filter. Core orders a
+ * `Date` against a number by its day count (`XPathCmpExpr.evalRaw` through
+ * `FunctionUtils.toNumeric`, `DateUtils.daysSinceEpoch`), so `now() > 20000`
+ * asks whether today is after day 20000; Nova's comparison of moments reads
+ * the number as microseconds since 1970, and its print of the source's
+ * spelling (`now() > '1970-01-01T00:00:00.020Z'`) is text Core reads as no
+ * number at all. The plausible failure: the reading stops at the list's
+ * read-back (`unrecognized` at `schema:Detail.filter`), or holds a filter
+ * that means another moment. The filter is placed under its own entry until
+ * Nova orders a moment by Core's day count; a moment against a moment still
+ * reads.
+ */
+describe("a case list filter that orders now() against a number", () => {
+	it.each([
+		"now() > 0",
+		"0 < now()",
+		"now() > 20000",
+		"now() >= 20000.5",
+		"now() > -1",
+	])(
+		"places %s under the filter's own entry",
+		async (filter) => {
+			const reading = await readWithFilter("hq-case-lists", 0, filter);
+			if (reading.kind !== "account")
+				throw new Error(`Expected findings, the reading was ${reading.kind}.`);
+			expect(reading.findings.map((one) => [one.code, one.place.kind])).toEqual(
+				[
+					[
+						"menus-and-case-lists/detail-filter-value-outside-predicate",
+						"case-list",
+					],
+				],
+			);
+		},
+		180_000,
+	);
+
+	it("holds now() against a moment", async () => {
+		const reading = await readWithFilter(
+			"hq-case-lists",
+			0,
+			"now() > '2020-01-01T00:00:00.000Z'",
+		);
+		expect(reading.kind).toBe("read");
+	}, 180_000);
+});
