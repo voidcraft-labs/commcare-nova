@@ -3214,36 +3214,6 @@
 		"gates": []
 	},
 	{
-		"id": "questions/itemset-filter-outside-predicate",
-		"area": "questions",
-		"section": "Question types",
-		"item": "itemset filter outside Predicate",
-		"surfaceKeys": [
-			"xform:select1/itemset@nodeset",
-			"xform:select/itemset@nodeset"
-		],
-		"valueClass": "filter-outside-predicate",
-		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: typed expression model in `optionsSource.filter`",
-		"subject": "question-choices",
-		"owner": "xform",
-		"platforms": {
-			"kind": "each",
-			"cell": "RUNS / RUNS",
-			"webApps": {
-				"reading": "runs"
-			},
-			"android": {
-				"reading": "runs"
-			}
-		},
-		"emission": {
-			"cell": "`[filter]`",
-			"markers": []
-		},
-		"gates": []
-	},
-	{
 		"id": "questions/itemset-over-casedb-or-another-instance-advanced-data-source",
 		"area": "questions",
 		"section": "Question types",

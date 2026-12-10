@@ -190,7 +190,7 @@ export function manifestFinding(
 			options.code ??
 			(subject === "case-tiles"
 				? "menus-and-case-lists/case-tile-group-identifier-outside-an-xml-element-name"
-				: "questions/itemset-filter-outside-predicate"),
+				: "questions/itemset-over-casedb-or-another-instance-advanced-data-source"),
 		standing: options.standing ?? "not-yet",
 		place,
 		subject,
