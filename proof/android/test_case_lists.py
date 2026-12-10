@@ -46,10 +46,12 @@ finds.
   press Search (the two that end on the results, and each that goes on past
   them to a case or a form, which presses Search again in a fork of its
   own). In each of those, the screen records how many requests HQ had
-  answered the device just before the press and just after it
-  (``Queries.java``, ``Peer.sent``), and every search of the walk falls
-  between the two, exactly one a press: none before it (the screen opening,
-  or a probe of it), and the screen finishing with ``RESULT_OK``.
+  answered the device just before each press of Search and just after it
+  (``Queries.java``, ``pressCounted``): the worker's, and the reader's own
+  presses on the screens it opens first to probe the search (``withAnswer``,
+  ``typed``). Every search of the walk falls between the two counts of one
+  press, exactly one a press, so none was sent as a screen opened; the
+  worker's press sent one; and the screen finishes with ``RESULT_OK``.
   Android's search screen never runs a query's default search itself:
   ``QueryRequestActivity`` sends a query only from its Search button
   (``QueryRequestUiController.kt``, ``makeQueryRequest``), and nothing in the
@@ -262,13 +264,22 @@ def test_list_first_waits_for_search_on_android_with_either_default_results_pref
             label, searched,
         )
         assert all(press in searched for press in presses), (label, searched)
-        # Where each press falls among the requests HQ answered the device (Queries.java, Peer.sent): every search
-        # of a walk is placed between the counts just before and just after a press of that walk, one a press, so
-        # a search the screen sent when it opened, or a probe of it sent, is told from the one the press sent.
+        # Where each press of Search falls among the requests HQ answered the device (Queries.java, pressCounted):
+        # the worker's, and each of the reader's own presses on a screen opened for a probe of it before
+        # (``withAnswer``, ``typed``). Every search of a walk is placed between the counts just before and just
+        # after one press of that walk, exactly one a press, so a search sent as a screen opened, outside any
+        # press, is told from the ones the presses sent.
         for walk, indices in searched.items():
             queries = [step["query"] for step in walks[walk]["steps"] if step["screen"] == "QueryRequestActivity"]
             assert queries, (label, walk, indices)
-            windows = [(query["hqAnsweredBeforePress"], query["hqAnsweredAfterPress"]) for query in queries]
+            presses_of_walk = [
+                pressed
+                for query in queries
+                for pressed in (query, query.get("withAnswer"), query.get("typed"))
+                if pressed is not None and "hqAnsweredBeforePress" in pressed
+            ]
+            assert len(presses_of_walk) >= len(queries), (label, walk, queries)
+            windows = [(pressed["hqAnsweredBeforePress"], pressed["hqAnsweredAfterPress"]) for pressed in presses_of_walk]
             assert all(0 <= before <= after <= len(exchanges) for before, after in windows), (label, walk, windows)
             outside = [index for index in indices if not any(before <= index < after for before, after in windows)]
             assert outside == [], (label, walk, windows, indices)
@@ -288,7 +299,11 @@ def test_list_first_waits_for_search_on_android_with_either_default_results_pref
             [query] = [step["query"] for step in walks[pressed]["steps"] if step["screen"] == "QueryRequestActivity"]
             assert query["finishingBeforePress"] is False, (label, menu, query)
             assert query["opened"] and "patient_name" in query["prompts"], (label, menu, query)
-            assert len(searched[pressed]) == 1, (label, menu, searched[pressed])
+            # The worker's own press sent exactly one of the walk's searches.
+            before, after = query["hqAnsweredBeforePress"], query["hqAnsweredAfterPress"]
+            assert len([index for index in searched[pressed] if before <= index < after]) == 1, (
+                label, menu, before, after, searched[pressed],
+            )
 
 
 # The first rule's values, set by hand so its order is the reverse of the names'.
