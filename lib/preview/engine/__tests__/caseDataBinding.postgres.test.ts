@@ -4862,21 +4862,28 @@ describe("a Details tab shown while now() is after a moment", () => {
 		const passed = testUuid("50000000-0000-0000-0000-0000000000d1");
 		const coming = testUuid("50000000-0000-0000-0000-0000000000d2");
 		const always = testUuid("50000000-0000-0000-0000-0000000000d3");
+		// Each tab starts at a column of its own, as tabs partition Details.
+		const ageSince = testUuid("50000000-0000-0000-0000-0000000000d4");
+		const ageFrom = testUuid("50000000-0000-0000-0000-0000000000d5");
 		const config = resolveCaseListConfig({
-			columns: [plainColumn(NAME_COLUMN_UUID, "case_name", "Name")],
+			columns: [
+				plainColumn(NAME_COLUMN_UUID, "case_name", "Name"),
+				plainColumn(ageSince, "age", "Age"),
+				plainColumn(ageFrom, "age", "Age later"),
+			],
 			searchInputs: [],
 			detailTabs: [
 				{ uuid: always, title: "Case", startColumnUuid: NAME_COLUMN_UUID },
 				{
 					uuid: passed,
 					title: "Since 2020",
-					startColumnUuid: NAME_COLUMN_UUID,
+					startColumnUuid: ageSince,
 					displayCondition: nowPassed("2020-01-01T00:00:00.000Z"),
 				},
 				{
 					uuid: coming,
 					title: "From 2999",
-					startColumnUuid: NAME_COLUMN_UUID,
+					startColumnUuid: ageFrom,
 					displayCondition: nowPassed("2999-01-01T00:00:00.000Z"),
 				},
 			],
