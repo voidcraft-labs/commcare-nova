@@ -27,6 +27,11 @@ function calculationFixture() {
 								label: { parts: [{ kind: "text", text: "Code" }] },
 							}),
 							f({
+								kind: "text",
+								id: "code_again",
+								label: { parts: [{ kind: "text", text: "Code again" }] },
+							}),
+							f({
 								kind: "hidden",
 								id: "result",
 								calculate: term(literal(424242)),
@@ -164,6 +169,46 @@ it("keeps all three concatenated parts without changing Core's operator", async 
 			},
 		},
 	});
+});
+
+// The assembled orderings `proof/matrix/variants.json` reads from CommCare
+// HQ's own form builder (`hq-expressions/*-assembled-*`,
+// `*-literal-prefix-*`): the reading keeps Core's ordering, which its tree
+// states through its operands' types alone, and Nova prints it back bare.
+it.each([
+	"concat(/data/code, 'x') < 'm'",
+	"concat(/data/code, /data/code_again) < 'm'",
+	"concat(/data/code, '-', /data/code_again) < 'm'",
+	"concat('prefix', /data/code) < 'm'",
+	"concat('prefix', /data/code) > 'm'",
+])("keeps Core's ordering of %s and prints it bare", async (comparison) => {
+	const implicit = `if(${comparison}, 'early', 'late')`;
+	const result = readHqApp(await inputFor(calculationBody(implicit)), {
+		claims: "full",
+	});
+	if (result.kind !== "read") throw Error(JSON.stringify(result.findings));
+	const hidden = Object.values(result.draft.doc.fields).find(
+		({ id }) => id === "result",
+	);
+	expect(hidden).toMatchObject({
+		calculate: {
+			kind: "if",
+			cond: {
+				kind: comparison.includes(">") ? "gt" : "lt",
+				left: { kind: "concat" },
+				right: term(literal("m")),
+			},
+		},
+	});
+	expect(coreOrdering(result.draft.doc)).toBe(true);
+	expect(JSON.stringify(hidden)).not.toContain("heldCoreOrdering");
+	const attachments = exportedBody(result.draft.doc)._attachments as Record<
+		string,
+		string
+	>;
+	expect(Object.values(attachments)[0]).toContain(
+		serializeXmlValue(implicit, true),
+	);
 });
 
 it.each([
