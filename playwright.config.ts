@@ -39,6 +39,15 @@ if (![1, 2].includes(smokeWorkers))
  */
 const MP_SLOWMO = Number(process.env.MP_SLOWMO ?? 0) || 0;
 const MP_MANUAL = process.env.MP_MANUAL === "1";
+/**
+ * Each test's budget. Generous headroom for a full page load + assertions. The
+ * standalone server serves pre-compiled routes, so this isn't covering a cold
+ * compile. Watch mode scales the budget with its action delay: slowMo pauses
+ * every real action (not expect-polls), and the op-heaviest scenario
+ * (revocation) runs ~40 of them — 60 × MP_SLOWMO is that with headroom. Zero
+ * when MP_SLOWMO unset.
+ */
+const TEST_TIMEOUT_MS = 90_000 + 60 * MP_SLOWMO;
 /** Open-ended single-user patient-workspace review harness (`npm run case:manual`). */
 const CASE_WORKSPACE_MANUAL = process.env.CASE_WORKSPACE_MANUAL === "1";
 const localHost = urlHost(BASE_URL);
@@ -96,6 +105,15 @@ function smokeWebServerEnv(): Record<string, string> {
 	// Proxy accepts this flag only together with a loopback Host; Cloud Run never
 	// receives it, so forged public Host headers stay fail-closed.
 	env.NOVA_ALLOW_LOCALHOST_HOSTS = "1";
+	// A test's own HTTP client (Playwright's `request`, `page.request`) keeps
+	// its socket open between calls and, unlike a browser, does not resend a
+	// read the server's idle close meets: Node closes an idle socket at
+	// keepAliveTimeout + keepAliveTimeoutBuffer (5 s + 1 s by default), and a
+	// call written at that instant is reset before any answer. No idle stretch
+	// inside one test outlasts the test's budget, so the server keeps idle
+	// sockets at least that long and never closes one under a test's call.
+	// Next's standalone server reads this variable.
+	env.KEEP_ALIVE_TIMEOUT = String(TEST_TIMEOUT_MS);
 	return env;
 }
 
@@ -109,12 +127,7 @@ export default defineConfig({
 	retries: SMOKE_RETRIES,
 	// Data is scenario-owned. This limit controls machine load, not correctness.
 	workers: smokeWorkers,
-	// Generous headroom for a full page load + assertions. The standalone server
-	// serves pre-compiled routes, so this isn't covering a cold compile. Watch mode
-	// scales the budget with its action delay: slowMo pauses every real action
-	// (not expect-polls), and the op-heaviest scenario (revocation) runs ~40 of
-	// them — 60 × MP_SLOWMO is that with headroom. Zero when MP_SLOWMO unset.
-	timeout: 90_000 + 60 * MP_SLOWMO,
+	timeout: TEST_TIMEOUT_MS,
 	expect: { timeout: 15_000 },
 	reporter: isCI
 		? [
