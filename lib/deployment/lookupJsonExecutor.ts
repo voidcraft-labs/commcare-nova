@@ -251,9 +251,14 @@ export type LookupJsonStop =
 	| { readonly kind: "busy" }
 	| { readonly kind: "checkpoint" }
 	/** The plan needs a window a person starts on Project data. `replaced`
-	 * where the publisher's own running window covered an earlier plan and
-	 * ended so they can start one for this plan. */
-	| { readonly kind: "rewrite-window"; readonly replaced?: true }
+	 * where the publisher's own running window covered another plan and
+	 * ended so they can start one for this plan, with what differed: the
+	 * table, the apps reading it, or neither (the window was started for
+	 * another publish of the same update). */
+	| {
+			readonly kind: "rewrite-window";
+			readonly replaced?: "changed" | "readers" | "another-publish";
+	  }
 	/** Another person's window over this table is running. */
 	| { readonly kind: "rewrite-window-held" }
 	| { readonly kind: "admission"; readonly reason: LookupJsonAdmissionRefusal }
@@ -902,10 +907,14 @@ export async function publishLookupTableJson(
 				requested === "requested"
 					? { kind: "rewrite-window" }
 					: requested === "replaced"
-						? { kind: "rewrite-window", replaced: true }
-						: requested === "held"
-							? { kind: "rewrite-window-held" }
-							: { kind: "busy" },
+						? { kind: "rewrite-window", replaced: "changed" }
+						: requested === "replaced-readers"
+							? { kind: "rewrite-window", replaced: "readers" }
+							: requested === "replaced-elsewhere"
+								? { kind: "rewrite-window", replaced: "another-publish" }
+								: requested === "held"
+									? { kind: "rewrite-window-held" }
+									: { kind: "busy" },
 				remoteTableId,
 				writes,
 			);

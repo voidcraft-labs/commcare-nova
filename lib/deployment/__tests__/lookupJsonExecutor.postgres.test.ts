@@ -1092,6 +1092,7 @@ describe("a table published through CommCare HQ's JSON resources", () => {
 			binding: string,
 			intended: readonly LookupJsonLocalRow[],
 			readerDigest = READER_DIGEST,
+			tableRevisions = revisions,
 		) => {
 			const finish = (revision: string) =>
 				tx.execute((trx) =>
@@ -1117,7 +1118,7 @@ describe("a table published through CommCare HQ's JSON resources", () => {
 							requestLookupJsonRewriteWindow(trx, key, {
 								actorId,
 								connectionDigest,
-								...revisions,
+								...tableRevisions,
 								readerDigest,
 								readerNames: ["Clinic visits"],
 								binding,
@@ -1137,7 +1138,10 @@ describe("a table published through CommCare HQ's JSON resources", () => {
 				},
 			});
 		};
-		const approve = async () => {
+		const approve = async (
+			tableRevisions = revisions,
+			readerDigest = READER_DIGEST,
+		) => {
 			const window = (await journal.read()).rewriteWindow;
 			if (!window) throw new Error("Expected the requested window");
 			return tx.execute((trx) =>
@@ -1147,8 +1151,8 @@ describe("a table published through CommCare HQ's JSON resources", () => {
 					ACTOR,
 					connectionDigest,
 					window.requestedAt,
-					revisions,
-					READER_DIGEST,
+					tableRevisions,
+					readerDigest,
 				),
 			);
 		};
@@ -1198,22 +1202,63 @@ describe("a table published through CommCare HQ's JSON resources", () => {
 		 * this plan. */
 		const corrected = [renamed("a", "A2"), renamed("b", "B"), ...rows("c")];
 		const second = "3".repeat(64);
-		await expect(run(ACTOR, second, corrected)).resolves.toMatchObject({
+		const correctedRevisions = { ...revisions, rowsRevision: "3" };
+		await expect(
+			run(ACTOR, second, corrected, READER_DIGEST, correctedRevisions),
+		).resolves.toMatchObject({
 			kind: "stopped",
-			stop: { kind: "rewrite-window", replaced: true },
+			stop: { kind: "rewrite-window", replaced: "changed" },
 			writes: 0,
 		});
 		const replaced = (await journal.read()).rewriteWindow;
 		expect(replaced).toMatchObject({ actorId: ACTOR, binding: second });
 		expect(replaced?.expiresAt).toBeUndefined();
 		expect(hq.sent).toEqual([]);
-		await expect(approve()).resolves.toEqual(expect.any(String));
-		await expect(run(ACTOR, second, corrected)).resolves.toMatchObject({
+		await expect(approve(correctedRevisions)).resolves.toEqual(
+			expect.any(String),
+		);
+		await expect(
+			run(ACTOR, second, corrected, READER_DIGEST, correctedRevisions),
+		).resolves.toMatchObject({
 			kind: "published",
 			writes: 2,
 		});
 		expect(hq.view().map(({ name }) => name)).toEqual(["A2", "B", "c"]);
 		expect((await journal.read()).rewriteWindow).toBeUndefined();
+
+		/* The same update, unchanged, published from somewhere other than
+		 * where the window was started (another app of the Project, say):
+		 * the person is told that, never that their update changed. */
+		hq.sent.length = 0;
+		const update = [renamed("a", "A4"), renamed("b", "B4"), ...rows("c")];
+		const updateRevisions = { ...revisions, rowsRevision: "4" };
+		await expect(
+			run(ACTOR, "6".repeat(64), update, READER_DIGEST, updateRevisions),
+		).resolves.toMatchObject({ stop: { kind: "rewrite-window" } });
+		expect((await journal.read()).rewriteWindow?.binding).toBe("6".repeat(64));
+		await expect(approve(updateRevisions)).resolves.toEqual(expect.any(String));
+		await expect(
+			run(ACTOR, "7".repeat(64), update, READER_DIGEST, updateRevisions),
+		).resolves.toMatchObject({
+			kind: "stopped",
+			stop: { kind: "rewrite-window", replaced: "another-publish" },
+			writes: 0,
+		});
+		await expect(approve(updateRevisions)).resolves.toEqual(expect.any(String));
+		/* An app that starts reading the table while the window runs: the
+		 * window was started for the apps that read it then. */
+		await expect(
+			run(ACTOR, "8".repeat(64), update, "a".repeat(64), updateRevisions),
+		).resolves.toMatchObject({
+			kind: "stopped",
+			stop: { kind: "rewrite-window", replaced: "readers" },
+			writes: 0,
+		});
+		expect((await journal.read()).rewriteWindow).toMatchObject({
+			binding: "8".repeat(64),
+			readerDigest: "a".repeat(64),
+		});
+		expect(hq.sent).toEqual([]);
 
 		/* A window whose update the person undoes before publishing: the
 		 * publish finds nothing to write, and ends their window. */

@@ -142,7 +142,16 @@ export interface LookupJsonRewriteWindow {
 /** What a request for a rewrite window found. */
 export type LookupJsonRewriteRequest =
 	| "requested"
+	/** The requester's own running window ended for this request: their
+	 * table changed since they started it. */
 	| "replaced"
+	/** As `replaced`, where the table is unchanged but the apps reading it
+	 * are not the ones the window was started for. */
+	| "replaced-readers"
+	/** As `replaced`, where the table and its readers are unchanged: the
+	 * window was started for another publish of the same update (another
+	 * app's, or over another connection). */
+	| "replaced-elsewhere"
 	| "held"
 	| "stale"
 	| "busy";
@@ -158,10 +167,13 @@ export function activeLookupJsonRewriteWindow(
  * Ask for a window over one exact plan. `held` where another person's window
  * is running, whichever apps read the table now: that person is coordinating
  * the pause and may be writing under it, so nothing replaces it until it
- * ends. The person who started a running window
- * may replace it: their plan changed, and the window approved only the old
- * one, so the old window ends here (`replaced`) and they start one for the
- * new plan on Project data.
+ * ends. The person who started a running window may replace it with a
+ * request for this plan: the window approved only the plan it was started
+ * for, so it ends here and they start one for this plan on Project data. The
+ * answer says what differs, so the person is told the true reason: their
+ * table changed (`replaced`), the apps reading it changed
+ * (`replaced-readers`), or neither, and the window was started for another
+ * publish of the same update (`replaced-elsewhere`).
  */
 export async function requestLookupJsonRewriteWindow(
 	tx: Transaction<AppDatabase>,
@@ -229,9 +241,16 @@ export async function requestLookupJsonRewriteWindow(
 		.where("domain", "=", key.domain)
 		.where("table_id", "=", key.tableId)
 		.execute();
-	return running && previous?.actorId === input.actorId
-		? "replaced"
-		: "requested";
+	if (!running || previous?.actorId !== input.actorId) return "requested";
+	if (
+		previous.definitionRevision !== input.definitionRevision ||
+		previous.rowsRevision !== input.rowsRevision ||
+		previous.remoteTableId !== input.remoteTableId
+	)
+		return "replaced";
+	return previous.readerDigest !== input.readerDigest
+		? "replaced-readers"
+		: "replaced-elsewhere";
 }
 
 export async function approveLookupJsonRewriteWindow(

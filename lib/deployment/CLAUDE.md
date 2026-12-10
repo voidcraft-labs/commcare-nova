@@ -2945,9 +2945,11 @@ revisions, remote table, plan and current Nova apps using the table. A window
 belongs to the person who started it: while it runs, another person's publish
 of the table stops and says the window is theirs, whichever apps read the
 table by then. The person who started it
-may publish a changed plan (a row corrected after a stop, say): the window
-approved only the earlier plan, so that publish ends it and asks them to start
-one for the new plan. Their publish that finds CommCare HQ already holding
+may publish under another plan (a row corrected after a stop, another app
+of the Project publishing the same update, a change in which apps read the
+table): the window approved only the plan it was started for, so that
+publish ends it and asks them to start one for this plan, naming which of
+the three it was (`lookupJsonLedger.ts::requestLookupJsonRewriteWindow`). Their publish that finds CommCare HQ already holding
 what Nova holds ends their window too. Direct publish and the download installer
 share the same decision. Each new journal admission checks the expiry and the
 database rejects older publishers that cannot present the approved binding.
