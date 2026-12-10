@@ -1,4 +1,6 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { gzipSync } from "node:zlib";
 import { sql } from "kysely";
 import { afterEach, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
@@ -1135,6 +1137,42 @@ async function checkKeptSearchResponse(
 			context,
 			largePage,
 			"not-on-this-page",
+		),
+	).toBeUndefined();
+	// A frame kept with its calculations inline, the shape before each case
+	// had its own part, is no evidence for these Details: the worker runs
+	// Search again.
+	const keptFrame = (
+		await sql<{
+			audience_sha256: string;
+			app_id: string;
+			project_id: string;
+			session_id: string;
+		}>`SELECT audience_sha256, app_id, project_id, session_id
+			FROM form_opening_data WHERE content_sha256 = ${largePage}`.execute(
+			h.db(),
+		)
+	).rows[0];
+	if (!keptFrame) throw new Error("The kept Details frame should be stored.");
+	const inlineFrame = gzipSync(
+		JSON.stringify({
+			visibleCaseIds: [last.caseId],
+			answers: frame.answers,
+			calculations: [last],
+		}),
+	);
+	const inlineDigest = createHash("sha256").update(inlineFrame).digest("hex");
+	await sql`INSERT INTO form_opening_data
+		(audience_sha256, content_sha256, app_id, project_id, session_id, data, expires_at)
+		VALUES (${keptFrame.audience_sha256}, ${inlineDigest}, ${keptFrame.app_id},
+			${keptFrame.project_id}, ${keptFrame.session_id}, ${inlineFrame},
+			now() + interval '1 hour')`.execute(h.db());
+	expect(
+		await readKeptSearchResultDetailFrame(
+			resultScope,
+			context,
+			inlineDigest,
+			last.caseId,
 		),
 	).toBeUndefined();
 

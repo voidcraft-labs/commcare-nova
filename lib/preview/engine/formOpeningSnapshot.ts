@@ -196,12 +196,11 @@ export interface FormOpeningProjection {
 	/** This exact ordered selection was opened without a full device restore. */
 	readonly boundedFlatClose?: { readonly expiresAt: number };
 	readonly parentChoices?: Readonly<Record<string, readonly string[]>>;
-	/** The cases the submission that opened this entry left on the device
-	 * (`afterSubmission`), held there until sync though a restore may omit
+	/** The cases the submissions before this entry left on the device
+	 * (`receiptRange`), held there until sync though a restore may omit
 	 * them (a case it closed). */
 	readonly submittedCaseIds?: readonly string[];
-	/** Receipt identities kept in the sealed opening for the next manual choice. */
-	readonly submittedEntryKeys?: readonly string[];
+	/** The receipts kept in the sealed opening for the next manual choice. */
 	readonly submittedReceiptRange?: DeviceReceiptRange;
 	readonly datums: Readonly<Record<string, string>>;
 	readonly resolvedEntries: Readonly<Record<string, string>>;
@@ -233,7 +232,9 @@ export interface FormOpeningProjection {
 }
 
 export const signedOpeningSchema = z.strictObject({
-	version: z.union([z.literal(1), z.literal(2)]),
+	/* Any version parses so that an opening signed in an earlier shape is
+	 * refused by its verification, which asks for the form to be reopened. */
+	version: z.number().int(),
 	content: z.string(),
 	signature: z.string().regex(/^[0-9a-f]{64}$/),
 });

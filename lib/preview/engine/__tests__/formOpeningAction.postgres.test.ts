@@ -2036,7 +2036,7 @@ async function checkRepeatedCaseBlockOrder(makeDevice: typeof androidDevice) {
 			{
 				...opening,
 				entry: testUuid("signed-repeated-order-next-entry"),
-				afterSubmission: [opening.entry],
+				receiptRange: { first: opening.entry, last: opening.entry },
 			},
 			device,
 		);
@@ -10022,7 +10022,7 @@ it.each([false, true])(
 			...bind,
 			form: review,
 			entry: testUuid("childless-signed-review"),
-			afterSubmission: [entry],
+			receiptRange: { first: entry, last: entry },
 		};
 		const carried = await readFormOpeningAction(next, device);
 		if (carried.kind !== "opening")
@@ -10180,19 +10180,12 @@ it("carries the submission into its continuing device run even when the signed e
 		"record-unavailable",
 	);
 	const afterSubmission = await readFormOpeningAction(
-		{ ...following, afterSubmission: [request.entry] },
-		device,
-	);
-	const orderedReceipt = await readFormOpeningAction(
 		{
 			...following,
 			receiptRange: { first: request.entry, last: request.entry },
 		},
 		device,
 	);
-	expect(orderedReceipt.kind).toBe("opening");
-	if (orderedReceipt.kind === "opening")
-		expect(orderedReceipt.projection.primaryCaseIds).toEqual(["training-2"]);
 	if (afterSubmission.kind !== "opening")
 		throw new Error(
 			`Could not open after the submission: ${afterSubmission.kind}`,
@@ -10210,7 +10203,7 @@ it("carries the submission into its continuing device run even when the signed e
 					{
 						...following,
 						...wrongScope,
-						afterSubmission: [request.entry],
+						receiptRange: { first: request.entry, last: request.entry },
 					},
 					device,
 				)
@@ -10228,7 +10221,10 @@ it("carries the submission into its continuing device run even when the signed e
 		expect(
 			(
 				await readFormOpeningAction(
-					{ ...following, afterSubmission: [request.entry] },
+					{
+						...following,
+						receiptRange: { first: request.entry, last: request.entry },
+					},
 					device,
 				)
 			).kind,
@@ -10240,7 +10236,7 @@ it("carries the submission into its continuing device run even when the signed e
 		{
 			...following,
 			entry: testUuid("following-entry-in-same-form"),
-			afterSubmission: [request.entry],
+			receiptRange: { first: request.entry, last: request.entry },
 		},
 		device,
 	);
@@ -10254,7 +10250,7 @@ it("carries the submission into its continuing device run even when the signed e
 			run: continuingRun,
 			entry: testUuid("linked-entry-to-the-same-form"),
 			carried: [...opened.projection.choices],
-			afterSubmission: [request.entry],
+			receiptRange: { first: request.entry, last: request.entry },
 		},
 		device,
 	);
@@ -10276,7 +10272,10 @@ it("carries the submission into its continuing device run even when the signed e
 		entry: testUuid("new-choice-after-submission"),
 	};
 	const newChoiceOpening = await readFormOpeningAction(
-		{ ...newChoice, afterSubmission: [request.entry] },
+		{
+			...newChoice,
+			receiptRange: { first: request.entry, last: request.entry },
+		},
 		device,
 	);
 	if (newChoiceOpening.kind !== "opening" || !newChoiceOpening.next)
@@ -10316,7 +10315,13 @@ it("carries the submission into its continuing device run even when the signed e
 	expect(
 		(
 			await readFormOpeningAction(
-				{ ...following, afterSubmission: [request.entry, "never-submitted"] },
+				{
+					...following,
+					receiptRange: {
+						first: request.entry,
+						last: testUuid("never-submitted"),
+					},
+				},
 				device,
 			)
 		).kind,
@@ -11675,7 +11680,7 @@ it.each([
 				const following = {
 					...request,
 					entry: testUuid("continue-after-worker-owner-change"),
-					afterSubmission: [request.entry],
+					receiptRange: { first: request.entry, last: request.entry },
 				};
 				const next = await readFormOpeningAction(following, device);
 				if (next.kind !== "opening") throw Error(JSON.stringify(next));

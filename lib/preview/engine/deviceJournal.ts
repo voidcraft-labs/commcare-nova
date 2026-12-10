@@ -7,12 +7,7 @@ export const deviceReceiptRangeSchema = z.strictObject({
 });
 export type DeviceReceiptRange = z.infer<typeof deviceReceiptRangeSchema>;
 
-export const deviceJournalSchema = z.union([
-	deviceReceiptRangeSchema.extend({ run: z.uuid() }),
-	// Saved openings prior to the ordered journal can still replay their exact entries.
-	z.strictObject({ run: z.uuid(), entries: z.array(z.uuid()).max(32) }),
-]);
-export type DeviceJournal = { readonly run: string } & (
-	| DeviceReceiptRange
-	| { readonly entries: readonly string[] }
-);
+export const deviceJournalSchema = deviceReceiptRangeSchema.extend({
+	run: z.uuid(),
+});
+export type DeviceJournal = { readonly run: string } & DeviceReceiptRange;

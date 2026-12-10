@@ -11,6 +11,7 @@ import {
 	type FormOpeningAudience,
 	type FormOpeningProjection,
 	restoreOpeningCases,
+	signedOpeningSchema,
 } from "../formOpeningSnapshot";
 import { serverPreviewDevice } from "../previewDevice";
 import {
@@ -85,14 +86,14 @@ describe("the authorized running form's immutable opening", () => {
 		}
 	});
 
-	it("opens a previously signed form and authenticates the version", async () => {
+	it("asks a form signed before the current opening shape to be reopened", async () => {
 		const { cases, lookup, ...entry } = projection;
 		const content = canonicalJsonText({
 			entry: { kind: "inline", data: entry },
 			data: { kind: "inline", data: { cases, lookup } },
 		});
 		const previous = {
-			version: 1 as const,
+			version: 1,
 			content,
 			signature: createHmac("sha256", secret)
 				.update("nova:worker-form-opening:v1\u0000")
@@ -102,16 +103,16 @@ describe("the authorized running form's immutable opening", () => {
 				.digest("hex"),
 		};
 		await expect(
-			verifyFormOpening(secret, audience, previous),
-		).resolves.toEqual(projection);
+			verifyFormOpening(secret, audience, signedOpeningSchema.parse(previous)),
+		).rejects.toThrow(/Reopen the form/);
 		const current = await signFormOpening(secret, audience, projection);
 		expect(current.version).toBe(2);
-		await expect(
-			verifyFormOpening(secret, audience, { ...current, version: 1 }),
-		).rejects.toThrow(/Reopen/);
+		await expect(verifyFormOpening(secret, audience, current)).resolves.toEqual(
+			projection,
+		);
 		await expect(
 			verifyFormOpening(secret, audience, { ...previous, version: 2 }),
-		).rejects.toThrow(/Reopen/);
+		).rejects.toThrow(/Reopen the form/);
 	});
 
 	it("keeps existing Web Apps and Android receipt scopes", () => {
