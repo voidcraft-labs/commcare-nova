@@ -11763,8 +11763,7 @@ def test_literal_itemset_row_position_is_scoped_to_retained_parity(manifest):
     from proof.checks import parity
 
     held = "questions/itemset-filter-lifting-into-predicate"
-    deferred = "questions/itemset-filter-outside-predicate"
-    assert {held, deferred}.isdisjoint(manifest.readers)
+    assert held not in manifest.readers
     source = _form(
         data="<choice/>",
         model='<instance id="items" src="jr://fixture/item-list:items"/>',
@@ -11796,7 +11795,6 @@ def test_literal_itemset_row_position_is_scoped_to_retained_parity(manifest):
         "[1]/itemset[1]/@nodeset", "[2]/itemset[1]/@nodeset", "[3]/itemset[1]/@nodeset",
         "[4]/itemset[1]/@nodeset", "[5]/itemset[1]/@nodeset",
     ]
-    assert list(parity._forms_variant_uses(found, manifest, {deferred})) == []
     other, = parity._forms_variant_uses(found, manifest, {parity.QUERIED_CHOICES})
     assert other.standing == manifest_usage.HELD
     assert [entry.id for entry in other.entries] == [parity.QUERIED_CHOICES]

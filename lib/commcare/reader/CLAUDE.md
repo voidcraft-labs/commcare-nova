@@ -1298,10 +1298,13 @@ A change that holds one removes its line.
   Management's create by its session value and never runs, or names an
   Advanced open's case, reads as a block outside Nova's shape, since Nova
   prints a create another change reaches as a block of its own
-  (`case-changed-before-create`). Only the gate reaches
-  `questions/a-change-of-a-registration-s-new-case-ahead-of-the-change-that-creates-it`,
-  on an order authored in Nova (`caseManagement/__tests__/ownCaseBeside.test.ts`
-  holds where each HQ shape reads). A gate own-case refusal `settleCaseChanges` places at no
+  (`case-changed-before-create`). Any other change of a registration's new
+  case ahead of its create is refused only by Nova's own authoring rule, on an
+  order authored in Nova (`validator/rules/caseOperations.ts::ownCaseIndependenceFindings`:
+  `CASE_WRITE_DUPLICATE_PROPERTY` reason `own-case`, `CASE_OPERATION_CLOSES_OWN_CASE`), which
+  no manifest entry names, since no source CommCare HQ holds reaches it
+  (`caseManagement/__tests__/ownCaseBeside.test.ts` holds where each HQ shape reads). A
+  gate own-case refusal `settleCaseChanges` places at no
   block, where no other finding stands, is the reader's defect `gate-refusal-unplaced`, so a
   reading never holds such a document with nothing said.
 - **A Save to Case block a runtime refuses or does not act on as written**: one finding at the

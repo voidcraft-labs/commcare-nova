@@ -3214,36 +3214,6 @@
 		"gates": []
 	},
 	{
-		"id": "questions/itemset-filter-outside-predicate",
-		"area": "questions",
-		"section": "Question types",
-		"item": "itemset filter outside Predicate",
-		"surfaceKeys": [
-			"xform:select1/itemset@nodeset",
-			"xform:select/itemset@nodeset"
-		],
-		"valueClass": "filter-outside-predicate",
-		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: typed expression model in `optionsSource.filter`",
-		"subject": "question-choices",
-		"owner": "xform",
-		"platforms": {
-			"kind": "each",
-			"cell": "RUNS / RUNS",
-			"webApps": {
-				"reading": "runs"
-			},
-			"android": {
-				"reading": "runs"
-			}
-		},
-		"emission": {
-			"cell": "`[filter]`",
-			"markers": []
-		},
-		"gates": []
-	},
-	{
 		"id": "questions/itemset-over-casedb-or-another-instance-advanced-data-source",
 		"area": "questions",
 		"section": "Question types",
@@ -4073,7 +4043,7 @@
 		"surfaceKeys": ["mug:SaveToCase"],
 		"valueClass": "own-case-change-beside-the-own-change",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: both blocks stay as written. CommCare HQ's build appends Case Management's block after every authored node (`app_manager/xform.py::XForm._create_casexml`). A worker's device applies the blocks in the form's order (Core's `CaseXmlParser`), and HQ's server keeps that order for one case's updates (`casexml/apps/case/xform.py::get_case_updates`, `order_updates`), so a device and HQ keep the same result: Case Management's value where its row is present. Both platforms walk it (`proof/formplayer/test_own_case_overlap.py`, `proof/android/test_own_case_overlap.py`: `external_id`, and `note` beside the appended update), with the variant `hq-case-management/save-to-case-external-id-beside-own`. Preview applies the blocks in that order, and the change's settings name the block whose value the case keeps (`lib/doc/casePlacements.ts::caseChangeOrderNotes`). Where the own change is a Save to Case block itself, or the block sets the case's name or owner or closes it, the reading names the form under `questions/a-savetocase-change-of-the-form-s-own-case-s-name-owner-or-close-or-beside-an-own-savetocase-block`. On a registration, a change that reaches the case ahead of its create is refused where Case Management's Basic registration creates it (`questions/savetocase-reaches-registration-case-before-managed-create`) and not yet held otherwise (`questions/a-change-of-a-registration-s-new-case-ahead-of-the-change-that-creates-it`).",
+		"dispositionCell": "**HELD**: both blocks stay as written. CommCare HQ's build appends Case Management's block after every authored node (`app_manager/xform.py::XForm._create_casexml`). A worker's device applies the blocks in the form's order (Core's `CaseXmlParser`), and HQ's server keeps that order for one case's updates (`casexml/apps/case/xform.py::get_case_updates`, `order_updates`), so a device and HQ keep the same result: Case Management's value where its row is present. Both platforms walk it (`proof/formplayer/test_own_case_overlap.py`, `proof/android/test_own_case_overlap.py`: `external_id`, and `note` beside the appended update), with the variant `hq-case-management/save-to-case-external-id-beside-own`. Preview applies the blocks in that order, and the change's settings name the block whose value the case keeps (`lib/doc/casePlacements.ts::caseChangeOrderNotes`). Where the own change is a Save to Case block itself, or the block sets the case's name or owner or closes it, the reading names the form under `questions/a-savetocase-change-of-the-form-s-own-case-s-name-owner-or-close-or-beside-an-own-savetocase-block`. On a registration, a change that reaches the case ahead of its create is refused where Case Management's Basic registration creates it (`questions/savetocase-reaches-registration-case-before-managed-create`) and otherwise refused by Nova's own authoring rule on an order authored in Nova, which no source CommCare HQ holds reaches (`validator/rules/caseOperations.ts::ownCaseIndependenceFindings`).",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -4100,33 +4070,6 @@
 		"valueClass": "own-case-change-beside-an-own-block-or-of-name-owner-or-close",
 		"disposition": "HELD-NEW",
 		"dispositionCell": "**HELD-NEW**: Nova's gate holds both blocks as written (`placement.ts::ownCaseChangesBesideOwn`). CommCare HQ's build makes no Case Management block for a menu that chooses several cases (`app_manager/xform.py::XForm._create_casexml`); a device applies the blocks in the form's order (Core's `CaseXmlParser`), and HQ's server keeps that order for one case's updates and moves only a close after them (`casexml/apps/case/xform.py::get_case_updates`, `order_updates`), so both should keep the later block's value. No walk on both platforms shows these shapes yet: a menu that chooses several cases opens on no Android device the lane drives (`proof/android/test_navigation.py`), and the name, owner and close shapes have no Android walk, so a reading names each block here (`reader/caseManagement/saveToCase.ts::SAVE_TO_CASE_CLAIMS.ownCaseBesideUnwalked`, `index.ts::settleCaseChanges`).",
-		"subject": "form-case-management",
-		"owner": "forms-and-case-management",
-		"platforms": {
-			"kind": "each",
-			"cell": "RUNS / RUNS",
-			"webApps": {
-				"reading": "runs"
-			},
-			"android": {
-				"reading": "runs"
-			}
-		},
-		"emission": {
-			"cell": "omit",
-			"markers": ["omit"]
-		},
-		"gates": []
-	},
-	{
-		"id": "questions/a-change-of-a-registration-s-new-case-ahead-of-the-change-that-creates-it",
-		"area": "questions",
-		"section": "Question types",
-		"item": "a change of the case a registration's own change creates, ahead of that create, that writes a property the own change writes (its name or owner among them) or closes the case, where the own change is a Save to Case block or an Advanced open action, where the change never runs, or where the change is not a Save to Case block",
-		"surfaceKeys": ["mug:SaveToCase"],
-		"valueClass": "registration-new-case-change-ahead-of-its-create",
-		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: two changes of the case a registration creates, the earlier ahead of the create. A device applies the blocks in the form's order (Core's `CaseXmlParser`): an update or close of a case it does not hold stops the submission (`CaseXmlParser.loadCase`), and one of a case an earlier submission made under a keyed ID runs before the create, which overwrites its type and name (`createCase` under `acceptCreateOverwrites`). HQ's server applies the create first (`casexml/apps/case/xform.py::order_updates`). Which of these happens depends on the create's case ID, and Nova keeps one write of each property of the own case and lets no other change close it (`validator/rules/caseOperations.ts::ownCaseIndependenceFindings`: `CASE_WRITE_DUPLICATE_PROPERTY` reason `own-case`, `CASE_OPERATION_CLOSES_OWN_CASE`). A Save to Case update or close ahead of Case Management's Basic registration stays refused under `questions/savetocase-reaches-registration-case-before-managed-create`. No reading reaches this row, so only the validator does, on an order authored in Nova: a block names a create of its form by the create's own case id only where the create's block comes earlier (`reader/caseManagement/saveToCase.ts::readTarget`), and a block that names an Advanced open's case by its session value, or Case Management's Basic create in a block that never runs, reads as a block outside Nova's block shape (`questions/savetocase-block-outside-nova-s-own-block-shape`), since Nova keeps a create another change reaches out of Case Management (`case-changed-before-create`); `reader/caseManagement/__tests__/ownCaseBeside.test.ts` holds where each shape reads.",
 		"subject": "form-case-management",
 		"owner": "forms-and-case-management",
 		"platforms": {
