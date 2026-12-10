@@ -2,7 +2,8 @@
 //
 // When this menu opens: the Search panel's choice of what a worker sees
 // first (`caseSearchConfig.workflow`), and, under Search first and Results
-// first, whether the menu's forms read the search (`formsReadSearch`). Every
+// first, whether the menu's forms read the search (`formsReadSearch`), and
+// under Case list first a kept one (`inactiveFormsReadSearch`). Every
 // choice is offered by where the app runs and by the gate, disabled with the
 // reason rather than withheld; a stored choice shows as it is. The patches,
 // the reasons and the words live in the pure `searchWorkflowModel.ts`.
@@ -35,6 +36,9 @@ import {
 	formsReadSearchMutations,
 	formsReadSearchOffered,
 	formsReadSearchRefusal,
+	KEPT_FORMS_READ_SEARCH_LINE,
+	keptFormsReadSearchOffered,
+	keptFormsReadSearchOffMutations,
 	SEARCH_WORKFLOW_CHOICES,
 	SEARCH_WORKFLOW_LEGEND,
 	searchWorkflowChoiceRefusal,
@@ -45,6 +49,7 @@ import {
 type OfferKey =
 	| SearchWorkflow
 	| "formsReadSearch"
+	| "keptFormsReadSearch"
 	| "searchOnClear"
 	| "resultRecordTypes";
 
@@ -100,6 +105,7 @@ export function SearchWorkflowSetting({
 	const formSource = useModule(menu?.formsFromMenu?.menuUuid ?? moduleUuid);
 	const heldAdvanced = (formSource ?? menu)?.heldKind === "advanced";
 	const formsOn = value.formsReadSearch === true;
+	const formsKept = keptFormsReadSearchOffered(current, value);
 	const searchOnClear = value.searchOnClear === true;
 	const primaryResultsOnly = value.resultRecordTypes === "primary-only";
 	const ordinarySelection = !formsOn && value.projectSearch === undefined;
@@ -114,6 +120,7 @@ export function SearchWorkflowSetting({
 				if (choice.workflow === landing) continue;
 				if (platformRefusal(choice.feature, platforms) !== undefined) continue;
 				batches[choice.workflow] = searchWorkflowMutations(
+					doc,
 					moduleUuid,
 					choice.workflow,
 					value,
@@ -132,10 +139,14 @@ export function SearchWorkflowSetting({
 				);
 			if (searchOpensOnList(current))
 				batches[defaultResultsChoice] = searchWorkflowMutations(
+					doc,
 					moduleUuid,
 					defaultResultsChoice,
 					value,
 				);
+			if (formsKept)
+				batches.keptFormsReadSearch =
+					keptFormsReadSearchOffMutations(moduleUuid);
 			batches.searchOnClear = searchOnClearMutations(
 				moduleUuid,
 				!searchOnClear,
@@ -150,6 +161,7 @@ export function SearchWorkflowSetting({
 		[
 			current,
 			defaultResultsChoice,
+			formsKept,
 			formsOn,
 			heldAdvanced,
 			landing,
@@ -165,7 +177,9 @@ export function SearchWorkflowSetting({
 
 	const choose = (workflow: SearchWorkflow) => {
 		if (workflow === current) return;
-		commitMany(searchWorkflowMutations(moduleUuid, workflow, value));
+		commitMany(
+			searchWorkflowMutations(docApi.getState(), moduleUuid, workflow, value),
+		);
 	};
 	const setFormsReadSearch = (on: boolean) => {
 		if (on === formsOn) return;
@@ -282,6 +296,24 @@ export function SearchWorkflowSetting({
 							: "Project editors can change this setting."
 					}
 				/>
+			)}
+
+			{formsKept && (
+				<div data-forms-read-search="kept">
+					<ToggleRow
+						label={FORMS_READ_SEARCH_LABEL}
+						description={KEPT_FORMS_READ_SEARCH_LINE}
+						checked
+						onChange={(on) => {
+							if (!on) commitMany(keptFormsReadSearchOffMutations(moduleUuid));
+						}}
+						disabledReason={
+							canEdit
+								? gate.keptFormsReadSearch
+								: "Project editors can change this setting."
+						}
+					/>
+				</div>
 			)}
 
 			{formsReadSearchOffered(current) && (
