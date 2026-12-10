@@ -355,8 +355,8 @@ class Proxy:
                 )
                 try:
                     if pending.control is not None:
-                        self.peer.control(pending.control, pending.name)
-                        status, headers, body = 200, (), b""
+                        answered = self.peer.control(pending.control, pending.name)
+                        status, headers, body = 200, (), answered or b""
                     else:
                         status, headers, body = self.peer.http(pending.request)
                 except BaseException as error:

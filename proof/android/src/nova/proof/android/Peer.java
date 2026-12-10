@@ -92,6 +92,25 @@ final class Peer {
     }
 
     /**
+     * How many requests of the device's HQ has answered so far, every walk's and every sign-in's, in the order
+     * the harness keeps them (proof/android/hq.py, DevicePeer.exchanges), so a step can say which of them came
+     * before and after something it did; -1 where the device has no network. The question goes on the reader's
+     * own connection, which bypasses the proxy, so asking it adds no request to the count.
+     */
+    static int sent() {
+        if (!on()) {
+            return -1;
+        }
+        String answered = control("sent", "").trim();
+        try {
+            return Integer.parseInt(answered);
+        } catch (NumberFormatException raised) {
+            throw new IllegalStateException("The harness answered the reader's question of how many requests HQ"
+                    + " has answered with " + answered + ", which is no count.", raised);
+        }
+    }
+
+    /**
      * Core's random source (MathUtils.getRand, which every id an app's logic or the device draws comes from:
      * uuid(), a new case's id, a form's instance id) replaced by one seeded from {@code name}, as the Core and
      * Formplayer runners seed it: what the device sends HQ (a form's instance id, the cases it makes) is then the
@@ -112,10 +131,10 @@ final class Peer {
     }
 
     /**
-     * Tells the harness something of the reader's own ({@code what}, with {@code name}); an answer other than 200
-     * raises, since the harness refuses only what the reader asked wrongly.
+     * Tells the harness something of the reader's own ({@code what}, with {@code name}) and returns what it
+     * answered; an answer other than 200 raises, since the harness refuses only what the reader asked wrongly.
      */
-    private static void control(String what, String name) {
+    private static String control(String what, String name) {
         try {
             InetSocketAddress peer = address();
             URL url = new URL("http", peer.getHostString(), peer.getPort(), CONTROL + what + "?name="
@@ -138,6 +157,7 @@ final class Peer {
                 throw new IllegalStateException("The harness answered the reader's " + what + " with " + status
                         + ": " + new String(body.toByteArray(), StandardCharsets.UTF_8));
             }
+            return new String(body.toByteArray(), StandardCharsets.UTF_8);
         } catch (java.io.IOException raised) {
             throw new IllegalStateException("The reader could not reach the harness for " + what + ".", raised);
         }

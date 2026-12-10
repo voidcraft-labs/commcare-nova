@@ -154,7 +154,15 @@ final class Queries {
             ModernHttpRequesterMock.setRequestPayloads(new String[]{"jr://archive/" + root + "/"
                     + results.getName()});
         }
+        // How many requests HQ had answered the device just before the worker pressed Search and just after, so a
+        // test can tell a search the press sent from one the screen, or a probe of it above, sent before.
+        if (Device.served()) {
+            query.put("hqAnsweredBeforePress", Peer.sent());
+        }
         press(activity);
+        if (Device.served()) {
+            query.put("hqAnsweredAfterPress", Peer.sent());
+        }
         ShadowActivity shadow = Shadows.shadowOf(activity);
         query.put("finishing", activity.isFinishing());
         query.put("resultCode", shadow.getResultCode());

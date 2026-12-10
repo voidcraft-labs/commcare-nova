@@ -42,9 +42,14 @@ finds.
   (``proof.observe.casedata.document_case_database``), as Formplayer's tests
   of them do. Each list-first menu opens on the worker's own cases, and the
   device's record of what it asked HQ (``observe.app``'s ``hq``) holds no
-  search in the walk that reaches the list and at least one in the walk that
-  presses Search. Android's search screen never runs a query's default search
-  itself: ``QueryRequestActivity`` sends a query only from its Search button
+  search in the walk that reaches the list and none outside the two walks
+  that press Search. In each of those, the screen records how many requests
+  HQ had answered the device just before the press and just after it
+  (``Queries.java``, ``Peer.sent``), and the walk's one search falls between
+  the two: none before the press (the screen opening, or a probe of it), one
+  sent by the press, and the screen finishing with ``RESULT_OK``.
+  Android's search screen never runs a query's default search itself:
+  ``QueryRequestActivity`` sends a query only from its Search button
   (``QueryRequestUiController.kt``, ``makeQueryRequest``), and nothing in the
   app reads ``RemoteQuerySessionManager.doDefaultSearch``.
 
@@ -53,7 +58,9 @@ finds one), a hidden field a device draws, a tile ordered by its names (the
 default), two exports that differ (each assertion holds on both), a tile
 cell drawn at an alignment Preview does not draw, and a list-first menu that
 searches before the worker asks (a query screen on the way to the list, a
-search HQ answers for the list, or a query screen that closes itself).
+search HQ answers for the list or for a sign-in, a search sent when the
+query screen opens, two searches for one press, or a query screen that
+closes itself or finishes without its result).
 """
 
 from __future__ import annotations
@@ -67,6 +74,8 @@ import pytest
 pytestmark = pytest.mark.reader("android")
 
 LIST = "EntitySelectActivity"
+# Android's Activity.RESULT_OK, which QueryRequestActivity hands back once HQ's answer is read (processSuccess).
+RESULT_OK = -1
 FUZZY = ("asInstalled", "fuzzyOn", "fuzzyOff")
 
 
@@ -239,10 +248,14 @@ def test_list_first_waits_for_search_on_android_with_either_default_results_pref
     android_walk_evidence(observed)
     for label, held in observed.items():
         walks = held["answer"]["walks"]
+        exchanges = held["hq"]
         searched = {}
-        for exchange in held["hq"]:
+        for exchange in exchanges:
             if exchange["url_name"] in SEARCHES:
                 searched.setdefault(exchange["walk"], []).append(exchange["url"])
+        presses = {f"{menu}/@action:0" for menu in ("m0", "m1")}
+        # No walk but the two that press Search sent one: not the walks to the lists, nor a sign-in at the base.
+        assert set(searched) <= presses, (label, searched)
         for menu in ("m0", "m1"):
             browse = walks[menu]["steps"]
             assert browse[-1]["screen"] == LIST, (label, menu, browse)
@@ -252,11 +265,24 @@ def test_list_first_waits_for_search_on_android_with_either_default_results_pref
             assert shown == patients, (label, menu, shown)
             assert menu not in searched, (label, menu, searched.get(menu))
             pressed = f"{menu}/@action:0"
-            query = next(step["query"] for step in walks[pressed]["steps"] if step["screen"] == "QueryRequestActivity")
+            [query] = [step["query"] for step in walks[pressed]["steps"] if step["screen"] == "QueryRequestActivity"]
             assert query["finishingBeforePress"] is False, (label, menu, query)
             assert query["opened"] and "patient_name" in query["prompts"], (label, menu, query)
-            # Pressing Search sends it: the same record that holds no search for the list holds this one.
-            assert query["finishing"] and searched.get(pressed), (label, menu, query, searched)
+            # Where the press falls among the requests HQ answered the device (Queries.java, Peer.sent): every
+            # search of the walk is placed before or after it, so a search the screen sent when it opened, or a
+            # probe of it sent, is told from the one the press sent.
+            before, after = query["hqAnsweredBeforePress"], query["hqAnsweredAfterPress"]
+            assert 0 <= before <= after <= len(exchanges), (label, menu, before, after, len(exchanges))
+            placed = [
+                (index, exchange["url"])
+                for index, exchange in enumerate(exchanges)
+                if exchange["walk"] == pressed and exchange["url_name"] in SEARCHES
+            ]
+            assert [url for index, url in placed if index < before] == [], (label, menu, before, placed)
+            assert len([url for index, url in placed if before <= index < after]) == 1, (label, menu, before, after, placed)
+            assert len(placed) == 1, (label, menu, before, after, placed)
+            # HQ's answer reached the screen, which handed its result back as a search that found cases does.
+            assert query["finishing"] and query["resultCode"] == RESULT_OK, (label, menu, query)
 
 
 # The first rule's values, set by hand so its order is the reverse of the names'.
