@@ -24,6 +24,13 @@ Action and asserts the chat DOCKS on the returned canonical survey starter
   server→browser log forwarding can't trip the error guard. `next start` is not a
   supported runner for `output: "standalone"`. Costs ~2 min of build; don't
   "speed it up" by reverting to dev.
+- **The managed server keeps idle sockets for a whole test's budget.** Playwright's
+  `request` and `page.request` reuse a kept-alive socket and, unlike a browser, do not
+  resend a read that meets the server's idle close: with Node's default (5 s plus a 1 s
+  buffer) a read about six seconds after the previous answer was reset (`socket hang
+  up`, ECONNRESET) before any answer. `smokeWebServerEnv` sets `KEEP_ALIVE_TIMEOUT` to
+  the test timeout, so no test's call can meet that close. Do not answer such a reset
+  with a retry wrapper; a reset under that setting is the server's own.
 - **Production Host hardening stays active in smoke.** The managed server receives
   `NOVA_ALLOW_LOCALHOST_HOSTS=1`; `proxy.ts` honors it only for loopback Host spellings,
   so the production artifact remains reachable at `localhost:3000` without making an

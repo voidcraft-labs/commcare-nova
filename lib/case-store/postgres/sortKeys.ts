@@ -96,7 +96,7 @@ function compileCaseMapping(
  * Every term but the blanks term takes the key's direction. The value is
  * the hidden column `alias` of the filtered read (`sortedBy`), so each row
  * the list holds computes it once for all of the terms, which read it from
- * the query around that read.
+ * a query around that read (`termsOver`).
  */
 function compileSortKey(
 	key: SortKey,
@@ -106,7 +106,8 @@ function compileSortKey(
 ): {
 	/** The value, as a column of the filtered read. */
 	readonly column: AliasedRawBuilder<unknown, string>;
-	readonly terms: SortTerm[];
+	/** The terms, reading the column from the rows aliased `rows`. */
+	readonly termsOver: (rows: string) => SortTerm[];
 } {
 	const context = key.showOwner
 		? { ...exprCtx, showColumnOwnerName: true }
@@ -134,36 +135,32 @@ function compileSortKey(
 			? compileCaseDistance(rawValue, exprCtx.bindings.viewerLocation)
 			: rawValue;
 	const column = sql<unknown>`(${computed})`.as(alias);
-	const value = sortedColumn(alias);
-	const blanks = {
-		expression: sql<unknown>`((${value}) is null or (${value})::text = '')`,
-		direction: key.blanks === "first" ? ("desc" as const) : ("asc" as const),
-	};
 	const comparator =
 		key.kind === "expression" || key.kind === "distance"
 			? key.comparator
 			: "text";
-	if (comparator === "text") {
-		return {
-			column,
-			terms: [
+	const termsOver = (rows: string): SortTerm[] => {
+		const value = sql.ref(`${rows}.${alias}`);
+		const blanks = {
+			expression: sql<unknown>`((${value}) is null or (${value})::text = '')`,
+			direction: key.blanks === "first" ? ("desc" as const) : ("asc" as const),
+		};
+		if (comparator === "text")
+			return [
 				blanks,
 				{
 					expression: sql<unknown>`lower(coalesce((${value})::text, '') collate "pg_c_utf8") collate "C"`,
 					direction: key.direction,
 				},
-			],
-		};
-	}
-	return {
-		column,
-		terms: [
+			];
+		return [
 			blanks,
 			...coreSortNumber(value, comparator, exprCtx.bindings.viewerTimeZone).map(
 				(expression) => ({ expression, direction: key.direction }),
 			),
-		],
+		];
 	};
+	return { column, termsOver };
 }
 
 /** One `ORDER BY` term over the sorted rows, with its direction. */
@@ -174,63 +171,70 @@ export interface SortTerm {
 
 /**
  * A list's order, in two halves. `columns` are hidden columns the caller
- * selects on its fully filtered read: each sort key's value, and `leading`
- * where a datum's own order comes ahead of the sort. Postgres computes a
- * select-list column only for a row every join and filter kept, so a value
- * is never computed for a held case, a case the restore leaves out, or a
- * list that holds no case. The caller selects from that read under
- * `SORTED_ROWS` with `OFFSET 0` on it, which keeps Postgres from merging the
- * two levels, and orders by `terms`, which read the columns there; each
- * value is computed once for all of its key's terms. `aliases` names the
+ * selects on its fully filtered read: each sort key's value, with `leading`
+ * values ahead of the sort (a datum's own order) and `trailing` ones after it
+ * (the tie-breaks that make the order total), each ascending. Postgres
+ * computes a select-list column only for a row every join and filter kept,
+ * so a value that reads the row (or a stable function such as `today()`) is
+ * never computed for a held case, a case the restore leaves out, or a list
+ * that holds no case. A value Postgres folds while it plans the statement
+ * (one built only from literals and bound inputs under immutable operators)
+ * is computed then, whatever rows the list holds, so such a value that fails
+ * fails every read of the list, empty or not. The caller selects from that
+ * read under `SORTED_ROWS` with `OFFSET 0` on it, which keeps Postgres from
+ * merging the two levels, and orders by `terms`, which read the columns
+ * there; each value is computed once for all of its key's terms.
+ * `termsOver` gives the same terms over the columns as a query around the
+ * sorted rows reads them, which a page orders by again once its display
+ * columns are computed (`store.ts::readCasePage`). `aliases` names the
  * columns, for the caller to strip from each row.
  */
 export function sortedBy(
 	sort: readonly SortKey[],
 	exprCtx: ExpressionCompileContext,
 	caseType: string,
-	leading?: AliasableExpression<unknown>,
+	order: {
+		readonly leading?: readonly AliasableExpression<unknown>[];
+		readonly trailing?: readonly AliasableExpression<unknown>[];
+	} = {},
 ): {
 	readonly columns: AliasedRawBuilder<unknown, string>[];
 	readonly terms: SortTerm[];
+	readonly termsOver: (rows: string) => SortTerm[];
 	readonly aliases: string[];
 } {
 	const columns: AliasedRawBuilder<unknown, string>[] = [];
-	const terms: SortTerm[] = [];
-	if (leading !== undefined) {
-		columns.push(sql<unknown>`(${leading})`.as(LEADING_ORDER_ALIAS));
-		terms.push({
-			expression: sortedColumn(LEADING_ORDER_ALIAS),
-			direction: "asc",
+	const keys: ((rows: string) => SortTerm[])[] = [];
+	const aliases: string[] = [];
+	const ascending = (
+		values: readonly AliasableExpression<unknown>[] | undefined,
+		position: string,
+	) =>
+		values?.forEach((value, index) => {
+			const alias = `${ORDER_VALUE_ALIAS}_${position}_${index}`;
+			columns.push(sql<unknown>`(${value})`.as(alias));
+			aliases.push(alias);
+			keys.push((rows) => [
+				{ expression: sql.ref(`${rows}.${alias}`), direction: "asc" },
+			]);
 		});
-	}
+	ascending(order.leading, "leading");
 	sort.forEach((key, index) => {
-		const compiled = compileSortKey(
-			key,
-			exprCtx,
-			caseType,
-			`${SORT_VALUE_ALIAS}_${index}`,
-		);
+		const alias = `${SORT_VALUE_ALIAS}_${index}`;
+		const compiled = compileSortKey(key, exprCtx, caseType, alias);
 		columns.push(compiled.column);
-		terms.push(...compiled.terms);
+		aliases.push(alias);
+		keys.push(compiled.termsOver);
 	});
-	return {
-		columns,
-		terms,
-		aliases: [
-			...(leading === undefined ? [] : [LEADING_ORDER_ALIAS]),
-			...sort.map((_, index) => `${SORT_VALUE_ALIAS}_${index}`),
-		],
-	};
+	ascending(order.trailing, "trailing");
+	const termsOver = (rows: string) => keys.flatMap((terms) => terms(rows));
+	return { columns, terms: termsOver(SORTED_ROWS), termsOver, aliases };
 }
 
 /** The filtered read, as the query that orders it selects from it. */
 export const SORTED_ROWS = "__nova_sorted_rows";
 
-function sortedColumn(alias: string): RawBuilder<unknown> {
-	return sql.ref(`${SORTED_ROWS}.${alias}`);
-}
-
 /** A sort key's value column: private to the read, like the window columns. */
 const SORT_VALUE_ALIAS = "__nova_sort_value";
-/** The order a datum gives its rows ahead of the sort. */
-const LEADING_ORDER_ALIAS = "__nova_leading_order";
+/** An order value ahead of the sort or after it. */
+const ORDER_VALUE_ALIAS = "__nova_order_value";
