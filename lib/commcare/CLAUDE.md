@@ -1198,8 +1198,11 @@ selects several cases, `previous` in a menu whose forms read the search, `parent
 with no parent, `module` in a menu that shows its forms above, `parentMenu`
 under one). A static destination through the shared first menu requires a compatible
 selection in the submitting entry. Android keeps that datum when the worker
-steps back, so another reachable command must consume it with the same type
-and multiplicity. Web Apps rebuilds the chosen command path and starts Home fresh. The SA only
+steps back, and the next command that reads its ID takes it whatever type it
+lists (held on both platforms). Web Apps rebuilds the chosen command path and
+starts Home fresh, so a destination that asks for that ID as another number of
+cases is refused there; only a list that chooses several cases sets a number,
+and no Android runs one. The SA only
 sets `post_submit` when overriding the default.
 
 ### Ordinary nested menus
@@ -2807,7 +2810,7 @@ witnessed by `proof/android/test_navigation.py`), which Preview plays as the
 phone's home screen (`lib/session/store.ts::previewEntryPointVisit`).
 `EntryPointProjection.homeFrame` is that carry (the endpoint frame itself
 with inline search, which claims nothing), and it gives each menu reading that
-case under the same id, type and count its `firstMenuConsumers` for
+case under the same id and count its `firstMenuConsumers` for
 Preview's Android launch. The first-menu rules and the reader read
 `firstMenuFrame` instead, the workflow frame, which leads with a selection
 only where the destination opens with the first menu's shared case.
@@ -3056,7 +3059,7 @@ For a source-backed menu, the emitted command identifies the route menu and the 
 
 ### First-menu Previous frames
 
-The reader binds `previous_screen` to the form’s explicit Previous choice wherever the form’s menu offers it. The frame projector uses the actual ordered entries to distinguish a commandless Home frame from a form command that still needs a selection. For Android, the projected Home frame includes each other form and browse command that reads the same selected datum and record type. A shared datum that an unrelated command uses for a different record type raises a placed finding.
+The reader binds `previous_screen` to the form’s explicit Previous choice wherever the form’s menu offers it. The frame projector uses the actual ordered entries to distinguish a commandless Home frame from a form command that still needs a selection. For Android, the projected Home frame includes each other form and browse command that reads the same selected datum ID with the same count, whatever record type it lists. A destination that reads the shared datum as another number of cases raises a placed finding; only a list that chooses several cases sets a number, so that is met on Web Apps alone.
 
 HQ’s `function_datum_endpoints` stores computed datum names on each source form independently of `session_endpoint_id`. `availableEntryCaseCreations` joins the actual frame’s function datums to the case operations whose XForms use them. An exposed creation becomes one scalar argument and a bound stack datum on that form’s endpoint. It contributes no claim request. Source order and repeated choices survive an HQ read and publish. HQ tests membership as it walks the frame, so a repeated choice still yields one argument. The reader places a finding when a purported supply has no unique case creation on its frame.
 

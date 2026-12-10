@@ -3,6 +3,7 @@ import type { CaseType } from "@/lib/domain";
 import { normalizeCaseScalarTextValue } from "@/lib/domain/caseScalarText";
 import { schemaForDataType } from "@/lib/domain/expression/jsonSchema";
 import type { CaseReading } from "@/lib/domain/expression/temporalType";
+import { readOnce } from "./bindOnce";
 import { JAVA_TRIMMED_CHARACTERS } from "./coreSortNumber";
 
 /** Core trims the restored type. HQ's index and the delivered results keep
@@ -141,11 +142,16 @@ export function restoredPropertyText(
 }
 
 /** A lexical calendar day. A retained value that cannot name one never
- * participates in a date comparison or aborts the rest of the query. */
-export function compileStoredDate(text: Expression<unknown>) {
-	return sql<Date | null>`case
-		when (${text}) ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
-			and pg_input_is_valid(${text}, 'date')
-		then (${text})::date
-	end`;
+ * participates in a date comparison or aborts the rest of the query. The
+ * text is read once (`readOnce`): every path tests its shape first. */
+export function compileStoredDate(text: AliasableExpression<unknown>) {
+	return readOnce(
+		"stored_date_text",
+		text,
+		(stored) => sql<Date | null>`case
+		when (${stored}) ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+			and pg_input_is_valid(${stored}, 'date')
+		then (${stored})::date
+	end`,
+	);
 }

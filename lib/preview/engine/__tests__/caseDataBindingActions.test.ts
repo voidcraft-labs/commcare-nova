@@ -4129,6 +4129,54 @@ describe("resetSampleCasesAction", () => {
 });
 
 describe("loadCaseDataAction session projection", () => {
+	/* Details read their dates in the worker's zone, the Android
+	 * projections included. A zone the server cannot read answers with the
+	 * zone before anything is read, never a read in UTC. */
+	it("answers Details in a time zone the server cannot read with that zone, before reading", async () => {
+		const { getSession } = await import("@/lib/auth-utils");
+		const { withProjectContext } = await import("@/lib/case-store");
+		const { log } = await import("@/lib/logger");
+		vi.mocked(getSession).mockResolvedValueOnce({
+			user: { id: OWNER_A },
+			session: { id: "preview-session" },
+		} as unknown as Awaited<ReturnType<typeof getSession>>);
+		const stubStore = {
+			...actionStore(),
+			query: appCaseQuery([
+				{
+					...buildSyntheticRow({ name: "Alice" }),
+					case_id: ALICE_CASE_ID,
+					calculated: {},
+				},
+			]),
+			applySubmission: vi.fn(),
+		} satisfies CaseStore;
+		vi.mocked(withProjectContext).mockResolvedValueOnce(stubStore);
+		const reported = vi.spyOn(log, "error");
+		try {
+			const { loadCaseDataAction } = await import("../caseDataBinding");
+			expect(
+				await loadCaseDataAction(
+					APP_ID,
+					"patient",
+					ALICE_CASE_ID,
+					0,
+					undefined,
+					[PATIENT_CASE_TYPE],
+					"Nowhere/Land",
+				),
+			).toEqual({
+				kind: "error",
+				message: unreadableViewerTimeZoneMessage("Nowhere/Land"),
+				timeZone: "Nowhere/Land",
+			});
+			expect(stubStore.query).not.toHaveBeenCalled();
+			expect(reported).not.toHaveBeenCalled();
+		} finally {
+			reported.mockRestore();
+		}
+	});
+
 	it("threads authenticated session bindings into a Details calculated projection", async () => {
 		const { getSession } = await import("@/lib/auth-utils");
 		const { withProjectContext } = await import("@/lib/case-store");

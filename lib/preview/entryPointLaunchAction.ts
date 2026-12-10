@@ -2,7 +2,11 @@
 
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { buildCaseTypeMap, CaseNotFoundError } from "@/lib/case-store";
+import {
+	buildCaseTypeMap,
+	CaseNotFoundError,
+	ViewerTimeZoneUnreadableError,
+} from "@/lib/case-store";
 import { getCaseStoreDatabase } from "@/lib/case-store/postgres/connection";
 import {
 	beginEndpointCaseArguments,
@@ -14,6 +18,7 @@ import {
 } from "@/lib/case-store/postgres/previewCaseSelections";
 import { CaseSearchUnavailableError } from "@/lib/case-store/searchRequest";
 import { workerLookupSchemas } from "@/lib/case-store/sql/compileLookup";
+import { resolveViewerTimeZone } from "@/lib/case-store/sql/viewerTimeZone";
 import {
 	AppAccessError,
 	resolveAuthorizedAppSnapshot,
@@ -42,6 +47,7 @@ import {
 	uuidSchema,
 } from "@/lib/domain";
 import { CASE_SELECTION_MAXIMUM } from "@/lib/domain/caseSelectionLimits";
+import { unreadableViewerTimeZoneMessage } from "@/lib/domain/deviceTimeZone";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { parentCaseConstraint } from "./caseSelectionNavigation";
@@ -273,6 +279,10 @@ export async function launchEntryPointAction(input: {
 		...(claimCaseIds && { claimCaseIds }),
 	});
 	try {
+		/* The worker's zone, read once for every date this launch reads: an
+		 * id Preview cannot read refuses the launch with what to change
+		 * (`ViewerTimeZoneUnreadableError`), never reading in UTC. */
+		const viewerZone = resolveViewerTimeZone(args.viewerTimeZone);
 		const context = await resolveAuthorizedPreviewContext({
 			appId: args.appId,
 			personaUuid: args.personaUuid,
@@ -550,7 +560,7 @@ export async function launchEntryPointAction(input: {
 				launch: ready.launch,
 				database: rebuildDatabase,
 				lookupBundle,
-				timeZone: args.viewerTimeZone ?? "UTC",
+				timeZone: viewerZone,
 				consider: (row) =>
 					!fixturesBySelection.has(entrySelectionKey(row)) &&
 					(!only || entrySelectionKey(row) === entrySelectionKey(only)),
@@ -700,7 +710,7 @@ export async function launchEntryPointAction(input: {
 									rules,
 									[],
 									new Map(),
-									args.viewerTimeZone ?? "UTC",
+									viewerZone,
 								),
 								chosenCaseIds: step.chosenCaseIds,
 							},
@@ -756,7 +766,7 @@ export async function launchEntryPointAction(input: {
 							rowsByTable: new Map(),
 						},
 						language,
-						timeZone: args.viewerTimeZone ?? "UTC",
+						timeZone: viewerZone,
 						caseTypeSchemas: schemas,
 						restoreScope: context.restoreScope,
 						selections: before,
@@ -1009,6 +1019,14 @@ export async function launchEntryPointAction(input: {
 			error instanceof SearchInputValuesError
 		)
 			return { kind: "refused", message: error.message, claimCaseIds };
+		// A time zone the server cannot read: the dates the launch reads would
+		// be read in some other zone, so the worker is told which zone.
+		if (error instanceof ViewerTimeZoneUnreadableError)
+			return {
+				kind: "refused",
+				message: unreadableViewerTimeZoneMessage(error.reported),
+				claimCaseIds,
+			};
 		const dataRefusal = serverPreviewDataRefusalOf(error);
 		if (dataRefusal)
 			return { kind: "refused", message: dataRefusal.message, claimCaseIds };

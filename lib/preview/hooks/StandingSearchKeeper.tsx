@@ -28,6 +28,7 @@ import {
 	usePreviewDevice,
 	usePreviewMenuCaseSelections,
 	usePreviewPersonaUuid,
+	usePreviewSessionId,
 } from "@/lib/session/hooks";
 import {
 	type StandingSearchRunAgain,
@@ -209,6 +210,9 @@ function StandingSearchRunAgainJob({
 	) => void;
 }) {
 	const device = usePreviewDevice();
+	/* The Preview run a Details frame kept beside the new response belongs
+	 * to, as the Results list keeps one. */
+	const previewRun = usePreviewSessionId();
 	/* One job per search, response and document (its key): it runs once,
 	 * with the inputs it mounted with. */
 	const [request] = useState(() => {
@@ -229,6 +233,7 @@ function StandingSearchRunAgainJob({
 					...(run.automatic && { defaultSearch: true }),
 					...(parentCase !== undefined && { parentCase }),
 					searchSubmission: run.submission,
+					previewRun,
 					viewerTimeZone: viewerTimeZone(),
 					...(persona !== undefined && { personaUuid: persona }),
 					device: withNavigationWidth(device),
@@ -259,6 +264,9 @@ function StandingSearchRunAgainJob({
 						document: result.resultDocument,
 						resultReceipt: result.resultReceipt,
 						matchCount: result.matchCount,
+						...(result.resultDetailReceipt !== undefined && {
+							resultDetailReceipt: result.resultDetailReceipt,
+						}),
 					}),
 				);
 			},

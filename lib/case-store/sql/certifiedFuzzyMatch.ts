@@ -1,4 +1,5 @@
 import { type Expression, type RawBuilder, sql } from "kysely";
+import { bindOnce, readOnce } from "./bindOnce";
 import { caseLeafJsonText } from "./restoredCaseText";
 
 // CommCare HQ's similar-match search (`apps/es/case_search.py::
@@ -84,17 +85,18 @@ export interface FuzzyScope {
 }
 
 /** Count the exact distinct terms in the local corpus that HQ's fuzzy
- * term can expand to. No other Project's rows can contribute. */
-export function fuzzyTermsWithinReach(needle: Text, scope: FuzzyScope) {
-	const term = fuzzyTerm(needle);
+ * term of `needle` can expand to. No other Project's rows can contribute.
+ * The term is computed once, in the count's own one-row projection. */
+function fuzzyTermsWithinReach(needle: Text, scope: FuzzyScope) {
 	return sql<number>`(select count(distinct vocabulary_token)
-		from cases as vocabulary_case
+		from (select ${fuzzyTerm(needle)} as value offset 0) as corpus_term
+		cross join cases as vocabulary_case
 		cross join lateral unnest(${indexedValues("vocabulary_case")}) as vocabulary_value(value)
 		cross join lateral unnest(${indexTokens(sql.ref("vocabulary_value.value"))}) as vocabulary_tokens(vocabulary_token)
 		where vocabulary_case.app_id = ${scope.appId}
 			and vocabulary_case.project_id = ${scope.projectId}
 			and vocabulary_value.value is not null
-			and ${withinReach(sql.ref("vocabulary_token"), term)})`;
+			and ${withinReach(sql.ref("vocabulary_token"), sql.ref("corpus_term.value"))})`;
 }
 
 /** A local-only Preview has one known indexed corpus for its simulated
@@ -111,27 +113,45 @@ function usesLocalSearchVocabulary(scope: FuzzyScope) {
 }
 
 /** HQ's similar match of one stored value against one query: true or false
- * where the rows decide it, null where only the project space's index can. */
+ * where the rows decide it, null where only the project space's index can.
+ * The query and the stored value are each read once, the query first, as
+ * every path reads both; the stored tokens once where the value is not
+ * blank, and the fuzzy term once where no exact token decides (`readOnce`).
+ * The count of the corpus's terms within reach reads `corpusNeedle`, the
+ * query as the caller wrote it before binding it: a query that reads no row
+ * then keeps that count to one evaluation per query, where a reference to a
+ * binding inside the row's test would run it for every row. */
 export function certifiedFuzzyMatch(
 	property: Text,
 	needle: Text,
 	scope: FuzzyScope,
 	analysedNeedle: Text = needle,
+	corpusNeedle: Text = needle,
 ): RawBuilder<boolean | null> {
-	const value = sql`(${property})::text`;
-	const query = sql`(${needle})::text`;
-	const stored = indexTokens(value);
-	const asked = indexTokens(analysedNeedle);
-	const term = fuzzyTerm(query);
-	const reach = sql<boolean>`exists(select 1 from unnest(${stored}) as stored_token
+	return readOnce("fuzzy_query", sql`(${needle})::text`, (query) =>
+		readOnce("fuzzy_value", sql`(${property})::text`, (value) => {
+			const asked = indexTokens(
+				analysedNeedle === needle ? query : analysedNeedle,
+			);
+			const decided = bindOnce("fuzzy_stored", indexTokens(value), (stored) => {
+				const undecided = bindOnce("fuzzy_term", fuzzyTerm(query), (term) => {
+					const reach = sql<boolean>`exists(select 1 from unnest(${stored}) as stored_token
 		where ${withinReach(sql.ref("stored_token"), term)})`;
-	return sql<boolean | null>`case
-		when coalesce(${query}, '') = '' then coalesce(${value}, '') = ''
-		when coalesce(${value}, '') = '' then false
-		when ${stored} && ${asked} then true
+					return sql<boolean | null>`case
 		when char_length(${term}) > 257 or not ${reach} then false
 		when ${term} = any(${stored}) then true
 		when not ${usesLocalSearchVocabulary(scope)} then null
-		when ${fuzzyTermsWithinReach(query, scope)} <= ${FUZZY_MAX_EXPANSIONS} then true
+		when ${fuzzyTermsWithinReach(corpusNeedle, scope)} <= ${FUZZY_MAX_EXPANSIONS} then true
 		else null end`;
+				});
+				return sql<
+					boolean | null
+				>`case when ${stored} && ${asked} then true else ${undecided} end`;
+			});
+			return sql<boolean | null>`case
+		when coalesce(${query}, '') = '' then coalesce(${value}, '') = ''
+		when coalesce(${value}, '') = '' then false
+		else ${decided} end`;
+		}),
+	);
 }

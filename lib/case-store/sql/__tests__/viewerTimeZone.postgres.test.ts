@@ -169,15 +169,13 @@ describe("the worker's time zone in SQL", () => {
 		},
 	);
 
-	// A filter compiles `format-date` over a stored date and time to a large
-	// expression, so each zone filters once: west of UTC on the winter
-	// instant, whose day there is the day before, and otherwise on the
-	// summer one, a day ahead east of UTC (and `CET`'s daylight hour). Read
-	// as UTC, with the wrong sign, or as a fixed abbreviation, the filter
-	// finds no case.
+	// Each zone filters on the instant whose day there tells zones apart:
+	// west of UTC the winter instant, whose day there is the day before, and
+	// otherwise the summer one, a day ahead east of UTC (and `CET`'s daylight
+	// hour). Read as UTC, with the wrong sign, or as a fixed abbreviation, the
+	// filter finds no case.
 	test.for(MATRIX)(
 		"filters a case list by its day in %s as Preview reads it",
-		{ timeout: 30_000 },
 		async ([zone, winter], { db }) => {
 			const ids = {
 				[WINTER]: "30000000-0000-0000-0000-0000000000c1",

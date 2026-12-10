@@ -813,12 +813,7 @@ it("writes no frame whose case ahead of its first command another command reads 
 						written.ctx,
 						frame.children,
 					).values(),
-				].filter((row) =>
-					frame.externalForm ||
-					written.emitted.appSettings.runsOnlyOn === "web-apps"
-						? row.destinationConflict
-						: row.conflict,
-				);
+				].filter((row) => row.destinationConflict);
 				expect(
 					conflicts,
 					`${frame.what} leads with a case another command reads otherwise`,

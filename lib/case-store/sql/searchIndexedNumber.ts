@@ -1,4 +1,5 @@
 import { type Expression, sql } from "kysely";
+import { bindOnce, readOnce } from "./bindOnce";
 
 // HQ's property `.numeric` multifield is an Elasticsearch double with
 // ignore_malformed (`es/mappings/case_search_mapping.py`), which reads a
@@ -17,7 +18,7 @@ const JAVA_NUMBER = `^[+-]?(?:${DECIMAL_MANTISSA}|0[xX]${HEX_MANTISSA}[pP][+-]?[
 /** PostgreSQL rejects a finite literal when strtod rounds it to zero. Java
  * indexes that zero. A spelling that overflows instead has no numeric index.
  * The approximate exponent only distinguishes those two extreme cases. */
-function underflowsDouble(spelling: Expression<string>) {
+function underflowsDouble(spelling: Expression<unknown>) {
 	const signed = sql<string>`ltrim(${spelling}, '+-')`;
 	const hexadecimal = sql<boolean>`lower(left(${signed}, 2)) = '0x'`;
 	const significand = sql<string>`case when ${hexadecimal}
@@ -40,32 +41,46 @@ function underflowsDouble(spelling: Expression<string>) {
 }
 
 /** Lucene orders signed zeroes separately, so preserve the second key
- * when PostgreSQL's double comparison treats them as equal. */
+ * when PostgreSQL's double comparison treats them as equal. The number is
+ * read once (`readOnce`): every path reads it in the null test. */
 export function searchNumberOrder(
 	number: Expression<number>,
 	negativeZero?: Expression<boolean>,
 ) {
-	const value = sql<number>`(${number})::double precision`;
-	const negative =
-		negativeZero ?? sql<boolean>`get_byte(float8send(${value}), 0) >= 128`;
-	return sql<number[]>`case when ${value} is not null then array[
+	return readOnce("search_number", number, (read) => {
+		const value = sql<number>`(${read})::double precision`;
+		const negative =
+			negativeZero ?? sql<boolean>`get_byte(float8send(${value}), 0) >= 128`;
+		return sql<number[]>`case when ${value} is not null then array[
 		${value}, case when ${value} = 0 and ${negative} then -1 else 0 end
 	] end`;
+	});
 }
 
+/** The trimmed text is read once, and its spelling without a type suffix
+ * once, only where the text is a number (`bindOnce`). */
 export function indexedSearchNumber(value: Expression<unknown>) {
-	const trimmed = sql<string>`btrim((${value})::text, ${JAVA_DOUBLE_TRIM})`;
-	const numeric = sql<boolean>`${trimmed} collate "C" ~ ${JAVA_NUMBER}`;
-	const spelling = sql<string>`regexp_replace(${trimmed}, '[dDfF]$', '')`;
-	const valid = sql<boolean>`pg_input_is_valid(${spelling}, 'double precision')`;
-	const zero = sql<number>`case when left(${spelling}, 1) = '-'
+	const order = bindOnce(
+		"search_number_text",
+		sql<string>`btrim((${value})::text, ${JAVA_DOUBLE_TRIM})`,
+		(trimmed) => {
+			const numeric = sql<boolean>`${trimmed} collate "C" ~ ${JAVA_NUMBER}`;
+			const parsed = bindOnce(
+				"search_number_spelling",
+				sql<string>`regexp_replace(${trimmed}, '[dDfF]$', '')`,
+				(spelling) => {
+					const valid = sql<boolean>`pg_input_is_valid(${spelling}, 'double precision')`;
+					const zero = sql<number>`case when left(${spelling}, 1) = '-'
 		then '-0'::double precision else 0::double precision end`;
-	const number = sql<number>`case when ${numeric} then case
+					return sql<number>`case
 		when ${valid} then (${spelling})::double precision
-		when ${underflowsDouble(spelling)} then ${zero} end end`;
+		when ${underflowsDouble(spelling)} then ${zero} end`;
+				},
+			);
+			const number = sql<number>`case when ${numeric} then ${parsed} end`;
+			return searchNumberOrder(number, sql<boolean>`left(${trimmed}, 1) = '-'`);
+		},
+	);
 	const uncertain = sql<boolean>`false`;
-	return {
-		order: searchNumberOrder(number, sql<boolean>`left(${trimmed}, 1) = '-'`),
-		uncertain,
-	};
+	return { order, uncertain };
 }

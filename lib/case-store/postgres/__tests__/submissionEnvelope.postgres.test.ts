@@ -70,6 +70,7 @@ import {
 	CaptureSubmissionRejectedError,
 	CasePropertiesValidationError,
 	SubmissionRejectedError,
+	ViewerTimeZoneUnreadableError,
 } from "../../errors";
 import { HeuristicCaseGenerator } from "../../sample/heuristic";
 import {
@@ -8763,6 +8764,38 @@ describe("a date and time saved to a case", () => {
 			expect(row?.properties.seen_on).toBe(stored);
 		},
 	);
+
+	/* The day depends on the worker's zone. A zone the server cannot read
+	 * refuses the submission (`ViewerTimeZoneUnreadableError`, which Preview
+	 * tells the worker about) and saves nothing, never the day in UTC. */
+	it("refuses to save a day in a time zone the server cannot read", async () => {
+		const store = makeStore();
+		await seedSessionPatient(store);
+		await expect(
+			submit(store, {
+				appId: APP_ID,
+				ordinary: followupOrdinary(),
+				operations: {
+					...ownProgram(
+						"followup",
+						[
+							ownOp({
+								writes: [
+									{ property: "seen_on", value: term(formField(SEEN_FIELD)) },
+								],
+							}),
+						],
+						{ formFields: [["seen-at-field", "2026-01-03T07:30:00.000Z"]] },
+					),
+					formFieldTypes: new Map([[SEEN_FIELD, "datetime"]]),
+					viewerTimeZone: "Nowhere/Land",
+				},
+			}),
+		).rejects.toBeInstanceOf(ViewerTimeZoneUnreadableError);
+		expect(
+			(await patientRow(store, SESSION_CASE_ID))?.properties,
+		).not.toHaveProperty("seen_on");
+	});
 
 	it("saves the signed opening's parent day beside the loaded case's instant", async () => {
 		const store = makeStore();

@@ -146,6 +146,24 @@ export function lookupReadsEarlierCompanionResults(
 	});
 }
 
+/** Whether a companion's arguments read the Search's results
+ * (`instance('results')`): the list that offers it keeps the response its
+ * Search returned, which the arguments read as Android reads the response
+ * its step got (`CaseListScreen`'s `companionResults`). */
+export function lookupArgumentsReadSearchResults(
+	lookup: CaseListDeviceLookup,
+): boolean {
+	return lookup.extras.some((extra) => {
+		if (!("formula" in extra)) return false;
+		let reads = false;
+		walkExpressionNodes(extra.formula, (node) => {
+			if (node.kind === "cases" && node.source === "search-results")
+				reads = true;
+		});
+		return reads;
+	});
+}
+
 export function androidCompanionListFrameTexts(
 	moduleUuid: string,
 	personaUuid: string | undefined,

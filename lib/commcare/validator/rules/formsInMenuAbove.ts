@@ -30,9 +30,13 @@ import { routeContainsForm } from "@/lib/domain/listedForms";
  * (`workflow.py::WorkflowHelper.get_frame_children`, `_root_module_datums`),
  * and CommCare keeps that case on the first menu when a worker steps back
  * (`CommCareSession.syncState`, `getFirstMissingDatum`), for the next form
- * that asks for a case under the same datum ID. A compatible selection is
- * carried. A command needing a different type or multiplicity receives a
- * placed finding. A static module return also needs the submitting entry
+ * that asks for a case under the same datum ID, whatever type it lists: such
+ * a route is held on both platforms. A destination that asks for that ID as
+ * another number of cases receives a placed finding. Only a list that
+ * chooses several cases sets a number, and no Android runs one
+ * (`platforms.ts`'s `several-cases`), so the destination is judged as Web
+ * Apps meets it wherever the app runs
+ * (`previousTaskProjection.ts::homeSelectionConsumers`). A static module return also needs the submitting entry
  * to supply the datum (`menu-opens-with-first-menu-case`). The
  * pickers, the default and this rule read one answer.
  */
@@ -281,11 +285,7 @@ function frameFirstMenuCase(
 		aboveModuleUuid: aboveModuleOf(doc, target.moduleUuid),
 		conflict: [
 			...homeSelectionConsumers(doc, projection.ctx, children).values(),
-		].some((row) =>
-			doc.appSettings?.runsOnlyOn === "web-apps"
-				? row.destinationConflict
-				: row.conflict,
-		),
+		].some((row) => row.destinationConflict),
 	};
 }
 
@@ -349,12 +349,7 @@ export function entryPointSharesFirstMenuCase(
 	}
 	if (!frameLeadsWithSelection(frame)) return undefined;
 	return [...homeSelectionConsumers(doc, projection.ctx, frame).values()].some(
-		(row) =>
-			// An external form launch ends on submit or exit on Android.
-			// Only its destination consumes this frame before the session ends.
-			target.kind === "form" || doc.appSettings?.runsOnlyOn === "web-apps"
-				? row.destinationConflict
-				: row.conflict,
+		(row) => row.destinationConflict,
 	)
 		? { aboveModuleUuid: aboveModuleOf(doc, target.moduleUuid) }
 		: undefined;
@@ -434,9 +429,7 @@ export function caseListReturnFirstMenuCase(
 	if (roots.length === 0) return undefined;
 	const conflict = roots.some(
 		([datum, row]) =>
-			(doc.appSettings?.runsOnlyOn === "web-apps"
-				? row.destinationConflict
-				: row.conflict) ||
+			row.destinationConflict ||
 			(datum.caseType !== host.caseType &&
 				sourceOfFrameSelection(submitting, datum) === undefined),
 	);
