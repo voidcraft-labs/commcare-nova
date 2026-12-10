@@ -63,6 +63,13 @@
  *   editor makes, whose subcase the reading holds no operation for, and a
  *   carried value or a condition that reads the subcase's session value. The
  *   same link with no subcase reads under the empty-target entry.
+ * - an automatic link that carries no create, from a follow-up to a follow-up
+ *   of another type: HQ's frame reads the follow-up's own case in place of
+ *   the destination's, so Web Apps lists the destination's cases and Android
+ *   opens the destination on the follow-up's case; the reading refuses it
+ *   under `automatic-form-link-reading-the-form-s-own-case-of-another-type`,
+ *   and the same link from a survey, whose session holds no such case, under
+ *   the empty-target entry.
  *
  * None reaches the entry. The plausible failure: a trigger that does, which
  * a reading would raise with wording about a blocker the menu does not have.
@@ -97,6 +104,8 @@ const EMPTY_TARGET =
 	"forms-and-case-writes/form-links-datums-that-leave-the-target-s-case-id-empty";
 const NEVER_CREATED =
 	"forms-and-case-writes/form-link-reading-a-several-case-form-s-subcase-no-case-is-created-under";
+const OTHER_TYPE =
+	"forms-and-case-writes/automatic-form-link-reading-the-form-s-own-case-of-another-type";
 
 type Json = Record<string, unknown>;
 
@@ -268,11 +277,13 @@ function photoApp(
 }
 
 /** `photoApp`, with Notes' follow-up Read beside where `notes`: a menu of a
- *  third case type, no case of which Visit makes. */
+ *  third case type, no case of which Visit makes; Visit's case changes are
+ *  `operations` of its photo create where given. */
 function photoAppWith(
 	visit: "followup" | "survey",
 	child: boolean,
 	notes: boolean,
+	operations: (create: CaseOperation) => CaseOperation[] = (create) => [create],
 ): BlueprintDoc {
 	const create: CaseOperation = {
 		uuid: testUuid("ordinary-menu-photo"),
@@ -348,7 +359,7 @@ function photoAppWith(
 		(built) => {
 			built.forms[VISIT] = {
 				...built.forms[VISIT],
-				caseOperations: [create],
+				caseOperations: operations(create),
 			} as never;
 		},
 	);
@@ -639,15 +650,34 @@ describe("an ordinary menu Nova's emission would write advanced", () => {
 		).toEqual([[UNHANDED, "form", 0, 0]]);
 	}, 180_000);
 
-	// The links beside a carrying one are read on, so a link that leaves its
-	// destination's case empty (Read's `note` matches nothing Visit's session
-	// holds) is named in the same account.
-	it("names another link's own finding beside a carrying link", async () => {
+	// Read's `note` matches nothing Visit opens or creates, and HQ's frame
+	// reads Visit's own `case_id`, the patient, in its place: Web Apps lists
+	// notes and Android opens Read on the patient
+	// (`proof/formplayer/test_form_link_unhanded_create.py`, `another-type`),
+	// so the link reads under its own entry, never the empty-target one, whose
+	// sentence says the next form opens with no case.
+	it("refuses an automatic link to a follow-up of another type under its own entry", async () => {
 		expect(
 			await photoLinkFindings((to) => [automaticTo(to(2), "true()")], {
 				notes: true,
 			}),
-		).toEqual([[EMPTY_TARGET, "form", 0, 0]]);
+		).toEqual([[OTHER_TYPE, "form", 0, 0]]);
+	}, 180_000);
+
+	// The same link from a survey, whose session holds no `case_id`: both
+	// platforms stop on it once the survey is sent, the empty-target entry's
+	// own cause.
+	it("keeps the same link from a survey under the empty-target entry", async () => {
+		const found = await photoLinkFindings(
+			(to) => [automaticTo(to(2), "true()")],
+			{ notes: true, visit: "survey" },
+		);
+		expect(found).toEqual([[EMPTY_TARGET, "form", 0, 0]]);
+	}, 180_000);
+
+	// The links beside a carrying one are read on, each named in the same
+	// account.
+	it("names another link's own finding beside a carrying link", async () => {
 		expect(
 			await photoLinkFindings(
 				(to) => [automaticTo(to(1), "true()"), automaticTo(to(2), "true()")],
@@ -655,7 +685,7 @@ describe("an ordinary menu Nova's emission would write advanced", () => {
 			),
 		).toEqual([
 			[UNHANDED, "form", 0, 0],
-			[EMPTY_TARGET, "form", 0, 0],
+			[OTHER_TYPE, "form", 0, 0],
 		]);
 	}, 180_000);
 
@@ -935,6 +965,21 @@ function severalHouseholds(change: (app: Json) => void) {
 // carried value or a condition that reads the same session value reads it
 // the same way, and the commit gate refuses each
 // (`FORM_LINK_NEEDS_NEW_CASE_DATUM`), so none reads to a document.
+// The app CommCare HQ's editor makes and the walks follow: Households' first
+// follow-up, which makes no case, linked automatically to Members' follow-up.
+// HQ's frame reads the follow-up's own `case_id`, the household
+// (`proof/formplayer/test_form_link_unhanded_create.py`, `another-type`;
+// `proof/android/test_form_link_unhanded_create.py`).
+describe("an automatic link HQ made from a follow-up to a follow-up of another type", () => {
+	it("reads under the entry for a link that reads the form's own case of another type", async () => {
+		const found = await retainedFindings(manualLink(1, "true()"));
+		expect(found.map(([code]) => code)).not.toContain(KIND);
+		expect(found.filter(([, , m, f]) => m === 0 && f === 1)).toEqual([
+			[OTHER_TYPE, "form", 0, 1],
+		]);
+	}, 180_000);
+});
+
 describe("a link of a several-case form HQ made that reads its subcase", () => {
 	it("reads the base with several households and no link with no finding at the follow-up", async () => {
 		const found = await retainedFindings(severalHouseholds(() => {}));
@@ -953,6 +998,100 @@ describe("a link of a several-case form HQ made that reads its subcase", () => {
 			expect(found.filter(([, , m, f]) => m === 0 && f === 2)).toEqual([
 				[NEVER_CREATED, "form", 0, 2],
 			]);
+		},
+		180_000,
+	);
+});
+
+// A follow-up that makes a photo both by Save to Case and by Case Management,
+// linked automatically to Look: HQ's entry gives the Case Management subcase
+// alone a session value (`case_id_new_photo_0`,
+// `entries.py::get_new_case_id_datums_meta`), so HQ's link fills Look's
+// `case_id` from the subcase (`workflow.py::_find_best_match`). The reading
+// holds the link, and Nova's link carries the same subcase: Nova writes it
+// back as HQ's one subcase and leaves the Save to Case create in its block, so
+// HQ's build of what Nova writes opens Look on the subcase as it does today.
+// The plausible failure: a reading that carries the Save to Case create,
+// which Nova would then move to a subcase, opening Look on the other photo.
+describe("a follow-up with a Save to Case create and a subcase of one type, linked automatically", () => {
+	it.each([
+		["the Save to Case create first", true],
+		["the subcase first", false],
+	] as const)(
+		"carries the subcase HQ's link fills the destination from, %s",
+		async (_order, stcFirst) => {
+			const doc = photoAppWith("followup", true, false, (stc) => {
+				const { placement: _, ...rest } = stc as CaseOperation & {
+					placement?: unknown;
+				};
+				const managed = {
+					...rest,
+					uuid: testUuid("ordinary-menu-photo-managed"),
+					id: "photo_managed",
+				} as CaseOperation;
+				return stcFirst ? [stc, managed] : [managed, stc];
+			});
+			const linked = (modules: Json[]) => {
+				const visit = form({ modules }, 0, 0);
+				visit.post_form_workflow = "form";
+				visit.form_links = [
+					automaticTo(
+						{
+							form_id: form({ modules }, 1, 0).unique_id,
+							form_module_id: menu({ modules }, 1).unique_id,
+						},
+						"true()",
+					),
+				];
+				return modules;
+			};
+			const body = exportedBody(doc, { modules: linked });
+			const source = form(body as Json, 0, 0);
+			const saveToCase = (app: Json) =>
+				Object.values(app._attachments as Record<string, string>).map(
+					(xml) => xml.split('vellum:role="SaveToCase"').length - 1,
+				);
+			// HQ holds one subcase and the Save to Case create beside it.
+			expect(
+				((source.actions as Json).subcases as Json[]).map(
+					(one) => one.case_type,
+				),
+			).toEqual(["photo"]);
+			const outcome = readHqApp(
+				await inputFor(body, {
+					resolver: matchingResolver(
+						"app-1",
+						externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
+					),
+					held: heldAppOf(doc),
+				}),
+			);
+			if (outcome.kind !== "read")
+				throw new Error(
+					`Expected a reading, found ${JSON.stringify(placed(outcome.findings))}.`,
+				);
+			const read = outcome.draft.doc;
+			const operations = read.forms[VISIT]?.caseOperations ?? [];
+			const carried = [...carriedCreates(read, VISIT).keys()].map(
+				(uuid) => operations.find((one) => one.uuid === uuid)?.placement,
+			);
+			expect(carried).toEqual([{ kind: "basic", slot: "subcase", index: 0 }]);
+			// What Nova writes back holds the same one subcase, the Save to Case
+			// create in its block and the same link, so HQ's frame is today's.
+			const again = exportedBody(read);
+			const written = form(again as Json, 0, 0);
+			expect((written.actions as Json).subcases).toEqual(
+				(source.actions as Json).subcases,
+			);
+			expect(saveToCase(again as Json)).toEqual(saveToCase(body as Json));
+			const target = (links: unknown) =>
+				(links as Json[]).map(({ xpath, form_id, form_module_id, datums }) => ({
+					xpath,
+					form_id,
+					form_module_id,
+					datums,
+				}));
+			expect(target(written.form_links)).toEqual(target(source.form_links));
 		},
 		180_000,
 	);

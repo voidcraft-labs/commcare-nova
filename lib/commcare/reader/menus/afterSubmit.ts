@@ -8,6 +8,8 @@
  * expression stage binds what is left.
  */
 
+import type { Element } from "domhandler";
+import { isTag } from "domhandler";
 import {
 	type BlueprintDoc,
 	type CaseOperation,
@@ -52,7 +54,9 @@ import {
 } from "../../formLinkProjection";
 import { formChoosesCase } from "../../hq/entryFacts";
 import { entryPlanContext, runFormRules } from "../../validator/rules/form";
+import { linksSharingFirstMenuCase } from "../../validator/rules/formsInMenuAbove";
 import { rethrowWorkStop } from "../../workMeter";
+import { attributeNamespace, VELLUM_NS } from "../../xmlNamespaces";
 import type { FormSyntax } from "../../xpath/formSyntax";
 import { w } from "../../xpath/wire/builders";
 import { caseById } from "../../xpath/wire/rowScope";
@@ -257,6 +261,10 @@ const AFTER_SUBMIT = {
 	),
 	subcaseNeverCreated: refuse(
 		`${F}/form-link-reading-a-several-case-form-s-subcase-no-case-is-created-under`,
+		"schema:Form.form_links",
+	),
+	otherTypeOpened: refuse(
+		`${F}/automatic-form-link-reading-the-form-s-own-case-of-another-type`,
 		"schema:Form.form_links",
 	),
 } as const;
@@ -1228,9 +1236,9 @@ function readOtherwiseAndLinks(
  * Each unhanded link's finding, once per entry, at the form. The empty-target
  * refusal is recorded at the form's links too, where the lane's check of its
  * class judges them (`proof/checks/manifest_value_classes.py::
- * target_case_id_left_empty`); the two not-yet entries read the link's target
- * beside the link, which no class of a not-yet entry may, so the lane judges
- * them by their witness rows and no record stands there for them.
+ * target_case_id_left_empty`); the three not-yet entries read the link's
+ * target beside the link, which no class of a not-yet entry may, so the lane
+ * judges them by their witness rows and no record stands there for them.
  */
 function placeUnhanded(
 	ctx: ReadContext,
@@ -1248,6 +1256,8 @@ function placeUnhanded(
 		ctx.accounting.finding(AFTER_SUBMIT.createNotHandedOn, form.place);
 	if (kinds.has("never-created"))
 		ctx.accounting.finding(AFTER_SUBMIT.subcaseNeverCreated, form.place);
+	if (kinds.has("another-type"))
+		ctx.accounting.finding(AFTER_SUBMIT.otherTypeOpened, form.place);
 }
 
 /** Where a form's links stand in the app's JSON, where a refusal of them is recorded. */
@@ -1507,9 +1517,10 @@ export function settleAfterSubmit(ctx: ReadContext, form: DraftForm): void {
 /**
  * How HQ's link hands on a case Nova's link would carry: `names-another`
  * and `absent` for a create HQ's ordinary form gives no session value,
- * `never-created` for a several-case form's subcase.
+ * `never-created` for a several-case form's subcase. `another-type` is the
+ * same frame as `names-another` where the link carries no create at all.
  */
-type Unhanded = "names-another" | "absent" | "never-created";
+type Unhanded = "names-another" | "absent" | "never-created" | "another-type";
 
 /**
  * The links of an ordinary form that, in Nova, would carry a case the form
@@ -1542,6 +1553,16 @@ type Unhanded = "names-another" | "absent" | "never-created";
  *   stops at the destination's case list; Android runs no such form). A
  *   carried value or condition that reads that value is placed as its
  *   expression is read (`expressions/findings.ts`, `severalCaseSubcaseDatums`).
+ * - An automatic link that carries no create, in a form whose list chooses
+ *   one case, whose destination's case matches nothing the form opens or
+ *   creates, where the form's session holds a value of the destination's
+ *   own name of another case type (`readsAnotherType`): HQ's frame reads that
+ *   value as it does for `names-another`, so Web Apps stops at the
+ *   destination's case list and Android opens the destination on that case
+ *   (`another-type`, `proof/formplayer/test_form_link_unhanded_create.py`,
+ *   `proof/android/test_form_link_unhanded_create.py`). Where the session
+ *   holds no such value, the link is the empty-target entry's, which
+ *   `settleAfterSubmit` places.
  */
 function unhandedLinks(
 	doc: BlueprintDoc,
@@ -1593,6 +1614,18 @@ function unhandedLinks(
 					fillsFromSubcase(alone, form.uuid, entry.link.uuid, valued)
 				)
 					found.set(entry.link.uuid, "never-created");
+				else if (
+					!several &&
+					entry.link.datums === undefined &&
+					readsAnotherType(
+						alone,
+						form.uuid,
+						moduleUuid,
+						entry.link.uuid,
+						hqCreatedTypes(form, moduleCaseType),
+					)
+				)
+					found.set(entry.link.uuid, "another-type");
 				continue;
 			}
 			// HQ's link fills a destination's case of type T from the form's
@@ -1647,6 +1680,110 @@ function fillsFromSubcase(
 				datum.caseType !== undefined && (valued.get(datum.caseType) ?? 0) > 0,
 		) === true
 	);
+}
+
+/**
+ * Whether one automatic link's destination chooses a case Nova's projection
+ * leaves unmatched, every such case of a type the form creates nowhere, in
+ * Nova's reading or as HQ holds the form (`hqCreated`, undefined where the
+ * form's XForm is not read), and the form's own session holds a value under
+ * each one's name, which HQ's frame then reads
+ * (`workflow.py::_get_datums_matched_to_source` yields the unmatched datum,
+ * `WorkflowDatumMeta.to_stack_datum` writes the session's value of its own
+ * id). That value is of another case type, as a value of the destination's
+ * type would have matched (`_find_best_match`). A link
+ * whose frame opens with the first menu's shared case is that rule's
+ * (`linksSharingFirstMenuCase`), as the commit gate decides it.
+ */
+function readsAnotherType(
+	alone: BlueprintDoc,
+	formUuid: Uuid,
+	moduleUuid: Uuid,
+	linkUuid: Uuid,
+	hqCreated: ReadonlySet<string> | undefined,
+): boolean {
+	if (hqCreated === undefined) return false;
+	if (
+		linksSharingFirstMenuCase(alone, formUuid).some(
+			(one) => one.entry.link.uuid === linkUuid,
+		)
+	)
+		return false;
+	const source = alone.forms[formUuid];
+	const moduleCaseType = alone.modules[moduleUuid]?.caseType;
+	const created = new Set(
+		(source?.caseOperations ?? []).flatMap((one) =>
+			one.action === "create"
+				? [one.caseType]
+				: one.action === "own" && source?.type === "registration"
+					? [moduleCaseType]
+					: [],
+		),
+	);
+	const basic = formLinkProjectionContext(alone, { moduleKinds: "basic" });
+	const link = projectAfterSubmit(alone, basic, formUuid)?.links.find(
+		(one) => one.uuid === linkUuid,
+	);
+	if (link === undefined || link.unmatched.length === 0) return false;
+	const held = new Set(
+		entryFrameDatums(alone, basic, moduleUuid, formUuid).map((one) => one.id),
+	);
+	return link.unmatched.every(
+		(datum) =>
+			held.has(datum.id) &&
+			(datum.caseType === undefined ||
+				(!created.has(datum.caseType) && !hqCreated.has(datum.caseType))),
+	);
+}
+
+/**
+ * Every case type an ordinary form creates as HQ holds it, wherever it
+ * creates it: its `open_case` where it is active on a form that requires no
+ * case, each Case Management subcase, in a repeat or not, and each Save to
+ * Case block that holds a `create`, by its `vellum:case_type`. Undefined
+ * where the form's XForm is not read.
+ */
+function hqCreatedTypes(
+	form: DraftForm,
+	moduleCaseType: string | undefined,
+): ReadonlySet<string> | undefined {
+	const xform = form.xform;
+	if (xform === null || xform === undefined) return undefined;
+	const types = new Set<string>();
+	const add = (type: unknown) => {
+		if (typeof type === "string" && type !== "") types.add(type);
+	};
+	const actions = form.json.peek("actions");
+	if (isJsonObject(actions)) {
+		const open = actions.open_case;
+		if (
+			(form.json.peek("requires") ?? "none") === "none" &&
+			isJsonObject(open) &&
+			isJsonObject(open.condition) &&
+			(open.condition.type === "if" || open.condition.type === "always")
+		)
+			add(moduleCaseType);
+		for (const subcase of objectMembers(actions.subcases) ?? [])
+			add(subcase.case_type);
+	}
+	const local = (name: string) => name.slice(name.indexOf(":") + 1);
+	const tags = (element: Element) => element.children.filter(isTag);
+	for (const block of xform.saveToCaseBlocks) {
+		const creates = tags(block.element).some(
+			(child) =>
+				local(child.name) === "case" &&
+				tags(child).some((part) => local(part.name) === "create"),
+		);
+		if (!creates) continue;
+		const scope = xform.parsed.scope(block.element);
+		for (const [name, value] of Object.entries(block.element.attribs))
+			if (
+				local(name) === "case_type" &&
+				attributeNamespace(name, scope) === VELLUM_NS
+			)
+				add(value);
+	}
+	return types;
 }
 
 /**

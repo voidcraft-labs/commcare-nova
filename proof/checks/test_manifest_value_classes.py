@@ -3449,8 +3449,17 @@ def _settings_and_forms():
                 "schema:Form.form_links",
                 "/modules/0/forms/0/form_links",
             ),
-            # A follow-up of another type: its session's case_id fills the datum's place, no create of its type.
-            refused("app", automatic("case", "household"), "schema:Form.form_links", "/modules/0/forms/0/form_links"),
+            # A follow-up of another type that creates no patient: its session's case_id, the household, fills the
+            # datum's place, so Web Apps lists patients and Android opens the destination on the household
+            # (``automatic-form-link-reading-the-form-s-own-case-of-another-type``), not this entry's empty case.
+            accepted("app", automatic("case", "household"), "schema:Form.form_links", "/modules/0/forms/0/form_links"),
+            # The same follow-up making a patient in a repeat, which HQ gives no session value, is no such link.
+            refused(
+                "app",
+                automatic("case", "household", subcases=[_subcase(case_type="patient", repeat_context="/data/rep")]),
+                "schema:Form.form_links",
+                "/modules/0/forms/0/form_links",
+            ),
             # Matched by type to the follow-up's own case, and the place of a Save to Case create's own entry.
             accepted("app", automatic("case"), "schema:Form.form_links", "/modules/0/forms/0/form_links"),
             accepted(

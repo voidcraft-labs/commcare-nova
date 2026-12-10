@@ -1585,6 +1585,22 @@ def _linked_subcase_of_a_several_case_follow_up(authoring, app_id):
     _linked_to_the_members_follow_up(authoring, app_id, menu=0, form=2)
 
 
+def _linked_follow_up_of_another_type(authoring, app_id):
+    """hq-case-management's first "Households" follow-up, which makes no case, with an automatic link to the "Members"
+    follow-up. Nothing the follow-up opens or creates is a ``member``, so HQ's build matches the destination's
+    ``case_id`` to nothing and writes it as the session's own ``case_id``, the household
+    (``workflow.py::_get_datums_matched_to_source``, ``WorkflowDatumMeta.to_stack_datum``)."""
+    _linked_to_the_members_follow_up(authoring, app_id, menu=0, form=1)
+
+
+def linked_follow_up_of_another_type(authoring, app_id):
+    """hq-case-management's first "Households" follow-up links automatically to the "Members" follow-up and creates
+    no member: HQ's link reads the household the form opened on in the member's place, so Web Apps lists the members
+    and Android opens the members' follow-up on the household (``proof/formplayer/test_form_link_unhanded_create.py``,
+    ``proof/android/test_form_link_unhanded_create.py``, ``another-type``)."""
+    _linked_follow_up_of_another_type(authoring, app_id)
+
+
 def linked_member_from_a_follow_up(authoring, app_id):
     """hq-case-management's first "Households" follow-up creates a ``member`` by Save to Case and links
     automatically to the "Members" follow-up: HQ's link hands the member on to nothing and reads the household the
