@@ -14,6 +14,10 @@
  * results-detail entry. Each read is named once: the slot's own finding of the
  * unknown instance folds into the read's entry, whether that entry refuses
  * the read or does not hold it yet (`expressions/index.ts::withRefusingInstanceUse`).
+ * In the case list filter of a menu whose search is not inline, Nova's print
+ * substitutes the read's unanswered reading, so the filter levels at no print
+ * of the source: that finding is the read's too, while the same filter with a
+ * value in place of the read reads clean.
  * The plausible failures: a slot outside the search
  * details reported as a read of the results detail, which says the workers
  * run it there, and a slot HQ copies into the results detail (a tab's
@@ -78,6 +82,19 @@ async function readWith(change: (app: AppJson) => void) {
 }
 
 describe("a Search answer read outside an inline search", () => {
+	it("reads the same case list filter with a value in place of the read clean", async () => {
+		const input = laneInputOf(retainedBase("hq-search"));
+		const body = input.source.body;
+		if (body === undefined) throw new Error("The base holds its app source.");
+		const app = JSON.parse(body) as AppJson;
+		app.modules[0].case_details.short.filter = "village = 'north'";
+		const reading = await readForLane({
+			...input,
+			source: { ...input.source, body: JSON.stringify(app) },
+		});
+		expect(reading.kind).toBe("read");
+	}, 180_000);
+
 	it.each([
 		[
 			"a calculated sort",
@@ -132,7 +149,7 @@ describe("a Search answer read outside an inline search", () => {
 				app.modules[0].case_details.short.filter = `village = ${READ}`;
 			},
 			BEFORE,
-			false,
+			true,
 		],
 		[
 			"the case list filter of a menu that offers no search",

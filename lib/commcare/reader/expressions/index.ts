@@ -809,6 +809,21 @@ function withRefusingInstanceUse(
 		if (use !== undefined)
 			return { ...resolution, entryId: use.entryId, key: use.key };
 	}
+	// A slot both workers stop at for its Search answer read (a walked
+	// refusal) that also fails to level: Nova's print substitutes the read's
+	// unanswered reading in a slot read before any search
+	// (`caseList.ts::projectCaseListFilter`), which is the only rewrite that
+	// difference reaches, so the read owns that finding too.
+	if (resolution.reason === "rewrites:filter-identities-dropped") {
+		const walked = uses.find(
+			(one) =>
+				one.key === "instance-scheme:search-input" &&
+				SLOT_OWNING_SEARCH_READS.has(one.entryId),
+		);
+		return walked === undefined
+			? resolution
+			: { ...resolution, entryId: walked.entryId, key: walked.key };
+	}
 	if (resolution.reason !== "parse:unknown-search-input") return resolution;
 	const index = inventoryIndex();
 	const refusing = (entryId: string) =>
