@@ -79,6 +79,8 @@ OTHER = _capital("n")
         ("(x)and y", "x and y"),
         ("(a)/b and (c)", "(a)/b and c"),
         ("f(a) and (b)", "f(a) and b"),
+        ("x and ('é')", "x and 'é'"),
+        ("('é' = \"ü\") and (y)", "'é' = \"ü\" and y"),
     ],
 )
 def test_parentheses_core_reads_as_no_difference_are_left_out(text, left):
@@ -98,6 +100,7 @@ def test_parentheses_core_reads_as_no_difference_are_left_out(text, left):
         "-(a) and b",
         "f((a))",
         "x and (é)",
+        "(x) and é = 'é'",
     ],
 )
 def test_every_other_text_is_left_as_it_stands(text):

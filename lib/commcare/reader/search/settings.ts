@@ -43,7 +43,11 @@ import {
 } from "../../suite/case-search/requestOrder";
 import { normalizeSpace } from "../../suite/wire";
 import { rethrowWorkStop } from "../../workMeter";
-import { type FormSyntax, formSyntaxKey } from "../../xpath/formSyntax";
+import {
+	type FormSyntax,
+	formSyntaxKey,
+	visitSyntax,
+} from "../../xpath/formSyntax";
 import { w } from "../../xpath/wire/builders";
 import { withCandidate } from "../candidate";
 import {
@@ -2135,13 +2139,23 @@ const CHECK_WHITESPACE: ReadonlySet<string> = new Set([
  * parenthesized expression as the expression it holds (commcare-core `Parser.parseParens`,
  * `ASTNodeAbstractExpr.build`) and evaluates an `and` chain's conjuncts in order to one Boolean
  * however they are grouped (`XPathBoolExpr.evalRaw`), so the check means what it meant.
- * A text holding a character outside ASCII is left as it stands, as the rule's lexer leaves one.
+ * A text holding a character outside ASCII other than inside a string literal is left as it
+ * stands, as the rule's lexer leaves one (`proof/rules/_xpath.py::spans`, which reads a string
+ * literal's characters unread and every other character as ASCII alone).
  */
 export function withoutGrouping(text: string): string {
-	for (let index = 0; index < text.length; index++)
-		if (text.charCodeAt(index) > 0x7f) return text;
 	const read = readFormSyntax(text);
 	if (!read.ok || !read.node) return text;
+	const literals: [number, number][] = [];
+	visitSyntax(read.node, (node) => {
+		if (node.kind === "string") literals.push([node.from, node.to]);
+	});
+	for (let index = 0; index < text.length; index++)
+		if (
+			text.charCodeAt(index) > 0x7f &&
+			!literals.some(([from, to]) => from <= index && index < to)
+		)
+			return text;
 	const removed: {
 		readonly from: number;
 		readonly to: number;

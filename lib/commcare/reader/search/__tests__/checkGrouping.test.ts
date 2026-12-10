@@ -9,8 +9,9 @@
  * publish differs from it by that grouping, so a text the reader ungroups otherwise than the rule
  * would be a respelling nothing records. The plausible failures: a group holding an `or` left out
  * (`(a or b) and c` is not `a or b and c`), a function's or a path's parentheses taken for a group,
- * two tokens joined where a cut stood between them, and a text the rule's lexer leaves (a letter
- * outside ASCII) ungrouped.
+ * two tokens joined where a cut stood between them, a text the rule's lexer leaves (a letter
+ * outside ASCII outside a string literal) ungrouped, and a text it reads (such a letter inside a
+ * string literal) left grouped.
  */
 import { describe, expect, it } from "vitest";
 import { withoutGrouping } from "../settings";
@@ -39,6 +40,8 @@ describe("the grouping a Search check holds that Core reads as no difference", (
 		["(x)and y", "x and y"],
 		["(a)/b and (c)", "(a)/b and c"],
 		["f(a) and (b)", "f(a) and b"],
+		["x and ('é')", "x and 'é'"],
+		["('é' = \"ü\") and (y)", "'é' = \"ü\" and y"],
 	])("leaves out the grouping of %s", (text, left) => {
 		expect(withoutGrouping(text)).toBe(left);
 	});
@@ -54,6 +57,7 @@ describe("the grouping a Search check holds that Core reads as no difference", (
 		["-(a) and b"],
 		["f((a))"],
 		["x and (é)"],
+		["(x) and é = 'é'"],
 	])("leaves %s as it stands", (text) => {
 		expect(withoutGrouping(text)).toBe(text);
 	});
