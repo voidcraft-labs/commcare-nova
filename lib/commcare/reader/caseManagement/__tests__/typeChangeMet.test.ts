@@ -848,10 +848,42 @@ describe("a change of a case that may hold several types, beyond the met types",
 		},
 	);
 
-	// Where its other type declares the property nowhere, a condition-chosen
-	// create's write declares it there as it does on its own type
-	// (`effectiveCaseTypes`), so the two hold it alike: the gate admits it and
-	// names nothing, as it did before text beside a number was held.
+	// Its own type declaring the property a number and its other text holds
+	// the same way: the number may be on either type.
+	it.each(choosers)(
+		"holds a text write of a create whose type %s chooses, where its own type declares the property a number and the other text, and names it not yet",
+		async (_, create) => {
+			const doc = app([create], {}, { data_type: "int" });
+			expect(findings(doc)).toEqual([]);
+			expect(
+				runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).map(({ code }) => code),
+			).toEqual([]);
+			expect(unlike(doc)).toEqual([CREATE]);
+			expect(await notYet(doc)).toEqual([UNLIKE]);
+		},
+	);
+
+	// Text beside a number is held for a condition-chosen create only where
+	// the document declares the property on both types
+	// (`validateCreateTypeChoice`, `everyTypeDeclares`): its own type's
+	// number beside a type that declares the property nowhere stays refused,
+	// as it was before text beside a number was held, although the effective
+	// catalog gives that type the write's own text.
+	it("still refuses a text write of a create whose type a condition chooses, where its own type declares the property a number and the other declares it nowhere", () => {
+		const doc = app([choosing], null, { data_type: "int" });
+		expect(findings(doc).map(({ code }) => code)).toEqual([
+			"CASE_OPERATION_TYPE_CHOICE_INVALID",
+		]);
+		expect(
+			runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).map(({ code }) => code),
+		).toContain("CASE_OPERATION_TYPE_CHOICE_INVALID");
+	});
+
+	// Where its other type declares the property nowhere and its own declares
+	// it as text, a condition-chosen create's write declares it there as it
+	// does on its own type (`effectiveCaseTypes`), so the two hold it alike:
+	// the gate admits it and names nothing, as it did before text beside a
+	// number was held.
 	it("holds a text write of a create whose type a condition chooses, where its other type declares the property nowhere, and names nothing", () => {
 		const doc = app([own, choosing], null);
 		expect(findings(doc)).toEqual([]);

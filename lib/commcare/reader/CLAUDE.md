@@ -1150,7 +1150,8 @@ A change that holds one removes its line.
   `possibleTypes` beyond the met types (after a conditional or calculated type change, or a
   menu's several types); a text write in the block of a conditional or calculated type change
   itself, or of a create whose own type a calculation or a condition chooses, to a property a type it may give
-  declares a number (`lib/domain/caseTypeFormula.ts::severalTypesOfBlockWrites` and
+  declares a number (a condition's two types must both declare it: a number beside a type that
+  declares it nowhere stays refused, `writesFitCaseTypes`' `everyTypeDeclares` over `doc.caseTypes`) (`lib/domain/caseTypeFormula.ts::severalTypesOfBlockWrites` and
   `textHeldBesideNumber`, which the write's own slot and the field-kind rule both read), named only
   where the write stands by that hold (`lib/domain/expression/textHeldBesideNumber.ts`). A re-read of
   a Nova document keeps every told type a block's type calculation names, with the writes the block

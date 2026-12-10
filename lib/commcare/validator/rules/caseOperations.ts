@@ -2552,8 +2552,11 @@ function validateCreateTypeChoice(
 					),
 			)
 		: // Text beside a number on the two types is held as a type change's
-			// own text is (`caseTypeFormula.ts::severalTypesOfBlockWrites`); a
-			// property one of them declares nowhere stays refused.
+			// own text is (`caseTypeFormula.ts::severalTypesOfBlockWrites`),
+			// only where the document declares the property on both: a type
+			// that declares it nowhere has no number for the text to sit
+			// beside, and the write's own declaration there is the catalog's
+			// guess, not the document's.
 			writesFitCaseTypes(
 				ctx,
 				operation,
@@ -2807,9 +2810,12 @@ export function changesHeldAcrossUnlikeDeclarations(
  * text on a case whose type declares the property a number, which reads
  * `007` as seven and `blue` as no number, as a retype's retained text does.
  * Preview keeps that text as written; an answer it can prove is a number
- * saves as that number. With `everyTypeDeclares` too, a type that declares
- * the property nowhere does not fit, as a create whose type a condition
- * chooses asks (`validateCreateTypeChoice`).
+ * saves as that number. With `everyTypeDeclares` too, text beside a number
+ * fits only where the document's own catalog (`doc.caseTypes`, not the
+ * effective one, which gives a type that declares the property nowhere the
+ * write's own declaration) declares the property on every type, as a create
+ * whose type a condition chooses asks (`validateCreateTypeChoice`); types
+ * that hold it alike fit as before.
  */
 function writesFitCaseTypes(
 	ctx: OperationRuleContext,
@@ -2840,13 +2846,26 @@ function writesFitCaseTypes(
 					]);
 		};
 		const signatures = new Set(Array.from(caseTypes, signature));
-		// A type that declares the property nowhere takes the write's own,
-		// unless every type must declare it.
-		if (possibleTypes && !everyTypeDeclares && signatures.size > 1)
-			signatures.delete(undefined);
+		// A type that declares the property nowhere takes the write's own.
+		if (possibleTypes && signatures.size > 1) signatures.delete(undefined);
 		if (signatures.has(undefined)) return false;
 		if (signatures.size === 1) return true;
 		if (!possibleTypes) return false;
+		if (
+			everyTypeDeclares &&
+			[...caseTypes].some(
+				(caseType) =>
+					caseType !== ordinarySystemLabel &&
+					!(ctx.doc.caseTypes ?? []).some(
+						(declared) =>
+							declared.name === caseType &&
+							declared.properties.some(
+								(property) => property.name === write.property,
+							),
+					),
+			)
+		)
+			return false;
 		const dataTypes = new Set<string>();
 		for (const one of signatures) {
 			const [dataType, choices] = JSON.parse(one as string) as [
