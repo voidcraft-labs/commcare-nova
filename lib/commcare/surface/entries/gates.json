@@ -2952,7 +2952,6 @@
 			"questions/itemset-refs-to-attr-or-property-qualified-fields",
 			"questions/itemset-sort-ref",
 			"questions/itemset-filter-lifting-into-predicate",
-			"questions/itemset-filter-outside-predicate",
 			"questions/itemset-over-casedb-or-another-instance-advanced-data-source",
 			"questions/itemset-over-casedb-in-nova-s-case-choices-shape",
 			"questions/queried-worker-choice-rows",

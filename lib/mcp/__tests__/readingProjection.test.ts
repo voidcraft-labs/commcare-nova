@@ -245,7 +245,7 @@ const QUESTION: HqPlace = {
 
 function manifest(place: HqPlace, name?: string): ManifestFinding {
 	return {
-		code: "questions/itemset-filter-outside-predicate",
+		code: "questions/itemset-over-casedb-or-another-instance-advanced-data-source",
 		standing: "not-yet",
 		place,
 		subject: "question-choices",

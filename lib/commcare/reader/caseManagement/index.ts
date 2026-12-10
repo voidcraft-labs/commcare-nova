@@ -828,8 +828,8 @@ function detail(
  *   Advanced create at all, is no block Nova prints, since Nova keeps a
  *   create another change reaches out of Case Management
  *   (`case-changed-before-create`), so it reads as a block outside Nova's
- *   shape (`__tests__/ownCaseBeside.test.ts`). Only the gate reaches the
- *   not-yet entry for the rest, on an order authored in Nova. On a
+ *   shape (`__tests__/ownCaseBeside.test.ts`). The rest is Nova's own
+ *   authoring rule, which the gate applies to an order authored in Nova. On a
  *   follow-up or close form every change of the loaded case is held as
  *   written beside the own change (`placement.ts::ownCaseChangesBesideOwn`):
  *   HQ's build appends Case Management's block after every authored node
