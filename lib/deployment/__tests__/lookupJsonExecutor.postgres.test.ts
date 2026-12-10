@@ -630,6 +630,78 @@ it.each(["another publisher settled it", "its hold ended"] as const)(
 	},
 );
 
+it("keeps a request on its way through an ownership read longer than its hold", async () => {
+	const { key, hq } = await setup();
+	const journal = journalFor(key);
+	expect(await publish(hq, journal, rows("a", "b"))).toMatchObject({
+		kind: "published",
+	});
+	await h
+		.db()
+		.updateTable("lookup_json_destinations")
+		.set({
+			retained_policy: JSON.stringify({
+				global: true,
+				indexedDeclarations: [0],
+				indexedFieldSequence: ["name"],
+				ownerDigest: "observed",
+				assignmentEvidence: true,
+			}),
+		})
+		.where("table_id", "=", key.tableId)
+		.execute();
+	const native = [...hq.tables.values()][0];
+	hq.sent.length = 0;
+	/* A hold short enough that the read below outlasts it twice over. */
+	const holdMs = 1_200;
+	const held: LookupJsonJournal = {
+		...journal,
+		dispatch: (operationId) =>
+			h
+				.db()
+				.transaction()
+				.execute((tx) =>
+					dispatchLookupJsonOperation(tx, key, operationId, holdMs),
+				),
+	};
+	const admittedAt = async (id: string) =>
+		(
+			await h
+				.db()
+				.selectFrom("lookup_json_operations")
+				.select("admitted_at")
+				.where("id", "=", id)
+				.executeTakeFirstOrThrow()
+		).admitted_at;
+	const renewed: boolean[] = [];
+	const verifyPriorOwnership = vi.fn(async () => {
+		const open = (await journal.read()).open;
+		if (open?.kind !== "update-distribution") return null;
+		const before = await admittedAt(open.id);
+		await new Promise((resolve) => setTimeout(resolve, holdMs * 2.5));
+		renewed.push((await admittedAt(open.id)).getTime() > before.getTime());
+		return null;
+	});
+	const result = await publishLookupTableJson({
+		hq,
+		journal: held,
+		definition: DEFINITION,
+		rows: rows("a", "b"),
+		holdMs,
+		retained: {
+			global: true,
+			desiredGlobal: false,
+			verifyPriorOwnership,
+			verify: async () => null,
+		},
+	});
+	expect(renewed).toEqual([true]);
+	expect(hq.sent).toEqual(["DISTRIBUTION assigned"]);
+	expect(hq.tables.get(native.id)?.isGlobal).toBe(false);
+	expect(result).toMatchObject({ kind: "published" });
+	expect(await journalStates()).toContain("update-distribution:applied");
+});
+
 it("leaves a request its publisher sends while another publish judges it unable to land", async () => {
 	const { key } = await setup();
 	const journal = journalFor(key);

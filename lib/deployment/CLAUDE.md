@@ -2924,8 +2924,12 @@ the moment the request leaves: just before sending, the executor restarts the
 operation's hold and its remote write's hold together
 (`store.ts::dispatchLookupJsonWrite`), and sends nothing where another
 publisher has settled the operation meanwhile, or where its hold already
-ended (a native ownership read between the admission and the send can take
-minutes), which settles it as not sent in that same transaction. A later
+ended, which settles it as not sent in that same transaction. A native
+ownership read between the admission and the send can take many minutes, so
+it starts the hold again every third of the hold while it runs
+(`lookupJsonExecutor.ts::readWhileHeld`): the request stays on its way while
+its publisher prepares it, and reads as unable to land within one hold of
+the publisher stopping. A later
 publisher's not-applied settlement names the admission time it judged the
 hold from, and settles nothing where the hold was started again meanwhile
 (`lookupJsonLedger.ts::LookupJsonHoldRestartedError`): its clock and the

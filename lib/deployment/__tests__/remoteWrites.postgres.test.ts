@@ -68,8 +68,10 @@ import {
 	admitPlacesWrite,
 	admitWorkbookWrite,
 	type DeploymentScope,
+	dispatchLookupJsonWrite,
 	endDeployment,
 	finishDeploymentContentWrite,
+	LOOKUP_JSON_HOLD_MS,
 	markResourceBaselinesUnread,
 	type RecordAnswer,
 	type RecordRemoteResourceInput,
@@ -1014,6 +1016,94 @@ it("requires the live installation grant for a JSON lookup write to a protected 
 		accepted.operationId,
 		{ kind: "not-applied" },
 		{ writeIds: accepted.writeIds, answered: true },
+	);
+});
+
+it("starts a JSON lookup write's holds again as it leaves, and settles one whose hold ended unsent", async () => {
+	const birth = await born();
+	const tableId = (await localTable("facilities")).id;
+	const key = { projectId: PROJECT, ...TARGET, tableId };
+	const admitted = await admitLookupJsonWrite(birth.scope, TARGET, {
+		...(await planned(birth, tableId)),
+		tableId,
+		expectedRevision: null,
+		entry: {
+			kind: "create-table",
+			tag: "facilities",
+			definitionDigest: createHash("sha256").update("facilities").digest("hex"),
+		},
+	});
+	if (admitted.kind !== "admitted")
+		throw new Error("Expected an admitted lookup write.");
+	const { operationId, writeIds } = admitted;
+	expect(writeIds.length).toBeGreaterThan(0);
+	const state = async () => ({
+		operation: await h
+			.db()
+			.selectFrom("lookup_json_operations")
+			.select(["state", "admitted_at"])
+			.where("id", "=", operationId)
+			.executeTakeFirstOrThrow(),
+		writes: await h
+			.db()
+			.selectFrom("hq_remote_writes")
+			.select(["held_until", "settled_at"])
+			.where("id", "in", writeIds)
+			.execute(),
+	});
+	/* Five minutes of native reads after the admission: both holds would
+	 * end a minute after the request leaves. */
+	await h
+		.db()
+		.updateTable("lookup_json_operations")
+		.set({ admitted_at: sql`now() - interval '5 minutes'` })
+		.where("id", "=", operationId)
+		.execute();
+	await h
+		.db()
+		.updateTable("hq_remote_writes")
+		.set({ held_until: sql`now() + interval '1 minute'` })
+		.where("id", "in", writeIds)
+		.execute();
+	const before = await state();
+	expect(await dispatchLookupJsonWrite(key, operationId, writeIds)).toBe(
+		"sending",
+	);
+	const left = Date.now();
+	const sent = await state();
+	expect(sent.operation.state).toBe("admitted");
+	expect(sent.operation.admitted_at.getTime()).toBeGreaterThan(
+		before.operation.admitted_at.getTime() + 4 * 60_000,
+	);
+	for (const write of sent.writes) {
+		expect(write.settled_at).toBeNull();
+		/* A whole hold from the moment it left, not the minute that was left. */
+		expect(write.held_until.getTime()).toBeGreaterThanOrEqual(
+			left + LOOKUP_JSON_HOLD_MS - 60_000,
+		);
+	}
+	expect(await openWrites()).toBe(writeIds.length);
+
+	/* The publisher stalls past the hold before the request leaves: nothing
+	 * goes, and the request and its remote writes are settled as not sent. */
+	await h
+		.db()
+		.updateTable("lookup_json_operations")
+		.set({
+			admitted_at: sql`now() - make_interval(secs => ${LOOKUP_JSON_HOLD_MS / 1000 + 60})`,
+		})
+		.where("id", "=", operationId)
+		.execute();
+	expect(await dispatchLookupJsonWrite(key, operationId, writeIds)).toBe(
+		"expired",
+	);
+	const expired = await state();
+	expect(expired.operation.state).toBe("not-applied");
+	for (const write of expired.writes) expect(write.settled_at).not.toBeNull();
+	expect(await openWrites()).toBe(0);
+	/* Another publisher's settlement first: the next dispatch sends nothing. */
+	expect(await dispatchLookupJsonWrite(key, operationId, writeIds)).toBe(
+		"settled",
 	);
 });
 

@@ -212,8 +212,9 @@ export interface LookupJsonJournal {
 		| { readonly kind: "refused"; readonly reason: LookupJsonAdmissionRefusal }
 	>;
 	/**
-	 * Just before an admitted operation's request is sent: start its hold
-	 * again from now, or say why it must not be sent
+	 * Just before an admitted operation's request is sent, and while a long
+	 * read prepares it (`readWhileHeld`): start its hold again from now, or
+	 * say why it must not be sent
 	 * (`lookupJsonLedger.ts::dispatchLookupJsonOperation`).
 	 */
 	dispatch(
@@ -505,6 +506,71 @@ function stopped(
 	writes: number,
 ): LookupJsonPublishResult {
 	return { kind: "stopped", stop, remoteTableId, writes };
+}
+
+/** What became of an admitted request while a read ran before its send. */
+export type HeldRead<T> =
+	| { readonly kind: "held"; readonly value: T }
+	/** Another publisher settled the request, or its hold passed between two
+	 * renewals and it was settled as not sent: nothing may be sent. */
+	| {
+			readonly kind: "lost";
+			readonly dispatch: Exclude<LookupJsonDispatch, "sending">;
+	  };
+
+/**
+ * Run a read that sits between an admission and its request's send (a
+ * native ownership restore, which CommCare HQ may take many minutes to
+ * answer) while the request keeps its hold. Every third of the hold the
+ * request's hold starts again (`journal.dispatch`), so a later publisher, a
+ * hand-back or a Project move reads it as on its way for as long as its
+ * publisher is still preparing it, and as unable to land within one hold
+ * of the publisher stopping. Where the request was lost meanwhile, a read
+ * that failed changes nothing: no request goes either way, and the stop
+ * says why.
+ */
+export async function readWhileHeld<T>(
+	journal: Pick<LookupJsonJournal, "dispatch">,
+	admission: {
+		readonly operationId: string;
+		readonly writeIds: readonly string[];
+	},
+	holdMs: number,
+	read: () => Promise<T>,
+): Promise<HeldRead<T>> {
+	let lost: Exclude<LookupJsonDispatch, "sending"> | undefined;
+	let renewalFailure: { readonly error: unknown } | undefined;
+	let renewing = Promise.resolve();
+	const timer = setInterval(
+		() => {
+			renewing = renewing.then(async () => {
+				if (lost || renewalFailure) return;
+				try {
+					const answer = await journal.dispatch(
+						admission.operationId,
+						admission.writeIds,
+					);
+					if (answer !== "sending") lost = answer;
+				} catch (error) {
+					renewalFailure = { error };
+				}
+			});
+		},
+		Math.max(1, Math.floor(holdMs / 3)),
+	);
+	let outcome: { readonly value: T } | { readonly error: unknown };
+	try {
+		outcome = { value: await read() };
+	} catch (error) {
+		outcome = { error };
+	} finally {
+		clearInterval(timer);
+		await renewing;
+	}
+	if (lost) return { kind: "lost", dispatch: lost };
+	if ("error" in outcome) throw outcome.error;
+	if (renewalFailure) throw renewalFailure.error;
+	return { kind: "held", value: outcome.value };
 }
 
 const INVENTORY_DETAIL_BATCH = 32;
@@ -1651,9 +1717,14 @@ async function runOperations(input: {
 			) {
 				const verify = input.publish.retained?.verifyPriorOwnership;
 				if (verify) {
-					let stop: LookupJsonStop | null;
+					let read: HeldRead<LookupJsonStop | null>;
 					try {
-						stop = await verify(actual);
+						read = await readWhileHeld(
+							journal,
+							admission,
+							input.publish.holdMs,
+							() => verify(actual),
+						);
 					} catch (error) {
 						await journal.settle(
 							admission.operationId,
@@ -1662,6 +1733,16 @@ async function runOperations(input: {
 						);
 						throw error;
 					}
+					if (read.kind === "lost")
+						return {
+							kind: "stopped",
+							stop: {
+								kind: read.dispatch === "expired" ? "checkpoint" : "busy",
+							},
+							writes,
+							remoteTableId,
+						};
+					const stop = read.value;
 					if (stop) {
 						await journal.settle(
 							admission.operationId,
@@ -1734,8 +1815,8 @@ async function runOperations(input: {
 				remoteTableId,
 			};
 		}
-		/* Everything between the admission and here (the reads above, a native
-		 * ownership read that can take minutes) is time a later publisher
+		/* Everything between the admission and here (the reads above; a native
+		 * ownership read renews the hold as it runs) is time a later publisher
 		 * counts against this request's hold. Its hold starts again now, or,
 		 * where another publisher has settled it or its hold has passed,
 		 * nothing is sent. */

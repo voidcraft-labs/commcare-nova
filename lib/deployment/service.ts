@@ -4478,6 +4478,7 @@ export async function pushLookupTablesJson(
 									ownerDigest: table.retainedOwnerDigest,
 									change: table.assignmentChange,
 									cancel: waveDeadline,
+									holdMs: LOOKUP_JSON_HOLD_MS,
 									journal: () => request.journal,
 								}),
 							}),
