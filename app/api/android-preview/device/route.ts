@@ -100,6 +100,7 @@ export async function POST(request: Request): Promise<Response> {
 					platform: "android",
 				},
 				request.signal,
+				authority.projectId,
 			);
 			if (
 				!(await registerAndroidPreviewCaptureUpload(
