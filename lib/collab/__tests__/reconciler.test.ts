@@ -1989,6 +1989,119 @@ describe("reconciler", () => {
 		});
 	});
 
+	// ── A save the page's departure interrupted ────────────────────────
+	describe("interrupted save", () => {
+		it("keeps the batch and the reload deferred behind it until recovery resumes", async () => {
+			const h = harness({
+				appId: "app-1",
+				baseSeq: 1,
+				baseDoc: makeDoc("Base"),
+				userId: "u1",
+			});
+			applyLocal(h, [{ kind: "setAppName", name: "Interrupted" }]);
+			const signals: string[] = [];
+			const batchId = h.reconciler.dispatchHumanBatch((signal) =>
+				signals.push(signal.kind),
+			);
+			h.reloadQueue.push({ blueprint: makeDoc("Fresh"), seq: 2 });
+			h.reconciler.onReloadEvent();
+			expect(h.reconciler.getSnapshot().reloadPending).toBe(true);
+			// The page departs: the provider suspends, then the PUT is cut off.
+			h.reconciler.suspendRecovery();
+			await h.resolvePut(0, { ok: false, kind: "interrupted" });
+
+			// Nothing failed: no error signal, no report, no reload on a departing
+			// page, and the edit stays unacknowledged.
+			expect(signals).toEqual(["saving"]);
+			expect(h.saveErrors).toEqual([]);
+			expect(h.reloadCalls).toBe(0);
+			expect(h.reconciler.getSnapshot()).toMatchObject({
+				reloadPending: true,
+				reloadInFlight: false,
+			});
+			expect(h.reconciler.getSnapshot().sentPending).toEqual([
+				expect.objectContaining({ batchId, putInFlight: false }),
+			]);
+			expect(
+				h.reconciler.getSnapshot().sentPending[0].ackedSeq,
+			).toBeUndefined();
+			expect(h.docStore.getState().appName).toBe("Interrupted");
+
+			// A restored page resumes: the deferred reload runs on the tick, and
+			// the landed reload re-sends the same batch.
+			h.reconciler.resumeRecovery();
+			await h.runScheduledRetry();
+			expect(h.reloadCalls).toBe(1);
+			await vi.waitFor(() => expect(h.puts).toHaveLength(2));
+			expect(h.puts[1].batchId).toBe(batchId);
+			expect(h.docStore.getState().appName).toBe("Interrupted");
+			await h.resolvePut(1, { ok: true, seq: 3 });
+			expect(signals).toEqual(["saving", "saving", "saved"]);
+			expect(h.saveErrors).toEqual([]);
+		});
+
+		it("re-sends a batch whose interruption arrives after recovery resumed", async () => {
+			const h = harness({
+				appId: "app-1",
+				baseSeq: 0,
+				baseDoc: makeDoc("Base"),
+				userId: "u1",
+			});
+			applyLocal(h, [{ kind: "setAppName", name: "Late" }]);
+			const signals: string[] = [];
+			const batchId = h.reconciler.dispatchHumanBatch((signal) =>
+				signals.push(signal.kind),
+			);
+			h.reconciler.suspendRecovery();
+			h.reconciler.resumeRecovery();
+			await h.resolvePut(0, { ok: false, kind: "interrupted" });
+			expect(signals).toEqual(["saving"]);
+			expect(h.saveErrors).toEqual([]);
+			expect(h.hasScheduledRetry()).toBe(true);
+			await h.runScheduledRetry();
+			expect(h.puts).toHaveLength(2);
+			expect(h.puts[1].batchId).toBe(batchId);
+			await h.resolvePut(1, { ok: true, seq: 1 });
+			expect(signals).toEqual(["saving", "saving", "saved"]);
+			expect(h.saveErrors).toEqual([]);
+		});
+
+		it("reports a transport failure once and names where the transport failed", async () => {
+			const h = harness({
+				appId: "app-1",
+				baseSeq: 0,
+				baseDoc: makeDoc("Base"),
+				userId: "u1",
+			});
+			applyLocal(h, [{ kind: "setAppName", name: "Outage" }]);
+			const signals: string[] = [];
+			h.reconciler.dispatchHumanBatch((signal) => signals.push(signal.kind));
+			const error = new TypeError("network error");
+			await h.resolvePut(0, {
+				ok: false,
+				kind: "network",
+				detail: "HTTP 200 response whose body could not be read",
+				error,
+				transport: "body",
+			});
+			expect(signals).toEqual(["saving", "error"]);
+			expect(h.saveErrors).toEqual([
+				{
+					operation: "autosave-put",
+					failureKind: "network",
+					detail: "HTTP 200 response whose body could not be read",
+					httpStatus: undefined,
+					error,
+					transport: "body",
+				},
+			]);
+			expect(h.hasScheduledRetry()).toBe(true);
+			await h.runScheduledRetry();
+			await h.resolvePut(1, { ok: true, seq: 1 });
+			expect(h.saveErrors).toHaveLength(1);
+		});
+	});
+
 	// ── Recovery-path hardening (reload/retry/dispose) ────
 	describe("recovery-path hardening", () => {
 		// [1] — a failed reload GET with NO pending batch must recover on the
