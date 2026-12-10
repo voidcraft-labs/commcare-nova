@@ -756,6 +756,111 @@ function bindDevice(node: FormSyntax, state: BindState): Expression {
 	return value;
 }
 
+/** The instance a path is read from, where its first step is a literal
+ *  `instance('…')` call. */
+function pathInstance(node: FormSyntax): string | undefined {
+	switch (node.kind) {
+		case "group":
+			return pathInstance(node.value);
+		case "child":
+			return pathInstance(node.left ?? node.step);
+		case "filter":
+			return pathInstance(node.base);
+		case "call":
+			return literalInstanceId(node)?.value;
+		default:
+			return undefined;
+	}
+}
+
+/** Which query a device reads at the instance `id`, where it is one the
+ *  entry `a-search-value-that-queries-cases-a-table-or-places` names. */
+function deviceQueryOf(id: string): string | undefined {
+	if (id === "casedb") return "casedb";
+	if (id === "locations") return "locations";
+	if (id.startsWith("item-list:")) return "table-lookup";
+	return undefined;
+}
+
+/**
+ * The first query of the device's own data a row's source works out a value
+ * from: a path read from `casedb`, a lookup table (`item-list:…`) or the places
+ * (`locations`), anywhere in the row, its conditions included, other than a
+ * property of the case chosen in a menu (`readChosenCaseProperty`), which a
+ * row holds as a value of its own. A row Nova cannot read back that holds
+ * one is the entry's, whose item names such a value, never `unrecognized`.
+ */
+function deviceQueryRead(
+	source: FormSyntax,
+	text: string,
+	context: ExpressionContext,
+	env: SearchRowEnv,
+): string | undefined {
+	let found: string | undefined;
+	const chosenCase = (node: FormSyntax): boolean => {
+		try {
+			const bound = bindSlot(
+				env.doc,
+				{
+					ref: context.slot,
+					text: text.slice(node.from, node.to),
+					mode: { target: "hq-json", interpolation: "none" },
+					place: { kind: "app" },
+					key: "csql-key:_xpath_query",
+				},
+				deviceEnv(env),
+				new Set(),
+			);
+			return (
+				bound.kind !== "refused" &&
+				readChosenCaseProperty(bound.bound.candidate) !== undefined
+			);
+		} catch (error) {
+			rethrowWorkStop(error);
+			return false;
+		}
+	};
+	const visit = (node: FormSyntax): void => {
+		if (found !== undefined) return;
+		const id = pathInstance(node);
+		const query = id === undefined ? undefined : deviceQueryOf(id);
+		if (query !== undefined && node.kind !== "call") {
+			if (query !== "casedb" || !chosenCase(node)) found = query;
+			return;
+		}
+		if (query !== undefined) {
+			found = query;
+			return;
+		}
+		switch (node.kind) {
+			case "call":
+				for (const arg of node.args) visit(arg);
+				return;
+			case "group":
+			case "negative":
+			case "axis":
+				visit(node.value);
+				return;
+			case "binary":
+				visit(node.left);
+				visit(node.right);
+				return;
+			case "child":
+				if (node.left !== undefined) visit(node.left);
+				visit(node.step);
+				return;
+			case "filter":
+				visit(node.base);
+				visit(node.where);
+				return;
+			default:
+				return;
+		}
+	};
+	visit(source);
+	return found;
+}
+
 /** Whether a device value reads a lookup table's row. Nova's Search writes
  *  such a value, so it is held where it prints back; where it alone does
  *  not, the row is the device query the entry refuses
@@ -3012,12 +3117,21 @@ function readParsedSearchFilterRow(
 	// Whether a binding printed back as the source but at device values that
 	// read a lookup table's row, which Nova's print of them does not write.
 	let tableReadDiffers = false;
-	const unrecognized = () =>
-		({
-			ok: false,
-			unrecognized: true,
-			reason: `differs:${differing.kind}`,
-		}) as const;
+	const deviceQuery = (reason: string): SearchRowReading => ({
+		ok: false,
+		claim: rowClaim(
+			{ entryId: DEVICE_QUERY, detail: { name: "_xpath_query", reason } },
+			source,
+		),
+	});
+	// A row Nova cannot read back that works out a value from a query of the
+	// device's data is the entry that names such a value.
+	const unrecognized = (): SearchRowReading => {
+		const query = deviceQueryRead(source, text, context, env);
+		return query !== undefined
+			? deviceQuery(query)
+			: { ok: false, unrecognized: true, reason: `differs:${differing.kind}` };
+	};
 	// The skeleton that fails closed first, then, where the source fails
 	// closed under a condition that is no guard of Nova's, the one that
 	// reads that condition as the author's own choice.
@@ -3158,17 +3272,7 @@ function readParsedSearchFilterRow(
 	// (HQ's page writes a row's column as `rows[1]/column`, which Nova prints
 	// under its guard for no rows) is the device query, not a row Nova cannot
 	// explain.
-	if (tableReadDiffers)
-		return {
-			ok: false,
-			claim: rowClaim(
-				{
-					entryId: DEVICE_QUERY,
-					detail: { name: "_xpath_query", reason: "table-lookup" },
-				},
-				source,
-			),
-		};
+	if (tableReadDiffers) return deviceQuery("table-lookup");
 	return unrecognized();
 }
 

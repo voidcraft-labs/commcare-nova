@@ -691,6 +691,8 @@ describe("a search filter row's CSQL", () => {
 			resultColumnId: districts.columns[0].id,
 			where: { kind: "match-all" },
 		};
+		const TABLE_ROWS =
+			"instance('item-list:districts')/districts_list/districts";
 
 		it("reads Nova's own row back as the tree that wrote it", () => {
 			const predicate = eq(village, firstDistrict);
@@ -798,6 +800,111 @@ describe("a search filter row's CSQL", () => {
 			expect(reading.predicate).toMatchObject({
 				kind: "eq",
 				right: { kind: "concat" },
+			});
+		});
+
+		// The entry `a-search-value-that-queries-cases-a-table-or-places` names a value the device
+		// works out from a `casedb`, lookup table or place query. A row Nova cannot write back that
+		// holds one is that entry's, never `unrecognized`; the same row over a Search field's
+		// answer, which no such query reads, stays unrecognized.
+		const deviceEnv = {
+			...tableEnv,
+			factories: {
+				locations: "flat" as const,
+				namedResults: new Set<string>(),
+				scrubbedReportSlugs: new Set<string>(),
+			},
+		};
+		it.each([
+			["a count of lookup rows", "table-lookup", `count(${TABLE_ROWS})`],
+			["a lookup cell", "table-lookup", `${TABLE_ROWS}[id = 'north'][1]/id`],
+			[
+				"a count of restored cases",
+				"casedb",
+				"count(instance('casedb')/casedb/case[@case_type = 'patient'])",
+			],
+			[
+				"a count of places",
+				"locations",
+				"count(instance('locations')/locations/location)",
+			],
+		])(
+			"places %s spliced unquoted into a number comparison under the device query's entry",
+			(_, reason, value) => {
+				expect(
+					readSearchFilterRow(
+						`concat("age > ", ${value})`,
+						tableFilter,
+						deviceEnv,
+					),
+				).toEqual({
+					ok: false,
+					claim: {
+						entryId:
+							"case-search/a-search-value-that-queries-cases-a-table-or-places",
+						key: "schema:DefaultCaseSearchProperty.defaultValue",
+						detail: { name: "_xpath_query", reason },
+					},
+				});
+			},
+		);
+
+		it("leaves the same unquoted count of a Search field's answers unrecognized", () => {
+			expect(
+				readSearchFilterRow(
+					`concat("age > ", count(${ANSWER}))`,
+					tableFilter,
+					deviceEnv,
+				),
+			).toMatchObject({ ok: false, unrecognized: true });
+		});
+
+		it("holds a lookup cell an author guards with a count of its rows", () => {
+			const named = lookupTableDefinition({
+				id: lookupTableIdSchema.parse("01912d68-783e-7000-8000-00000000d101"),
+				name: "Districts",
+				tag: "districts",
+				columns: [
+					{
+						id: lookupColumnIdSchema.parse(
+							"01912d68-783e-7000-8000-00000000d102",
+						),
+						wireName: "id",
+						label: "Id",
+					},
+					{
+						id: lookupColumnIdSchema.parse(
+							"01912d68-783e-7000-8000-00000000d103",
+						),
+						wireName: "name",
+						label: "Name",
+					},
+				],
+			});
+			const context = slotContext(
+				doc,
+				{
+					entity: "module",
+					uuid: filter.slot.uuid,
+					slot: "case_search_filter",
+				},
+				new Map([
+					[
+						named.id,
+						new Map(named.columns.map((one) => [one.id, one.dataType])),
+					],
+				]),
+			);
+			if (context === undefined) throw new Error("No case list filter slot.");
+			const rows = `${TABLE_ROWS}[id = 'north']`;
+			const reading = readSearchFilterRow(
+				`concat("village = '", if(count(${rows}) > 0, ${rows}[1]/name, ''), "'")`,
+				context,
+				{ doc, lookup: new Map([[named.id, named]]) },
+			);
+			expect(reading).toMatchObject({
+				ok: true,
+				predicate: { kind: "eq", right: { kind: "if" } },
 			});
 		});
 
