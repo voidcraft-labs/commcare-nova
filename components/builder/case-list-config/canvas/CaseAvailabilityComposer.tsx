@@ -56,7 +56,7 @@ import {
 	term,
 } from "@/lib/domain/expression";
 import { caseDatumTestAlwaysBoolean } from "@/lib/domain/expression/caseDatumNodeTest";
-import { walkExpressionNodes } from "@/lib/domain/expression/walk";
+import { drawsPerCaseRowCheck } from "@/lib/domain/expression/vocabulary/caseRowDraws";
 import { requestedRecordTypes } from "@/lib/domain/modules";
 import { searchConditionOf } from "@/lib/domain/searchConditions";
 import { loadFilterPreviewAction } from "@/lib/preview/engine/caseDataBinding";
@@ -154,26 +154,18 @@ function CaseListFormula({
 	);
 }
 
-/** Whether a list condition calls `random()`, which a device draws again on
- *  every check of every case. */
-function drawsRandom(condition: Expression): boolean {
-	let draws = false;
-	walkExpressionNodes(condition, (node) => {
-		if (node.kind === "call" && node.fn === "random") draws = true;
-	});
-	return draws;
-}
-
-/** What a list whose filter draws `random()` does on each platform, which
- *  Preview plays (`platform.ts::PreviewPlatformRules.chosenCaseFilter`). */
-function RandomFilterNote() {
+/** What a list whose filter draws a new value on each check does on each
+ *  platform (`caseRowDraws.ts`), which Preview plays
+ *  (`platform.ts::PreviewPlatformRules.chosenCaseFilter`). */
+function DrawingFilterNote() {
 	return (
 		<p className="mt-2 text-[13px] leading-relaxed text-nova-text-muted">
-			This filter draws random() again on every check, so each time the list
-			loads it can show different cases. When a case is chosen, Web Apps checks
-			it again and may answer “Could not select case”, while Android opens the
-			case the list showed. Preview plays each platform the same way. To keep
-			the list steady, you can filter on a case property instead.
+			This filter uses random() or uuid(), which draw a new value on every
+			check, so each time the list loads it can show different records. When a
+			record is chosen, Web Apps checks it again and may answer “Could not
+			select case”, while Android opens the record the list showed. Preview
+			follows the platform you choose. To keep the list steady, you can filter
+			on a property instead.
 		</p>
 	);
 }
@@ -227,7 +219,9 @@ export function CaseAvailabilityComposer({
 		condition !== undefined &&
 		!caseDatumTestAlwaysBoolean(condition);
 	const drawsAgain =
-		surface !== "search" && condition !== undefined && drawsRandom(condition);
+		surface !== "search" &&
+		condition !== undefined &&
+		drawsPerCaseRowCheck(condition);
 	const [pendingShutdown, setPendingShutdown] = useState(false);
 	const [showListFormula, setShowListFormula] = useState(false);
 	const consultEditGuard = useConsultEditGuard();
@@ -415,7 +409,7 @@ export function CaseAvailabilityComposer({
 								first position is 1.
 							</p>
 						)}
-						{drawsAgain && <RandomFilterNote />}
+						{drawsAgain && <DrawingFilterNote />}
 					</div>
 				) : (
 					<div className="p-3 @sm:p-4">
@@ -439,7 +433,7 @@ export function CaseAvailabilityComposer({
 							currentCaseType={currentCaseType}
 							knownInputs={inputDecls}
 						/>
-						{drawsAgain && <RandomFilterNote />}
+						{drawsAgain && <DrawingFilterNote />}
 					</div>
 				)}
 

@@ -696,8 +696,14 @@ export interface PreviewPlatformRules {
 	 * (`kept-as-listed`): `EntitySelectActivity.onEntitySelected` returns the
 	 * list's own reference and `HomeScreenBaseActivity.processSuccessfulGetCase`
 	 * sets the datum with it, testing nothing again. Preview plays
-	 * `kept-as-listed` for a filter that draws `random()`; any other filter
-	 * keeps its live check.
+	 * `kept-as-listed` for a filter that draws anew on each check
+	 * (`caseRowDraws.ts`: `random()` and `uuid()`), whose second answer for
+	 * the same case is a new draw. Any other filter keeps its live check:
+	 * with the same case data it answers as the list did, so the check only
+	 * refuses a case the data changed under, and Preview's case data is the
+	 * Project's live store, which a device's case database matches only
+	 * after a sync. That check is also how the signed opening holds a case id
+	 * the browser names to the cases the worker's list could show.
 	 */
 	readonly chosenCaseFilter: "tests-again" | "kept-as-listed";
 }

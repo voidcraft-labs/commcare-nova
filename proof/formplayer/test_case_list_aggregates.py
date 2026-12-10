@@ -257,6 +257,70 @@ def test_web_apps_tests_each_case_with_a_fresh_uuid_on_each_load(
     assert "refused" not in set(chosen.values()) and len(set(chosen.values())) == 1, chosen
 
 
+def test_web_apps_tests_each_case_against_its_own_uuid_on_each_load_and_choice(
+    hq, formplayer_runner, editor_driver, formplayer_documents, evidence,
+):
+    """A list filter of ``contains('0123456789ABCDEFGH', uuid(1))``, saved by HQ's Case List tab, keeps the cases whose
+    own identifier passes: ``XPathUuidFunc`` draws one upper-case base-36 character (``PropertyUtils.genGUID``) each
+    time Core tests a case, so the filter keeps about half of the 24 cases on each request, a different half each
+    time. One identifier for the whole list would keep all or none; a fresh one per case does so in any of eight
+    requests with chance below 2^-20, and keeps the same cases in all eight with chance below 2^-160.
+
+    Choosing a listed case tests it again with a new identifier (``EntityScreen.java::setSelectedEntity``,
+    ``EntityDatum.java::getEntityFromID``): Formplayer answers "Could not select case" for a case whose new identifier
+    fails, as for ``random()``. Choosing each of the 24 cases once is refused for some and taken for others, except
+    with chance below 2^-22."""
+    from proof.matrix.bases.case_lists import save_list
+
+    FILTER = "contains('0123456789ABCDEFGH', uuid(1))"
+    document = formplayer_documents["hq-case-lists"]
+    database = casedata.document_case_database(document)
+    sample = next(case for case in database.cases if case.case_type == "patient")
+    patients = tuple(replace(sample, case_id=f"uuid-draw-patient-{i}") for i in range(24))
+    database = replace(database, cases=patients)
+    every = {case.case_id for case in patients}
+    with webapps_hq.authored_project(document, "A") as project:
+        app = operations.held_app(project.unit, project.app_id)
+        list_view = app.get_module(0).case_details.short
+        author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
+        columns = [column.to_json() for column in list_view.columns]
+        save_list(author, project.app_id, 0, columns=columns, sort_elements=[], filter=FILTER)
+        with project.released(
+            formplayer_runner, driver=editor_driver,
+            saves=((pages.CASE_LIST, project.module_id(0)),), database=database,
+        ) as release, release.run("uuid-draw-filter"):
+            assert release.doc["modules"][0]["case_details"]["short"]["filter"] == FILTER
+            web = apps.web(formplayer_runner, release)
+
+            def patients_list():
+                top = web.navigate()
+                titles = [command["displayText"] for command in top["commands"]]
+                response = web.navigate([str(titles.index("Patients"))], cases_per_page=50)
+                if screen_kind(response) == "commands":
+                    response = web.navigate(
+                        [*response["selections"], str(len(response["commands"]) - 1)], cases_per_page=50,
+                    )
+                assert screen_kind(response) == "entities", response
+                assert response["pageCount"] <= 1, response
+                return response
+
+            loads = [sorted(entity["id"] for entity in patients_list().get("entities") or []) for _ in range(8)]
+            selections = patients_list()["selections"]
+            chosen = {}
+            for case_id in sorted(every):
+                screen = web.navigate([*selections, case_id])
+                message = (screen.get("notification") or {}).get("message") or screen.get("exception") or ""
+                chosen[case_id] = (
+                    "refused" if f"Could not select case {case_id}" in message else screen_kind(screen)
+                )
+    evidence("uuid-draw-filter-loads", {"every": sorted(every), "loads": loads, "chosen": chosen})
+    assert all(set(kept) <= every for kept in loads), loads
+    assert all(0 < len(kept) < len(every) for kept in loads), loads
+    assert len({tuple(kept) for kept in loads}) > 1, loads
+    outcomes = set(chosen.values())
+    assert "refused" in outcomes and len(outcomes - {"refused"}) == 1, chosen
+
+
 @pytest.mark.parametrize("screen", ["short", "long"])
 def test_hq_case_list_editor_and_build_with_a_null_column(
     hq, formplayer_documents, editor_driver, evidence, screen,

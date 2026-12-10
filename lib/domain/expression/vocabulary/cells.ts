@@ -9,6 +9,7 @@
  * Nova refusals only shrink.
  */
 
+import { CASE_ROW_DRAW_FUNCTIONS } from "./caseRowDraws";
 import { type FunctionRow, functionRow } from "./functions";
 import {
 	type ExpressionSite,
@@ -137,12 +138,12 @@ export function siteCallCell(
 	if (facts.ruleSet === "form") return HELD;
 	if (CALL_READINGS[at.calls](row, facts)) return HELD;
 	if (facts.nodeTest && caseRowTest(row)) return HELD;
-	// A device draw per case row: `random()` and `uuid()`, which Core evaluates
-	// anew each time and caches nowhere (`XPathRandomFunc`, `XPathUuidFunc`).
-	// HQ's case search registers neither (`csql-fn:*`), so a filter it reads
-	// stays out.
+	// A device draw per case row (`caseRowDraws.ts`): `random()` and
+	// `uuid()`, which Core evaluates anew each time and caches nowhere. HQ's
+	// case search registers neither (`csql-fn:*`), so a filter it reads stays
+	// out.
 	if (
-		(fn === "random" || fn === "uuid") &&
+		CASE_ROW_DRAW_FUNCTIONS.has(fn) &&
 		facts.nodeTest &&
 		at.caseRowDraw &&
 		!facts.serverSearch

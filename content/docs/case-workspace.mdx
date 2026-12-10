@@ -208,8 +208,8 @@ case appears. A text result selects no cases. When the list combines the
 formula with an assigned-cases rule, CommCare evaluates both as conditions.
 The **Online search** tab keeps its own conditions.
 
-A **Device list** condition that uses `random()` draws again on every check,
-so each time the list loads it can show different cases. When a worker
+A **Device list** condition that uses `random()` or `uuid()` draws a new value
+on every check, so each time the list loads it can show different cases. When a worker
 chooses a case, Web Apps checks it against the condition again and may answer
 **Could not select case**, while Android opens the case the list showed.
 Preview follows the platform you choose. To keep the list steady, you can

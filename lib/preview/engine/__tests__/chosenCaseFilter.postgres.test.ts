@@ -8,12 +8,14 @@
  * that draws `random()` draws again and a case the filter alone now refuses
  * answers `record-not-selectable`, Web Apps' "Could not select case"; Android
  * keeps the case its list showed (`EntitySelectActivity.onEntitySelected`),
- * so a filter that draws `random()` is left out of its check. A filter that
+ * so a filter that draws `random()` or `uuid()` is left out of its check,
+ * and Web Apps' refusal says whether the filter draws. A filter that
  * draws nothing keeps its live check on Android, and a case the worker's
  * device does not hold is unavailable on both.
  *
  * `random() < 0` keeps no case on any draw and `random() < 2` keeps every
- * case, so the two platforms are told apart with no chance in the test. The
+ * case, as `uuid() = ''` and `string-length(uuid()) > 0` do, so the two
+ * platforms are told apart with no chance in the test. The
  * plausible failures: Android refusing a case its list showed because a
  * second draw left it out, Web Apps opening a case its own check refuses, or
  * Web Apps naming that refusal as a record that moved out of reach.
@@ -146,31 +148,59 @@ async function openChosen(
 	);
 }
 
+const neverIdentified: Expression = {
+	kind: "eq",
+	left: { kind: "call", fn: "uuid", args: [] },
+	right: { kind: "term", term: { kind: "literal", value: "" } },
+};
+const alwaysIdentified: Expression = {
+	kind: "gt",
+	left: {
+		kind: "call",
+		fn: "string-length",
+		args: [{ kind: "call", fn: "uuid", args: [] }],
+	},
+	right: { kind: "term", term: { kind: "literal", value: 0 } },
+};
+
+/** The refusal Web Apps' check answers, saying whether the filter draws. */
+const notSelectable = (filterDraws: boolean) =>
+	({ kind: "record-not-selectable", filterDraws }) as const;
+const opens = { kind: "opening" } as const;
+const unavailable = { kind: "record-unavailable" } as const;
+
 it.each([
+	["draws random() and keeps no case", draw(0), notSelectable(true), opens],
+	["draws random() and keeps every case", draw(2), opens, opens],
+	// `uuid()` names a new identifier on every check and never a blank one.
 	[
-		"draws random() and keeps no case",
-		draw(0),
-		"record-not-selectable",
-		"opening",
+		"draws uuid() and keeps no case",
+		neverIdentified,
+		notSelectable(true),
+		opens,
 	],
-	["draws random() and keeps every case", draw(2), "opening", "opening"],
+	["draws uuid() and keeps every case", alwaysIdentified, opens, opens],
 	[
 		"draws nothing and keeps another case",
 		named("Other"),
-		"record-not-selectable",
-		"record-unavailable",
+		notSelectable(false),
+		unavailable,
 	],
 	[
 		"draws nothing and keeps the chosen case",
 		named("First record"),
-		"opening",
-		"opening",
+		opens,
+		opens,
 	],
 ] as const)(
 	"opens a chosen case whose list filter %s as each platform checks it",
 	async (_filter, filter, webApps, android) => {
-		expect((await openChosen(filter, webAppsDevice())).kind).toBe(webApps);
-		expect((await openChosen(filter, androidDevice())).kind).toBe(android);
+		const webAppsOpening = await openChosen(filter, webAppsDevice());
+		const androidOpening = await openChosen(filter, androidDevice());
+		if (webApps.kind === "opening") expect(webAppsOpening.kind).toBe("opening");
+		else expect(webAppsOpening).toEqual(webApps);
+		if (android.kind === "opening") expect(androidOpening.kind).toBe("opening");
+		else expect(androidOpening).toEqual(android);
 	},
 	120_000,
 );

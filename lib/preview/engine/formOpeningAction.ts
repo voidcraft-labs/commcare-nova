@@ -48,7 +48,7 @@ import {
 	unknownDeviceTimeZoneMessage,
 } from "@/lib/domain/deviceTimeZone";
 import { formStructure } from "@/lib/domain/expression/formStructure";
-import { walkExpressionNodes } from "@/lib/domain/expression/walk";
+import { drawsPerCaseRowCheck } from "@/lib/domain/expression/vocabulary/caseRowDraws";
 import {
 	entrySelectionSettings,
 	formContentUuid,
@@ -279,8 +279,11 @@ async function readOpening(
 	 * holds: the worker can choose another on its list. */
 	const unavailable = { kind: "record-unavailable" } as const;
 	/* Web Apps tests the chosen case against its list's filter again and the
-	 * case no longer passes: Web Apps shows "Could not select case". */
-	const notSelectable = { kind: "record-not-selectable" } as const;
+	 * case no longer passes: Web Apps shows "Could not select case".
+	 * `filterDraws` says whether the filter draws anew on each check, the
+	 * one cause that refuses a case the list just showed. */
+	const notSelectable = (filterDraws: boolean) =>
+		({ kind: "record-not-selectable", filterDraws }) as const;
 	if (!parsed.success) return reopen;
 	const args = parsed.data;
 	try {
@@ -1052,8 +1055,8 @@ async function readOpening(
 		}
 		/** How the own selection's check reads its list's filter: Web Apps
 		 *  tests the chosen case again, drawing anew; Android keeps the case
-		 *  its list showed, which a filter drawing `random()` may not keep on
-		 *  a second draw (`platform.ts::PreviewPlatformRules.chosenCaseFilter`). */
+		 *  its list showed, which a filter drawing `random()` or `uuid()` may
+		 *  not keep on a second draw (`platform.ts::PreviewPlatformRules.chosenCaseFilter`). */
 		function chosenCaseFilter(menu: Uuid): "live" | "left-out" {
 			return platformRules.chosenCaseFilter === "kept-as-listed" &&
 				filterDraws(menuWithInheritedCaseSettings(doc, menu)?.caseListConfig)
@@ -1184,7 +1187,12 @@ async function readOpening(
 						undefined,
 						"left-out",
 					))
-					? notSelectable
+					? notSelectable(
+							filterDraws(
+								menuWithInheritedCaseSettings(doc, selectingMenu)
+									?.caseListConfig,
+							),
+						)
 					: unavailable;
 			}
 		} else if (args.bound) return reopen;
@@ -1623,14 +1631,9 @@ function withoutListFilter(doc: BlueprintDoc, module: Uuid): BlueprintDoc {
 	};
 }
 
-/** Whether a list's filter draws `random()`, which a second evaluation draws
- *  anew (Core's `XPathRandomFunc.evalBody`). */
+/** Whether a list's filter draws a value anew on each check of a case
+ *  (`caseRowDraws.ts`: `random()` and `uuid()`). */
 function filterDraws(config: CaseListConfig | undefined): boolean {
 	const filter = config?.filter;
-	if (filter === undefined) return false;
-	let draws = false;
-	walkExpressionNodes(filter, (node) => {
-		if (node.kind === "call" && node.fn === "random") draws = true;
-	});
-	return draws;
+	return filter !== undefined && drawsPerCaseRowCheck(filter);
 }

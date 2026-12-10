@@ -755,10 +755,9 @@ function ConfiguredFormEntry({
 								Web Apps couldn't select this record
 							</h3>
 							<p className="text-sm text-nova-text-muted">
-								Web Apps checks a chosen record against the list's filter again,
-								and this record didn't pass this time. A filter that uses
-								random() draws again on every check. Another record can be
-								selected to continue.
+								{failure.filterDraws
+									? "Web Apps checks a chosen record against the list's filter again, and this record didn't pass this time. This filter uses random() or uuid(), which draw a new value on every check. Another record can be selected to continue."
+									: "Web Apps checks a chosen record against the list's filter again, and this record no longer passes it. The record may have changed since the list loaded. Another record can be selected to continue."}
 							</p>
 						</>
 					) : (
