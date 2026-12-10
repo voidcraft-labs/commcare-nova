@@ -75,6 +75,7 @@ import {
 import {
 	journalLookupJsonOperation,
 	readLookupJsonDestination,
+	reviseLookupJsonBaselineForDiscard,
 	settleLookupJsonOperationInTransaction,
 } from "../lookupJsonLedger";
 import { verifyRetainedLookupPublish } from "../lookupJsonRetainedVerification";
@@ -1021,6 +1022,118 @@ it("compares mapped lookup owners by their native IDs across local apps", async 
 	await sql`UPDATE app_deployment_resources SET superseded_at=now()
 		WHERE kind='worker' AND nova_resource_id=${second.persona}`.execute(h.db());
 	expect(await compare()).toBe(false);
+});
+
+it("keeps who CommCare HQ gives each surviving row to when a person discards an HQ edit", async () => {
+	const admin = { ...scope, role: "owner" } as const;
+	await h.seedProjectMember(admin.actorId, admin.projectId, admin.role);
+	const source = { ...table, isGlobal: true, indexedNamesInRestore: ["name"] };
+	const { tableId } = await makeManagedCopy(h, admin, source, origin);
+	const original = await readManagedTableReview(admin.projectId, tableId);
+	if (!original) throw new Error("Expected the original HQ source.");
+	await withManagedPeer(async (peer) => {
+		serveTransferEvidence(peer, origin.domain, source);
+		expect(
+			await manageLookupTableInNova(admin, tableId, original.reviewDigest),
+		).toMatchObject({ ok: true });
+	});
+	const [row] = (await getLookupTable(admin, tableId)).rows;
+	const app = "discard-owner";
+	const persona = asUuid(v7());
+	await h.seedAppWithBlueprint(
+		{
+			...canonicalTestBlueprint(app),
+			personas: { [persona]: { uuid: persona, name: "District worker" } },
+			personaOrder: [persona],
+		},
+		{ id: app, owner: admin.actorId, projectId: admin.projectId },
+	);
+	const {
+		rows: [deployment],
+	} = await sql<{ id: string }>`
+		INSERT INTO app_deployments(app_id,project_id,server,domain,state,created_by)
+		VALUES (${app},${admin.projectId},${origin.server},${origin.domain},'preflight',${admin.actorId}) RETURNING id
+	`.execute(h.db());
+	await sql`
+		INSERT INTO app_deployment_resources(deployment_id,kind,nova_resource_id,remote_id,pushed_identity,ownership)
+		VALUES (${deployment.id},'worker',${persona},'native-worker','district-worker','nova-created')
+	`.execute(h.db());
+	await sql`UPDATE lookup_json_destination_rows
+		SET retained_owner_edges=${JSON.stringify([["worker", app, persona, "native-worker"]])}::jsonb
+		WHERE project_id=${admin.projectId} AND table_id=${tableId}`.execute(
+		h.db(),
+	);
+	await sql`UPDATE lookup_json_destinations SET retained_policy=retained_policy || '{"settledOwnerEdges":true}'::jsonb
+		WHERE project_id=${admin.projectId} AND table_id=${tableId}`.execute(
+		h.db(),
+	);
+	await sql`INSERT INTO lookup_row_assignments(project_id,table_id,row_id,kind,app_id,principal_id)
+		VALUES (${admin.projectId},${tableId},${row.id},'worker',${app},${persona})`.execute(
+		h.db(),
+	);
+	const key = { projectId: admin.projectId, tableId, ...origin };
+	const ownersStillMatch = async () => {
+		const { retainedPolicy } = await readLookupJsonDestination(h.db(), key);
+		if (!retainedPolicy) throw new Error("Expected retained policy.");
+		return withAppTx((tx) =>
+			verifyRetainedOwnerEdges(
+				tx,
+				admin.projectId,
+				tableId,
+				origin,
+				retainedPolicy,
+			),
+		);
+	};
+	expect(await ownersStillMatch()).toBe(true);
+
+	/* A person edited the row in CommCare HQ and another row appeared there;
+	 * the publish showed both and the person chose Nova's version. */
+	const before = await readLookupJsonDestination(h.db(), key);
+	const ledger = before.ledger;
+	if (!ledger?.remoteTableId) throw new Error("Expected the adopted ledger.");
+	const [held] = ledger.rows;
+	expect(
+		await withAppTx((tx) =>
+			reviseLookupJsonBaselineForDiscard(tx, key, {
+				expectedRevision: before.revision,
+				remoteTableId: ledger.remoteTableId as string,
+				rows: [
+					{ id: held.remoteId, sortKey: held.sortKey, digest: "b".repeat(64) },
+					{
+						id: "added-in-hq",
+						sortKey: held.sortKey + 1,
+						digest: "c".repeat(64),
+					},
+				],
+			}),
+		),
+	).toBe(true);
+
+	const after = await readLookupJsonDestination(h.db(), key);
+	expect(after.ledger?.rows).toContainEqual(
+		expect.objectContaining({
+			novaRowId: held.novaRowId,
+			remoteId: held.remoteId,
+			digest: "b".repeat(64),
+		}),
+	);
+	const { rows: edges } = await sql<{
+		remote_row_id: string;
+		retained_owner_edges: unknown;
+	}>`SELECT remote_row_id, retained_owner_edges FROM lookup_json_destination_rows
+		WHERE project_id=${admin.projectId} AND table_id=${tableId}`.execute(
+		h.db(),
+	);
+	expect(
+		Object.fromEntries(
+			edges.map((edge) => [edge.remote_row_id, edge.retained_owner_edges]),
+		),
+	).toEqual({
+		[held.remoteId]: [["worker", app, persona, "native-worker"]],
+		"added-in-hq": null,
+	});
+	expect(await ownersStillMatch()).toBe(true);
 });
 
 it("reads 501 assigned tables and the selected worker's groups even without an indexed worker", async () => {
