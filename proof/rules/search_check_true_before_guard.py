@@ -4,8 +4,9 @@ A check CommCare HQ holds on a Search field (``search_config.properties[].valida
 document, built into the suite as the prompt's ``validation@test`` verbatim but for hashtags,
 ``suite_xml/post_process/remote_requests.py::RemoteRequestFactory.build_query_prompts`` and
 ``interpolate_xpath``) is evaluated by Core alone: ``session/RemoteQuerySessionManager.java::validateUserAnswers``
-asks ``suite/model/QueryPrompt.java::isInvalidInput``, which casts the test's value to a Boolean, for Formplayer
-and CommCare Android alike, and the Web Apps client shows the message Formplayer hands it. Core evaluates
+asks ``suite/model/QueryPrompt.java::isInvalidInput``, which casts the test's value to a Boolean. Formplayer reads
+the outcome (``beans/menus/QueryResponseBean.java``, ``services/MenuSessionRunnerService.java``) and the Web Apps
+client shows the message Formplayer hands it. Core evaluates
 ``true() and X`` by its left side first (``xpath/expr/XPathBoolExpr.java::evalRaw``): ``true()`` decides nothing,
 so the value is ``X`` read as a Boolean. Nova's reader holds a check with no message whose only rule ahead of
 Nova's own guard is ``true()`` as the rule ``true()``, and Nova's publish of that check prints the guard alone
@@ -20,8 +21,10 @@ it stands. It reads the tokens through the port of Core's lexer (``proof/rules/_
 text the port does not read.
 
 Its test builds both spellings in HQ and serves them to Formplayer and the Web Apps client, which check typed
-answers in each alike. CommCare Android checks an answer through the same Core code and is not run on both
-spellings here.
+answers in each alike. CommCare Android is no reader of the rule: its ``QueryRequestActivity`` builds the
+``RemoteQuerySessionManager``, whose constructor computes the checks (``refreshInputDependentState``), but nothing
+in CommCare Android reads their outcome (no call to ``getErrors``, ``getRequiredPrompts``, ``isInvalidInput`` or
+``getValidationMessage``), so no spelling of a check changes what an Android worker meets.
 """
 
 from __future__ import annotations

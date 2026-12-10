@@ -5015,8 +5015,14 @@ The rules whose readers reach past HQ's build and Core:
   spellings with no message, where Formplayer and the Web Apps client accept a
   plain name, refuse one with both quote marks with Core's own message and
   run the search alike under `true()`, and refuse even a plain name under
-  `false()`. CommCare Android checks an answer through the same Core code; no
-  Android test runs the two spellings.
+  `false()`. CommCare Android has no reader of the rule: it builds Core's
+  `RemoteQuerySessionManager`, whose constructor computes the checks
+  (`refreshInputDependentState`), but nothing in CommCare Android reads their
+  outcome (no call to `getErrors`, `getRequiredPrompts`, `isInvalidInput` or
+  `getValidationMessage`; `QueryRequestActivity` and `QueryRequestUiController`
+  only answer prompts and build the request), so no spelling of a check
+  changes what an Android worker meets. Formplayer reads it
+  (`QueryResponseBean`, `MenuSessionRunnerService`).
 
 Formplayer's traces take the rules for an `instance` (each XML document a
 trace holds).
