@@ -1,5 +1,6 @@
-# This branch's selections: the reader, the coverage and rewrites checks, then Preview.
-lib/preview/engine/__tests__/chosenCaseFilter.postgres.test.ts lib/commcare/reader/caseList/__tests__/volatileFilter.retained.test.ts lib/commcare/reader/__tests__/searchAnswersOutsideResultsDetail.retained.test.ts
+# This branch's selections: the reader, the coverage and rewrites checks, the vocabulary and case store, then Preview.
+lib/preview/engine/__tests__/chosenCaseFilter.postgres.test.ts lib/case-store/postgres/__tests__/volatileListFilter.postgres.test.ts lib/commcare/reader/caseList/__tests__/volatileFilter.retained.test.ts lib/commcare/reader/__tests__/searchAnswersOutsideResultsDetail.retained.test.ts lib/commcare/reader/caseManagement/__tests__/basicMenuWrittenAdvanced.retained.test.ts
 lib/commcare/surface/__tests__/entryCoverage.test.ts lib/commcare/reader/__tests__/rewrites.test.ts
+lib/domain/expression lib/agent/authoring
 lib/commcare/reader
 lib/preview
