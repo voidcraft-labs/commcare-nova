@@ -581,7 +581,12 @@ so it leaves a `saved-name-in-search` refusal of that slot to the search stage
 where it type-checks as the search's (`search/rows.ts::typesAsListFilter`), and the search's
 reading only where it prints the list's text, which the case's name never does for a `name` step
 (it prints `case_name` on the device), so the list's read of the leaf stays apart from the
-search's own condition. A column's and a sort's `name` are HQ's word for `case_name`
+search's own condition. The same holds for any searching menu's list filter the device's own
+reading holds whole, such as `random() > 0.5`, a call HQ's search registers no function for:
+`refusals` leaves the search's refusals of it to that stage, which keeps the search's condition
+apart, and the commit gate checks the result. A project search's menu is not left to it, since a
+project search's condition is not settled there, and the gate gives that menu's list filter to
+HQ's search (`context.ts`), so a call HQ's search does not read stays refused there. A column's and a sort's `name` are HQ's word for `case_name`
 (`HQ_COLUMN_PROPERTY_WORDS`), and a form's `name` update or preload is the case's name
 (`xform.py::add_case_updates`, `add_case_preloads`).
 

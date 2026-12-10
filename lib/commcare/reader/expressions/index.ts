@@ -857,29 +857,70 @@ function checkRefusal(
 	};
 }
 
-/** The checker's refusals that are refusals here: a leaf a declared platform
- *  lacks is a use the declaration planner counts at assembly. A searching
- *  menu's list filter is checked here as the search's condition too, which
- *  the search stage settles after this one (`search/rows.ts::classifySearchRows`):
- *  HQ's build never sends a detail filter to the server, and the device reads
- *  a `name` step as the saved `name` leaf where CommCare HQ's search reads
- *  the case's name, so that stage keeps a filter reading the leaf apart from
- *  the search's own condition, and the commit gate checks the result. */
+/** The checker's refusals of `tree` that are refusals here: a leaf a declared
+ *  platform lacks is a use the declaration planner counts at assembly. A
+ *  searching menu's list filter is checked here as the search's condition
+ *  too, which the search stage settles after this one
+ *  (`search/rows.ts::classifySearchRows`). HQ's build never sends a detail
+ *  filter to the server (`remote_requests.py::_build_datum_nodeset`), and that
+ *  stage keeps a filter CommCare HQ's search cannot read as its condition
+ *  apart from the search's own (`typesAsListFilter`), so the commit gate
+ *  checks the result: a `name` step the device reads as the saved leaf, and
+ *  any filter the device's own reading holds whole (a `random()` drawn per
+ *  case, which HQ registers no function for), is left to it. */
 function refusals(
-	errors: readonly CheckError[],
+	doc: BlueprintDoc,
+	tree: Expression,
 	context: ExpressionContext,
 ): readonly CheckError[] {
-	return errors.filter(
+	const isListFilter = context.slot.slot === "case_list_filter";
+	const errors = checkExpression(tree, context).errors.filter(
 		(error) =>
-			!(
-				error.code === "arm-unavailable" &&
-				error.reason === "platform-unavailable"
-			) &&
-			!(
-				error.reason === "saved-name-in-search" &&
-				context.slot.slot === "case_list_filter"
-			),
+			!platformLeaf(error) &&
+			!(error.reason === "saved-name-in-search" && isListFilter),
 	);
+	if (errors.length === 0) return errors;
+	const device = deviceListFilterContext(doc, context);
+	if (
+		device !== undefined &&
+		checkExpression(tree, device).errors.every(platformLeaf)
+	)
+		return [];
+	return errors;
+}
+
+function platformLeaf(error: CheckError): boolean {
+	return (
+		error.code === "arm-unavailable" && error.reason === "platform-unavailable"
+	);
+}
+
+/** A searching menu's list filter's context without CommCare HQ's case
+ *  search among its readers; undefined for any other context. A project
+ *  search's menu is left as it is: no stage after this one settles its
+ *  search's condition apart from the list's. */
+function deviceListFilterContext(
+	doc: BlueprintDoc,
+	context: ExpressionContext,
+): ExpressionContext | undefined {
+	const slot = context.slot;
+	if (slot.slot !== "case_list_filter" || !context.profile.targets.has("CS"))
+		return undefined;
+	const menu = "uuid" in slot ? doc.modules[slot.uuid] : undefined;
+	if (
+		menu === undefined ||
+		effectiveCaseSearchConfig(menu)?.projectSearch !== undefined
+	)
+		return undefined;
+	return {
+		...context,
+		profile: {
+			...context.profile,
+			targets: new Set(
+				[...context.profile.targets].filter((target) => target !== "CS"),
+			),
+		},
+	};
 }
 
 // ── The stage ────────────────────────────────────────────────────────
@@ -1093,10 +1134,7 @@ export function* readExpressionsSteps(
 					doc,
 					(pending[index] as PendingExpression).ref,
 				);
-				if (
-					context !== undefined &&
-					refusals(checkExpression(tree, context).errors, context).length > 0
-				) {
+				if (context !== undefined && refusals(doc, tree, context).length > 0) {
 					refusedTrees.add(tree);
 					more = true;
 				}
@@ -1343,10 +1381,7 @@ export function* readExpressionsSteps(
 			});
 			continue;
 		}
-		const errors = refusals(
-			checkExpression(candidate, context).errors,
-			context,
-		);
+		const errors = refusals(checked, candidate, context);
 		const first = errors[0];
 		if (first !== undefined) {
 			outcomes.set(index, {
@@ -1970,12 +2005,7 @@ function withRequiredTypes(
 				const context = slotContext(next, registration.ref, types);
 				const bound = bindSlot(next, registration, env, new Set());
 				if (context === undefined || bound.kind !== "bound") return false;
-				if (
-					refusals(
-						checkExpression(bound.bound.candidate, context).errors,
-						context,
-					).length > 0
-				)
+				if (refusals(next, bound.bound.candidate, context).length > 0)
 					return false;
 				const judgment = judgeSlot(next, registration, env, bound.bound);
 				return judgment.kind === "bound" && judgment.equal;
