@@ -1,3 +1,4 @@
-lib/case-store
-lib/commcare/surface/__tests__/entryCoverage.test.ts lib/commcare/reader/__tests__/rewrites.test.ts lib/commcare/__tests__/suiteOracle.fuzz.test.ts
+lib/commcare/surface/__tests__/entryCoverage.test.ts lib/commcare/reader/__tests__/rewrites.test.ts lib/commcare/__tests__/suiteOracle.fuzz.test.ts lib/publish/__tests__/hqFindingCopy.test.ts
+lib/commcare/reader
 lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts
+lib/case-store
