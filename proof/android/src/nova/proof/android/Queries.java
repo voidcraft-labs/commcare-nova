@@ -156,7 +156,7 @@ final class Queries {
                     + results.getName()});
         }
         int toasts = ShadowToast.shownToastCount();
-        press(activity);
+        pressCounted(activity, query);
         if (namedAnswers != null && namedAnswers.has(storage) && ShadowToast.shownToastCount() > toasts) {
             query.put("toast", ShadowToast.getTextOfLatestToast());
         }
@@ -236,6 +236,21 @@ final class Queries {
         return found;
     }
 
+    /**
+     * The worker presses Search, with how many requests HQ had answered the device just before the press and
+     * just after it put in {@code record} where the device is served (Peer.sent), so a test can place every
+     * search a walk sent at a press, and tell one sent as a screen opened from one a press sent.
+     */
+    private static void pressCounted(QueryRequestActivity activity, JSONObject record) throws Exception {
+        if (Device.served()) {
+            record.put("hqAnsweredBeforePress", Peer.sent());
+        }
+        press(activity);
+        if (Device.served()) {
+            record.put("hqAnsweredAfterPress", Peer.sent());
+        }
+    }
+
     private static void press(QueryRequestActivity activity) {
         Button search = (Button)((Activity)activity).findViewById(R.id.request_button);
         search.performClick();
@@ -257,7 +272,7 @@ final class Queries {
         found.put("RemoteQuerySessionManager.getRawQueryParams", params(manager.getRawQueryParams(false)));
         if (Device.served()) {
             int held = steps();
-            press(activity);
+            pressCounted(activity, found);
             // A device served by HQ shows HQ's own answer.
             found.put("afterServerAnswers", shown(activity));
             back(held);
@@ -376,7 +391,7 @@ final class Queries {
             // The worker presses Search: the screen sends what it built from the typed answers (CSQL among it) to
             // HQ's search view, which compiles it and answers; what the screen then shows.
             int held = steps();
-            press(activity);
+            pressCounted(activity, found);
             found.put("afterServerAnswers", shown(activity));
             back(held);
         }
