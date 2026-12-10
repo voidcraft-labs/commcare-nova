@@ -1,1 +1,4 @@
+# One line of `vitest run` arguments per selection. Removed before the PR heads.
 lib/commcare/surface/__tests__ lib/commcare/reader proof/reader/__tests__
+lib/commcare/validator lib/doc lib/domain
+lib/preview
