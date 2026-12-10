@@ -47,6 +47,9 @@ from proof.lane import progress
 # What the device's own messages ask (Peer.java).
 RUN = "run"
 BASE = "base"
+# The device asks how many of its requests HQ has answered so far (``DevicePeer.exchanges``' length), to place a
+# step of its own among them (Peer.sent).
+SENT = "sent"
 
 
 @dataclass
@@ -141,11 +144,14 @@ class DevicePeer:
         self._walk = None
         self._views.begin(f"android|{self.label}|base#{self._bases}".encode(), None)
 
-    def control(self, what: str, name: str) -> None:
+    def control(self, what: str, name: str) -> bytes | None:
         """A message of the device's own: ``run`` begins the walk ``name`` in a fork of its own; ``base`` puts
-        the last walk's fork back, where the device signs in again."""
-        if what not in (RUN, BASE):
+        the last walk's fork back, where the device signs in again; ``sent`` is answered with how many of the
+        device's requests HQ has answered so far, the index the next exchange will have in ``exchanges``."""
+        if what not in (RUN, BASE, SENT):
             raise ValueError(f"The Android device sent the harness a message it has no name for: {what!r}.")
+        if what == SENT:
+            return str(len(self.exchanges)).encode()
         self._leave()
         if what == BASE:
             self._bases += 1
