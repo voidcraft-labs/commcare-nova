@@ -91,6 +91,7 @@ from proof.checks.manifest_value_classes import (
     bounded_flat_followup_maximum,
     bare_fingerprint_query_without_supplier,
     guarded_fingerprint_query_without_supplier,
+    ordered_lookup_counts,
     large_maximum_on_android_only_app,
     HQ_CASE_RESERVED_WORDS,
     case_itemset_survey_readiness,
@@ -580,6 +581,7 @@ EXTENDED_OPEN_INDEX = "forms-and-case-writes/advancedopencaseaction-case-indices
 UNICODE_OPEN_INDEX = "forms-and-case-writes/advanced-open-connection-unicode-name"
 SHADOW_LOAD = "forms-and-case-writes/a-parent-load-tag-not-repeated-in-extra-actions-where-the-parent"
 LOOKUP_COUNT = "expressions-and-data/companion-lookup-count"
+ORDERED_LOOKUP_COUNTS = "expressions-and-data/companion-lookup-counts"
 BARE_LOOKUP_COUNT = "expressions-and-data/bare-fingerprint-query-without-a-supplier"
 GUARDED_LOOKUP_FALLBACK = "expressions-and-data/guarded-fingerprint-query-without-a-supplier"
 SUPPLY_POINT = "expressions-and-data/session-data-supply-point-id-in-an-advanced-form-whose-computed"
@@ -871,6 +873,32 @@ def _direct_lookup_count_uses(found, held, entry, *, guarded):
             yield Decided(use, manifest_usage.REFUSED, (entry,))
 
 
+def _ordered_count_uses(found, held, entry):
+    """Each read of the ordered companion counts the manifest check's value class holds
+    (``manifest_value_classes.py::ordered_lookup_counts``): an expression slot's text, in a form or in an opening
+    value or a link its entry evaluates on the same frame, that reads ``session/data/fingerprintquery``, judged at the
+    slot as the observed lane judges the session path Core's parse finds there."""
+    seen = set()
+    for one in found.uses:
+        at = one.at
+        if isinstance(at, manifest_usage.JsonAt):
+            text = at.value
+        elif isinstance(at, manifest_usage.XmlAt) and at.attribute is not None:
+            text = at.element.get(at.attribute)
+        else:
+            continue
+        if not isinstance(text, str) or "fingerprintquery" not in text or (one.artifact, one.where) in seen:
+            continue
+        seen.add((one.artifact, one.where))
+        use = manifest_usage.Use("session-path:session/data/fingerprintquery", one.artifact, one.where, at)
+        try:
+            held_read = ordered_lookup_counts(use, held)
+        except manifest_usage.ObservationMissing:
+            continue
+        if held_read is True:
+            yield Decided(use, manifest_usage.HELD, (entry,))
+
+
 def _companion_count_uses(found, entry):
     """Find the numeric singleton guard on a retained direct basic lookup form."""
     guards = (_guarded_lookup_count(), _guarded_lookup_count(indexed=False))
@@ -1048,14 +1076,9 @@ def _advanced_own_label_write(use):
         for element in form_source.model.iter()
     ):
         return
-    is_preloaded = any(
-        source is form_source.node(path)
-        for row in loads
-        if isinstance(row, dict) and isinstance(row.get("preload"), dict)
-        for path in row["preload"]
-    )
-    if is_preloaded and control.get("appearance") not in {"minimal", "selectable"}:
-        return OTHER_ADVANCED_LABEL
+    # A confirmation or a banner a load's preload also fills is held as a passive label is: Web Apps and
+    # Android each submit the same answer for the app HQ made and for Nova's republish of it
+    # (``proof/editors/test_advanced_label_write.py::test_*_keeps_a_preloaded_message_write_through_nova_republish``).
     kept = {None, "", "minimal", "selectable", "floating-good", "floating-caution", "floating-bad"}
     return PASSIVE_LABEL_WRITE if control.get("appearance") in kept else OTHER_ADVANCED_LABEL
 
@@ -1087,7 +1110,8 @@ def _forms_variant_uses(found, held, entries):
     wanted = {
         INACTIVE_INLINE, ROOT_ADVANCED_INLINE_SEARCH, *OPEN_RELATIONSHIP_CLASSES,
         AUTOMATIC_MULTI, LOCATION_WRITE, HYPHEN_TAG, EXTENDED_OPEN_INDEX, UNICODE_OPEN_INDEX, SHADOW_LOAD, SUPPLY_POINT,
-        RETYPE_OLD_EDITOR_LABEL, DIRECT_CREATE_EDITOR_LABEL, BASIC_OWN_TEXT_OVERLAP, BASIC_WORKER_TEXT_OVERLAP, LOOKUP_COUNT, BARE_LOOKUP_COUNT, GUARDED_LOOKUP_FALLBACK, ITEMSET_FILTER, ITEMSET_PREDICATE, HELD_AVAILABLE_CASES, QUERIED_CHOICES,
+        RETYPE_OLD_EDITOR_LABEL, DIRECT_CREATE_EDITOR_LABEL, BASIC_OWN_TEXT_OVERLAP, BASIC_WORKER_TEXT_OVERLAP, LOOKUP_COUNT,
+        ORDERED_LOOKUP_COUNTS, BARE_LOOKUP_COUNT, GUARDED_LOOKUP_FALLBACK, ITEMSET_FILTER, ITEMSET_PREDICATE, HELD_AVAILABLE_CASES, QUERIED_CHOICES,
         PARENT_USER_WRITE, FIRST_ADVANCED_PARENT_WRITE, *UNBOUND_WRITES.values(), ORDERED_LINK_WRITE,
         *REGISTRATION_ENTRIES, *RETYPE_ENTRIES,
         CONDITIONAL_WORKER_UPDATE, REPEATED_WORKER_UPDATE, NESTED_WORKER_UPDATE, LATER_OWNER_ON_CREATE,
@@ -1279,6 +1303,8 @@ def _forms_variant_uses(found, held, entries):
         yield from _supplied_point_uses(found, held, by_id[SUPPLY_POINT])
     if LOOKUP_COUNT in wanted:
         yield from _companion_count_uses(found, by_id[LOOKUP_COUNT])
+    if ORDERED_LOOKUP_COUNTS in wanted:
+        yield from _ordered_count_uses(found, held, by_id[ORDERED_LOOKUP_COUNTS])
     if BARE_LOOKUP_COUNT in wanted:
         yield from _direct_lookup_count_uses(found, held, by_id[BARE_LOOKUP_COUNT], guarded=False)
     if GUARDED_LOOKUP_FALLBACK in wanted:

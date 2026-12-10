@@ -222,6 +222,168 @@ def test_web_apps_confirms_a_passive_label_before_the_advanced_member_update(
             _received(unit, submission.instance)
 
 
+MEMBER_NOTES = {1: "notes"}
+HOUSEHOLD_VILLAGE = {0: "village"}
+BOTH_LOADS = {0: "village", 1: "notes"}
+
+# Each preloaded message: the variant, the property each load (by position) preloads it from, and the starting
+# value Android submits where the worker leaves the message as it is (the last load's in selection order). Web Apps
+# submits OK for each.
+PRELOADED_MESSAGES = [
+    pytest.param("load_writes_a_preloaded_confirmation", MEMBER_NOTES, "From the selected member",
+                 id="confirmation"),
+    pytest.param("load_writes_a_preloaded_banner", MEMBER_NOTES, "From the selected member", id="banner"),
+    pytest.param("load_writes_a_confirmation_preloaded_from_an_earlier_case", HOUSEHOLD_VILLAGE,
+                 "From the selected household", id="confirmation-from-household"),
+    pytest.param("load_writes_a_banner_preloaded_from_an_earlier_case", HOUSEHOLD_VILLAGE,
+                 "From the selected household", id="banner-from-household"),
+    pytest.param("load_writes_a_confirmation_preloaded_from_two_cases", BOTH_LOADS, "From the selected member",
+                 id="confirmation-from-both"),
+    pytest.param("load_writes_a_banner_preloaded_from_two_cases", BOTH_LOADS, "From the selected member",
+                 id="banner-from-both"),
+]
+
+
+def _preloaded_message_kept(unit, submission, name, expected):
+    """The answer a walk submitted for the preloaded message, required to be ``expected`` and held to the selected
+    member's update and to HQ's case processing of it, and kept as evidence under ``name``."""
+    root = etree.fromstring(submission)
+    answer = root.findtext(".//{*}seen_label")
+    write_evidence(f"{name}-answer", {"answer": answer, "expected": expected})
+    assert answer == expected, (answer, expected)
+    member = root.find(f".//{{{CASE}}}case[@case_id='{MEMBER}']")
+    assert member is not None, submission
+    update = member.find(f"{{{CASE}}}update")
+    assert update.findtext(f"{{{CASE}}}notes") == TEXT
+    assert update.findtext(f"{{{CASE}}}seen") == answer
+    seeded = operations.process_case_blocks(unit, _submission(*_seed()))
+    assert seeded.refusal is None
+    applied = operations.process_case_blocks(unit, submission, cases=[case.case for case in seeded.touched.values()])
+    assert applied.refusal is None, applied.refusal
+    assert applied.touched[MEMBER].case.case_json["seen"] == expected
+    assert applied.touched[MEMBER].case.case_json["notes"] == TEXT
+    assert OTHER not in applied.touched
+    write_evidence(name, {
+        "answer": answer,
+        "submitted": submission if isinstance(submission, str) else submission.decode(),
+    })
+    return answer
+
+
+def _preloads(form):
+    return {
+        position: load.preload[QUESTION]
+        for position, load in enumerate(form.actions.load_update_cases) if QUESTION in load.preload
+    }
+
+
+def _preloaded_message_app(unit, editor_driver, variant, preloads):
+    authoring, app_id, form = _authored_label(unit, editor_driver, variant)
+    assert _preloads(form) == preloads
+    return authoring, app_id, form
+
+
+def _held_preloaded_message(unit, app_id, original, preloads):
+    form = operations.held_app(unit, app_id).get_module(1).get_form(0)
+    assert (form.unique_id, form.xmlns) == (original.unique_id, original.xmlns)
+    assert _preloads(form) == preloads
+    assert form.actions.load_update_cases[1].case_properties["seen"].question_path == QUESTION
+
+
+@pytest.mark.parametrize(("variant", "preloads", "starting"), PRELOADED_MESSAGES)
+@pytest.mark.reader("android")
+def test_android_keeps_a_preloaded_message_write_through_nova_republish(
+    hq, editor_driver, variant, preloads, starting,
+):
+    """A confirmation or a banner the selected member's load saves back, which the member's load, the earlier
+    household's load or both start from a stored property: Android's walk of the app made in HQ and of Nova's
+    republish of it each submit the starting value (the last load's in selection order) and the same case change."""
+    from proof.android import observe
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
+    from proof.formplayer import hq as forms_hq
+    from proof.observe import casedata
+    from proof.observe.record import Blobs
+
+    with hq_check(BASE.configuration) as (unit, _):
+        authoring, app_id, original = _preloaded_message_app(unit, editor_driver, variant, preloads)
+        database = casedata.database_of_restore(_restore())
+        answers, later_review = {}, None
+        for phase in ("source", "published"):
+            if phase == "published":
+                later_review = republish_linked_form(
+                    authoring, BASE, app_id, 1, 0, QUESTION, f"preloaded-message-android-{variant}",
+                )
+            _held_preloaded_message(unit, app_id, original, preloads)
+            with forms_hq.serve(unit, None, app_id, database=database) as release:
+                blobs, sent, stored = Blobs(), [], []
+                result = observe.app(
+                    release, blobs, label=f"advanced-preloaded-message-{variant}-{phase}",
+                    archive=observe.release_archive(release), commands=["m1-f0"],
+                    questions={QUESTION: [], "/data/notes": [TEXT]}, views=True, sent=sent, stored=stored,
+                )
+                walk = blobs.get_json(result["answer"])["walks"]["m1-f0"]
+                write_evidence(f"advanced-preloaded-message-android-{variant}-{phase}-walk", {
+                    "walk": walk, "stored": stored,
+                })
+                [submission] = sent
+                [kept] = stored
+                assert "raised" not in kept, kept
+                assert MEMBER in kept["cases"] and OTHER not in kept["cases"], kept
+                answers[phase] = _preloaded_message_kept(
+                    unit, submission, f"advanced-preloaded-message-android-{variant}-{phase}", starting,
+                )
+        assert answers == {"source": starting, "published": starting}, answers
+        later_review()
+
+
+@pytest.mark.parametrize(("variant", "preloads", "starting"), PRELOADED_MESSAGES)
+@pytest.mark.reader("webapps")
+def test_web_apps_keeps_a_preloaded_message_write_through_nova_republish(
+    hq, formplayer_runner, editor_driver, variant, preloads, starting,
+):
+    """The same confirmation or banner walked in Web Apps: Formplayer's walk of the app made in HQ and of Nova's
+    republish of it each submit OK in place of the starting value, and the same case change."""
+    from dataclasses import replace
+
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
+    from proof.formplayer import hq as forms_hq
+    from proof.matrix.bases import _pages
+    from proof.observe import casedata
+    from proof.webapps import steps
+    from proof.webapps.hq import WEB_APPS_PRIVILEGE
+    from proof.webapps.session import Session
+
+    configuration = replace(BASE.configuration, privileges=BASE.configuration.privileges | {WEB_APPS_PRIVILEGE})
+    with hq_check(configuration) as (unit, _):
+        authoring, app_id, original = _preloaded_message_app(unit, editor_driver, variant, preloads)
+        _pages.turn_web_apps_on(authoring, app_id)
+        database = casedata.database_of_restore(_restore())
+        answers, later_review = {}, None
+        for phase in ("source", "published"):
+            if phase == "published":
+                later_review = republish_linked_form(
+                    authoring, BASE, app_id, 1, 0, QUESTION, f"preloaded-message-web-apps-{variant}",
+                )
+                assert operations.held_app(unit, app_id).cloudcare_enabled
+            _held_preloaded_message(unit, app_id, original, preloads)
+            with forms_hq.serve(unit, None, app_id, runner=formplayer_runner, database=database) as release:
+                session = Session(release, editor_driver)
+                run = session.run([
+                    *steps.open_app("Member visits"), *steps.choose("Member visits"),
+                    *steps.click(f"#menu-region [id='row-{HOUSEHOLD}']"),
+                    *steps.select_case(MEMBER), *steps.choose("Untitled Form"),
+                    steps.SCREEN, *steps.answer("2", TEXT), *steps.submit_and_land(),
+                ])
+                assert not run.page_errors, run.page_errors
+                write_evidence(f"advanced-preloaded-message-web-apps-{variant}-{phase}-screens", run.screens)
+                submission, = session.hq.submissions
+                answers[phase] = _preloaded_message_kept(
+                    unit, submission.instance, f"advanced-preloaded-message-web-apps-{variant}-{phase}", "OK",
+                )
+        assert answers == {"source": "OK", "published": "OK"}, answers
+        later_review()
+
+
 @pytest.mark.reader("android")
 def test_android_republishes_an_advanced_floating_banner_write_and_close(hq, editor_driver):
     from proof.android import observe

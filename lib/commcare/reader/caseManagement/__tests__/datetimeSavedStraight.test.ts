@@ -644,6 +644,174 @@ describe("a date-and-time question saved straight to a case", () => {
 		expect(update(output.modules, 1).seen_on?.question_path).toBe("/data/seen");
 	});
 
+	it("keeps a date question's day beside a date and time saved straight to the same property", async () => {
+		const doc = buildDoc({
+			caseTypes: [
+				{
+					name: "patient",
+					properties: [
+						{ name: "case_name", label: proseText("Name") },
+						{ name: "seen_on", label: proseText("Seen"), data_type: "date" },
+					],
+				},
+			],
+			modules: [
+				{
+					name: "Patients",
+					caseType: "patient",
+					forms: [
+						{
+							name: "Visit",
+							type: "followup",
+							fields: [
+								f({
+									kind: "datetime",
+									id: "seen",
+									label: "Seen",
+									caseWrite: { caseType: "patient", property: "seen_on" },
+								}),
+							],
+						},
+						{
+							name: "Correct the day",
+							type: "followup",
+							fields: [
+								f({
+									kind: "date",
+									id: "seen_day",
+									label: "Seen on",
+									caseWrite: { caseType: "patient", property: "seen_on" },
+								}),
+							],
+						},
+					],
+				},
+			],
+		});
+		const body = exportedBody(doc);
+		// HQ's form builder names both questions straight.
+		expect(update(body.modules, 0).seen_on?.question_path).toBe("/data/seen");
+		expect(update(body.modules, 1).seen_on?.question_path).toBe(
+			"/data/seen_day",
+		);
+		const outcome = readHqApp(await inputFor(body), { claims: "full" });
+		if (outcome.kind !== "read")
+			throw new Error(
+				`The forms do not come in: ${outcome.findings.map((one) => one.code).join(", ")}`,
+			);
+		// The date and time's write is the held entry's, as a hidden clock's is.
+		expect([...outcome.claims.records()]).toContainEqual(
+			expect.objectContaining({
+				entry:
+					"forms-and-case-writes/a-datetime-question-saved-straight-to-a-case",
+				standing: "held",
+			}),
+		);
+		const reading = outcome.draft.doc;
+		expect(
+			reading.caseTypes
+				?.find((type) => type.name === "patient")
+				?.properties.find((property) => property.name === "seen_on")?.data_type,
+		).toBe("date");
+		const again = exportedBody(reading);
+		expect(update(again.modules, 0).seen_on?.question_path).toBe("/data/seen");
+		expect(update(again.modules, 1).seen_on?.question_path).toBe(
+			"/data/seen_day",
+		);
+		// What Nova writes, Nova reads: the republished app comes in again.
+		expect((await read(again)).kind).toBe("read");
+	});
+
+	/** The entries each question path ending in `/<property>/question_path`
+	 *  is claimed under in `outcome`'s full claim log. */
+	function questionPathEntries(
+		outcome: ReturnType<typeof readHqApp>,
+		property: string,
+	): string[] {
+		if (outcome.kind !== "read")
+			throw new Error(
+				`The forms do not come in: ${outcome.findings.map((one) => one.code).join(", ")}`,
+			);
+		return [...outcome.claims.records()]
+			.filter((record) => record.where.endsWith(`/${property}/question_path`))
+			.map((record) => record.entry);
+	}
+
+	const STRAIGHT_DAY =
+		"forms-and-case-writes/a-datetime-question-saved-straight-to-a-case";
+	const ORDINARY_QUESTION =
+		"forms-and-case-writes/update-case-update-property-question";
+
+	it("leaves a date and time's day beside a whole number writer under the ordinary update", async () => {
+		// The held entry is a property every other writer of which gives a day:
+		// here a number question writes `members` too.
+		const envelope = JSON.parse(
+			readFileSync("proof/hq-apps/hq-case-management/app-source.json", "utf8"),
+		) as { body: string };
+		const mixed = JSON.parse(envelope.body) as Record<string, unknown>;
+		update(mixed.modules, 3).members = {
+			question_path: "/data/seen_at",
+			update_mode: "always",
+			doc_type: "ConditionalCaseUpdate",
+		};
+		const entries = questionPathEntries(
+			readHqApp(await inputFor(mixed, { saveOnlyEditedApplied: true }), {
+				claims: "full",
+			}),
+			"members",
+		);
+		expect(entries).toContain(ORDINARY_QUESTION);
+		expect(entries).not.toContain(STRAIGHT_DAY);
+	});
+
+	it("leaves a registration's date and time saved straight to its new case under the ordinary update", async () => {
+		const doc = buildDoc({
+			caseTypes: [
+				{
+					name: "patient",
+					properties: [
+						{ name: "case_name", label: proseText("Name") },
+						{ name: "seen_on", label: proseText("Seen"), data_type: "date" },
+					],
+				},
+			],
+			modules: [
+				{
+					name: "Patients",
+					caseType: "patient",
+					forms: [
+						{
+							name: "Register",
+							type: "registration",
+							fields: [
+								f({
+									kind: "text",
+									id: "name",
+									label: "Name",
+									caseWrite: { caseType: "patient", property: "case_name" },
+								}),
+								f({
+									kind: "datetime",
+									id: "seen",
+									label: "Seen",
+									caseWrite: { caseType: "patient", property: "seen_on" },
+								}),
+							],
+						},
+					],
+				},
+			],
+		});
+		const body = exportedBody(doc);
+		expect(update(body.modules, 0).seen_on?.question_path).toBe("/data/seen");
+		const entries = questionPathEntries(
+			readHqApp(await inputFor(body), { claims: "full" }),
+			"seen_on",
+		);
+		expect(entries).toContain(ORDINARY_QUESTION);
+		expect(entries).not.toContain(STRAIGHT_DAY);
+	});
+
 	it.each([
 		{ calculation: "'not applicable'", type: "text", keepsCount: true },
 		{ calculation: "7.5", type: "decimal", keepsCount: true },

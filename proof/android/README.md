@@ -39,6 +39,12 @@ includes period, accented Latin, Greek, Georgian and Roman numeral controls.
 Robolectric runs the same CommCare code on a newer host JVM. Both receipts
 matter when the letter tables differ.
 
+`nativeNewerCaseNames=true` with `emulator=false` runs
+`NewerAndroidIndexNameDeviceTest` on Android API 29 and API 35, one receipt
+each (`newer-index-name-device.sh`): the same connection names as the API 23
+proof in an open action's index bind and form. Android 10 and Android 15 read
+`აprobe`, which Android 6 refuses; neither reads `AⅣprobe` or `中probe`.
+
 `nativeCasePropertyNames=true` with `emulator=false` runs
 `CasePropertyNameDeviceTest` on Android API 23, with its own receipt
 (`case-property-name-device.sh`): a case update's bind and a preload's casedb

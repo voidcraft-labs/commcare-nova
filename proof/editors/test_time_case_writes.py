@@ -626,3 +626,88 @@ def test_later_hq_writer_can_join_a_previously_declared_case_property(
         assert "not applicable" in ops.builder_save(author, app_id, 0, 2).stored_source
         assert identities() == original
         observe("review-published-and-reopened")
+
+
+def test_a_datetime_day_beside_a_date_question_keeps_both_writers_through_nova_republish(
+    hq, core_runner, editor_driver, tmp_path,
+):
+    """``hq-case-management/datetime-day-beside-a-date-question``: the household's follow-up saves a date question
+    ``visit_date`` to ``visit_day`` and its third follow-up saves the date and time ``seen_at`` straight to the same
+    property. HQ builds the app made in its editors and Nova's republish of it, each with both question paths and the
+    case leaf untyped, and Core's walk of each saves the date question's day and the date and time's day."""
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form, worker_record
+    from proof.matrix.bases.hq_case_management import BASE
+
+    household = "day-beside-a-date-household"
+    entered_day = "2025-04-04"
+    instant = "2025-04-05T23:24:47.125Z"
+    seen_day = instant.split("T", 1)[0]
+    # The first follow-up also writes and loads the worker's own record.
+    rows = [_case(household, _create("household", "Selected household")), worker_record()]
+    with hq_check(BASE.configuration) as (unit, record):
+        author = Authoring(unit, {}, BASE.id, editor_driver, unit.operation)
+        app_id = BASE.build(author)
+        for menu, form in BASE.vellum:
+            ops.builder_save(author, app_id, menu, form)
+        registry.named_change("datetime_day_beside_a_date_question")(author, app_id)
+        restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
+        for block in rows:
+            restore.append(etree.fromstring(block.encode()))
+
+        def held_paths():
+            households = operations.held_app(unit, app_id).get_module(0)
+            return [
+                households.get_form(position).actions.update_case.update["visit_day"].question_path
+                for position in (1, 3)
+            ]
+
+        def observe(stage):
+            assert held_paths() == ["/data/visit_date", "/data/seen_at"]
+            app = operations.held_app(unit, app_id)
+            built = compare.build(unit, app_id, record)
+            assert not built.errors, built.errors
+            for position, question in ((1, "/data/visit_date"), (3, "/data/seen_at")):
+                xml = etree.fromstring(built.files[f"modules-0/forms-{position}.xml"])
+                [leaf] = [
+                    bind for bind in xml.xpath("//*[local-name()='bind']")
+                    if (bind.get("nodeset") or "").endswith("/case/update/visit_day")
+                ]
+                assert leaf.get("calculate") == question and leaf.get("type") is None, dict(leaf.attrib)
+            table = load_answer_table()
+            table["novaKinds"]["visit-date"] = [entered_day]
+            table["novaKinds"]["seen-at"] = [instant]
+            with admitted(core_runner, arrange(built.files, tmp_path / stage)) as opened:
+                assert opened["admitted"], opened["problems"]
+                trace = core_runner.session(
+                    opened["app"], restore=etree.tostring(restore), answer_table=table,
+                    question_kinds={"/data/visit_date": "visit-date", "/data/seen_at": "seen-at"}, clock=instant,
+                )
+            initial = operations.process_case_blocks(unit, _submission(*rows))
+            assert initial.refusal is None, initial.refusal
+            observed = {}
+            for position, expected in ((1, entered_day), (3, seen_day)):
+                namespace = app.get_module(0).get_form(position).xmlns
+                [walk] = [
+                    run for run in trace["runs"]
+                    if (step := form_step(run)) and step.get("xmlns") == namespace
+                ]
+                assert walk["end"] == "submitted", form_step(walk).get("processing", walk)
+                instance, _ = unmarked_submission(walk)
+                root = etree.fromstring(instance)
+                written = root.findtext(f".//{CASE}case[@case_id='{household}']/{CASE}update/{CASE}visit_day")
+                observed[position] = written
+                assert written == expected, (position, written)
+                stored = operations.process_case_blocks(
+                    unit, instance, cases=[entry.case for entry in initial.touched.values()],
+                )
+                assert stored.refusal is None, stored.refusal
+                assert stored.touched[household].case.case_json["visit_day"] == expected
+            write_evidence(f"datetime-day-beside-a-date-{stage}", observed)
+
+        observe("hq-source")
+        review = republish_linked_form(
+            author, BASE, app_id, 0, 3, "/data/seen_at", "datetime-day-beside-a-date",
+            capture_source=lambda source: write_evidence("datetime-day-beside-a-date-source", source),
+        )
+        observe("published")
+        review()

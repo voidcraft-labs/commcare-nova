@@ -445,6 +445,39 @@ def test_a_variant_s_added_uses_are_the_one_its_change_makes_and_none_for_its_ba
     assert parity.added_uses(variant, copy.deepcopy(variant)) == []
 
 
+def test_an_opening_value_reading_the_ordered_counts_is_decided_from_its_expression():
+    """Contract: an advanced form's opening value that counts the ordered companion lookup counts is decided HELD
+    under ``expressions-and-data/companion-lookup-counts`` from the retained expression, as the observed lane's value
+    class (``ordered_lookup_counts``) decides it, so the row is judged against the reader's record at the datum's
+    function. The plausible failure: the variant check drops a session expression it reads no Core parse of, and
+    the row is decided by nothing (``hq-advanced/opening-value-reads-the-companion-lookup-counts``); the same read
+    by a path the class does not hold stays undecided."""
+    root = Path(__file__).resolve().parents[1]
+    rows = json.loads((root / "matrix/variants.json").read_text(encoding="utf-8"))
+    by_id = {row["id"]: row for row in rows}
+    row = by_id["hq-advanced/opening-value-reads-the-companion-lookup-counts"]
+    answer = root / "hq-apps" / row["base"] / "app-source.json"
+    base = json.loads(json.loads(answer.read_text(encoding="utf-8"))["body"])
+    entry = row["entry"]
+
+    def changed(one):
+        variant = copy.deepcopy(base)
+        variant["modules"][1]["forms"][0]["arbitrary_datums"] = copy.deepcopy(one["change"]["value"])
+        return variant
+
+    where = "/modules/1/forms/0/arbitrary_datums/0/datum_function"
+    use = Use("session-path:session/data/fingerprintquery", "app.json", where)
+    uses, differences = parity.variant_differences(base, changed(row), [], [entry])
+    assert [(one.use.key, one.use.where, one.standing, [item.id for item in one.entries]) for one in uses] == [
+        (use.key, where, HELD, [entry]),
+    ]
+    assert _whats(differences) == ["unclaimed"]
+    claimed = parity.Record("app.json", where, use.key, entry, "held")
+    assert parity.variant_differences(base, changed(row), [claimed], [entry])[1] == []
+    other = by_id["hq-advanced/opening-value-reads-the-companion-lookup-counts-by-another-path"]
+    assert parity.variant_differences(base, changed(other), [], [entry])[0] == []
+
+
 def test_a_positive_class_an_allowing_entry_shadows_decides_its_row_s_use():
     """Contract: a use a row's own positive HELD class proves is decided under that class even where an allowing
     entry names the key, which ``manifest_usage.standing`` reads first, so the row whose change makes the class is

@@ -428,8 +428,12 @@ function declareDays(
 }
 
 /** A direct Date and Time write contributes the device's calendar day.
- * Make that conversion explicit when another writer may save a different
- * shape, then let the ordinary property inference settle all the writers. */
+ * Make that conversion explicit when any other writer is not itself a date
+ * and time saved straight (a date question among them: a date question gives
+ * a day, while the bare date-and-time answer the gate would compare with it
+ * gives a moment), then let the ordinary property inference settle all the
+ * writers. Where every writer is a date and time saved straight, the property
+ * is `date` (`declareDays`) and each answer is held as it came. */
 function retainMixedDays(
 	ctx: ReadContext,
 	writes: readonly CatalogWrite[],
@@ -439,7 +443,7 @@ function retainMixedDays(
 		const day = write.retainedDay;
 		if (day === undefined) continue;
 		const others = writersOf(writes, write);
-		if (others.every(writesDay)) continue;
+		if (others.every((other) => other.day === true)) continue;
 		const operation = day.form.form.caseOperations?.find(
 			({ uuid }) => uuid === day.operation,
 		);
@@ -1255,6 +1259,14 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 		declareToldTypes(draft, ctx.input.held?.caseTypes, writes);
 		DATETIME_DECLARATIONS.set(ctx, declareHiddenDateTimes(draft, writes));
 	});
+	DAY_PROPERTIES.set(
+		ctx,
+		new Set(
+			writes
+				.filter((one) => writersOf(writes, one).every(writesDay))
+				.map((one) => JSON.stringify([one.caseType, one.property])),
+		),
+	);
 	const convertedDays = retainMixedDays(ctx, writes);
 	for (const mixed of mixedDays(writes, convertedDays)) {
 		const key = JSON.stringify([mixed.caseType, mixed.property]);
@@ -1272,6 +1284,23 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 	ctx.writeDraft(() => {
 		app.caseTypes = next.length === 0 ? null : (next as Catalog);
 	});
+}
+
+/** The properties each of whose writers gives a day (`writesDay`), by type
+ *  and property, as the reading's catalog found them. */
+const DAY_PROPERTIES = new WeakMap<ReadContext, ReadonlySet<string>>();
+
+/** Whether every writer of `caseType`'s `property` the reading's catalog
+ *  found gives it a day: a date-and-time answer saved straight, or a date
+ *  question's. False before the catalog is read. */
+export function everyWriterGivesADay(
+	ctx: ReadContext,
+	caseType: string,
+	property: string,
+): boolean {
+	return (
+		DAY_PROPERTIES.get(ctx)?.has(JSON.stringify([caseType, property])) === true
+	);
 }
 
 /** The properties whose writers a reading already found agree on no type. */

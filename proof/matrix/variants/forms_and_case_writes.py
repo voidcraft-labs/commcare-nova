@@ -534,6 +534,42 @@ def load_writes_a_preloaded_label(authoring, app_id):
     ops.set_json(authoring, app_id, f"{_VISIT_LOADS}/1/preload/~1data~1seen_label", "notes")
 
 
+def load_writes_a_preloaded_confirmation(authoring, app_id):
+    """The selected member's load writes an interactive confirmation that also starts from that record."""
+    load_writes_an_interactive_label(authoring, app_id)
+    ops.set_json(authoring, app_id, f"{_VISIT_LOADS}/1/preload/~1data~1seen_label", "notes")
+
+
+def load_writes_a_preloaded_banner(authoring, app_id):
+    """The selected member's load writes a floating banner that also starts from that record."""
+    load_writes_a_banner(authoring, app_id)
+    ops.set_json(authoring, app_id, f"{_VISIT_LOADS}/1/preload/~1data~1seen_label", "notes")
+
+
+def load_writes_a_confirmation_preloaded_from_an_earlier_case(authoring, app_id):
+    """The member's load saves an interactive confirmation whose starting answer comes from the earlier household."""
+    load_writes_an_interactive_label(authoring, app_id)
+    ops.set_json(authoring, app_id, f"{_VISIT_LOADS}/0/preload/~1data~1seen_label", "village")
+
+
+def load_writes_a_banner_preloaded_from_an_earlier_case(authoring, app_id):
+    """The member's load saves a floating banner whose starting answer comes from the earlier household."""
+    load_writes_a_banner(authoring, app_id)
+    ops.set_json(authoring, app_id, f"{_VISIT_LOADS}/0/preload/~1data~1seen_label", "village")
+
+
+def load_writes_a_confirmation_preloaded_from_two_cases(authoring, app_id):
+    """The member's load saves an interactive confirmation both the household's and the member's loads fill."""
+    load_writes_a_confirmation_preloaded_from_an_earlier_case(authoring, app_id)
+    ops.set_json(authoring, app_id, f"{_VISIT_LOADS}/1/preload/~1data~1seen_label", "notes")
+
+
+def load_writes_a_banner_preloaded_from_two_cases(authoring, app_id):
+    """The member's load saves a floating banner both the household's and the member's loads fill."""
+    load_writes_a_banner_preloaded_from_an_earlier_case(authoring, app_id)
+    ops.set_json(authoring, app_id, f"{_VISIT_LOADS}/1/preload/~1data~1seen_label", "notes")
+
+
 def load_writes_a_label_preloaded_from_an_earlier_case(authoring, app_id):
     """The member saves a label whose starting answer comes from the earlier household."""
     load_writes_a_label(authoring, app_id)
@@ -862,6 +898,22 @@ def hidden_clock_saved_as_a_day(authoring, app_id):
     ops.set_json(
         authoring, app_id, "/modules/1/forms/0/actions/update_case/update/visit_day",
         _update("/data/recorded_at"),
+    )
+
+
+def datetime_day_beside_a_date_question(authoring, app_id):
+    """The household's date and time follow-up saves ``seen_at`` straight to the household's ``visit_day``, whose day
+    Core keeps (``Recalculate.wrapData``), and the household follow-up form saves a date question ``visit_date`` to
+    the same property: every writer gives the property a day."""
+    _change(
+        authoring, app_id, "visit-date", *_question("visit_date", "Visit date", "input", "xsd:date"),
+        menu=0, form=1,
+    )
+    ops.set_json(
+        authoring, app_id, "/modules/0/forms/1/actions/update_case/update/visit_day", _update("/data/visit_date"),
+    )
+    ops.set_json(
+        authoring, app_id, "/modules/0/forms/3/actions/update_case/update/visit_day", _update("/data/seen_at"),
     )
 
 

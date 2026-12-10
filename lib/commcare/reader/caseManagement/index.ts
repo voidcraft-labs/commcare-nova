@@ -104,10 +104,12 @@ import {
 	ownerQuestionPath,
 	readBasicActions,
 	settleDatetimeJoins,
+	settleStraightDays,
 	writeBasicOperations,
 } from "./basicActions";
 import {
 	carryRetypedProperties,
+	everyWriterGivesADay,
 	readCaseCatalog,
 	reconcileKnownWriterTypes,
 	settleWriterTypes,
@@ -1277,7 +1279,12 @@ function* settleCaseManagementForms(
 		app.modules.flatMap((module) => module.forms),
 	);
 	for (const module of app.modules)
-		for (const form of module.forms) settleDatetimeJoins(ctx, form);
+		for (const form of module.forms) {
+			settleDatetimeJoins(ctx, form);
+			settleStraightDays(form, (caseType, property) =>
+				everyWriterGivesADay(ctx, caseType, property),
+			);
+		}
 	if (ctx.doc !== undefined)
 		ctx.doc = effectiveBooleanConditions(
 			carryRetypedProperties(
