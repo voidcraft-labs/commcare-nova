@@ -1307,7 +1307,7 @@ SEARCH_CHECK_NO_MESSAGE = "case-search/a-required-or-validation-test-with-no-mes
 def _without_leading_true(test):
     """A check's test without the ``true()`` conjuncts ahead of the rest: Core evaluates ``true() and G`` as ``G``
     (commcare-core ``XPathBoolExpr.evalRaw``: a true left side gives the right side's value), and Nova's reader holds
-    such a rule ahead of its guard as no rule (``lib/commcare/reader/search/settings.ts::identityRule``)."""
+    such a rule ahead of its guard as no rule (``lib/commcare/reader/search/settings.ts::trueAheadOfGuard``)."""
     if test is None or test[0] != "AND":
         return test
     items = list(test[1])

@@ -885,14 +885,7 @@ function buildValidation(
 			test.k === "and" ? test.items : [test];
 		const guard = clausesOf(runtimeValidation.test);
 		if (authored && heldPositions?.length === guard.length) {
-			// A check with no message whose held positions fill every slot holds the guard's
-			// clauses alone, in its own order: its rule `true()` is no clause of it.
-			const guardAlone =
-				message === undefined &&
-				authored.k === "call" &&
-				authored.fn === "true" &&
-				heldPositions.every((at) => at < guard.length);
-			const combined = guardAlone ? [] : [...clausesOf(authored)];
+			const combined = [...clausesOf(authored)];
 			const placed = guard
 				.map((test, index) => ({ test, at: heldPositions[index] }))
 				.sort((left, right) => left.at - right.at);
