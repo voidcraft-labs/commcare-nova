@@ -36,11 +36,24 @@ finds.
   draws at the top: the top and bottom cells both read ``top``. Preview
   running as Android draws them the same way (``lib/preview/platform.ts``,
   ``tileVerticalAlign``).
+- ``targeted-search-workflow-android`` and ``targeted-search-workflow``: no
+  expectation of theirs fixes a case value, so they hold no restore, and HQ
+  serves the document's own case database
+  (``proof.observe.casedata.document_case_database``), as Formplayer's tests
+  of them do. Each list-first menu opens on the worker's own cases, and the
+  device's record of what it asked HQ (``observe.app``'s ``hq``) holds no
+  search in the walk that reaches the list and at least one in the walk that
+  presses Search. Android's search screen never runs a query's default search
+  itself: ``QueryRequestActivity`` sends a query only from its Search button
+  (``QueryRequestUiController.kt``, ``makeQueryRequest``), and nothing in the
+  app reads ``RemoteQuerySessionManager.doDefaultSearch``.
 
 Plausible failures: a search that finds every row whatever it is asked (each
 finds one), a hidden field a device draws, a tile ordered by its names (the
-default), two exports that differ (each assertion holds on both), and a tile
-cell drawn at an alignment Preview does not draw.
+default), two exports that differ (each assertion holds on both), a tile
+cell drawn at an alignment Preview does not draw, and a list-first menu that
+searches before the worker asks (a query screen on the way to the list, a
+search HQ answers for the list, or a query screen that closes itself).
 """
 
 from __future__ import annotations
@@ -203,37 +216,47 @@ def test_android_orders_clinics_from_the_workers_current_position(android_docume
             ], label
 
 
-
-
 def test_list_first_waits_for_search_on_android_with_either_default_results_preference(
-    android_documents, hq
+    android_documents, hq, android_walk_evidence
 ):
-    """Both exported apps open the worker's list and draw the prompt before the worker presses Search."""
+    """Both exported apps open each list-first menu on the worker's own cases and send HQ no search until the
+    worker presses Search on the query screen, whether the menu asks HQ for default results or not."""
     from proof.android import observe
+    from proof.formplayer.hq import SEARCHES
+    from proof.observe import casedata
     from proof.observe.record import Blobs
 
     document = android_documents["targeted-search-workflow-android"]
-    with _archives(document, _restored(document)) as (served, archives):
+    database = casedata.document_case_database(document)
+    patients = sorted(case.name for case in database.cases if case.case_type == "patient")
+    assert patients, "The document's case database holds no patient, so no list could show the worker's own cases."
+    observed = {}
+    with _archives(document, database) as (served, archives):
         for label, archive in archives.items():
             blobs = Blobs()
             result = observe.app(served, blobs, label=label, archive=archive)
-            answer = blobs.get_json(result["answer"])
-            for menu in ("m0", "m1"):
-                browse = answer["walks"][menu]["steps"]
-                assert browse[-1]["screen"] == LIST, (label, menu, browse)
-                assert all(step["screen"] != "QueryRequestActivity" for step in browse)
-                searched = answer["walks"][f"{menu}/@action:0"]["steps"]
-                query = next(
-                    step["query"]
-                    for step in searched
-                    if step["screen"] == "QueryRequestActivity"
-                )
-                assert query["finishingBeforePress"] is False, (label, menu, query)
-                assert query["opened"] and "patient_name" in query["prompts"], (
-                    label,
-                    menu,
-                    query,
-                )
+            observed[label] = {"answer": blobs.get_json(result["answer"]), "hq": blobs.get_json(result["hq"])}
+    android_walk_evidence(observed)
+    for label, held in observed.items():
+        walks = held["answer"]["walks"]
+        searched = {}
+        for exchange in held["hq"]:
+            if exchange["url_name"] in SEARCHES:
+                searched.setdefault(exchange["walk"], []).append(exchange["url"])
+        for menu in ("m0", "m1"):
+            browse = walks[menu]["steps"]
+            assert browse[-1]["screen"] == LIST, (label, menu, browse)
+            assert all(step["screen"] != "QueryRequestActivity" for step in browse), (label, menu, browse)
+            # The list the menu opens on is the device's own cases, and HQ saw no search on the way to it.
+            shown = sorted(_texts(row)[0] for row in browse[-1]["list"]["rows"])
+            assert shown == patients, (label, menu, shown)
+            assert menu not in searched, (label, menu, searched.get(menu))
+            pressed = f"{menu}/@action:0"
+            query = next(step["query"] for step in walks[pressed]["steps"] if step["screen"] == "QueryRequestActivity")
+            assert query["finishingBeforePress"] is False, (label, menu, query)
+            assert query["opened"] and "patient_name" in query["prompts"], (label, menu, query)
+            # Pressing Search sends it: the same record that holds no search for the list holds this one.
+            assert query["finishing"] and searched.get(pressed), (label, menu, query, searched)
 
 
 # The first rule's values, set by hand so its order is the reverse of the names'.
@@ -429,26 +452,42 @@ def _visible_query_buttons(view):
         yield from _visible_query_buttons(child)
 
 
-def test_search_on_clear_keeps_androids_search_button_without_adding_a_clear_action(android_documents, hq, evidence):
+def test_search_on_clear_keeps_androids_search_button_without_adding_a_clear_action(
+    android_documents, hq, android_walk_evidence
+):
     """Install each export. Search on the Android menu opens its query, with its sole visible Search button."""
     from proof.android import observe
+    from proof.observe import casedata
     from proof.observe.record import Blobs
 
     document = android_documents["targeted-search-workflow"]
-    with _archives(document, _restored(document)) as (served, archives):
+    # Recent patients enables search-on-clear. Nearby patients keeps it off.
+    menus = (("m1", "area"), ("m2", "patient_name"))
+    observed = {}
+    with _archives(document, casedata.document_case_database(document)) as (served, archives):
         for label, archive in archives.items():
             blobs = Blobs()
             result = observe.app(served, blobs, label=label, archive=archive, views=True)
             walked = blobs.get_json(result["answer"])["walks"]
-            # Recent patients enables search-on-clear. Nearby patients keeps it off.
-            for menu, prompt in (("m1", "area"), ("m2", "patient_name")):
-                assert walked[menu]["steps"][-1]["screen"] == LIST, (label, menu)
-                pressing_search = walked[f"{menu}/@action:0"]["steps"]
-                query = next(step["query"] for step in pressing_search if step["screen"] == "QueryRequestActivity")
-                assert query["opened"] and prompt in query["prompts"], (label, menu, query)
-                buttons = list(_visible_query_buttons(query["controls"]))
-                evidence(f"{label}-{menu}-query-buttons", buttons)
-                assert query["submitButton"]["text"].strip() and buttons == [query["submitButton"]], (label, menu, buttons)
+            observed[label] = {
+                menu: {
+                    "landing": walked[menu]["steps"][-1]["screen"],
+                    "query": next(
+                        (step["query"] for step in walked[f"{menu}/@action:0"]["steps"]
+                         if step["screen"] == "QueryRequestActivity"),
+                        None,
+                    ),
+                }
+                for menu, _ in menus
+            }
+    android_walk_evidence(observed)
+    for label, held in observed.items():
+        for menu, prompt in menus:
+            assert held[menu]["landing"] == LIST, (label, menu)
+            query = held[menu]["query"]
+            assert query is not None and query["opened"] and prompt in query["prompts"], (label, menu, query)
+            buttons = list(_visible_query_buttons(query["controls"]))
+            assert query["submitButton"]["text"].strip() and buttons == [query["submitButton"]], (label, menu, buttons)
 
 
 def _step_summary(step):

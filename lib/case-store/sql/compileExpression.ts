@@ -76,6 +76,7 @@ import type {
 } from "@/lib/domain/expression/types";
 import { isConditionArm, isRelationPath } from "@/lib/domain/expression/types";
 import { CaseSearchUnavailableError } from "../searchRequest";
+import { bindOnce, sharedOperandRead, sharingScope } from "./bindOnce";
 import { compileTableLookup } from "./compileLookup";
 import {
 	compileRelationPath,
@@ -162,6 +163,15 @@ export function compileExpression(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
+	const sharing = sharingScope(ctx.sharedOperands, expr);
+	if (sharing !== undefined)
+		return sharedOperandRead(
+			sharing,
+			expr,
+			[ctx.anchorAlias, ctx.relationPathDepth ?? 0, ctx.lookupRowScope],
+			(enclosing) =>
+				compileExpression(expr, { ...ctx, sharedOperands: enclosing }),
+		);
 	if (isConditionArm(expr)) {
 		if (ctx.compilePredicate === undefined)
 			throw new Error(
@@ -672,6 +682,17 @@ function comparisonCaseValue(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
+	// A predicate that compares one operand in several arms (`in`'s items)
+	// reads it here, not through `compileExpression`: share it the same way.
+	const sharing = sharingScope(ctx.sharedOperands, expr);
+	if (sharing !== undefined)
+		return sharedOperandRead(
+			sharing,
+			expr,
+			[ctx.anchorAlias, ctx.relationPathDepth ?? 0, ctx.lookupRowScope],
+			(enclosing) =>
+				comparisonCaseValue(expr, { ...ctx, sharedOperands: enclosing }),
+		);
 	const selected = compileCaseValueBranches(expr, ctx, comparisonCaseValue);
 	if (selected !== undefined) return selected;
 	const leaf = storedCaseCopyLeaf(expr, ctx);
@@ -884,22 +905,24 @@ function branchAlias(ctx: ExpressionCompileContext, name: string): string {
  * `timestamp` cast in the pinned arm still lets Postgres reject impossible
  * calendar dates rather than normalizing them silently. Exported for the
  * interval-text sort key (`compileIntervalText.ts`), which reads a stored
- * date in the viewer's zone the same way.
+ * date in the viewer's zone the same way. The operand is read once
+ * (`bindOnce`), however many arms read it.
  */
 export function compilePinnedInstant(
 	inner: AliasableExpression<unknown>,
 	zone: string,
 ): AliasableExpression<unknown> {
-	const temporalText = blankTemporalOperand(inner);
-	const trimmedText = eb.fn<string>("btrim", [temporalText]);
-	const isNaive = eb(trimmedText, "~", eb.val(NAIVE_TEMPORAL_TEXT_PATTERN));
-	const pinned = javaWallInstant(zone, eb.cast(trimmedText, "timestamp"));
-	return eb
-		.case()
-		.when(isNaive)
-		.then(pinned)
-		.else(eb.cast(temporalText, "timestamptz"))
-		.end();
+	return bindOnce("pinned_text", blankTemporalOperand(inner), (text) => {
+		const trimmedText = eb.fn<string>("btrim", [text]);
+		const isNaive = eb(trimmedText, "~", eb.val(NAIVE_TEMPORAL_TEXT_PATTERN));
+		const pinned = javaWallInstant(zone, eb.cast(trimmedText, "timestamp"));
+		return eb
+			.case()
+			.when(isNaive)
+			.then(pinned)
+			.else(eb.cast(text, "timestamptz"))
+			.end();
+	});
 }
 
 /**
@@ -1063,27 +1086,31 @@ function makeIntervalForUnit(
  * Adapt a numeric calendar quantity to `make_interval`'s integer slot without
  * rounding. The invalid branch depends on the runtime value, so Postgres only
  * evaluates its intentionally invalid text→integer cast when the quantity has
- * a fractional component. This stays entirely on Kysely's typed expression
- * surface; no raw SQL or string interpolation reaches the query.
+ * a fractional component. The quantity is read once (`bindOnce`): every
+ * path reads it first in the whole-number check.
  */
 function calendarQuantityAsInteger(
 	quantityExpr: AliasableExpression<unknown>,
 ): AliasableExpression<unknown> {
-	const numeric = eb.cast(quantityExpr, "numeric");
-	const truncated = eb.fn("trunc", [numeric]);
-	const invalid = eb.cast(
-		eb.fn("concat", [
-			numeric,
-			eb.cast(eb.val(" is not a whole month-or-year quantity"), "text"),
-		]),
-		"integer",
+	return bindOnce(
+		"calendar_quantity",
+		eb.cast(quantityExpr, "numeric"),
+		(numeric) =>
+			eb
+				.case()
+				.when(eb(numeric, "=", eb.fn("trunc", [numeric])))
+				.then(eb.cast(numeric, "integer"))
+				.else(
+					eb.cast(
+						eb.fn("concat", [
+							numeric,
+							eb.cast(eb.val(" is not a whole month-or-year quantity"), "text"),
+						]),
+						"integer",
+					),
+				)
+				.end(),
 	);
-	return eb
-		.case()
-		.when(eb(numeric, "=", truncated))
-		.then(eb.cast(numeric, "integer"))
-		.else(invalid)
-		.end();
 }
 
 /**
@@ -1549,8 +1576,6 @@ function compileFormatDate(
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
 	const zone = sqlViewerTimeZone(ctx.bindings.viewerTimeZone);
-	const instant = compileDateFormattingInstant(date, ctx);
-	const wallClock = javaLocalTimestamp(zone, instant);
 	const wirePattern = fixedDatePattern(pattern);
 	if (wirePattern === undefined)
 		throw new Error(
@@ -1570,19 +1595,44 @@ function compileFormatDate(
 		);
 	}
 
-	const parts = parsed.segments.map((segment) =>
-		segment.kind === "literal"
-			? sqlTextValue(segment.text)
-			: compileCommCareDateToken(wallClock, instant, zone, segment.token),
+	const readsWallClock = parsed.segments.some(
+		(segment) =>
+			segment.kind === "token" &&
+			segment.token !== "%" &&
+			segment.token !== "Z",
 	);
-	const formatted =
-		parts.length === 0 ? sqlTextValue("") : eb.fn<string>("concat", parts);
-	return eb
-		.case()
-		.when(eb(instant, "is", null))
-		.then(eb.cast(eb.val(null), "text"))
-		.else(formatted)
-		.end();
+	const format = (
+		instant: AliasableExpression<unknown>,
+		wallClock: AliasableExpression<unknown> | undefined,
+	) => {
+		const parts = parsed.segments.map((segment) =>
+			segment.kind === "literal"
+				? sqlTextValue(segment.text)
+				: compileCommCareDateToken(wallClock, instant, zone, segment.token),
+		);
+		return parts.length === 0
+			? sqlTextValue("")
+			: eb.fn<string>("concat", parts);
+	};
+	return bindOnce(
+		"formatted_instant",
+		compileDateFormattingInstant(date, ctx),
+		(instant) =>
+			eb
+				.case()
+				.when(eb(instant, "is", null))
+				.then(eb.cast(eb.val(null), "text"))
+				.else(
+					readsWallClock
+						? bindOnce(
+								"formatted_wall_clock",
+								javaLocalTimestamp(zone, instant),
+								(wallClock) => format(instant, wallClock),
+							)
+						: format(instant, undefined),
+				)
+				.end(),
+	);
 }
 
 /**
@@ -1593,15 +1643,26 @@ function compileFormatDate(
  * read).
  */
 function compileCommCareDateToken(
-	wallClock: AliasableExpression<unknown>,
+	wallClock: AliasableExpression<unknown> | undefined,
 	instant: AliasableExpression<unknown>,
 	zone: string,
 	token: CommCareDateFormatToken,
 ): AliasableExpression<unknown> {
+	const wall = (): AliasableExpression<unknown> => {
+		if (wallClock !== undefined) return wallClock;
+		throw new Error(
+			compilerBugMessage({
+				where: "compileExpression.compileCommCareDateToken",
+				invariant: `the format-date token %${token} compiled without its wall clock`,
+				detail:
+					"compileFormatDate binds the wall clock whenever a token other than %% or %Z reads it.",
+			}),
+		);
+	};
 	const toChar = (postgresPattern: string) =>
-		eb.fn<string>("to_char", [wallClock, sqlTextValue(postgresPattern)]);
+		eb.fn<string>("to_char", [wall(), sqlTextValue(postgresPattern)]);
 	const datePart = (part: "month" | "dow") =>
-		eb.cast(eb.fn<number>("date_part", [eb.val(part), wallClock]), "integer");
+		eb.cast(eb.fn<number>("date_part", [eb.val(part), wall()]), "integer");
 
 	switch (token) {
 		case "%":
@@ -1678,7 +1739,16 @@ function compileTimezoneOffsetToken(
 	instant: AliasableExpression<unknown>,
 	zone: string,
 ): AliasableExpression<unknown> {
-	const minutes = javaOffsetMinutes(zone, instant);
+	return bindOnce(
+		"offset_minutes",
+		javaOffsetMinutes(zone, instant),
+		timezoneOffsetText,
+	);
+}
+
+function timezoneOffsetText(
+	minutes: AliasableExpression<unknown>,
+): AliasableExpression<unknown> {
 	const twoDigit = (value: AliasableExpression<unknown>) =>
 		eb.fn<string>("lpad", [
 			eb.cast(value, "text"),
