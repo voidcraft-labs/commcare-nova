@@ -1,19 +1,26 @@
 /**
  * A menu that lists its forms on the app's first menu, beside another list
- * that reads the same `case_id` as another kind of record.
+ * that reads the same datum ID.
  *
  * Contract: under the user's ruling of 2026-12-08, the first menu's kept case
  * is held on both platforms and matched on Android too: Android keeps the
  * chosen case across Back to Home and the next list takes it by its datum ID,
  * whatever type that list offers (`previousTaskProjection.ts::
  * homeSelectionConsumers`). So Nova's gate admits each route below wherever
- * the app runs, `firstMenuCaseOnAndroid.ts` finds no refusal of Android's
- * alone, and a re-read offers every declaration, Android included, whether or
- * not Nova holds the app on Web Apps alone (`ReaderInput.held.runsOnlyOn`).
+ * the app runs, and a re-read offers every declaration, Android included.
  * The plausible failure: a reading or gate that still treats another type as
  * a case Android cannot carry, refusing an app Nova built and published or
  * offering Web Apps alone where Android runs it (the fast-check seed
  * 1286937356 of `basicActions.roundTrip.test.ts`).
+ *
+ * What still differs is a count: a list that chooses several cases under
+ * the first menu's datum ID while the route's destination asks for another
+ * number. Only a list that chooses several cases sets a count, and Android
+ * runs none (`platforms.ts`'s `several-cases`), so the gate refuses such an
+ * app on Android and on both platforms before any first-menu rule, admits it
+ * on Web Apps alone, and judges every route one way. A reading offers Web
+ * Apps alone, whether it is a first reading or a re-read of an app Nova holds
+ * for both platforms or for Web Apps alone, and keeps the route.
  *
  * Each document is one route into the shared first-menu case: a deep link to
  * the household form listed on the first menu, a link to it after submit, and
@@ -34,7 +41,6 @@ import {
 	proseText,
 } from "@/lib/domain";
 import { expandDoc } from "../../../expander";
-import { firstMenuCaseOnAndroid } from "../../../validator/rules/firstMenuCaseOnAndroid";
 import { gateRefusal } from "../../caseManagement/__tests__/heldReading";
 import { codesOf, readMenusOf } from "./menuReading";
 
@@ -67,6 +73,7 @@ function sharedFirstMenu(
 	route: Route,
 	runsOnlyOn?: Platform,
 	needsAndroid = false,
+	others = false,
 ): BlueprintDoc {
 	return buildDoc(
 		{
@@ -198,6 +205,25 @@ function sharedFirstMenu(
 							},
 						]
 					: []),
+				...(others
+					? [
+							{
+								uuid: "fmc-other",
+								name: "Others",
+								caseType: "visit",
+								caseListConfig: caseListConfig([
+									{ field: "case_name", header: "Name" },
+								]),
+								forms: [
+									{
+										name: "Other visit",
+										type: "followup" as const,
+										fields: [f({ kind: "text", id: "note" })],
+									},
+								],
+							},
+						]
+					: []),
 			],
 		},
 		(draft) => {
@@ -265,7 +291,6 @@ describe.each<Route>(["entry-point", "link", "previous", "otherwise"])(
 			for (const runsOnlyOn of PLATFORMS) {
 				const doc = sharedFirstMenu(route, runsOnlyOn);
 				expect(gate(doc)).toEqual([]);
-				expect(firstMenuCaseOnAndroid(doc).refused).toBe(false);
 			}
 		});
 
@@ -282,7 +307,6 @@ describe.each<Route>(["entry-point", "link", "previous", "otherwise"])(
 			).toEqual([undefined, "android", "web-apps"]);
 			// The proposal is one the gate admits, and acceptance gates each choice.
 			expect(gateRefusal(outcome)).toEqual([]);
-			expect(firstMenuCaseOnAndroid(outcome.draft.doc).refused).toBe(false);
 		});
 
 		it("reads a change in HQ that leaves the app no Web Apps choice, each route held on Android", async () => {
@@ -326,5 +350,129 @@ describe.each<Route>(["entry-point", "link", "previous", "otherwise"])(
 				expect(reading.outcome.kind).toBe("read");
 			}
 		});
+	},
+);
+
+/* ── A count that differs ─────────────────────────────────────────────── */
+
+const OTHER = testUuid("fmc-other");
+
+type CountRoute = "entry-point" | "link" | "register";
+
+/**
+ * The first menu chooses up to five households at once, and Others chooses
+ * up to ten visits under the same datum ID (`selected_cases`): a count that
+ * differs. `route` reaches the household form by its deep link, by a link
+ * after a household's registration, or by Register patient's return to its
+ * list. `several` false keeps each list to one case.
+ */
+function countResidual(
+	route: CountRoute,
+	runsOnlyOn: Platform | undefined,
+	several = true,
+): BlueprintDoc {
+	const doc = structuredClone(
+		sharedFirstMenu(
+			route === "register" ? "entry-point" : route,
+			runsOnlyOn,
+			false,
+			true,
+		),
+	);
+	if (route === "register") delete doc.forms[CLOSE].entryPoint;
+	if (several)
+		for (const [menu, maximum] of [
+			[HOUSEHOLDS, 5],
+			[OTHER, 10],
+		] as const) {
+			const config = doc.modules[menu].caseListConfig;
+			if (config) config.selection = { kind: "multiple", maximum };
+		}
+	return doc;
+}
+
+/** Whether the route survives in `doc`, found by its names as a reading
+ *  keeps them. */
+function routeHeld(route: CountRoute, doc: BlueprintDoc): boolean {
+	const form = (name: string) =>
+		Object.values(doc.forms).find((one) => one.name === name);
+	const close = form("Close household");
+	if (close === undefined) return false;
+	if (route === "entry-point") return close.entryPoint !== undefined;
+	if (route === "link")
+		return (
+			form("Register household")?.formLinks?.some(
+				(link) =>
+					link.target.type === "form" && link.target.formUuid === close.uuid,
+			) === true
+		);
+	const host = Object.values(doc.modules).find(
+		(menu) => menu.name === "Register host",
+	);
+	return (
+		host?.caseListRegistrationForm?.kind === "always" &&
+		host.caseListRegistrationForm.afterSubmit === "case-list"
+	);
+}
+
+const SEVERAL_CASES_ON_ANDROID = "PLATFORM_FEATURE_UNAVAILABLE";
+
+describe.each<CountRoute>(["entry-point", "link", "register"])(
+	"a count that differs under the first menu's case, through a %s",
+	(route) => {
+		it("is refused on Android before any first-menu rule, and admitted on Web Apps alone", () => {
+			for (const runsOnlyOn of [undefined, "android"] as const) {
+				const doc = countResidual(route, runsOnlyOn);
+				const codes = gate(doc);
+				expect(codes).toContain(SEVERAL_CASES_ON_ANDROID);
+				expect(
+					runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)
+						.filter((error) => error.code === SEVERAL_CASES_ON_ANDROID)
+						.map((error) => error.details?.feature),
+				).toContain("several-cases");
+				expect(codes).not.toContain("FORM_LINK_TARGET_SHARES_FIRST_MENU_CASE");
+				// One case at a time sets no count, and the app runs anywhere.
+				expect(gate(countResidual(route, runsOnlyOn, false))).toEqual([]);
+			}
+			expect(gate(countResidual(route, "web-apps"))).toEqual([]);
+		});
+
+		it.each(["first", "held on both platforms", "held on Web Apps alone"])(
+			"is read offering Web Apps alone, the route kept (%s)",
+			async (reading) => {
+				const emitted = expandDoc(countResidual(route, "web-apps"));
+				const held =
+					reading === "held on both platforms"
+						? countResidual(route, undefined, false)
+						: countResidual(route, "web-apps");
+				const result = await readMenusOf(
+					held,
+					(app) => {
+						Object.assign(
+							app,
+							JSON.parse(
+								JSON.stringify({
+									modules: emitted.modules,
+									_attachments: emitted._attachments,
+								}),
+							),
+						);
+					},
+					true,
+					reading === "first" ? "first" : "held",
+				);
+				expect(codesOf(result)).toEqual([]);
+				const { outcome } = result;
+				if (outcome.kind !== "read")
+					throw new Error("The reading is an account.");
+				const { declaration, doc } = outcome.draft;
+				expect(
+					declaration.kind === "choices" &&
+						declaration.choices.map((choice) => choice.runsOnlyOn),
+				).toEqual(["web-apps"]);
+				expect(gateRefusal(outcome)).toEqual([]);
+				expect(routeHeld(route, doc)).toBe(true);
+			},
+		);
 	},
 );

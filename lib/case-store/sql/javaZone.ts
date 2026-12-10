@@ -11,6 +11,7 @@
 
 import type { AliasableExpression } from "kysely";
 import { expressionBuilder } from "kysely";
+import { readOnce } from "./bindOnce";
 import type { Database } from "./database";
 
 const eb = expressionBuilder<Database, keyof Database>();
@@ -32,18 +33,20 @@ export function javaLocalTimestamp(
 	instant: AliasableExpression<unknown>,
 ): AliasableExpression<unknown> {
 	if (zone === "UTC") return eb.fn("timezone", [eb.val(zone), instant]);
-	return eb
-		.case()
-		.when(instant, "<", historyStart())
-		.then(
-			eb(
-				eb.fn("timezone", [eb.val("UTC"), instant]),
-				"+",
-				standardOffset(zone),
-			),
-		)
-		.else(eb.fn("timezone", [eb.val(zone), instant]))
-		.end();
+	return readOnce("java_local_instant", instant, (bound) =>
+		eb
+			.case()
+			.when(bound, "<", historyStart())
+			.then(
+				eb(
+					eb.fn("timezone", [eb.val("UTC"), bound]),
+					"+",
+					standardOffset(zone),
+				),
+			)
+			.else(eb.fn("timezone", [eb.val(zone), bound]))
+			.end(),
+	);
 }
 
 /**
@@ -56,17 +59,19 @@ export function javaOffsetMinutes(
 	zone: string,
 	instant: AliasableExpression<unknown>,
 ): AliasableExpression<unknown> {
-	const offset = eb(
-		javaLocalTimestamp(zone, instant),
-		"-",
-		eb.fn("timezone", [eb.val("UTC"), instant]),
-	);
-	return eb.cast(
-		eb.fn("trunc", [
-			eb(eb.fn("date_part", [eb.val("epoch"), offset]), "/", eb.val(60)),
-		]),
-		"integer",
-	);
+	return readOnce("java_offset_instant", instant, (bound) => {
+		const offset = eb(
+			javaLocalTimestamp(zone, bound),
+			"-",
+			eb.fn("timezone", [eb.val("UTC"), bound]),
+		);
+		return eb.cast(
+			eb.fn("trunc", [
+				eb(eb.fn("date_part", [eb.val("epoch"), offset]), "/", eb.val(60)),
+			]),
+			"integer",
+		);
+	});
 }
 
 /**
@@ -89,19 +94,21 @@ export function javaWallInstant(
 	zone: string,
 	wallClock: AliasableExpression<unknown>,
 ): AliasableExpression<unknown> {
-	const tzdb = eb.fn("timezone", [eb.val(zone), wallClock]);
-	if (zone === "UTC") return tzdb;
-	return eb
-		.case()
-		.when(tzdb, ">=", historyStart())
-		.then(tzdb)
-		.else(
-			eb.fn("timezone", [
-				eb.val("UTC"),
-				eb(wallClock, "-", standardOffset(zone)),
-			]),
-		)
-		.end();
+	if (zone === "UTC") return eb.fn("timezone", [eb.val(zone), wallClock]);
+	return readOnce("java_wall_clock", wallClock, (bound) => {
+		const tzdb = eb.fn("timezone", [eb.val(zone), bound]);
+		return eb
+			.case()
+			.when(tzdb, ">=", historyStart())
+			.then(tzdb)
+			.else(
+				eb.fn("timezone", [
+					eb.val("UTC"),
+					eb(bound, "-", standardOffset(zone)),
+				]),
+			)
+			.end();
+	});
 }
 
 /** `zone`'s standard offset as an interval: the smaller of its offsets on

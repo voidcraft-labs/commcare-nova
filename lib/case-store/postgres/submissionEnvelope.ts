@@ -3563,6 +3563,12 @@ async function resolveOperationProgram(
 	readonly registeredCaseId?: string;
 }> {
 	const appId = args.appId;
+	/* The worker's zone, read once where a saved value depends on it: an id
+	 * Preview cannot read refuses the submission
+	 * (`ViewerTimeZoneUnreadableError`) rather than saving its days in UTC. */
+	let resolvedZone: string | undefined;
+	const viewerZone = () =>
+		(resolvedZone ??= resolveViewerTimeZone(program.viewerTimeZone));
 	const revisions = program.groupDefaults?.revisions;
 	if (revisions) {
 		// A zero revision can mean no prior writer. Materialize both clock rows
@@ -5713,7 +5719,7 @@ async function resolveOperationProgram(
 							: sourceType === "datetime" && !write.untypedAnswer
 								? "datetime"
 								: "text",
-						program.viewerTimeZone ?? "UTC",
+						viewerZone(),
 					),
 				);
 			} else if (isFacetWriteThroughIndex(write)) {
@@ -5775,7 +5781,7 @@ async function resolveOperationProgram(
 						);
 					value =
 						untypedClass === "date"
-							? dayText(evaluated, program.viewerTimeZone ?? "UTC")
+							? dayText(evaluated, viewerZone())
 							: evaluated;
 				} else {
 					// A question's answer the form holds as text submits its text
@@ -5801,7 +5807,7 @@ async function resolveOperationProgram(
 							: storageValueFromEvaluation(
 									numericAnswer,
 									submittedType,
-									program.viewerTimeZone ?? "UTC",
+									viewerZone(),
 								);
 				}
 				// A computed answer is written through an untyped XForm bind.
@@ -5871,11 +5877,7 @@ async function resolveOperationProgram(
 				// "", and a non-blank answer is saved, as on a device.
 				const storedValue =
 					stored &&
-					caseWriteComparisonValue(
-						stored,
-						write.property,
-						program.viewerTimeZone ?? "UTC",
-					);
+					caseWriteComparisonValue(stored, write.property, viewerZone());
 				const before = storedText(
 					// HQ compares the update element's child name, including
 					// owner_id. Only @owner_id reads the restored case owner.

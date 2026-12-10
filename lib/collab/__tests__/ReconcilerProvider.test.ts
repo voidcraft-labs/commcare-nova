@@ -158,7 +158,8 @@ class FakeEventSource {
 }
 
 afterEach(() => {
-	for (const runtime of runtimes.splice(0)) runtime.suspend();
+	// The page leaves: every runtime suspends and drops any report it held.
+	for (const runtime of runtimes.splice(0)) runtime.pageHidden();
 	FakeEventSource.instances.length = 0;
 	reportClientError.mockReset();
 	getLookupManifestAction.mockReset();
@@ -222,10 +223,8 @@ describe("ReconcilerProvider EventSource ownership", () => {
 
 		vi.stubGlobal(
 			"fetch",
-			vi.fn(async () => ({
-				ok: true,
-				status: 200,
-				json: async () => ({
+			vi.fn(async () =>
+				Response.json({
 					projectId: "project-destination",
 					role: "editor",
 					canEdit: true,
@@ -233,7 +232,7 @@ describe("ReconcilerProvider EventSource ownership", () => {
 					baseSeq: 0,
 					recordedHolds: [],
 				}),
-			})),
+			),
 		);
 
 		const runtime = createReconcilerRuntime(
@@ -867,10 +866,8 @@ describe("ReconcilerProvider EventSource ownership", () => {
 		// create a second connection while the authoritative GET is pending.
 		expect(FakeEventSource.instances).toHaveLength(1);
 
-		resolveReload?.({
-			ok: true,
-			status: 200,
-			json: async () => ({
+		resolveReload?.(
+			Response.json({
 				projectId: "project-destination",
 				role: "editor",
 				canEdit: true,
@@ -878,7 +875,7 @@ describe("ReconcilerProvider EventSource ownership", () => {
 				baseSeq: 0,
 				recordedHolds: [],
 			}),
-		});
+		);
 		await vi.waitFor(() => expect(FakeEventSource.instances).toHaveLength(2));
 
 		runtime.suspend();
@@ -1433,6 +1430,420 @@ describe("native fetch cancellation and resumable state", () => {
 	);
 });
 
+describe("a save whose 200 is cut off before its body is read", () => {
+	/* The server committed the batch and sent `200` headers; the connection
+	 * then dies before the client reads the seq, over a real socket. A
+	 * full-page departure does this: the browser dispatches `pagehide` and
+	 * cancels the document's requests. */
+	async function cutOffSave(departFirst: boolean) {
+		const nativeFetch = globalThis.fetch;
+		const puts: unknown[] = [];
+		const cutOff: Array<() => void> = [];
+		let headersReceived = 0;
+		const persistedDoc = toPersistableDoc(emptyDoc());
+		await withSocketHttpPeer(
+			"nova-runtime.invalid",
+			(request, response) => {
+				response.writeHead(200, { "Content-Type": "application/json" });
+				if (request.method === "GET") {
+					response.end(
+						JSON.stringify({
+							projectId: "project-source",
+							role: "editor",
+							canEdit: true,
+							blueprint: persistedDoc,
+							baseSeq: 21,
+							recordedHolds: [],
+						}),
+					);
+					return;
+				}
+				// The fetch stub records each PUT before it reaches this peer.
+				if (puts.length === 1) {
+					response.write('{"ok":true,');
+					cutOff.push(() => response.socket?.destroy());
+					return;
+				}
+				response.end(JSON.stringify({ ok: true, seq: 22 }));
+			},
+			async () => {
+				vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+					if (init?.method === "PUT") puts.push(JSON.parse(String(init.body)));
+					const response = await nativeFetch(
+						new URL(input, "http://nova-runtime.invalid"),
+						init,
+					);
+					if (init?.method === "PUT") headersReceived += 1;
+					return response;
+				});
+				vi.stubGlobal("EventSource", FakeEventSource);
+				const docStore = createBlueprintDocStore();
+				docStore.getState().load(persistedDoc);
+				docStore.getState().startTracking();
+				const sessionStore = createBuilderSessionStore({
+					appId: "app-1",
+					projectId: "project-source",
+					role: "editor",
+					canEdit: true,
+				});
+				const runtime = createReconcilerRuntime(
+					docStore,
+					sessionStore,
+					{ appId: "app-1", baseSeq: 21, userId: "self" },
+					() => {},
+				);
+				try {
+					runtime.start();
+					docStore
+						.getState()
+						.applyMany([{ kind: "setAppName", name: "Committed edit" }]);
+					const signals: string[] = [];
+					runtime.reconciler.dispatchHumanBatch((signal) =>
+						signals.push(signal.kind),
+					);
+					await vi.waitFor(() => expect(headersReceived).toBe(1));
+					expect(cutOff).toHaveLength(1);
+					if (departFirst) runtime.pageHidden();
+					cutOff[0]();
+					await vi.waitFor(() =>
+						expect(
+							runtime.reconciler.getSnapshot().sentPending[0]?.putInFlight,
+						).toBe(false),
+					);
+					const pending = runtime.reconciler.getSnapshot().sentPending;
+					expect(pending).toHaveLength(1);
+					expect(pending[0].ackedSeq).toBeUndefined();
+					expect(docStore.getState().appName).toBe("Committed edit");
+					if (departFirst) {
+						// Nothing failed that a person or an operator should hear about.
+						expect(signals).toEqual(["saving"]);
+						expect(reportClientError).not.toHaveBeenCalled();
+						// A page restored from the back/forward cache re-sends the same
+						// batch after its fresh snapshot, and the server's batch latch
+						// answers with the seq it committed.
+						runtime.pageShown();
+						await vi.waitFor(
+							() =>
+								expect(
+									runtime.reconciler.getSnapshot().sentPending[0]?.ackedSeq,
+								).toBe(22),
+							{ timeout: 3000 },
+						);
+						expect(puts).toHaveLength(2);
+						expect(puts[1]).toEqual(puts[0]);
+						expect(signals).toEqual(["saving", "saving", "saved"]);
+						expect(reportClientError).not.toHaveBeenCalled();
+					} else {
+						// The save status says so at once; the outage report waits for
+						// the recovery tick that proves the page stayed.
+						expect(signals).toEqual(["saving", "error"]);
+						expect(reportClientError).not.toHaveBeenCalled();
+						await vi.waitFor(
+							() => expect(reportClientError).toHaveBeenCalledTimes(1),
+							{ timeout: 3000 },
+						);
+						// Named as a connection that dropped, not as a server that
+						// answered without a seq, and grouped as that report always was:
+						// no thrown value, so the fingerprint stays the stable category.
+						expect(reportClientError).toHaveBeenCalledExactlyOnceWith(
+							expect.objectContaining({
+								message: "Reconciler autosave request failed",
+								stack: expect.any(String),
+								diagnostics: expect.objectContaining({
+									operation: "autosave-put",
+									failureKind: "network",
+									reason: "HTTP 200 response whose body could not be read",
+								}),
+							}),
+							undefined,
+						);
+						await vi.waitFor(() =>
+							expect(
+								runtime.reconciler.getSnapshot().sentPending[0]?.ackedSeq,
+							).toBe(22),
+						);
+					}
+				} finally {
+					runtime.pageHidden();
+				}
+			},
+		);
+	}
+
+	it("keeps it, reports nothing and re-sends it after the page's own departure", async () => {
+		await cutOffSave(true);
+	});
+
+	it("keeps it and reports a read failure while the page is still open", async () => {
+		await cutOffSave(false);
+	});
+});
+
+describe("a save the transport cuts off is an outage only on a page that stays", () => {
+	/** A response whose headers arrived and whose body fails as a cancelled
+	 *  document request's body does. */
+	function cutBody(status: number): Response {
+		return new Response(
+			new ReadableStream({
+				pull(controller) {
+					controller.error(new TypeError("network error"));
+				},
+			}),
+			{ status, headers: { "Content-Type": "application/json" } },
+		);
+	}
+
+	function savingRuntime() {
+		vi.useFakeTimers();
+		vi.stubGlobal("EventSource", FakeEventSource);
+		const puts: PromiseWithResolvers<Response>[] = [];
+		const gets: PromiseWithResolvers<Response>[] = [];
+		vi.stubGlobal(
+			"fetch",
+			vi.fn((_input: string, init?: RequestInit) => {
+				const pending = Promise.withResolvers<Response>();
+				(init?.method === "PUT" ? puts : gets).push(pending);
+				return pending.promise;
+			}),
+		);
+		const persistedDoc = toPersistableDoc(emptyDoc());
+		const docStore = createBlueprintDocStore();
+		docStore.getState().load(persistedDoc);
+		docStore.getState().startTracking();
+		const sessionStore = createBuilderSessionStore({
+			appId: "app-1",
+			projectId: "project-source",
+			role: "editor",
+			canEdit: true,
+		});
+		const runtime = createReconcilerRuntime(
+			docStore,
+			sessionStore,
+			{ appId: "app-1", baseSeq: 21, userId: "self" },
+			() => {},
+		);
+		runtime.start();
+		docStore.getState().applyMany([{ kind: "setAppName", name: "Kept edit" }]);
+		const signals: string[] = [];
+		runtime.reconciler.dispatchHumanBatch((signal) =>
+			signals.push(signal.kind),
+		);
+		expect(puts).toHaveLength(1);
+		const snapshot = () =>
+			Response.json({
+				projectId: "project-source",
+				role: "editor",
+				canEdit: true,
+				blueprint: persistedDoc,
+				baseSeq: 21,
+				recordedHolds: [],
+			});
+		const keptUnacknowledged = () => {
+			const pending = runtime.reconciler.getSnapshot().sentPending;
+			expect(pending).toHaveLength(1);
+			expect(pending[0]).toMatchObject({ putInFlight: false });
+			expect(pending[0].ackedSeq).toBeUndefined();
+			expect(docStore.getState().appName).toBe("Kept edit");
+		};
+		return {
+			runtime,
+			sessionStore,
+			puts,
+			gets,
+			signals,
+			snapshot,
+			keptUnacknowledged,
+		};
+	}
+
+	const outageReport = (reason: string) =>
+		expect.objectContaining({
+			message: "Reconciler autosave request failed",
+			diagnostics: expect.objectContaining({
+				operation: "autosave-put",
+				failureKind: "network",
+				reason,
+			}),
+		});
+
+	it("keeps a request that fails before its headers while the page departs, and reports nothing", async () => {
+		const h = savingRuntime();
+		h.runtime.pageHidden();
+		h.puts[0].reject(new TypeError("Failed to fetch"));
+		await vi.advanceTimersByTimeAsync(60_000);
+		h.keptUnacknowledged();
+		expect(h.signals).toEqual(["saving"]);
+		expect(h.puts).toHaveLength(1);
+		expect(h.gets).toHaveLength(0);
+		expect(reportClientError).not.toHaveBeenCalled();
+	});
+
+	it.each([200, 400, 409, 503])(
+		"keeps a %s whose body the page's departure cuts off, and reports nothing",
+		async (status) => {
+			const h = savingRuntime();
+			h.runtime.pageHidden();
+			h.puts[0].resolve(cutBody(status));
+			await vi.advanceTimersByTimeAsync(60_000);
+			h.keptUnacknowledged();
+			// Not a conflict, not a lost access, not an outage: no reload starts.
+			expect(h.signals).toEqual(["saving"]);
+			expect(h.gets).toHaveLength(0);
+			expect(h.sessionStore.getState().accessPhase).toBe("authorized");
+			expect(reportClientError).not.toHaveBeenCalled();
+		},
+	);
+
+	it.each([400, 409])(
+		"reports a %s whose body could not be read on a page that stays as a dropped connection",
+		async (status) => {
+			const h = savingRuntime();
+			h.puts[0].resolve(cutBody(status));
+			await vi.advanceTimersByTimeAsync(0);
+			h.keptUnacknowledged();
+			expect(h.signals).toEqual(["saving", "error"]);
+			expect(h.gets).toHaveLength(0);
+			expect(reportClientError).not.toHaveBeenCalled();
+			await vi.advanceTimersByTimeAsync(1_000);
+			// Grouped under the stable autosave network fingerprint: no thrown
+			// value, the read error's stack kept in the report.
+			expect(reportClientError).toHaveBeenCalledExactlyOnceWith(
+				outageReport(`HTTP ${status} response whose body could not be read`),
+				undefined,
+			);
+			expect(reportClientError.mock.calls[0][0].stack).toContain(
+				"network error",
+			);
+			h.puts[1].resolve(Response.json({ ok: true, seq: 22 }));
+			await vi.advanceTimersByTimeAsync(0);
+		},
+	);
+
+	it("never reports a failure that arrives before the page departs", async () => {
+		// A browser may cancel the document's requests before `pagehide`.
+		const h = savingRuntime();
+		h.puts[0].reject(new TypeError("Failed to fetch"));
+		await vi.advanceTimersByTimeAsync(0);
+		expect(h.signals).toEqual(["saving", "error"]);
+		h.runtime.pageHidden();
+		await vi.advanceTimersByTimeAsync(60_000);
+		h.keptUnacknowledged();
+		expect(h.puts).toHaveLength(1);
+		expect(reportClientError).not.toHaveBeenCalled();
+	});
+
+	it("reports once when an unmounted builder's save then fails on the network", async () => {
+		// An in-app exit unmounts the builder; the document stays.
+		const h = savingRuntime();
+		h.runtime.suspend();
+		const failure = new TypeError("Failed to fetch");
+		h.puts[0].reject(failure);
+		await vi.advanceTimersByTimeAsync(0);
+		h.keptUnacknowledged();
+		expect(h.signals).toEqual(["saving", "error"]);
+		expect(reportClientError).not.toHaveBeenCalled();
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(reportClientError).toHaveBeenCalledExactlyOnceWith(
+			outageReport("Failed to fetch"),
+			failure,
+		);
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(reportClientError).toHaveBeenCalledTimes(1);
+		// An inactive runtime sends nothing more.
+		expect(h.puts).toHaveLength(1);
+	});
+
+	it("reports once when an unmount cancels the tick a held report waited for", async () => {
+		const h = savingRuntime();
+		const failure = new TypeError("Failed to fetch");
+		h.puts[0].reject(failure);
+		await vi.advanceTimersByTimeAsync(0);
+		h.runtime.suspend();
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(reportClientError).toHaveBeenCalledExactlyOnceWith(
+			outageReport("Failed to fetch"),
+			failure,
+		);
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(reportClientError).toHaveBeenCalledTimes(1);
+		expect(h.puts).toHaveLength(1);
+	});
+
+	it("reports a save that fails after the page is restored from the back/forward cache", async () => {
+		const h = savingRuntime();
+		h.runtime.pageHidden();
+		h.runtime.pageShown();
+		// The restore's authorization snapshot waits behind the PUT in flight.
+		expect(h.gets).toHaveLength(0);
+		const failure = new TypeError("Failed to fetch");
+		h.puts[0].reject(failure);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(h.signals).toEqual(["saving", "error"]);
+		expect(h.gets).toHaveLength(1);
+		h.gets[0].resolve(h.snapshot());
+		await vi.advanceTimersByTimeAsync(0);
+		expect(reportClientError).not.toHaveBeenCalled();
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(reportClientError).toHaveBeenCalledExactlyOnceWith(
+			outageReport("Failed to fetch"),
+			failure,
+		);
+		// The landed snapshot re-sent the same batch.
+		expect(h.puts).toHaveLength(2);
+		h.puts[1].resolve(Response.json({ ok: true, seq: 22 }));
+		await vi.advanceTimersByTimeAsync(0);
+		expect(h.runtime.reconciler.getSnapshot().sentPending[0]?.ackedSeq).toBe(
+			22,
+		);
+		expect(reportClientError).toHaveBeenCalledTimes(1);
+	});
+
+	it("reports each failure of an outage once, at the tick that follows it", async () => {
+		const h = savingRuntime();
+		const first = new TypeError("Failed to fetch");
+		h.puts[0].reject(first);
+		await vi.advanceTimersByTimeAsync(999);
+		expect(reportClientError).not.toHaveBeenCalled();
+		await vi.advanceTimersByTimeAsync(1);
+		expect(reportClientError).toHaveBeenCalledExactlyOnceWith(
+			outageReport("Failed to fetch"),
+			first,
+		);
+		// The tick re-sent the batch; its 200 arrives with a body that fails.
+		expect(h.puts).toHaveLength(2);
+		const unreadable = new TypeError("body stream failed");
+		h.puts[1].resolve(
+			new Response(
+				new ReadableStream({
+					pull(controller) {
+						controller.error(unreadable);
+					},
+				}),
+				{ status: 200 },
+			),
+		);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(reportClientError).toHaveBeenCalledTimes(1);
+		await vi.advanceTimersByTimeAsync(2_000);
+		expect(reportClientError).toHaveBeenCalledTimes(2);
+		// Grouped under the stable autosave network fingerprint, with the read
+		// error's stack kept in the report.
+		const [payload, thrown] = reportClientError.mock.calls[1];
+		expect(payload).toEqual(
+			outageReport("HTTP 200 response whose body could not be read"),
+		);
+		expect(payload.stack).toContain("body stream failed");
+		expect(thrown).toBeUndefined();
+		expect(h.puts).toHaveLength(3);
+		h.puts[2].resolve(Response.json({ ok: true, seq: 22 }));
+		await vi.advanceTimersByTimeAsync(0);
+		expect(h.runtime.reconciler.getSnapshot().sentPending[0]?.ackedSeq).toBe(
+			22,
+		);
+		expect(reportClientError).toHaveBeenCalledTimes(2);
+	});
+});
+
 describe("HTTP outcomes cannot retire unrelated state", () => {
 	it.each([-1, 0, 1.5, Number.MAX_SAFE_INTEGER + 1, "23", null, undefined])(
 		"keeps the admitted human batch when a 200 carries invalid seq %s",
@@ -1567,6 +1978,14 @@ it("reports an active request failure even when its exception is named AbortErro
 	runtime.start();
 	runtime.reconciler.onReloadEvent();
 	await vi.advanceTimersByTimeAsync(0);
+	expect(runtime.reconciler.getSnapshot()).toMatchObject({
+		reloadPending: true,
+		reloadInFlight: false,
+		baseSeq: 21,
+	});
+	// A transport failure is reported from the recovery tick that follows it.
+	expect(reportClientError).not.toHaveBeenCalled();
+	await vi.advanceTimersByTimeAsync(1_000);
 	expect(reportClientError).toHaveBeenCalledExactlyOnceWith(
 		expect.objectContaining({
 			message: "Reconciler reload request failed",

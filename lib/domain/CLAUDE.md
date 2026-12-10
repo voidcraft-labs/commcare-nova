@@ -790,7 +790,7 @@ The listing menu holds its own deep links to single forms only where its source 
 
 A form listed on the first menu may explicitly return to the previous screen. A form returning to a submenu can carry its existing selection when the submitting entry supplies the first menu’s record. Both use the selection’s identity and cardinality. The default destination on existing forms stays stable when the author gains an additional explicit choice.
 
-On Android, Back to the first menu can leave a case in front of the next command. The projection checks every physical form and case list entry that can reuse that datum. Web Apps starts a fresh first menu and checks the destination it actually opens. A conflicting type or selection maximum places a finding with a route back to a fresh choice. A nested entry can use distinct arguments to ask for a patient and a visit, even though it passes through that same first menu.
+On Android, Back to the first menu can leave a case in front of the next command, which takes it by its datum ID whatever type it lists: the route is held on both platforms. Web Apps starts a fresh first menu and checks the destination it actually opens. A destination whose selection maximum differs places a finding with a route back to a fresh choice; only a list that chooses several cases sets a maximum, and no Android runs one, so the gate judges every route at its destination wherever the app runs. A nested entry can use distinct arguments to ask for a patient and a visit, even though it passes through that same first menu.
 
 ### Menu layout
 

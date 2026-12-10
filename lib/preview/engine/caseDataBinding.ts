@@ -54,6 +54,7 @@ import {
 	type CaseSearchRequest,
 	CaseSearchUnavailableError,
 } from "@/lib/case-store/searchRequest";
+import { resolveViewerTimeZone } from "@/lib/case-store/sql/viewerTimeZone";
 import { adjudicateSubmissionReceipt } from "@/lib/case-store/submission";
 import { requireExpressionContext } from "@/lib/commcare/expressionContext";
 import { excludedOwnerClauseWritten } from "@/lib/commcare/suite/case-list/nodesetFilter";
@@ -145,6 +146,7 @@ import { androidCalloutInstanceScope } from "./androidCalloutInstanceScope";
 import {
 	androidCompanionListFrame,
 	androidCompanionListFrameTexts,
+	lookupArgumentsReadSearchResults,
 	lookupReadsEarlierCompanionResults,
 } from "./androidCompanionProtocol";
 import {
@@ -1573,10 +1575,214 @@ function keptInlineSearchAnswers(
 	];
 }
 
+/**
+ * What a Search read keeps of its response: the response a form or a
+ * Details screen reads, kept for the document it ran on
+ * (`searchResultReceipt.ts::searchDocumentDigest`), and the Details frame of
+ * the cases it offered, which names that response and that document. The
+ * Results list and a standing Search run again for an edited app
+ * (`keepStandingSearchAction`) keep both the same way, so a Details screen
+ * and a pinned tile read the run the worker stands on.
+ */
+function searchResponseRetention(
+	args: Pick<
+		RunningCaseReadArgs,
+		| "appId"
+		| "caseType"
+		| "moduleUuid"
+		| "searchSubmission"
+		| "previewRun"
+		| "caseIds"
+		| "defaultSearch"
+		| "viewerTimeZone"
+	>,
+	prepared: Extract<PreparedRunningCaseRead, { kind: "read" }>,
+	keepsLookupResults: boolean,
+):
+	| { readonly kind: "error"; readonly message: string }
+	| {
+			readonly kind: "retained";
+			readonly retain: NonNullable<Parameters<typeof readCases>[2]>;
+			readonly keptFor: (result: LoadCasesResult) => LoadCasesResult;
+			readonly androidResults: boolean;
+			readonly resultColumns: ReturnType<typeof searchResultDetailColumns>;
+			readonly listColumns: ReturnType<typeof searchResultDetailColumns>;
+			readonly submittedAnswers:
+				| ReturnType<typeof submittedSearchResultDetailAnswers>
+				| undefined;
+			/** The response's rows, once the read has run, for a lookup that
+			 *  ranks them. */
+			readonly lookupSearchResults: () => SearchResultsSnapshot | undefined;
+	  } {
+	const { appId, caseType, moduleUuid, searchSubmission: submission } = args;
+	const doc = prepared.environment?.doc;
+	const module =
+		moduleUuid === undefined ? undefined : doc?.modules[moduleUuid];
+	const androidResults =
+		previewPlatformRules(prepared.context.device.platform)
+			.searchResultCalculations === "returned-records";
+	const resultColumns =
+		doc &&
+		module &&
+		(androidResults ||
+			previewPlatformRules(prepared.context.device.platform)
+				.searchResultDetailText)
+			? searchResultDetailColumns(doc, module, prepared.context.device.platform)
+			: [];
+	const detailColumns = resultColumns.filter(showsSearchResultOnDetail);
+	const listColumns = resultColumns.filter(
+		(column) => "onList" in column && column.onList,
+	);
+	const scope =
+		submission !== undefined && moduleUuid !== undefined
+			? { appId, moduleUuid, caseType, submission }
+			: undefined;
+	const answers = prepared.read.inputValues;
+	const submittedAnswers =
+		answers === undefined
+			? undefined
+			: submittedSearchResultDetailAnswers(
+					resultColumns,
+					answers,
+					args.defaultSearch === true,
+					module?.caseListConfig?.searchInputs,
+				);
+	const retain: NonNullable<Parameters<typeof readCases>[2]> = {};
+	if (androidResults && doc && module && scope && args.caseIds === undefined) {
+		const columns = androidSearchResultColumns(module, "list");
+		if (columns.length > 0)
+			retain.projectRows = (rows, instance) =>
+				projectAuthorizedAndroidSearchResultColumns({
+					appId,
+					doc,
+					menu: module,
+					columns,
+					rows,
+					results: searchResultsSnapshotFromInstance(
+						instance,
+						false,
+						prepared.read.searchResultStorage === "indexed" ? true : undefined,
+					),
+					store: prepared.store,
+					context: prepared.context,
+					deviceCasePatch: prepared.deviceCasePatch,
+					locale: prepared.read.order?.locale,
+					timeZone: args.viewerTimeZone,
+				});
+	}
+	let lookupSearchResults: SearchResultsSnapshot | undefined;
+	const holdsDetailRecords = doc && module && hasSearchRecordTabs(doc, module);
+	const androidDetailCalculations = androidResults && detailColumns.length > 0;
+	const deviceLookup = module?.caseListConfig?.deviceLookup;
+	const keepSearchInstance =
+		module !== undefined &&
+		(moduleFormsReadSearch(module) ||
+			holdsDetailRecords ||
+			androidDetailCalculations ||
+			(deviceLookup !== undefined &&
+				lookupArgumentsReadSearchResults(deviceLookup)));
+	/* The document a kept response ran on, which the session holds
+	 * beside its receipt. */
+	const keptOn =
+		scope && doc && keepSearchInstance ? searchDocumentDigest(doc) : undefined;
+	if (
+		keepSearchInstance ||
+		(keepsLookupResults && prepared.read.reading === SEARCH_READING)
+	)
+		retain.keepInstance = (instance) => {
+			const snapshot = searchResultsSnapshotFromInstance(
+				instance,
+				false,
+				prepared.read.searchResultStorage === "indexed" ? true : undefined,
+			);
+			if (keepsLookupResults) lookupSearchResults = snapshot;
+			return scope && module && keptOn !== undefined
+				? keepSearchResult({ ...scope, document: keptOn }, prepared.context, {
+						...snapshot,
+						formSearchAnswers: keptInlineSearchAnswers(module, answers),
+					})
+				: undefined;
+		};
+	if (
+		scope &&
+		prepared.read.searchPopulation?.request &&
+		(holdsDetailRecords ||
+			androidDetailCalculations ||
+			(submittedAnswers && detailColumns.length > 0))
+	) {
+		const previewRun = args.previewRun;
+		if (previewRun === undefined)
+			return {
+				kind: "error",
+				message: "Preview restarted. You can run Search again.",
+			} as const;
+		const calculatedIds = androidResults
+			? []
+			: detailColumns.flatMap((column) =>
+					"inputUuids" in column ? [column.columnUuid] : [],
+				);
+		retain.keepDetail = (visibleCaseIds, rows, resultInstanceReceipt) => {
+			const visible = new Set(visibleCaseIds);
+			return keepSearchResultDetail(
+				{ ...scope, previewRun },
+				prepared.context,
+				{
+					visibleCaseIds,
+					...(holdsDetailRecords &&
+						answers && { inputValues: Object.fromEntries(answers) }),
+					...((holdsDetailRecords || androidDetailCalculations) &&
+						resultInstanceReceipt &&
+						keptOn !== undefined && {
+							resultInstanceReceipt,
+							resultDocument: keptOn,
+						}),
+					...(calculatedIds.length > 0 && {
+						calculations: rows
+							.filter((row) => visible.has(row.case_id))
+							.map((row) => ({
+								caseId: row.case_id,
+								values: calculatedIds.map((columnUuid) => ({
+									columnUuid,
+									value: row.calculated[columnUuid] ?? null,
+								})),
+							})),
+					}),
+					answers: [...(submittedAnswers ?? [])].map(([inputUuid, answer]) => ({
+						inputUuid,
+						answer,
+					})),
+				},
+			);
+		};
+	}
+	const keptFor = (result: LoadCasesResult): LoadCasesResult =>
+		keptOn !== undefined &&
+		(result.kind === "rows" || result.kind === "empty") &&
+		result.resultReceipt !== undefined
+			? { ...result, resultDocument: keptOn }
+			: result;
+	return {
+		kind: "retained",
+		retain,
+		keptFor,
+		androidResults,
+		resultColumns,
+		listColumns,
+		submittedAnswers,
+		lookupSearchResults: () => lookupSearchResults,
+	};
+}
+
 export async function loadCasesAction(
-	args: RunningCaseReadArgs,
+	request: RunningCaseReadArgs,
 ): Promise<LoadCasesResult> {
 	try {
+		/* The worker's zone, read once for every date the read and its
+		 * projections read. */
+		const args = {
+			...request,
+			viewerTimeZone: resolveViewerTimeZone(request.viewerTimeZone),
+		};
 		const prepared = await prepareRunningCaseRead(args);
 		const { searchSubmission: submission, appId, moduleUuid, caseType } = args;
 		if (prepared.kind === "matched-none") {
@@ -1731,160 +1937,15 @@ export async function loadCasesAction(
 				});
 			}
 		}
-		const androidResults =
-			previewPlatformRules(prepared.context.device.platform)
-				.searchResultCalculations === "returned-records";
-		const resultColumns =
-			doc &&
-			module &&
-			(androidResults ||
-				previewPlatformRules(prepared.context.device.platform)
-					.searchResultDetailText)
-				? searchResultDetailColumns(
-						doc,
-						module,
-						prepared.context.device.platform,
-					)
-				: [];
-		const detailColumns = resultColumns.filter(showsSearchResultOnDetail);
-		const listColumns = resultColumns.filter(
-			(column) => "onList" in column && column.onList,
+		const retention = searchResponseRetention(
+			args,
+			prepared,
+			formulaResult !== undefined,
 		);
-		const scope =
-			submission !== undefined && moduleUuid !== undefined
-				? { appId, moduleUuid, caseType, submission }
-				: undefined;
-		const answers = prepared.read.inputValues;
-		const submittedAnswers =
-			answers === undefined
-				? undefined
-				: submittedSearchResultDetailAnswers(
-						resultColumns,
-						answers,
-						args.defaultSearch === true,
-						module?.caseListConfig?.searchInputs,
-					);
-		const retain: NonNullable<Parameters<typeof readCases>[2]> = {};
-		if (
-			androidResults &&
-			doc &&
-			module &&
-			scope &&
-			args.caseIds === undefined
-		) {
-			const columns = androidSearchResultColumns(module, "list");
-			if (columns.length > 0)
-				retain.projectRows = (rows, instance) =>
-					projectAuthorizedAndroidSearchResultColumns({
-						appId,
-						doc,
-						menu: module,
-						columns,
-						rows,
-						results: searchResultsSnapshotFromInstance(
-							instance,
-							false,
-							prepared.read.searchResultStorage === "indexed"
-								? true
-								: undefined,
-						),
-						store: prepared.store,
-						context: prepared.context,
-						deviceCasePatch: prepared.deviceCasePatch,
-						locale: prepared.read.order?.locale,
-						timeZone: args.viewerTimeZone,
-					});
-		}
-		let lookupSearchResults: SearchResultsSnapshot | undefined;
-		const holdsDetailRecords =
-			doc && module && hasSearchRecordTabs(doc, module);
-		const androidDetailCalculations =
-			androidResults && detailColumns.length > 0;
-		const keepSearchInstance =
-			module !== undefined &&
-			(moduleFormsReadSearch(module) ||
-				holdsDetailRecords ||
-				androidDetailCalculations);
-		/* The document a kept response ran on, which the session holds
-		 * beside its receipt. */
-		const keptOn =
-			scope && doc && keepSearchInstance
-				? searchDocumentDigest(doc)
-				: undefined;
-		if (
-			keepSearchInstance ||
-			(formulaResult && prepared.read.reading === SEARCH_READING)
-		)
-			retain.keepInstance = (instance) => {
-				const snapshot = searchResultsSnapshotFromInstance(
-					instance,
-					false,
-					prepared.read.searchResultStorage === "indexed" ? true : undefined,
-				);
-				if (formulaResult) lookupSearchResults = snapshot;
-				return scope && module && keptOn !== undefined
-					? keepSearchResult({ ...scope, document: keptOn }, prepared.context, {
-							...snapshot,
-							formSearchAnswers: keptInlineSearchAnswers(module, answers),
-						})
-					: undefined;
-			};
-		if (
-			scope &&
-			prepared.read.searchPopulation?.request &&
-			(holdsDetailRecords ||
-				androidDetailCalculations ||
-				(submittedAnswers && detailColumns.length > 0))
-		) {
-			const previewRun = args.previewRun;
-			if (previewRun === undefined)
-				return {
-					kind: "error",
-					message: "Preview restarted. You can run Search again.",
-				};
-			const calculatedIds = androidResults
-				? []
-				: detailColumns.flatMap((column) =>
-						"inputUuids" in column ? [column.columnUuid] : [],
-					);
-			retain.keepDetail = (visibleCaseIds, rows, resultInstanceReceipt) => {
-				const visible = new Set(visibleCaseIds);
-				return keepSearchResultDetail(
-					{ ...scope, previewRun },
-					prepared.context,
-					{
-						visibleCaseIds,
-						...(holdsDetailRecords &&
-							answers && { inputValues: Object.fromEntries(answers) }),
-						...((holdsDetailRecords || androidDetailCalculations) &&
-							resultInstanceReceipt && { resultInstanceReceipt }),
-						...(calculatedIds.length > 0 && {
-							calculations: rows
-								.filter((row) => visible.has(row.case_id))
-								.map((row) => ({
-									caseId: row.case_id,
-									values: calculatedIds.map((columnUuid) => ({
-										columnUuid,
-										value: row.calculated[columnUuid] ?? null,
-									})),
-								})),
-						}),
-						answers: [...(submittedAnswers ?? [])].map(
-							([inputUuid, answer]) => ({
-								inputUuid,
-								answer,
-							}),
-						),
-					},
-				);
-			};
-		}
-		const keptFor = (result: LoadCasesResult): LoadCasesResult =>
-			keptOn !== undefined &&
-			(result.kind === "rows" || result.kind === "empty") &&
-			result.resultReceipt !== undefined
-				? { ...result, resultDocument: keptOn }
-				: result;
+		if (retention.kind === "error") return retention;
+		const { retain, keptFor, submittedAnswers, listColumns } = retention;
+		const androidResults = retention.androidResults;
+		const resultColumns = retention.resultColumns;
 		if (!args.automaticSelection) {
 			const projectedAnswers =
 				!androidResults &&
@@ -1916,7 +1977,7 @@ export async function loadCasesAction(
 							result,
 							openingSession: formulaResult.openingSession,
 							caseListLookupCounts: formulaResult.caseListLookupCounts,
-							searchResults: lookupSearchResults,
+							searchResults: retention.lookupSearchResults(),
 						})
 					: result;
 			if (ranked.kind !== "rows" || projectedAnswers === undefined)
@@ -2024,8 +2085,8 @@ export async function loadCasesAction(
 		if (refusal !== undefined)
 			return { kind: "data-refused", reason: refusal.reason };
 		reportUnexpectedActionError("loadCases", err, {
-			appId: args.appId,
-			caseType: args.caseType,
+			appId: request.appId,
+			caseType: request.caseType,
 		});
 		return {
 			kind: "error",
@@ -2300,6 +2361,9 @@ export type KeepStandingSearchResult =
 			readonly resultDocument: string;
 			/** The Search's primary matches on that document. */
 			readonly matchCount: number;
+			/** The Details frame of the cases this run offers, kept beside
+			 *  its response, where the menu's Details read the Search. */
+			readonly resultDetailReceipt?: string;
 	  }
 	| { readonly kind: "invalid-search"; readonly message: string }
 	| Exclude<
@@ -2327,13 +2391,13 @@ export async function keepStandingSearchAction(
 		| "viewerLocation"
 		| "caseIds"
 		| "automaticSelection"
-		| "previewRun"
 		| "sortChoice"
 		| "chosenCaseIds"
 	> & { readonly searchSubmission: string; readonly moduleUuid: string },
 ): Promise<KeepStandingSearchResult> {
 	try {
 		const { searchSubmission: submission, moduleUuid, appId, caseType } = args;
+		const viewerTimeZone = resolveViewerTimeZone(args.viewerTimeZone);
 		const changed = {
 			kind: "invalid-search",
 			message: STANDING_SEARCH_CHANGED,
@@ -2355,7 +2419,7 @@ export async function keepStandingSearchAction(
 			excludedOwnerIdsExpression: args.excludedOwnerIdsExpression,
 			parentCase: args.parentCase,
 			caseTypes: args.caseTypes,
-			viewerTimeZone: args.viewerTimeZone,
+			viewerTimeZone,
 			personaUuid: args.personaUuid,
 			device: args.device,
 			language: args.language,
@@ -2388,6 +2452,51 @@ export async function keepStandingSearchAction(
 			 * Search's request: never for a read of named cases. */
 			if (searchPopulation?.request === undefined || read.caseIds !== undefined)
 				return changed;
+			/* A menu whose Details read the Search keeps their frame again
+			 * beside the new response, as the Results list keeps both: the
+			 * whole run's offered cases, so a pinned tile and Details on any
+			 * page read what this run found. */
+			const retention =
+				args.previewRun === undefined
+					? undefined
+					: searchResponseRetention(
+							{ ...args, viewerTimeZone, searchSubmission: submission },
+							prepared,
+							false,
+						);
+			if (retention?.kind === "error") return retention;
+			if (retention?.retain.keepDetail !== undefined) {
+				const result = retention.keptFor(
+					await readCases(
+						prepared.store,
+						{
+							...prepared.read,
+							page: undefined,
+							resultSearchAnswers:
+								!retention.androidResults && retention.resultColumns.length > 0
+									? retention.submittedAnswers
+									: undefined,
+						},
+						retention.retain,
+					),
+				);
+				if (
+					(result.kind !== "rows" && result.kind !== "empty") ||
+					result.resultReceipt === undefined ||
+					result.resultDocument === undefined
+				)
+					return changed;
+				return {
+					kind: "kept",
+					resultReceipt: result.resultReceipt,
+					resultDocument: result.resultDocument,
+					matchCount: result.searchMatchCount ?? 0,
+					...(result.kind === "rows" &&
+						result.resultDetailReceipt !== undefined && {
+							resultDetailReceipt: result.resultDetailReceipt,
+						}),
+				};
+			}
 			snapshot = await readSearchResultsSnapshot(prepared.store, {
 				...read,
 				searchPopulation,
@@ -2416,6 +2525,8 @@ export async function keepStandingSearchAction(
 	} catch (err) {
 		if (err instanceof AppAccessError)
 			return { kind: "error", message: "App not found." };
+		if (err instanceof SearchDetailFrameTooLarge)
+			return { kind: "error", message: err.message };
 		if (
 			err instanceof CaseSearchUnavailableError ||
 			err instanceof SearchInputValuesError
@@ -3042,6 +3153,8 @@ export async function loadCaseDataAction(
 	detailPage?: DetailRecordPageRequest,
 ): Promise<LoadCaseDataResult> {
 	try {
+		/* The worker's zone, read once for every date these Details read. */
+		const zone = resolveViewerTimeZone(viewerTimeZone);
 		const context = await resolveAuthorizedPreviewContext({
 			workerSession: true,
 			appId,
@@ -3137,21 +3250,30 @@ export async function loadCaseDataAction(
 								))
 						)
 							return;
+						/* The response is read under the document its Search ran
+						 * on, which the frame names: after a saved edit the
+						 * Details read the run they were kept beside until the
+						 * standing Search runs again for the edited app and keeps
+						 * them again (`keepStandingSearchAction`). */
 						const resultSnapshot = frame.resultInstanceReceipt
-							? await readKeptSearchResult(
-									{
-										appId,
-										caseType,
-										moduleUuid: menu.uuid,
-										submission: resultDetail.submission,
-										/* Kept for the document its Search ran
-										 * on, which the detail reads beside. */
-										document: searchDocumentDigest(environment.doc),
-									},
-									context,
-									frame.resultInstanceReceipt,
-								)
+							? frame.resultDocument === undefined
+								? undefined
+								: await readKeptSearchResult(
+										{
+											appId,
+											caseType,
+											moduleUuid: menu.uuid,
+											submission: resultDetail.submission,
+											document: frame.resultDocument,
+										},
+										context,
+										frame.resultInstanceReceipt,
+									)
 							: undefined;
+						/* Details that read a response they can no longer find
+						 * say so rather than show the case without it. */
+						if (frame.resultInstanceReceipt && resultSnapshot === undefined)
+							return;
 						return {
 							values: {
 								...Object.fromEntries(values),
@@ -3228,7 +3350,7 @@ export async function loadCaseDataAction(
 				rules,
 				caseListConfig?.searchInputs,
 				expressionInputValues,
-				viewerTimeZone,
+				zone,
 				viewerLocation ?? null,
 				environment?.doc,
 			),
@@ -3284,7 +3406,7 @@ export async function loadCaseDataAction(
 				context,
 				deviceCasePatch,
 				locale: readOptions.locale,
-				timeZone: viewerTimeZone,
+				timeZone: zone,
 			});
 		}
 		if (detailPage === undefined) return { ...result, row };
