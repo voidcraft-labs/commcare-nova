@@ -28010,6 +28010,65 @@
 		]
 	},
 	{
+		"id": "hq-expressions/date-and-time-ordered-against-today",
+		"base": "hq-expressions",
+		"entry": "questions/bind-calculate-on-a-hidden-value",
+		"change": { "op": "named", "name": "date_and_time_ordered_against_today" },
+		"holds": [
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
+				"pointer": "/calculate/cond/kind",
+				"value": "gt"
+			},
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
+				"pointer": "/calculate/cond/deviceNumeric",
+				"value": true
+			},
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
+				"pointer": "/calculate/cond/left/term/kind",
+				"value": "field"
+			},
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
+				"pointer": "/calculate/cond/right/kind",
+				"value": "today"
+			}
+		]
+	},
+	{
+		"id": "hq-expressions/day-of-a-date-and-time-equal-to-today",
+		"base": "hq-expressions",
+		"entry": "questions/bind-calculate-on-a-hidden-value",
+		"change": {
+			"op": "named",
+			"name": "day_of_a_date_and_time_equal_to_today"
+		},
+		"holds": [
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
+				"pointer": "/calculate/cond/kind",
+				"value": "eq"
+			},
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
+				"pointer": "/calculate/cond/left/kind",
+				"value": "date-coerce"
+			},
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
+				"pointer": "/calculate/cond/left/value/term/kind",
+				"value": "field"
+			},
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
+				"pointer": "/calculate/cond/right/kind",
+				"value": "today"
+			}
+		]
+	},
+	{
 		"id": "hq-expressions/assembled-text-ordered-against-a-literal",
 		"base": "hq-expressions",
 		"entry": "questions/bind-calculate-on-a-hidden-value",
