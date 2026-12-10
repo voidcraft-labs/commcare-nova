@@ -2134,6 +2134,9 @@ def test_named_tile_sorts_by_displayed_dates_when_a_slot_has_no_sort_node(
         later_review()
 
 
+MENU_SLOTS = ("menu-condition", "badge")
+
+
 @pytest.mark.parametrize(("slot", "search_first"), [
     pytest.param("filter", True, id="filter-search-first"),
     *(pytest.param(slot, False, id=f"{slot}-list-first")
@@ -2165,12 +2168,16 @@ def test_android_reads_search_answers_outside_the_results_detail(
             storage, = suite.xpath(".//remote-request[command/@id='search_command.m0']//query/@storage-instance")
             blobs = Blobs()
             try:
+                # A menu's display condition and badge are read as the app's menus are listed, so those walks
+                # start at the app's first menu; every other slot is read under the form's own command.
+                listed = slot in MENU_SLOTS
                 record = observe.app(
                     release, blobs, label="search-read", archive=archive,
-                    commands=["m0-f1"], search_answers={storage: {"village": "north"}},
+                    commands=None if listed else ["m0-f1"], search_answers={storage: {"village": "north"}},
                 )
                 answer = blobs.get_json(record["answer"])
-                observation = {"install": answer.get("install"), "walk": answer.get("walks", {}).get("m0-f1"),
+                observation = {"install": answer.get("install"),
+                               "walk": answer.get("walks", {}).get("root" if listed else "m0-f1"),
                                "home": answer.get("home"), "completed": answer.get("completedSearches")}
             except AndroidReaderError as stopped:
                 observation = {"stopped": str(stopped)[-5000:]}
@@ -2192,10 +2199,21 @@ def test_android_reads_search_answers_outside_the_results_detail(
         assert walk["raised"]["class"] == "org.javarosa.xpath.XPathMissingInstanceException", walk.get("raised")
         assert "Action.isRelevant" in walk["raised"]["stack"], walk.get("raised")
     elif slot == "context-line":
-        # The line is read when the case is chosen: the worker is shown the error.
+        # The line is read when the case is chosen: the worker is shown the error, the form opens, and the form
+        # cannot be saved: its end reads the line again and stops there, and the device keeps no record of it.
         assert any(alert["title"] == "Error Occurred" and NOT_LOADED in alert["msg"] for alert in detail_alerts), steps
+        form, = [step["form"] for step in steps if step.get("screen") == "FormEntryActivity"]
+        assert form["ended"] == "alert" and NOT_LOADED in form["saved"]["alert"]["msg"], form
+        assert form["saved"]["records"] == [] and not form["saved"]["finishing"], form
     else:
-        # A menu's display condition and badge read the missing answers as none: the menu, its list and its
-        # form open as on any other menu.
-        assert alerts == [] and detail_alerts == [] and "raised" not in walk, walk
-        assert screens[:2] == ["EntitySelectActivity", "FormEntryActivity"], screens
+        # The app's first menu is the one these walks read: Core reads every listed menu's display condition and
+        # badge there (MenuLoader, MenuAdapter.setupBadgeView), where no search has loaded the answers.
+        menu = steps[0].get("menu") or {}
+        assert screens[0] == "MenuActivity", screens
+        if slot == "menu-condition":
+            # The loader stops at the condition and lists nothing; the worker is shown its error.
+            assert menu["items"] == [] and NOT_LOADED in (menu.get("alert") or {}).get("msg", ""), menu
+        else:
+            # The menu is listed, and its badge shows the worker the error.
+            item, = [item for item in menu["items"] if item["id"] == "m0"]
+            assert item["badge"] == "" and NOT_LOADED in (item.get("badgeAlert") or {}).get("msg", ""), item
