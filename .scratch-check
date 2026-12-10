@@ -1,5 +1,5 @@
 # One line of `vitest run` arguments per selection. Removed before the PR heads.
-lib/case-store/migrations/__tests__/migrationBatch.postgres.test.ts lib/case-store/postgres/__tests__/restoreOrderRetry.postgres.test.ts lib/case-store/postgres/__tests__/deviceRestorePlan.postgres.test.ts lib/case-store/sql/__tests__/compileTerm.harness.postgres.test.ts lib/deployment/__tests__/lookupJsonExecutor.postgres.test.ts
+lib/case-store lib/deployment/__tests__/lookupJsonExecutor.postgres.test.ts lib/deployment/__tests__/managedLookupObservation.postgres.test.ts lib/deployment/__tests__/sharedLookupJourney.postgres.test.ts lib/deployment/__tests__/remoteWrites.postgres.test.ts lib/db/__tests__/materializeCaseStoreSchemas.postgres.test.ts lib/db/__tests__/privilegeConvergence.postgres.test.ts e2e/lib/smokeSeedFactory.postgres.test.ts scripts/infra/__tests__/jobEntrypoints.test.ts
 lib/commcare/surface/__tests__ lib/commcare/reader lib/commcare/hqJson lib/commcare/suite proof/reader/__tests__ proof/corpus/__tests__
 lib/commcare/validator lib/doc lib/domain lib/publish
 lib/preview
