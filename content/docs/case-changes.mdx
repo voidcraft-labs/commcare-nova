@@ -708,6 +708,13 @@ saves needs the same kind of value on both types. A property one type keeps as
 text and the other as a number is the exception: a text answer stays the text
 it is, and only an answer that is a number saves as a number.
 
+The same holds for a change that may leave its own case as one of several
+types: a type change under a condition, a type change a calculation chooses,
+or a create whose case type a calculation chooses. Text it saves to a property
+one of those types keeps as a number stays as written on the worker's device
+and in CommCare HQ, and Preview saves it the same way. The change's settings
+explain this under **Which case type it may meet**.
+
 On Android, before Sync, Preview can show the text a worker submitted and the
 worker’s local transaction date. After Sync, it shows the values and dates
 CommCare HQ restores.

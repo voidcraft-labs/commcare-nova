@@ -6877,6 +6877,93 @@ describe("engine → builder → executor acceptance", () => {
 		},
 	);
 
+	// A text write of a create whose own type a calculation chooses, to a
+	// property the type it makes declares a number: held as written as the
+	// same block's type change holds it (`caseTypeFormula.ts::
+	// severalTypesOfBlockWrites`). Preview keeps the text, whether a text
+	// question gives it or a calculation.
+	it.each([
+		{ value: "answer", answer: "007", saved: "007" },
+		{ value: "answer", answer: "blue", saved: "blue" },
+		{ value: "literal", answer: "x", saved: "blue" },
+		{ value: "joined", answer: "007", saved: "007!" },
+	] as const)(
+		"saves a $value text ($saved) as written in a create whose calculated type declares the property a number",
+		async ({ value, answer, saved }) => {
+			const built = acceptanceDoc(({ note, extra }) => [
+				{
+					uuid: OP_ROOT,
+					id: "made_outreach",
+					action: "create",
+					caseType: "",
+					typeExpression: ifExpr(
+						eq(formField(extra), literal("change type")),
+						term(literal("outreach")),
+						term(literal("patient")),
+					),
+					target: { kind: "new" },
+					name: term(literal("Created with a chosen type")),
+					writes: [
+						{
+							property: "op_status",
+							value:
+								value === "answer"
+									? term(formField(note))
+									: value === "literal"
+										? term(literal("blue"))
+										: concat(term(formField(note)), term(literal("!"))),
+						},
+					],
+				},
+			]);
+			const { formUuid } = built;
+			const doc: BlueprintDoc = {
+				...built.doc,
+				caseTypes: [
+					...(built.doc.caseTypes ?? []),
+					{
+						name: "outreach",
+						properties: [
+							{
+								name: "op_status",
+								label: proseText("Op status"),
+								data_type: "int",
+							},
+						],
+					},
+				],
+			};
+			expect(
+				runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).map(({ code }) => code),
+			).toEqual([]);
+			const store = makeStore();
+			await seedSessionCase(store, doc);
+			await store.applySchemaChange({
+				appId: APP_ID,
+				caseType: "outreach",
+				caseTypeSchemas: buildCaseTypeMap(doc),
+			});
+			const engine = engineFor(doc, formUuid);
+			engine.setValue("/data/note", answer);
+			engine.setValue("/data/extra", "change type");
+			const receipt = await submit(doc, engine, store);
+			expect(
+				receipt.caseDatabasePatch?.rows.find(
+					(row) => row.case_name === "Created with a chosen type",
+				),
+			).toMatchObject({
+				case_type: "outreach",
+				properties: { op_status: saved },
+			});
+			const stored =
+				await sql`SELECT case_type, properties->>'op_status' AS status
+			FROM cases WHERE app_id=${APP_ID} AND case_name='Created with a chosen type'`.execute(
+					dbHandle.db,
+				);
+			expect(stored.rows).toEqual([{ case_type: "outreach", status: saved }]);
+		},
+	);
+
 	it("closes the same case after a calculated change to an unlisted type", async () => {
 		const { doc, formUuid } = acceptanceDoc(({ note }) => [
 			{

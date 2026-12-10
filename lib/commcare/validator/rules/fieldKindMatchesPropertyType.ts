@@ -67,7 +67,7 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import {
-	severalTypesOfRetypingBlock,
+	severalTypesOfBlockWrites,
 	textHeldBesideNumber,
 	textHoldDeclaration,
 } from "@/lib/domain/caseTypeFormula";
@@ -119,8 +119,9 @@ interface Writer {
 	kind: FieldKind;
 	readonly calendarDay?: true;
 	readonly dataType?: CasePropertyDataType;
-	/** The case types the writing block's own type change may leave its
-	 *  case under, where there are several (`severalTypesOfRetypingBlock`). */
+	/** The case types the writing block may leave its case under, by its own
+	 *  type change or its create's chosen type, where there are several
+	 *  (`severalTypesOfBlockWrites`). */
 	readonly severalTypes?: ReadonlySet<string>;
 }
 
@@ -159,7 +160,7 @@ export function fieldKindMatchesPropertyType(
 					);
 					const severalTypes =
 						view.slot === "write" && view.via === undefined && operation
-							? severalTypesOfRetypingBlock(
+							? severalTypesOfBlockWrites(
 									operation,
 									operationCaseType(doc, formUuid, operation),
 								)
@@ -212,8 +213,8 @@ export function fieldKindMatchesPropertyType(
 			if (expected === undefined) continue; // skipped kind — see expectedDataType
 
 			// (a) A declared data_type that can't hold the field's values. A
-			// text answer in a block whose own type change may leave its case
-			// under this type or one that holds the property as text keeps
+			// text answer in a block whose own type change, or whose create's
+			// chosen type, may leave its case under this type or one that holds the property as text keeps
 			// its text on each (`caseTypeFormula.ts::textHeldBesideNumber`).
 			if (
 				declaredType !== undefined &&

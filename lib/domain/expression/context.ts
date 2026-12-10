@@ -6,7 +6,7 @@ import { caseListLookupCountSource } from "../caseListLookupCount";
 import type { CasePropertyDataType } from "../casePropertyTypes";
 import {
 	possibleCaseOperationWriteTypes,
-	severalTypesOfRetypingBlock,
+	severalTypesOfBlockWrites,
 	textHeldBesideNumber,
 	textHoldDeclaration,
 } from "../caseTypeFormula";
@@ -1423,12 +1423,12 @@ export function slotContext(
 						destinations.add("text");
 				}
 			}
-			// A block whose own type change may leave its case under a type
-			// that declares the property a number beside one that holds it as
-			// text: its text keeps its text on each.
+			// A block whose own type change, or whose create's chosen type, may
+			// leave its case under a type that declares the property a number
+			// beside one that holds it as text: its text keeps its text on each.
 			const severalTypes =
 				write?.via === undefined && property !== undefined
-					? severalTypesOfRetypingBlock(operation, startingType)
+					? severalTypesOfBlockWrites(operation, startingType)
 					: undefined;
 			const textBesideNumber =
 				severalTypes !== undefined &&
