@@ -1153,10 +1153,9 @@ export async function journalLookupJsonOperation(
 			.execute();
 	}
 
-	await sql`SELECT
-		set_config('nova.lookup_writer_protocol', 'coordinated-lookup-writes', true),
-		set_config('nova.lookup_rewrite_binding', ${input.rewriteBinding ?? ""}, true)
-	`.execute(tx);
+	await sql`SELECT set_config('nova.lookup_rewrite_binding', ${input.rewriteBinding ?? ""}, true)`.execute(
+		tx,
+	);
 	const inserted = await tx
 		.insertInto("lookup_json_operations")
 		.values({

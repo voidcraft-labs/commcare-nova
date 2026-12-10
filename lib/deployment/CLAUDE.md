@@ -2926,12 +2926,12 @@ definition change followed by fixture activation, requires the publisher to
 coordinate a pause in HQ table edits and worker syncs. Project data
 records the confirmation for the requesting actor, connection, exact local
 revisions, remote table, plan and current Nova apps using the table. Direct publish and the download installer
-share the same decision. Each new journal admission checks the expiry and the
-database rejects older publishers that cannot present the approved binding.
-The migration rejects new JSON admissions from older Nova processes. Allow
-earlier requests to settle before migrating, and keep the current publisher
-available before resuming JSON publishes. If recovery requires returning
-to an older build, retain this migration and its journal.
+share the same decision. Each new journal admission checks the expiry, and
+while a window is open on a destination the database admits a journal write
+there only from the transaction that presents the window's binding, for its
+actor, before it expires (`lookup_rewrite_coordination`'s trigger;
+`lookupJsonLedger.ts::journalLookupJsonOperation` sets the binding). With no
+window open any journal write is admitted.
 Read-only settlement stays available after expiry. To renew an interrupted
 rewrite, first read back the current definition and recorded rows, then
 authorize the remaining writes in a fresh window. Keep the ledger and pending
