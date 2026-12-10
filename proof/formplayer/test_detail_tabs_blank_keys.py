@@ -1,15 +1,17 @@
-"""Detail tabs whose stored display condition is blank, read by Nova and published back, in Web Apps.
+"""A detail tab whose display condition or row filter is blank never reaches Nova: HQ serves no such key.
 
-HQ's build writes a tab's condition only for a text that is not blank (``suite_xml/sections/details.py``:
-``if tab.relevant``), so a tab whose ``relevant`` is ``""`` shows on every case. HQ's own Case Detail page, saving
-tabs it loaded with no condition, stores no ``relevant`` at all: the walk saves the ``hq-case-lists`` Patients detail
-through the page in Chromium and checks that first. A blank ``relevant`` is still a value HQ keeps and serves
-(``DetailTab.relevant`` is a ``StringProperty``, and ``views/apps.py::app_source`` serves ``to_json``), so the walk
-then stores ``""`` on both tabs, checks HQ's source read serves it, and reads Details in Web Apps before and after
-Nova reads the app and publishes it back.
+HQ's own Case Detail page, saving tabs it loaded with no condition, stores no ``relevant`` at all. A blank
+``relevant`` or ``nodeset_filter`` stored on a tab is not served either: both are
+``StringProperty(exclude_if_none=True)`` of ``DetailTab`` (``models/case_list.py``), and HQ's source read
+(``views/apps.py::app_source``, ``export_json``) serves what the stored app wraps to. The walk saves the
+``hq-case-lists`` Patients detail with two tabs through the page in Chromium, then stores ``""`` in both keys of
+both tabs, and checks HQ's source read, which is what Nova reads, holds neither. Both tabs show in Web Apps on every
+case before and after Nova reads the app and publishes it back, as HQ's build writes no condition for them
+(``suite_xml/sections/details.py``: ``if tab.relevant``).
 
-The plausible failures: a reading that stops on the blank key (``unrecognized`` at ``schema:DetailTab.relevant``,
-as it did before the reader claimed it), or a publish that changes which tabs a worker sees.
+The plausible failures: a blank key HQ serves after all, which the reader does not claim (it would stop at
+``schema:DetailTab.relevant`` or ``schema:DetailTab.nodeset_filter``), or a publish that changes which tabs a
+worker sees.
 """
 
 import json
@@ -31,7 +33,7 @@ from proof.webapps import hq as webapps_hq
 TABS = ["Patient", "More"]
 
 
-def test_web_apps_shows_both_tabs_saved_with_blank_conditions_before_and_after_nova_publishes(
+def test_hq_serves_no_blank_tab_condition_and_web_apps_shows_both_tabs_before_and_after_nova_publishes(
     hq, formplayer_runner, editor_driver, formplayer_documents, evidence,
 ):
     from corehq import privileges
@@ -58,7 +60,8 @@ def test_web_apps_shows_both_tabs_saved_with_blank_conditions_before_and_after_n
         # The page's own save of tabs with no condition stores none.
         assert [tab.relevant for tab in stored] == [None, None], [tab.to_json() for tab in stored]
         for index in range(len(TABS)):
-            ops.set_json(author, project.app_id, f"/modules/0/case_details/long/tabs/{index}/relevant", "")
+            for key in ("relevant", "nodeset_filter"):
+                ops.set_json(author, project.app_id, f"/modules/0/case_details/long/tabs/{index}/{key}", "")
 
         def observe(stage):
             with project.released(formplayer_runner, database=database) as release, \
@@ -83,10 +86,11 @@ def test_web_apps_shows_both_tabs_saved_with_blank_conditions_before_and_after_n
             credential = operations.seed_api_user(project.unit, "blank-tabs@example.invalid", edit_locations=True)
             answers = retain.app_reads(author, project.app_id, credential)
             data, media = retain.project_data_reads(author, project.app_id, credential)
-        # What Nova reads: HQ's source read of the app (``views/apps.py::app_source``) serves the blank key.
+        # What Nova reads: HQ's source read of the app (``views/apps.py::app_source``) serves neither blank key.
         served = json.loads(answers["source"].body)["modules"][0]["case_details"]["long"]["tabs"]
         evidence("served-tabs", served)
-        assert [tab.get("relevant") for tab in served] == ["", ""], served
+        assert [tab["header"]["en"] for tab in served] == TABS, served
+        assert not any(key in tab for tab in served for key in ("relevant", "nodeset_filter")), served
         reading = retain.reading_input(answers, data, media, base(document.id), claims="full")
         [result] = retain.run_bundle([{
             "id": "republish-blank-tab-conditions", "mode": "first-read", "input": reading,

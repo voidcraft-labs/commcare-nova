@@ -10546,67 +10546,6 @@
 		]
 	},
 	{
-		"id": "hq-case-lists/detail-tabs-saved-with-blank-conditions",
-		"base": "hq-case-lists",
-		"entry": "menus-and-case-lists/tab-relevant-lifts-into-predicate-not",
-		"change": {
-			"op": "set-json",
-			"pointer": "/modules/0/case_details/long/tabs",
-			"value": [
-				{
-					"doc_type": "DetailTab",
-					"header": {
-						"en": "Patient"
-					},
-					"starting_index": 0,
-					"relevant": "",
-					"has_nodeset": false
-				},
-				{
-					"doc_type": "DetailTab",
-					"header": {
-						"en": "More"
-					},
-					"starting_index": 3,
-					"relevant": "",
-					"has_nodeset": false
-				}
-			]
-		},
-		"holds": [
-			{
-				"key": [
-					"module",
-					{
-						"$menu": 0
-					}
-				],
-				"pointer": "/caseListConfig/detailTabs/0/displayCondition",
-				"value": null
-			},
-			{
-				"key": [
-					"module",
-					{
-						"$menu": 0
-					}
-				],
-				"pointer": "/caseListConfig/detailTabs/1/displayCondition",
-				"value": null
-			},
-			{
-				"key": [
-					"module",
-					{
-						"$menu": 0
-					}
-				],
-				"pointer": "/caseListConfig/detailTabs/1/title",
-				"value": "More"
-			}
-		]
-	},
-	{
 		"id": "hq-case-lists/order-by-a-moment",
 		"base": "hq-case-lists",
 		"entry": "menus-and-case-lists/sort-calculation-authored-calculation-row-field",
