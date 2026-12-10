@@ -1,5 +1,3 @@
-# One line of `vitest run` arguments per selection. Removed before the PR heads.
-lib/case-store/postgres/__tests__/sortAfterFilters.postgres.test.ts
-lib/case-store/sql/__tests__/operandBinding.test.ts
-lib/case-store/postgres/__tests__/queryGrouped.postgres.test.ts
 lib/case-store
+lib/preview
+lib/db
