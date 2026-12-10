@@ -57,11 +57,13 @@ const answer = term(formField(NOTE));
 const onYes = eq(answer, literal("yes"));
 
 /** A form of patients holding `operations`, the own change's uuid `OWN`. On a
- *  menu that chooses several cases, which only Web Apps runs. */
+ *  menu that chooses several cases, which only Web Apps runs. `after` follows
+ *  the note. */
 function app(
 	type: "followup" | "close" | "registration",
 	operations: CaseOperation[],
 	severalCases = false,
+	after: ReturnType<typeof f>[] = [],
 ): BlueprintDoc {
 	const list = caseListConfig([{ field: "case_name", header: "Name" }]);
 	return buildDoc(
@@ -88,7 +90,7 @@ function app(
 							uuid: "own-beside-form",
 							name: "Visit",
 							type,
-							fields: [f({ kind: "text", id: "note", uuid: NOTE })],
+							fields: [f({ kind: "text", id: "note", uuid: NOTE }), ...after],
 						},
 					],
 				},
@@ -102,6 +104,21 @@ function app(
 			if (severalCases) built.appSettings.runsOnlyOn = "web-apps";
 		},
 	);
+}
+
+const KIDS = testUuid("own-beside-kids") as Uuid;
+const KID = testUuid("own-beside-kid");
+
+/** `app("registration", operations)` with a repeat of kids after its note. */
+function withKids(operations: CaseOperation[]): BlueprintDoc {
+	return app("registration", operations, false, [
+		f({
+			kind: "repeat",
+			id: "kids",
+			uuid: KIDS,
+			children: [f({ kind: "text", id: "kid", uuid: KID })],
+		}),
+	]);
 }
 
 const ownWrites: CaseOperation = {
@@ -763,4 +780,108 @@ describe("a Save to Case change of the form's own case beside the form's own cha
 			]);
 		},
 	);
+
+	// A registration whose own case is a Save to Case create at the form's
+	// root, ahead of a repeat, and a block in each row of the repeat that
+	// changes that case by the create's own case id. The block follows the
+	// create in the source and in the order the gate takes, so it is held as
+	// a later change of the case and the gate raises no own-case refusal; a
+	// refusal the reading placed nowhere would stand as a reader defect.
+	it.each([
+		[
+			"writes another property",
+			{ writes: [{ property: "visited", value: term(formField(KID)) }] },
+		],
+		[
+			"writes what the create writes",
+			{ writes: [{ property: "outcome", value: term(formField(KID)) }] },
+		],
+		["closes the case", { action: "close", writes: undefined }],
+	] as const)(
+		"reads a block in a later repeat that %s, of the Save to Case create it names",
+		async (_name, extra) => {
+			const doc = withKids([
+				{
+					...ownWrites,
+					name: answer,
+					placement: { kind: "save-to-case", path: ["nova_operations", "own"] },
+				},
+				sessionUpdate({
+					target: { kind: "op", opUuid: OWN },
+					forEach: { repeat: KIDS },
+					...extra,
+				}),
+			]);
+			expect(gateCodes(doc)).toEqual([]);
+			const outcome = await readBack(doc);
+			expect(outcome.defects).toEqual([]);
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
+			const [opened, changed] =
+				outcome.draft.doc.forms[FORM].caseOperations ?? [];
+			expect(opened).toMatchObject({ action: "own" });
+			expect(changed).toMatchObject({
+				target: { kind: "op", opUuid: opened.uuid },
+				forEach: { repeat: expect.any(String) },
+			});
+			expect(gateCodes(outcome.draft.doc)).toEqual([]);
+		},
+	);
+
+	// A Basic registration beside a Save to Case create keyed by an answer,
+	// and a block HQ's form builder keeps ahead of both that names the Basic
+	// create's case by its session value and never runs. Nova prints no Basic
+	// create after a block that names its case, so the block reads as outside
+	// Nova's shape, with the keyed create beside it or not.
+	it("reads a never-running block ahead of a Basic registration beside a keyed create as outside Nova's shape", async () => {
+		const doc = app("registration", [
+			{ ...ownWrites, name: answer, placement: { kind: "basic", slot: "own" } },
+			{
+				uuid: testUuid("own-beside-keyed"),
+				id: "visit",
+				action: "create",
+				caseType: "patient",
+				target: { kind: "new", idFrom: NOTE },
+				name: answer,
+				writes: [{ property: "outcome", value: answer }],
+			} as CaseOperation,
+		]);
+		expect(gateCodes(doc)).toEqual([]);
+		const group = "/data/nova_operations/nova_condition_early";
+		const at = `${group}/early/case`;
+		const outcome = await readBack(doc, {
+			xml: (xml) => {
+				if (
+					!xml.includes("<nova_operations>") ||
+					!xml.includes('<group ref="/data/nova_operations">')
+				)
+					throw new Error(
+						"The export does not hold the keyed create's operations group.",
+					);
+				const session = xml.includes('id="commcaresession"')
+					? ""
+					: '<instance id="commcaresession" src="jr://instance/session"/>';
+				return xml
+					.replace(
+						"<nova_operations>",
+						`<nova_operations><nova_condition_early><early vellum:role="SaveToCase" vellum:case_type="patient"><case case_id="" date_modified="" user_id="" xmlns="http://commcarehq.org/case/transaction/v2"><update><outcome/></update></case></early></nova_condition_early>`,
+					)
+					.replace(
+						"<itext>",
+						`<bind nodeset="${group}" relevant="false()"/><bind nodeset="${at}/update/outcome" calculate="/data/note"/><bind type="xsd:dateTime" nodeset="${at}/@date_modified" calculate="/data/meta/timeEnd"/><bind nodeset="${at}/@user_id" calculate="/data/meta/userID"/><bind nodeset="${at}/@case_id" calculate="instance(&apos;commcaresession&apos;)/session/data/case_id_new_patient_0"/><itext>`,
+					)
+					.replace("</instance>", `</instance>${session}`)
+					.replace(
+						'<group ref="/data/nova_operations">',
+						`<group ref="/data/nova_operations"><group ref="${group}"/>`,
+					);
+			},
+		});
+		expect(outcome.defects).toEqual([]);
+		if (outcome.kind !== "account")
+			throw new Error("A block ahead of the registration's create was read.");
+		const codes = outcome.findings.map((one) => one.code);
+		expect(codes).toContain(OUTSIDE);
+		expect(codes).not.toContain(AHEAD_ROW);
+	});
 });

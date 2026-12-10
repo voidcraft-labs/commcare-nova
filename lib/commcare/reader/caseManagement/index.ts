@@ -72,7 +72,7 @@ import {
 import { withCandidate } from "../candidate";
 import type { Claim } from "../claims";
 import type { DraftApp, DraftForm, DraftModule, ReadContext } from "../context";
-import { readerDefect } from "../defects";
+import { type PLACED_GATE_REFUSALS, readerDefect } from "../defects";
 import { EXPRESSION_CLAIMS } from "../expressions/findings";
 import { isJsonObject, sameJson } from "../jsonCursor";
 import {
@@ -1110,7 +1110,14 @@ function settleCaseChanges(
 			? undefined
 			: (own.placement ??
 				planPlacements(doc, form.uuid).placements.get(own.uuid)?.placement);
-	const ownCaseBeforeCreate = (block: CaseOperation | undefined) => {
+	// Every other such refusal names a block another finding already stands
+	// at (a block outside Nova's shape); one that names none is the reader's
+	// own defect, kept until every finding is placed.
+	const ownCaseUnplaced: { uuid: Uuid | undefined; code: string }[] = [];
+	const ownCaseBeforeCreate = (
+		block: CaseOperation | undefined,
+		code: (typeof PLACED_GATE_REFUSALS)[number],
+	) => {
 		if (
 			block !== undefined &&
 			ownPlacement?.kind === "basic" &&
@@ -1118,6 +1125,7 @@ function settleCaseChanges(
 			block.condition?.kind !== "match-none"
 		)
 			refuseBlock(block.uuid, SAVE_TO_CASE_CLAIMS.beforeManagedCreate);
+		else ownCaseUnplaced.push({ uuid: named, code });
 	};
 	for (const uuid of besideOwnUnwalked)
 		refuseBlock(uuid, SAVE_TO_CASE_CLAIMS.ownCaseBesideUnwalked);
@@ -1160,10 +1168,10 @@ function settleCaseChanges(
 				break;
 			case "CASE_WRITE_DUPLICATE_PROPERTY":
 				if (reason === ("own-case" satisfies CaseWriteDuplicateReason))
-					ownCaseBeforeCreate(block);
+					ownCaseBeforeCreate(block, "CASE_WRITE_DUPLICATE_PROPERTY");
 				break;
 			case "CASE_OPERATION_CLOSES_OWN_CASE":
-				ownCaseBeforeCreate(block);
+				ownCaseBeforeCreate(block, "CASE_OPERATION_CLOSES_OWN_CASE");
 				break;
 			case "CASE_OPERATION_TARGET_INVALID":
 				if (block === undefined) break;
@@ -1223,6 +1231,15 @@ function settleCaseChanges(
 		if (!ctx.accounting.hasFindingAt(place)) {
 			ctx.accounting.finding(claim, place);
 		}
+	}
+	for (const { uuid, code } of ownCaseUnplaced) {
+		const place = uuid === undefined ? form.place : placeOf(uuid);
+		if (!refusedAtBlock(uuid) && !ctx.accounting.hasFindingAt(place))
+			ctx.accounting.defect(
+				place,
+				"mug:SaveToCase",
+				readerDefect.gateRefusalUnplaced(place, code),
+			);
 	}
 }
 

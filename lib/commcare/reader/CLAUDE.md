@@ -124,7 +124,11 @@ Four rules hold everywhere here:
   from another reading) or a broken invariant of the reader's own.
 - **One pass.** Every finding of a reading is reported at once: a stage that refuses something
   keeps reading the rest, and the expression stage binds every slot over a provisional document
-  built whether or not a finding stands (`provisional.ts`).
+  built whether or not a finding stands (`provisional.ts`). A question's lookup filter is first
+  tried alone (`provisional.ts::resolveFilteredChoices`): one the lookup slot holds stays there,
+  and any other is read again as the question's choice query, so the lookup slot names no entry for
+  a refusal, and the full reading refusing a filter the try held is the reader's defect
+  `lookup-filter-unbound`.
 - **Claimed or unrecognized.** A stage reads nothing it does not claim against a manifest entry
   (`claims.ts::defineClaims`), and whatever is left is `unrecognized` at the close. A held claim
   that takes a value whole (`take`, `derived`) stands for the keys each of HQ's objects in it
@@ -1282,7 +1286,9 @@ A change that holds one removes its line.
   (`case-changed-before-create`). Only the gate reaches
   `questions/a-change-of-a-registration-s-new-case-ahead-of-the-change-that-creates-it`,
   on an order authored in Nova (`caseManagement/__tests__/ownCaseBeside.test.ts`
-  holds where each HQ shape reads).
+  holds where each HQ shape reads). A gate own-case refusal `settleCaseChanges` places at no
+  block, where no other finding stands, is the reader's defect `gate-refusal-unplaced`, so a
+  reading never holds such a document with nothing said.
 - **A Save to Case block a runtime refuses or does not act on as written**: one finding at the
   block, read in `caseManagement/saveToCase.ts::readBlock` where the source spells it and in
   `caseManagement/index.ts::settleCaseChanges` by the gate's typed `details.reason` otherwise. A
