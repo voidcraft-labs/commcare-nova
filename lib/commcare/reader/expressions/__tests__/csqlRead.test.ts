@@ -804,9 +804,10 @@ describe("a search filter row's CSQL", () => {
 		});
 
 		// The entry `a-search-value-that-queries-cases-a-table-or-places` names a value the device
-		// works out from a `casedb`, lookup table or place query. A row Nova cannot write back that
-		// holds one is that entry's, never `unrecognized`; the same row over a Search field's
-		// answer, which no such query reads, stays unrecognized.
+		// works out from a `casedb`, lookup table or place query. A row is that entry's only where
+		// such a query is what fails to print back: the row prints back but at the query. A row
+		// that fails elsewhere stays unrecognized, whatever it queries, so its finding names the
+		// part Nova does not read.
 		const deviceEnv = {
 			...tableEnv,
 			factories: {
@@ -815,51 +816,80 @@ describe("a search filter row's CSQL", () => {
 				scrubbedReportSlugs: new Set<string>(),
 			},
 		};
-		it.each([
-			["a count of lookup rows", "table-lookup", `count(${TABLE_ROWS})`],
-			["a lookup cell", "table-lookup", `${TABLE_ROWS}[id = 'north'][1]/id`],
-			[
-				"a count of restored cases",
-				"casedb",
-				"count(instance('casedb')/casedb/case[@case_type = 'patient'])",
-			],
-			[
-				"a count of places",
-				"locations",
-				"count(instance('locations')/locations/location)",
-			],
-		])(
-			"places %s spliced unquoted into a number comparison under the device query's entry",
-			(_, reason, value) => {
+		const RESTORED = "instance('casedb')/casedb/case[@case_type = 'patient']";
+		const PLACES = "instance('locations')/locations/location";
+		const DEVICE_VALUES = [
+			["a count of lookup rows", `count(${TABLE_ROWS})`],
+			["a lookup cell", `${TABLE_ROWS}[id = 'north'][1]/id`],
+			["a count of restored cases", `count(${RESTORED})`],
+			["a count of places", `count(${PLACES})`],
+		] as const;
+		it.each(DEVICE_VALUES)(
+			"holds %s spliced between quote marks",
+			(_, value) => {
 				expect(
 					readSearchFilterRow(
-						`concat("age > ", ${value})`,
+						`concat("age > '", ${value}, "'")`,
 						tableFilter,
 						deviceEnv,
 					),
-				).toEqual({
+				).toMatchObject({ ok: true, level: "guards" });
+			},
+		);
+
+		// The same values spliced with no quote marks fail where any computed value does,
+		// a number literal and a count of a Search field's answers alike: Nova prints a
+		// runtime value between quote marks. The query is not the cause, so the row is no
+		// claim of the query's entry.
+		it.each([
+			...DEVICE_VALUES,
+			["a number", "3"],
+			["a count of a Search field's answers", `count(${ANSWER})`],
+		])("leaves %s spliced with no quote marks unrecognized", (_, value) => {
+			expect(
+				readSearchFilterRow(
+					`concat("age > ", ${value})`,
+					tableFilter,
+					deviceEnv,
+				),
+			).toEqual({ ok: false, unrecognized: true, reason: "differs:call" });
+		});
+
+		it("leaves a lookup cell Nova holds beside an unread part unrecognized", () => {
+			expect(
+				readSearchFilterRow(
+					`concat("village = '", ${TABLE_ROWS}[1]/id, "' and age > ", count(${ANSWER}))`,
+					tableFilter,
+					deviceEnv,
+				),
+			).toEqual({ ok: false, unrecognized: true, reason: "differs:call" });
+		});
+
+		// Nova folds `concat('x', 'y')` in a query's filter, so a query written with it prints
+		// back otherwise; the rest of the row prints back.
+		const FOLDED = `${RESTORED}[village = concat('x', 'y')]`;
+		it.each([
+			["a count of restored cases", `concat("age > '", count(${FOLDED}), "'")`],
+			[
+				"a choice's condition",
+				`if(count(${FOLDED}) > 0, "village = 'n'", "village = 's'")`,
+			],
+		])(
+			"places %s that prints back in another spelling under the device query's entry",
+			(_, text) => {
+				expect(readSearchFilterRow(text, tableFilter, deviceEnv)).toEqual({
 					ok: false,
 					claim: {
 						entryId:
 							"case-search/a-search-value-that-queries-cases-a-table-or-places",
 						key: "schema:DefaultCaseSearchProperty.defaultValue",
-						detail: { name: "_xpath_query", reason },
+						detail: { name: "_xpath_query", reason: "casedb" },
 					},
 				});
 			},
 		);
 
-		it("leaves the same unquoted count of a Search field's answers unrecognized", () => {
-			expect(
-				readSearchFilterRow(
-					`concat("age > ", count(${ANSWER}))`,
-					tableFilter,
-					deviceEnv,
-				),
-			).toMatchObject({ ok: false, unrecognized: true });
-		});
-
-		it("holds a lookup cell an author guards with a count of its rows", () => {
+		describe("in a table of two columns, as the HQ Search base names it", () => {
 			const named = lookupTableDefinition({
 				id: lookupTableIdSchema.parse("01912d68-783e-7000-8000-00000000d101"),
 				name: "Districts",
@@ -881,6 +911,7 @@ describe("a search filter row's CSQL", () => {
 					},
 				],
 			});
+			const namedEnv = { doc, lookup: new Map([[named.id, named]]) };
 			const context = slotContext(
 				doc,
 				{
@@ -896,15 +927,64 @@ describe("a search filter row's CSQL", () => {
 				]),
 			);
 			if (context === undefined) throw new Error("No case list filter slot.");
+			const printedBack = (predicate: Expression) =>
+				serializeWire(
+					emitCsql(predicate, {
+						types: context,
+						bindings: {
+							lookup: {
+								naming: lookupWireNaming([named]),
+								instanceScope: "suite",
+							},
+						},
+					}).wrapper,
+					{ target: "hq-json", interpolation: "none" },
+				).text;
 			const rows = `${TABLE_ROWS}[id = 'north']`;
-			const reading = readSearchFilterRow(
-				`concat("village = '", if(count(${rows}) > 0, ${rows}[1]/name, ''), "'")`,
-				context,
-				{ doc, lookup: new Map([[named.id, named]]) },
-			);
-			expect(reading).toMatchObject({
-				ok: true,
-				predicate: { kind: "eq", right: { kind: "if" } },
+
+			it.each([
+				[
+					"a lookup cell an author guards with a count of its rows",
+					`concat("village = '", if(count(${rows}) > 0, ${rows}[1]/name, ''), "'")`,
+				],
+				[
+					"a clause an author sends only while the table has rows",
+					`if(count(${TABLE_ROWS}) > 0, concat("village = '", ${TABLE_ROWS}[1]/id, "'"), 'match-all()')`,
+				],
+			])("holds %s and prints it back as Nova reads it", (_, text) => {
+				const reading = readSearchFilterRow(text, context, namedEnv);
+				if (!reading.ok) throw new Error(JSON.stringify(reading));
+				expect(reading).toMatchObject({
+					level: "guards",
+					rewrites: ["search-value-guards", "empty-rows-guard"],
+				});
+				const printed = printedBack(reading.predicate);
+				expect(printed).not.toBe(text);
+				expect(readSearchFilterRow(printed, context, namedEnv)).toEqual({
+					ok: true,
+					predicate: reading.predicate,
+					level: "exact",
+					rewrites: [],
+				});
+			});
+
+			// The other branch `''` is the cause: a blank Search value under any condition reads
+			// so, with or without a query in it. Sent `'match-all()'` instead, the row holds.
+			it.each([
+				[
+					"a clause an author sends only while the table has rows, else a blank value",
+					`if(count(${TABLE_ROWS}) > 0, concat("village = '", ${TABLE_ROWS}[1]/id, "'"), '')`,
+				],
+				[
+					"a fixed clause under a fixed condition, else a blank value",
+					`if(true(), "village = 'north'", '')`,
+				],
+			])("leaves %s unrecognized", (_, text) => {
+				expect(readSearchFilterRow(text, context, namedEnv)).toEqual({
+					ok: false,
+					unrecognized: true,
+					reason: "differs:call",
+				});
 			});
 		});
 
@@ -1187,6 +1267,66 @@ describe("an ancestor's id compared with a chosen case's", () => {
 			],
 		});
 	}
+
+	// The entry `a-search-value-that-queries-cases-a-table-or-places` leaves out a property of
+	// the case chosen in a menu. Written `datum = @case_id`, which Nova prints the other way
+	// round, it is still that property: a row it alone keeps from printing back stays
+	// unrecognized, and a row whose other restored-case query is what differs is the entry's.
+	describe("a property of the case chosen in a menu", () => {
+		const doc = app({ kind: "match-all" });
+		const context = slotContext(doc, {
+			entity: "module",
+			uuid: PATIENTS,
+			slot: "case_search_filter",
+		});
+		if (context === undefined) throw new Error("No case list filter slot.");
+		const DATUM = "instance('commcaresession')/session/data/parent_id";
+		const CHOSEN = `instance('casedb')/casedb/case[@case_id = ${DATUM}]/case_name`;
+		const MIRRORED = `instance('casedb')/casedb/case[${DATUM} = @case_id]/case_name`;
+		const FOLDED = `count(instance('casedb')/casedb/case[@case_type = 'patient'][village = concat('x', 'y')])`;
+		const read = (text: string) =>
+			readSearchFilterRow(text, context, { doc, lookup: new Map() });
+
+		it("holds the chosen case's property as Nova writes it", () => {
+			expect(read(`concat("village = '", ${CHOSEN}, "'")`)).toMatchObject({
+				ok: true,
+				level: "guards",
+			});
+		});
+
+		it.each([
+			["alone", `concat("village = '", ${MIRRORED}, "'")`],
+			[
+				"beside a restored-case query that also differs",
+				`concat("village = '", ${MIRRORED}, "' and village != '", ${FOLDED}, "'")`,
+			],
+		])(
+			"leaves the chosen case's property written the other way round %s unrecognized",
+			(_, text) => {
+				expect(read(text)).toEqual({
+					ok: false,
+					unrecognized: true,
+					reason: "differs:call",
+				});
+			},
+		);
+
+		it("places a row whose other restored-case query differs under the device query's entry", () => {
+			expect(
+				read(
+					`concat("village = '", ${CHOSEN}, "' and village != '", ${FOLDED}, "'")`,
+				),
+			).toEqual({
+				ok: false,
+				claim: {
+					entryId:
+						"case-search/a-search-value-that-queries-cases-a-table-or-places",
+					key: "schema:DefaultCaseSearchProperty.defaultValue",
+					detail: { name: "_xpath_query", reason: "casedb" },
+				},
+			});
+		});
+	});
 
 	for (const identifier of ["host", "parent"])
 		it(`reads Nova's own row through \`${identifier}\`, which names no case type, back to the typed step that wrote it`, async () => {
