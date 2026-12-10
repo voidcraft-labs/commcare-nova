@@ -11,6 +11,8 @@ The plausible failures: a reading that stops on the blank key (``unrecognized`` 
 as it did before the reader claimed it), or a publish that changes which tabs a worker sees.
 """
 
+import json
+
 import pytest
 
 from proof.editors import pages
@@ -39,8 +41,11 @@ def test_web_apps_shows_both_tabs_saved_with_blank_conditions_before_and_after_n
     with webapps_hq.authored_project(document, "A") as project:
         author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
         ops.set_json(author, project.app_id, "/modules/0/case_details/long/tabs", [
-            {"doc_type": "DetailTab", "header": {"en": TABS[0]}, "starting_index": 0, "has_nodeset": False},
-            {"doc_type": "DetailTab", "header": {"en": TABS[1]}, "starting_index": 3, "has_nodeset": False},
+            # As the page's own earlier save left them: it loads a tab as one only with ``isTab``.
+            {"doc_type": "DetailTab", "header": {"en": TABS[0]}, "isTab": True, "starting_index": 0,
+             "has_nodeset": False},
+            {"doc_type": "DetailTab", "header": {"en": TABS[1]}, "isTab": True, "starting_index": 3,
+             "has_nodeset": False},
         ])
         saved = pages.fresh_section_save(
             editor_driver, project.unit, pages.CASE_DETAIL, project.app_id, project.module_id(0), unit=project.unit,
@@ -63,7 +68,8 @@ def test_web_apps_shows_both_tabs_saved_with_blank_conditions_before_and_after_n
                 assert screen_kind(response) == "entities", response
                 details = web.navigate([*response["selections"], patient.case_id], route="get_details")
                 shown = [detail.get("title") for detail in details.get("details") or []]
-                evidence(f"details-{stage}", {"shown": shown, "tabs": release.doc["modules"][0]["case_details"]["long"]["tabs"]})
+                tabs = release.doc["modules"][0]["case_details"]["long"]["tabs"]
+                evidence(f"details-{stage}", {"shown": shown, "tabs": tabs})
                 return shown
 
         assert observe("source") == TABS
@@ -73,6 +79,10 @@ def test_web_apps_shows_both_tabs_saved_with_blank_conditions_before_and_after_n
             credential = operations.seed_api_user(project.unit, "blank-tabs@example.invalid", edit_locations=True)
             answers = retain.app_reads(author, project.app_id, credential)
             data, media = retain.project_data_reads(author, project.app_id, credential)
+        # What Nova reads: HQ's source read of the app (``views/apps.py::app_source``) serves the blank key.
+        served = json.loads(answers["source"].body)["modules"][0]["case_details"]["long"]["tabs"]
+        evidence("served-tabs", served)
+        assert [tab.get("relevant") for tab in served] == ["", ""], served
         reading = retain.reading_input(answers, data, media, base(document.id), claims="full")
         [result] = retain.run_bundle([{
             "id": "republish-blank-tab-conditions", "mode": "first-read", "input": reading,
