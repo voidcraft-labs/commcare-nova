@@ -212,6 +212,11 @@ export interface EnvelopeCaseOperation {
 	readonly nativeUpdateAnswerLeaves?: true;
 	/** Individual indexed case-name writes that use their saved question validation. */
 	readonly allowBlankNameWrites?: ReadonlySet<number>;
+	/** Direct writes whose own block's type change may leave the case under a
+	 *  type that declares the property a number beside one that holds it as
+	 *  text (`expression/textHeldBesideNumber.ts`): a text value is saved as
+	 *  written, as a device and CommCare HQ's server save it. */
+	readonly textHeldBesideNumberWrites?: ReadonlySet<number>;
 	/** A proven text-to-date overwrite on this submission's fresh case. */
 	readonly requiredDateRetypeProperty?: string;
 	/** The fresh case's optional Date write keeps a submitted empty leaf. */

@@ -6706,7 +6706,7 @@ describe("engine → builder → executor acceptance", () => {
 	// device and HQ's server save a case change's text as written whatever
 	// the case's type (Core's `CaseXmlParser.updateCase`, HQ's
 	// `update_strategy.py::_apply_update_action`). A number declaration on
-	// the new type refuses the text answer (`typeChangeMet.test.ts`).
+	// the new type holds the text as written too (the test below).
 	it.each(["007", "blue"])(
 		"saves the text answer %s as written beside a conditional change to a type that takes the property as text",
 		async (answer) => {
@@ -6765,6 +6765,115 @@ describe("engine → builder → executor acceptance", () => {
 					dbHandle.db,
 				);
 			expect(stored.rows).toEqual([{ case_type: "outreach", status: answer }]);
+		},
+	);
+
+	// A text write in the block of a conditional or calculated type change to
+	// a type that declares the property a number, beside `patient` that holds
+	// it as text: held as written (decided 2026-12-10,
+	// `caseTypeFormula.ts::textHeldBesideNumber`). A device and HQ's server
+	// save the block's text whatever the case's type, so Preview keeps the
+	// text as written, whether a text question gives it or a calculation.
+	it.each([
+		{ spelling: "conditional", value: "answer", answer: "007", saved: "007" },
+		{ spelling: "conditional", value: "answer", answer: "blue", saved: "blue" },
+		{ spelling: "conditional", value: "literal", answer: "x", saved: "blue" },
+		{ spelling: "conditional", value: "joined", answer: "007", saved: "007!" },
+		{ spelling: "calculated", value: "answer", answer: "blue", saved: "blue" },
+		{ spelling: "calculated", value: "literal", answer: "x", saved: "blue" },
+		{ spelling: "calculated", value: "joined", answer: "007", saved: "007!" },
+	] as const)(
+		"saves a $value text ($saved) as written beside a $spelling change to a type that declares the property a number",
+		async ({ spelling, value, answer, saved }) => {
+			const built = acceptanceDoc(({ note, extra }) => [
+				{
+					uuid: OP_ROOT,
+					id: "record_outreach",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					...(spelling === "conditional"
+						? {
+								retype: "outreach",
+								retypeCondition: eq(formField(extra), literal("change type")),
+							}
+						: {
+								retypeExpression: ifExpr(
+									eq(formField(extra), literal("change type")),
+									term(literal("outreach")),
+									term(literal("patient")),
+								),
+							}),
+					writes: [
+						{
+							property: "op_status",
+							value:
+								value === "answer"
+									? term(formField(note))
+									: value === "literal"
+										? term(literal("blue"))
+										: concat(term(formField(note)), term(literal("!"))),
+						},
+					],
+				},
+			]);
+			const { formUuid } = built;
+			const form = built.doc.forms[formUuid];
+			const doc: BlueprintDoc = {
+				...built.doc,
+				caseTypes: [
+					...(built.doc.caseTypes ?? []),
+					{
+						name: "outreach",
+						properties: [
+							{
+								name: "op_status",
+								label: proseText("Op status"),
+								data_type: "int",
+							},
+						],
+					},
+				],
+				forms: {
+					...built.doc.forms,
+					[formUuid]: {
+						...form,
+						caseOperations: form.caseOperations?.map((operation) =>
+							operation.action === "own"
+								? { ...operation, writes: [] }
+								: operation,
+						),
+					},
+				},
+			};
+			expect(
+				runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).map(({ code }) => code),
+			).toEqual([]);
+			const store = makeStore();
+			await seedSessionCase(store, doc);
+			await store.applySchemaChange({
+				appId: APP_ID,
+				caseType: "outreach",
+				caseTypeSchemas: buildCaseTypeMap(doc),
+			});
+			const engine = engineFor(doc, formUuid);
+			engine.setValue("/data/note", answer);
+			engine.setValue("/data/extra", "change type");
+			const receipt = await submit(doc, engine, store);
+			expect(
+				receipt.caseDatabasePatch?.rows.find(
+					(row) => row.case_id === SESSION_CASE,
+				),
+			).toMatchObject({
+				case_type: "outreach",
+				properties: { op_status: saved },
+			});
+			const stored =
+				await sql`SELECT case_type, properties->>'op_status' AS status
+			FROM cases WHERE app_id=${APP_ID} AND case_id=${SESSION_CASE}`.execute(
+					dbHandle.db,
+				);
+			expect(stored.rows).toEqual([{ case_type: "outreach", status: saved }]);
 		},
 	);
 

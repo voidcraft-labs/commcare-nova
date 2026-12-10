@@ -5781,10 +5781,16 @@ async function resolveOperationProgram(
 					// A question's answer the form holds as text submits its text
 					// into the untyped update leaf, a number property's included:
 					// only an answer the form holds as a number, or a calculation's,
-					// is converted.
+					// is converted. A text value a block saves beside its own
+					// type change to a type that keeps the property a number
+					// stays the text it is, a calculation's included
+					// (`expression/textHeldBesideNumber.ts`).
 					const keepsHeldText =
-						heldText &&
-						!calculatedAnswer &&
+						((heldText && !calculatedAnswer) ||
+							(!numericQuestion &&
+								instance.envelope.textHeldBesideNumberWrites?.has(
+									writeIndex,
+								) === true)) &&
 						(submittedType === "int" || submittedType === "decimal") &&
 						typeof evaluated === "string" &&
 						evaluated !== "";
