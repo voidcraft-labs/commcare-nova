@@ -5856,11 +5856,28 @@ def _save_to_case_create_types(app, form):
     return types
 
 
+def _created_types(app, module, form):
+    """Every case type the form creates, wherever it creates it: its Save to Case creates, in a repeat or not, its
+    ``open_case`` where it is active on a form that requires none, and its Case Management subcases. None where the
+    form's XForm is not read here."""
+    xform = app.xform(form)
+    if xform is None:
+        return None
+    types = {node.get(f"{{{VELLUM}}}case_type") for node in xform.save_to_case if _creates(node)}
+    actions = _actions(form)
+    if _requires(form) == "none" and _active(actions.get("open_case")):
+        types.add(module.get("case_type"))
+    types.update(subcase.get("case_type") for subcase in _subcases(form))
+    return types
+
+
 def _unhanded_creates(app, module, form, link):
     """For an automatic link of an ordinary form in a basic menu whose list chooses one case: whether a target
     datum HQ fills from nothing is of a type the form creates in Save to Case, as ``"present"`` where the source's
-    session holds the target datum's id and ``"absent"`` where not, ``"empty"`` where a datum is unfilled with no
-    such create, False where every datum is filled; None where not followed here."""
+    session holds the target datum's id and ``"absent"`` where not; ``"another-type"`` where datums are unfilled, of
+    no type the form creates anywhere, and the source's session holds each one's id, a value of another case type
+    (``forms-and-case-writes/automatic-form-link-reading-the-form-s-own-case-of-another-type``); ``"empty"`` where a
+    datum is unfilled otherwise; False where every datum is filled; None where not followed here."""
     shaped = _automatic_frame(app, module, form, link)
     if shaped is None:
         return None
@@ -5874,6 +5891,11 @@ def _unhanded_creates(app, module, form, link):
     for datum in unfilled:
         if datum["type"] in creates:
             return "present" if datum["id"] in held else "absent"
+    created = _created_types(app, module, form)
+    if created is None:
+        return None
+    if all(datum["id"] in held and datum["type"] not in created for datum in unfilled):
+        return "another-type"
     return "empty"
 
 
@@ -5882,9 +5904,11 @@ def target_case_id_left_empty(use, manifest):
     datums give none, or a blank one, for a datum its target's case selection needs; or an automatic link (no
     ``datums``) of an ordinary form that leaves a datum of its target unfilled (``_automatic_frame``), other than
     one a Save to Case create of the form would fill in Nova where the form's session holds the datum's id
-    (``forms-and-case-writes/automatic-form-link-matching-a-created-case-hq-hands-on-to-nothing``). A datum a
+    (``forms-and-case-writes/automatic-form-link-matching-a-created-case-hq-hands-on-to-nothing``), and other than
+    datums of no type the form creates whose ids the form's session holds, which HQ fills with a case of another type
+    (``forms-and-case-writes/automatic-form-link-reading-the-form-s-own-case-of-another-type``). A datum a
     several-case form's subcase fills is filled here, as HQ's matching fills it
-    (``forms-and-case-writes/form-link-reading-a-several-case-form-s-subcase-no-case-is-created-under``). Those two
+    (``forms-and-case-writes/form-link-reading-a-several-case-form-s-subcase-no-case-is-created-under``). Those three
     HELD-NEW entries read the link's target as well as the link, which a HELD-NEW class may not
     (``test_a_held_new_reader_decides_by_the_uses_own_value``), so the lane leaves them to their witness rows."""
     at, form = _form(use)

@@ -8,14 +8,16 @@ cases opens no form on Android), on hq-case-management released by HQ and instal
   "Members" follow-up. HQ writes the destination's ``case_id`` as the session's own ``case_id``, the household.
 - ``registration``: the household registration, its Case Management member replaced by a Save to Case create, links
   the same way; its session holds no ``case_id``.
+- ``another-type``: the first "Households" follow-up as the base holds it, which creates nothing, links the same way.
+  HQ writes the destination's ``case_id`` as the household, as for ``follow-up``.
 
 Contract: home runs the form's stack once the form is sent, and Core takes a datum whose key the session holds as
 chosen (``CommCareSession.getFirstMissingDatum``) and raises on a value the session does not hold
-(``StackFrameStep.defineStep``). So after the follow-up the device opens the "Members" follow-up on the household,
-and its own case writes reach the household; after the registration home shows "Error Occurred" once the form is
-sent. Plausible failures: a device that opens the destination on the new member, which would make reading the create
-as one Nova's link carries right for Android, a device that lists members for the worker to choose as Web Apps does,
-and a registration that is lost.
+(``StackFrameStep.defineStep``). So after either follow-up the device opens the "Members" follow-up on the
+household, and its own case writes reach the household; after the registration home shows "Error Occurred" once the
+form is sent. Plausible failures: a device that opens the destination on the new member, which would make reading
+the create as one Nova's link carries right for Android, a device that lists members for the worker to choose as Web
+Apps does, and a registration that is lost.
 """
 
 from __future__ import annotations
@@ -46,6 +48,7 @@ def _navigated(document, shape, path, evidence, *, command=None):
     change = {
         "follow-up": variants._linked_save_to_case_member_from_a_follow_up,
         "registration": variants._linked_save_to_case_member_from_a_registration,
+        "another-type": variants._linked_follow_up_of_another_type,
     }[shape]
 
     def configure(held):
@@ -109,3 +112,23 @@ def test_android_stops_after_a_registration_whose_automatic_link_reads_a_case_it
     stopped = steps[-1]
     assert stopped["screen"] == "home" and stopped["alert"]["title"] == "Error Occurred", stopped
     assert "instance(commcaresession)/session/data/case_id" in stopped["alert"]["msg"], stopped
+
+
+def test_android_opens_the_destination_of_an_automatic_link_to_another_type_on_the_household(
+    android_documents, hq, android_walk_evidence
+):
+    steps, forms, sent = _navigated(
+        android_documents[BASE], "another-type", None, android_walk_evidence, command="m0-f1"
+    )
+    assert len(forms) >= 2, steps
+    source, destination = steps[forms[0]], steps[forms[1]]
+    household = source["session"]["selectedCase"]
+    assert source["session"]["command"] == "m0-f1" and household, source
+    # The first form creates no member, and the destination opens with no list, on the household.
+    assert [kind for _, kind in _blocks(sent[:1]) if kind == "member"] == [], sent
+    assert destination["session"]["command"] == "m1-f0", destination
+    assert destination["session"]["selectedCase"] == household, destination
+    assert destination["form"]["loaded"] is True, destination
+    # The destination's own write reaches the household.
+    assert len(sent) == 2, sent
+    assert _blocks(sent[1:]) == [(household, None)], (sent[1], household)
