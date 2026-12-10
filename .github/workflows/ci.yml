@@ -495,22 +495,7 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-shell-webkit-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
           restore-keys: playwright-shell-webkit-${{ runner.os }}-
-      - name: Install Playwright (headless shell, WebKit + OS deps)
-        run: |
-          # Prefer the Ubuntu archive for WebKit dependencies. Keep the runner's
-          # mirrors when the archive is unreachable so apt can still install
-          # the same signed packages for the same smoke suites.
-          . /etc/os-release
-          if curl --fail --silent --show-error --connect-timeout 4 --max-time 8 \
-            --output /dev/null "https://archive.ubuntu.com/ubuntu/dists/${VERSION_CODENAME:?}/InRelease"; then
-            sudo sed -i \
-              -e 's|mirror+file:/etc/apt/apt-mirrors.txt|https://archive.ubuntu.com/ubuntu/|g' \
-              -e 's|http://azure\.archive\.ubuntu\.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' \
-              /etc/apt/sources.list.d/ubuntu.sources
-          else
-            echo '::warning::Ubuntu archive unavailable. Using the hosted runner package mirrors.'
-          fi
-          npx playwright install --with-deps --only-shell chromium webkit
+      - uses: ./.github/actions/install-playwright
       # Hermetic: local Postgres + seeded session. No real GCP, no prod
       # credentials, no LLM spend. Runs the credential-free `public` checks and
       # the seeded-session `authed` checks. This catches UI / route / render /
