@@ -52,8 +52,9 @@
  *   `several-cases`), so Nova's emission writes the menu ordinary as HQ holds
  *   it. The reading holds that link with no finding while the commit gate
  *   refuses it (`FORM_LINK_SELECTION_CARDINALITY`,
- *   `FORM_LINK_NEEDS_NEW_CASE_DATUM`), which the test holds as found: an
- *   open disagreement of the reader and the gate, not this entry's.
+ *   `FORM_LINK_NEEDS_NEW_CASE_DATUM`): an open disagreement of the reader
+ *   and the gate, not this entry's, held below as a known failing contract.
+ *   The same link with no carried create reads under the empty-target entry.
  *
  * None reaches the entry. The plausible failure: a trigger that does, which
  * a reading would raise with wording about a blocker the menu does not have.
@@ -78,7 +79,7 @@ import { heldAppOf } from "../../held";
 import { matchingResolver } from "../../identity";
 import { externalIdentityMap } from "../../identityMap";
 import { readHqApp as readHqAppUnheld } from "../../index";
-import { gateRefusal, readHqApp } from "./heldReading";
+import { readHqApp } from "./heldReading";
 
 const KIND =
 	"menus-and-case-lists/advanced-module-nova-would-write-as-a-basic-one";
@@ -528,7 +529,9 @@ const CHILD_NAME = testUuid("ordinary-menu-child-name");
 /** Households, whose list chooses several households, with Visit making a
  *  member child of the chosen household named by a question, and Members'
  *  follow-up Look. */
-function severalCasesApp(): BlueprintDoc {
+/** The several-case Visit, with its field-written child (`child`) or with
+ *  no case change at all (`none`). */
+function severalCasesApp(changes: "child" | "none" = "child"): BlueprintDoc {
 	const child: CaseOperation = {
 		uuid: testUuid("ordinary-menu-member"),
 		id: "member",
@@ -585,7 +588,7 @@ function severalCasesApp(): BlueprintDoc {
 		(built) => {
 			built.forms[SEVERAL_VISIT] = {
 				...built.forms[SEVERAL_VISIT],
-				caseOperations: [child],
+				caseOperations: changes === "child" ? [child] : [],
 			} as never;
 		},
 	);
@@ -593,8 +596,12 @@ function severalCasesApp(): BlueprintDoc {
 
 /** The reading of `severalCasesApp`'s export, both menus ordinary, with
  *  Visit sent on to Look by an automatic link where `linked`. */
-async function severalCasesReading(linked: boolean) {
-	const doc = severalCasesApp();
+async function severalCasesReading(
+	linked: boolean,
+	changes: "child" | "none" = "child",
+	read: typeof readHqAppUnheld = readHqAppUnheld,
+) {
+	const doc = severalCasesApp(changes);
 	const body = exportedBody(doc, {
 		modules: (modules) => {
 			expect(modules.map((one) => one.doc_type)).toEqual(["Module", "Module"]);
@@ -614,7 +621,7 @@ async function severalCasesReading(linked: boolean) {
 			return modules;
 		},
 	});
-	return readHqAppUnheld(
+	return read(
 		await inputFor(body, {
 			resolver: matchingResolver(
 				"app-1",
@@ -634,9 +641,11 @@ describe("a field-written child of a several-case form an automatic link carries
 	});
 
 	it("names a carried create on a menu the several-case blocker keeps ordinary, never the entry", async () => {
-		const unlinked = await severalCasesReading(false);
+		const unlinked = await severalCasesReading(false, "child", readHqApp);
 		expect(unlinked.kind).toBe("read");
-		expect(gateRefusal(unlinked)).toEqual([]);
+		// The kinds are read from the reading's document, which the commit
+		// gate refuses (the known failing contract below), so this reading is
+		// not held to the gate.
 		const outcome = await severalCasesReading(true);
 		if (outcome.kind !== "read")
 			throw new Error(
@@ -662,11 +671,35 @@ describe("a field-written child of a several-case form an automatic link carries
 			{ kind: "several-cases" },
 		]);
 		expect(menuEmittedAdvanced(doc, households)).toBe(false);
-		// Open, and not this entry's: the reading holds the link with no
-		// finding while the commit gate refuses it.
-		expect(gateRefusal(outcome).map((one) => one.split(":")[0])).toEqual([
-			"FORM_LINK_SELECTION_CARDINALITY",
-			"FORM_LINK_NEEDS_NEW_CASE_DATUM",
+	}, 180_000);
+
+	// The same link with no case change in Visit: the target's selection
+	// matches nothing the several-case form gives, and the reading names the
+	// form under the entry for a link that leaves the target's case empty, so
+	// the commit gate's selection refusal on the link is placed. Only the
+	// carried subcase reads without a finding.
+	it("places the same link with no carried create under the empty-target entry", async () => {
+		const outcome = await severalCasesReading(true, "none", readHqApp);
+		if (outcome.kind !== "account")
+			throw new Error(`Expected findings, the reading was ${outcome.kind}.`);
+		expect(placed(outcome.findings)).toEqual([
+			[
+				"forms-and-case-writes/form-links-datums-that-leave-the-target-s-case-id-empty",
+				"form",
+				0,
+				0,
+			],
 		]);
+	}, 180_000);
+
+	// KNOWN FAILING CONTRACT. The reader never returns, without a finding, a
+	// document the commit gate refuses (`heldReading.ts`). Here it does: it
+	// holds the link as carrying the subcase HQ's build gives a session value
+	// (`entries.py::get_new_case_id_datums_meta`), while the gate refuses the
+	// link (`FORM_LINK_SELECTION_CARDINALITY`, `FORM_LINK_NEEDS_NEW_CASE_DATUM`).
+	// Which of the two is right waits on a native walk of the link; when the
+	// reader and the gate agree this test fails, and `it.fails` comes off.
+	it.fails("holds a carried subcase of a several-case form to the commit gate", async () => {
+		await severalCasesReading(true, "child", readHqApp);
 	}, 180_000);
 });
