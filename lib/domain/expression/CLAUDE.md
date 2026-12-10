@@ -172,7 +172,8 @@ types wherever it is checked, printed or read, never stored, so retyping an
 operand changes it in the same batch on every editor. The one stored fact is
 `heldCoreOrdering`: a reading of CommCare HQ's source keeps Core's ordering
 of the shapes an author's text binds typed, and only there; it counts only
-while Core's ordering still applies to the operands' types. The form rule
+while Core's ordering still applies to the operands' types, and a record
+slot refuses it (`held-core-ordering`). The form rule
 set then refuses only, one finding per comparison: a time ordered before or
 after (`time-ordering`, NaN in Core); and, for Nova's typed ordering, which
 compares moments, a date against a date and time and a date

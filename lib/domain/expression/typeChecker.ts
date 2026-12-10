@@ -1533,6 +1533,18 @@ function admission(
 ): CheckError | undefined {
 	if (!("profile" in ctx)) return undefined;
 	const profile = ctx.profile;
+	// Core's own numeric ordering is the form runtime's; a record slot has no
+	// such ordering, so a reading never stores one there.
+	if (
+		"heldCoreOrdering" in expression &&
+		expression.heldCoreOrdering &&
+		ctx.ruleSet !== "form"
+	)
+		return refusal(
+			"arm-unavailable",
+			"This numeric comparison uses CommCare’s form runtime. Choose a form calculation or a rule in the form.",
+			"held-core-ordering",
+		);
 	if (
 		expression.kind === "cases" &&
 		expression.currentSearchResultRow &&

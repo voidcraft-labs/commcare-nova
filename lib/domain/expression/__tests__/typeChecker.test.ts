@@ -3220,6 +3220,31 @@ describe("form comparisons", () => {
 		expect(coreNumericOrdering(held, ctx)).toBe(true);
 		expect(slotOutcome(doc, slot, held).errors).toEqual([]);
 	});
+	it("refuses a held Core ordering in a record slot, which has no form runtime", () => {
+		// A reading stores `heldCoreOrdering` only on a form ordering; in a
+		// case list filter it would mean nothing, so the tree is refused
+		// rather than carried as a silent mark.
+		const filter: ExpressionSlotRef = {
+			entity: "module",
+			uuid: RULES.module,
+			slot: "case_list_filter",
+		};
+		const ordering: Expression = {
+			kind: "gt",
+			left: term(literal(7)),
+			right: term(literal(5)),
+		};
+		const doc = rulesDoc();
+		expect(codes(slotOutcome(doc, filter, ordering).errors)).not.toContain(
+			"arm-unavailable:held-core-ordering",
+		);
+		expect(
+			codes(
+				slotOutcome(doc, filter, { ...ordering, heldCoreOrdering: true })
+					.errors,
+			),
+		).toContain("arm-unavailable:held-core-ordering");
+	});
 	it.each([
 		"#form/t = #form/t",
 		"#form/n < '10'",
