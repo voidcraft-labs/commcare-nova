@@ -17,7 +17,7 @@ import {
 	sql,
 } from "kysely";
 import { afterAll, describe, expect, it } from "vitest";
-import { sortedBy } from "@/lib/case-store/postgres/sortKeys";
+import { SORTED_ROWS, sortedBy } from "@/lib/case-store/postgres/sortKeys";
 import type { SortKey } from "@/lib/case-store/store";
 import type { CaseType } from "@/lib/domain";
 import type { Expression } from "@/lib/domain/expression";
@@ -34,13 +34,18 @@ import {
 	eq,
 	formatDate,
 	gt,
+	ifExpr,
 	isIn,
 	literal,
+	lte,
 	match,
 	matchAll,
 	matchNone,
 	now,
 	prop,
+	subcasePath,
+	switchCase,
+	switchExpr,
 	tableColumn,
 	tableLookup,
 	term,
@@ -118,6 +123,7 @@ const SCHEMAS = new Map<string, CaseType>([
 			],
 		},
 	],
+	["visit", { name: "visit", parent_type: "patient", properties: [] }],
 ]);
 
 function contextIn(zone: string): ExpressionCompileContext {
@@ -365,13 +371,17 @@ function sortKeysOver(value: Expression): readonly SortKey[] {
 
 /** A list's read ordered by `key`, as the store composes it. */
 function orderedBy(key: SortKey, ctx: ExpressionCompileContext) {
-	const sorted = sortedBy(
-		db.selectFrom("cases as c").selectAll("c"),
-		[key],
-		ctx,
-		"patient",
-	);
-	let query = sorted.query;
+	const sorted = sortedBy([key], ctx, "patient");
+	let query = db
+		.selectFrom(
+			db
+				.selectFrom("cases as c")
+				.selectAll("c")
+				.select(sorted.columns)
+				.offset(sql.lit(0))
+				.as(SORTED_ROWS),
+		)
+		.selectAll(SORTED_ROWS);
 	for (const part of sorted.terms)
 		query = query.orderBy(part.expression, part.direction);
 	return query.compile();
@@ -472,6 +482,63 @@ describe.each(["Asia/Kolkata", "America/New_York", "UTC"])(
 					embeddings(filter, compiled(compileExpression(operand, ctx))),
 					"each formatted operand embedded",
 				).toBe(1);
+		});
+
+		it.each([
+			[
+				"if",
+				ifExpr(
+					eq(read("note"), term(literal("urgent"))),
+					read("count"),
+					term(literal(0)),
+				),
+			],
+			["coalesce", coalesce(read("count"), term(literal(0)))],
+			[
+				"switch",
+				switchExpr(
+					read("note"),
+					[switchCase(literal("urgent"), read("count"))],
+					term(literal(0)),
+				),
+			],
+		])(
+			"reads a selection by %s that can give a case's number once for every item it is compared with",
+			(_, selection) => {
+				const once = compiled(
+					compilePredicate(eq(selection, term(literal(1))), ctx),
+				);
+				for (const [filter, shape] of [
+					[isIn(selection, literal(1), literal(2), literal(3)), "in"],
+					[
+						between(selection, {
+							lower: term(literal(1)),
+							upper: term(literal(3)),
+						}),
+						"between",
+					],
+				] as const)
+					expect(
+						keyNames(compiled(compilePredicate(filter, ctx))),
+						`${shape}: property keys named`,
+					).toBe(keyNames(once));
+			},
+		);
+
+		it("reads a computed day once where a system date equals it", () => {
+			const search: ExpressionCompileContext = {
+				...ctx,
+				reading: "search",
+				bindings: { ...ctx.bindings, projectTimeZone: zone },
+			};
+			const day = dateAdd(today(), "days", read("count"));
+			const filter = compiled(
+				compilePredicate(eq(term(prop("patient", "date_opened")), day), search),
+			);
+			expect(
+				embeddings(filter, compiled(compileExpression(day, search))),
+				"day embedded",
+			).toBe(1);
 		});
 
 		it("reads a time-since column's property once", () => {
@@ -645,6 +712,47 @@ const CONDITION_SHAPES: readonly [
 		(operand) => eq(read("case_name"), double(operand)),
 		["search"],
 	],
+	...(["eq", "gt", "lte"] as const).flatMap(
+		(
+			operator,
+		): [string, (operand: Expression) => Expression, CaseReading[]][] => {
+			const compare = { eq, gt, lte }[operator];
+			return [
+				[
+					`a date and time ${operator} its date and time`,
+					(operand) => compare(read("visited"), datetimeCoerce(operand)),
+					["casedb", "results", "search"],
+				],
+				[
+					`a date ${operator} its date`,
+					(operand) => compare(read("born"), dateCoerce(operand)),
+					["casedb", "results", "search"],
+				],
+				[
+					`a system date ${operator} its date`,
+					(operand) =>
+						compare(term(prop("patient", "date_opened")), dateCoerce(operand)),
+					["casedb", "results", "search"],
+				],
+			];
+		},
+	),
+	[
+		"a subcase count above its number",
+		(operand) => gt(count(subcasePath("parent", "visit")), double(operand)),
+		["search"],
+	],
+	[
+		"a fuzzy match against its double",
+		(operand) => match(prop("patient", "note"), double(operand), "fuzzy"),
+		["search"],
+		2,
+	],
+	[
+		"a phonetic match of a case name against it",
+		(operand) => match(prop("patient", "case_name"), operand, "phonetic"),
+		["search"],
+	],
 ];
 
 describe.each(["casedb", "results", "search"] as const)(
@@ -782,53 +890,95 @@ function vectorArgument(
 	}
 }
 
-it("reads the operand once at every argument of every function the case store compiles", () => {
-	const ctx = readingContext("casedb", { deviceCaseCalculation: true });
-	const operandNames = keyNames(
-		compiled(compileRecordColumnValue(FORMATTED, ctx)),
-	);
-	const held: string[] = [];
-	for (const vector of FUNCTION_VECTORS) {
-		// A pattern is a fixed text: the operand stands only in the date.
-		if (vector.class !== "base" || vector.function === "format-date") continue;
-		const args = vector.args.map(vectorArgument);
-		if (args.some((arg) => arg === undefined)) continue;
-		for (const position of args.keys()) {
-			const at = (operand: Expression) =>
-				callOf(
-					vector.function,
-					args.map((arg, index) =>
-						index === position ? operand : (arg as Expression),
-					),
-				);
-			const once = at(FORMATTED);
-			const twice = once && at(once);
-			if (once === undefined || twice === undefined) continue;
-			const label = `${vector.function}(…) at argument ${position + 1} of ${args.length}`;
-			for (const [shape, depth] of [
-				[once, "once"],
-				[twice, "nested in itself"],
-			] as const)
-				expect(
-					keyNames(compiled(compileRecordColumnValue(shape, ctx))),
-					`${label}, ${depth}: property key named`,
-				).toBeLessThanOrEqual(operandNames);
-			held.push(label);
-		}
+/** Every reading `compileExpression` compiles a call differently for. */
+const CALL_READINGS: readonly [
+	string,
+	ExpressionCompileContext,
+	(shape: Expression, ctx: ExpressionCompileContext) => SqlExpression<unknown>,
+][] = [
+	["casedb", readingContext("casedb"), compileExpression],
+	[
+		"a device calculation",
+		readingContext("casedb", { deviceCaseCalculation: true }),
+		compileRecordColumnValue,
+	],
+	["results", readingContext("results"), compileExpression],
+	["search", readingContext("search"), compileExpression],
+];
+
+/** A call a Search folds in the browser before its query is built, which
+ *  the case store's compiler refuses. */
+function refusedInSearch(
+	call: Expression,
+	ctx: ExpressionCompileContext,
+): boolean {
+	if (ctx.reading !== "search") return false;
+	try {
+		compileExpression(call, ctx);
+		return false;
+	} catch (error) {
+		return /reached a server record query/.test(String(error));
 	}
-	// Every function the case store compiles stands here.
-	const compiledFunctions = new Set(
-		FUNCTION_VECTORS.filter(
-			(vector) =>
-				vector.class === "base" &&
-				vector.function !== "format-date" &&
-				vector.args.length > 0 &&
-				vector.args.every((arg, index) => vectorArgument(arg, index)) &&
-				callOf(vector.function, []) !== undefined,
-		).map((vector) => vector.function),
+}
+
+/** The functions the case store compiles that take an argument, from the
+ *  function table alone. */
+function caseStoreFunctions(): ReadonlySet<string> {
+	return new Set(
+		(Object.entries(FUNCTION_ROWS) as [string, FunctionRow][])
+			.filter(([, row]) => row.caseStore !== undefined && row.maxArgs !== 0)
+			.map(([fn]) => fn),
 	);
-	expect(compiledFunctions.size).toBeGreaterThan(40);
-	expect(new Set(held.map((label) => label.split("(")[0]))).toEqual(
-		compiledFunctions,
-	);
-});
+}
+
+describe.each(CALL_READINGS)(
+	"every function the case store compiles, in the %s reading",
+	(reading, ctx, compile) => {
+		it("reads the operand once at every argument of each", () => {
+			const expected = caseStoreFunctions();
+			const operandNames = keyNames(compiled(compile(FORMATTED, ctx)));
+			const held = new Set<string>();
+			const refused = new Set<string>();
+			for (const vector of FUNCTION_VECTORS) {
+				if (vector.class !== "base" || !expected.has(vector.function)) continue;
+				const args = vector.args.map(vectorArgument);
+				if (args.some((arg) => arg === undefined)) continue;
+				for (const position of args.keys()) {
+					// A pattern is a fixed text: the operand stands only in the date.
+					if (vector.function === "format-date" && position > 0) continue;
+					const at = (operand: Expression) =>
+						callOf(
+							vector.function,
+							args.map((arg, index) =>
+								index === position ? operand : (arg as Expression),
+							),
+						);
+					const once = at(FORMATTED);
+					const twice = once && at(once);
+					if (once === undefined || twice === undefined) continue;
+					const constant = callOf(vector.function, args as Expression[]);
+					if (constant && refusedInSearch(constant, ctx)) {
+						refused.add(vector.function);
+						continue;
+					}
+					const label = `${vector.function}(…) at argument ${position + 1} of ${args.length}`;
+					for (const [shape, depth] of [
+						[once, "once"],
+						[twice, "nested in itself"],
+					] as const)
+						expect(
+							keyNames(compiled(compile(shape, ctx))),
+							`${reading}: ${label}, ${depth}: property key named`,
+						).toBeLessThanOrEqual(operandNames);
+					held.add(vector.function);
+				}
+			}
+			expect(expected.size).toBeGreaterThan(40);
+			expect(
+				[...expected].filter((fn) => !held.has(fn) && !refused.has(fn)),
+				`${reading}: functions neither held at an argument nor refused`,
+			).toEqual([]);
+			expect(held.size, `${reading}: functions held`).toBeGreaterThan(0);
+		});
+	},
+);

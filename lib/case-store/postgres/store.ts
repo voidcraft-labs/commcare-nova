@@ -230,7 +230,7 @@ import {
 	indexedSearchCondition,
 	searchPopulationIds,
 } from "./searchPopulation";
-import { sortedBy } from "./sortKeys";
+import { SORTED_ROWS, type SortTerm, sortedBy } from "./sortKeys";
 import {
 	applyLinkEffect,
 	type DeviceCaseTimes,
@@ -616,6 +616,12 @@ const TOTAL_ROWS_ALIAS = "__nova_total_rows";
 /** Whether the searching worker's restore holds a search population row;
  *  moved onto the row's `heldOnDevice`. */
 const HELD_ON_DEVICE_ALIAS = "__nova_held_on_device";
+/** A list's filtered read, and an order that comes ahead of any other: the
+ *  order a completed Search's datum gives its rows, or a callout's. */
+type CaseSelect = ReturnType<PostgresCaseStore["buildCaseSelect"]> & {
+	readonly leadingOrder?: RawBuilder<unknown>;
+};
+
 const GROUPED_ROW_ALIASES = [
 	GROUP_KEY_ALIAS,
 	GROUP_CONNECTIONS_ALIAS,
@@ -1408,7 +1414,7 @@ export class PostgresCaseStore implements CaseStore {
 	private async withCaseSelect<T>(
 		args: QueryArgs,
 		read: (
-			built: ReturnType<PostgresCaseStore["buildCaseSelect"]>,
+			built: CaseSelect,
 			db: Kysely<Database>,
 			response?: {
 				readonly tx: Transaction<Database>;
@@ -1480,14 +1486,20 @@ export class PostgresCaseStore implements CaseStore {
 				ids,
 				supporting,
 			);
-			let qb = device.qb;
-			if (args.datumOrder)
-				qb = qb.orderBy(sql`array_position(${ids}::text[], c.case_id)`);
-			return read({ ...device, qb }, tx, {
+			return read(
+				{
+					...device,
+					...(args.datumOrder && {
+						leadingOrder: sql<number>`array_position(${ids}::text[], c.case_id)`,
+					}),
+				},
 				tx,
-				primary: ids,
-				supporting,
-			});
+				{
+					tx,
+					primary: ids,
+					supporting,
+				},
+			);
 		};
 		return transaction === undefined
 			? this.dataTransaction(resolve, true)
@@ -2011,21 +2023,23 @@ export class PostgresCaseStore implements CaseStore {
 					rows = rows.where(
 						detailRecordsHaveValues(args.visibleWhenAny, rowContext),
 					);
-				const sorted = sortedBy(rows, args.sort, rowContext, caseType);
-				rows = sorted.query;
-				for (const part of sorted.terms)
-					rows = rows.orderBy(part.expression, part.direction);
+				// Each sort value is computed only for a row the detail shows
+				// (`sortKeys.ts::sortedBy`), its tie-breaks after it.
 				const id = sql.ref(`${rowAlias}.case_id`);
-				rows =
-					rowContext.reading === "results" && resultIds
-						? rows.orderBy(
-								sql`array_position(${resultIds}::text[], ${id})`,
-								"asc",
-							)
-						: rows
-								.orderBy(sql.ref(`${rowAlias}.opened_on`), "asc")
-								.orderBy(id, "asc");
-				const page = rows
+				const sorted = sortedBy(args.sort, rowContext, caseType, {
+					trailing:
+						rowContext.reading === "results" && resultIds
+							? [sql`array_position(${resultIds}::text[], ${id})`]
+							: [sql.ref(`${rowAlias}.opened_on`), id],
+				});
+				let ordered = exprCtx.db
+					.selectFrom(
+						rows.select(sorted.columns).offset(sql.lit(0)).as(SORTED_ROWS),
+					)
+					.selectAll(SORTED_ROWS);
+				for (const part of sorted.terms)
+					ordered = ordered.orderBy(part.expression, part.direction);
+				const page = ordered
 					.offset(args.offset)
 					.limit(args.limit)
 					.as("detail_items");
@@ -2046,7 +2060,7 @@ export class PostgresCaseStore implements CaseStore {
 						this.shapeCaseRow(
 							row,
 							calculated,
-							[],
+							sorted.aliases,
 							false,
 							selected.caseTypeSchemas,
 						),
@@ -2084,13 +2098,26 @@ export class PostgresCaseStore implements CaseStore {
 					rows = rows.where(
 						detailRecordsHaveValues(args.visibleWhenAny, rowContext),
 					);
-				const sorted = sortedBy(rows, args.sort, rowContext, selected.caseType);
-				rows = sorted.query;
+				// Each sort value is computed only for a row the detail shows
+				// (`sortKeys.ts::sortedBy`), its tie-breaks after it.
+				const sorted = sortedBy(args.sort, rowContext, selected.caseType, {
+					trailing: [order, id],
+				});
+				// A lookup row and a place are two row shapes; the sorted read
+				// selects every column of either.
+				const filtered = rows as unknown as SelectQueryBuilder<
+					Database,
+					keyof Database,
+					Record<string, unknown>
+				>;
+				let ordered = exprCtx.db
+					.selectFrom(
+						filtered.select(sorted.columns).offset(sql.lit(0)).as(SORTED_ROWS),
+					)
+					.selectAll(SORTED_ROWS);
 				for (const part of sorted.terms)
-					rows = rows.orderBy(part.expression, part.direction);
-				const page = rows
-					.orderBy(order, "asc")
-					.orderBy(id, "asc")
+					ordered = ordered.orderBy(part.expression, part.direction);
+				const page = ordered
 					.offset(args.offset)
 					.limit(args.limit)
 					.as("detail_items");
@@ -2158,9 +2185,9 @@ export class PostgresCaseStore implements CaseStore {
 							{ ...args, offset },
 							{
 								...built,
+								leadingOrder: ordinal,
 								qb: retained
 									.clearOrderBy()
-									.orderBy(ordinal)
 									.select(
 										sql<string>`${strengths}::jsonb ->> (${key})`.as(alias),
 									),
@@ -2207,30 +2234,19 @@ export class PostgresCaseStore implements CaseStore {
 				return this.withCaseSelect(
 					query,
 					({ qb, exprCtx, heldBy, datumPosition }, _db, search) => {
-						// The authored order's values are joined only where the
+						// The authored order's values are computed only where the
 						// ordinal reads them, so no sort value is computed for a
-						// snapshot or a datum's order.
+						// snapshot or a datum's order, and only for a row the
+						// list holds (`sortKeys.ts::sortedBy`).
 						const sorted =
 							!snapshotOf &&
 							!(query.datumOrder && (search || datumPosition)) &&
 							query.sort !== undefined
-								? sortedBy(qb, query.sort, exprCtx, query.caseType)
+								? sortedBy(query.sort, exprCtx, query.caseType, {
+										trailing: [sql.ref("c.opened_on"), sql.ref("c.case_id")],
+									})
 								: undefined;
-						const authoredOrder = (sorted?.terms ?? []).map(
-							(part) =>
-								sql`${part.expression} ${part.direction === "asc" ? sql`ASC` : sql`DESC`}`,
-						);
-						const order =
-							query.datumOrder && search
-								? [sql`array_position(${search.primary}::text[], c.case_id)`]
-								: [
-										...(query.datumOrder && datumPosition
-											? [datumPosition]
-											: authoredOrder),
-										sql`c.opened_on ASC`,
-										sql`c.case_id ASC`,
-									];
-						const eligible = (sorted?.query ?? qb)
+						const eligible = qb
 							.clearSelect()
 							.clearOrderBy()
 							.select([
@@ -2250,14 +2266,54 @@ export class PostgresCaseStore implements CaseStore {
 								snapshotOf,
 								sql`${eligible}`,
 							);
+						const ordinal = (order: readonly RawBuilder<unknown>[]) =>
+							sql<number>`row_number() OVER (ORDER BY ${sql.join(order)})::integer`.as(
+								"ordinal",
+							);
+						const ranked =
+							sorted === undefined
+								? eligible.select(
+										ordinal(
+											query.datumOrder && search
+												? [
+														sql`array_position(${search.primary}::text[], c.case_id)`,
+													]
+												: [
+														...(query.datumOrder && datumPosition
+															? [datumPosition]
+															: []),
+														sql`c.opened_on ASC`,
+														sql`c.case_id ASC`,
+													],
+										),
+									)
+								: exprCtx.db
+										.selectFrom(
+											eligible
+												.select(sorted.columns)
+												.offset(sql.lit(0))
+												.as(SORTED_ROWS),
+										)
+										.select([
+											...[
+												"case_id",
+												"case_type",
+												"case_name",
+												"held_on_device",
+											].map((column) =>
+												sql.ref(`${SORTED_ROWS}.${column}`).as(column),
+											),
+											ordinal(
+												sorted.terms.map(
+													(part) =>
+														sql`${part.expression} ${part.direction === "asc" ? sql`ASC` : sql`DESC`}`,
+												),
+											),
+										]);
 						return materializePreviewSelection(
 							tx,
 							audience,
-							sql`${eligible.select(
-								sql<number>`row_number() OVER (ORDER BY ${sql.join(order)})::integer`.as(
-									"ordinal",
-								),
-							)}`,
+							sql`${ranked}`,
 							maximum,
 							selectAll,
 							query.parentCases,
@@ -2383,66 +2439,71 @@ export class PostgresCaseStore implements CaseStore {
 
 	private async readCasePage(
 		args: QueryArgs,
-		{
-			qb: base,
-			exprCtx,
-			calcAliases,
-			datumPosition,
-		}: ReturnType<PostgresCaseStore["buildCaseSelect"]>,
+		{ qb: base, exprCtx, calcAliases, datumPosition, leadingOrder }: CaseSelect,
 	): Promise<CaseRowWithCalculated[]> {
-		let qb = base;
-
-		// Sort keys compile through `compileExpression` against the
-		// thunk-wired context — `expressionContextFor` handles the
-		// cycle break for the predicate-bearing arms (`if.cond`,
-		// `count.where`).
-		if (
-			args.datumOrder &&
+		// Each sort value is a hidden column of the filtered read, so it is
+		// computed only for the rows the list holds; the query around it
+		// orders and pages (`sortKeys.ts::sortedBy`).
+		// A datum's own position orders the list without the authored sort,
+		// which is then not computed at all.
+		const positioned =
+			args.datumOrder === true &&
 			!args.searchPopulation?.request &&
-			datumPosition !== undefined
-		) {
-			qb = qb
-				.orderBy(datumPosition, "asc")
-				.orderBy("c.opened_on", "asc")
-				.orderBy("c.case_id", "asc");
-		} else if (args.sort !== undefined) {
-			const sorted = sortedBy(qb, args.sort, exprCtx, args.caseType);
-			qb = sorted.query;
-			for (const part of sorted.terms)
-				qb = qb.orderBy(part.expression, part.direction);
-		} else if (!args.datumOrder || !args.searchPopulation?.request) {
-			// The durable default ordering fact: creation time, then the
-			// id purely as a deterministic total-order key. Authored
-			// opaque ids carry no timestamp, so heap order and id order
-			// are both wrong as an "insertion order" claim.
-			qb = qb.orderBy("c.opened_on", "asc").orderBy("c.case_id", "asc");
-		}
+			datumPosition !== undefined;
+		const sorted =
+			!positioned && args.sort?.length
+				? sortedBy(args.sort, exprCtx, args.caseType, {
+						leading: leadingOrder && [leadingOrder],
+					})
+				: undefined;
+		const read = async (): Promise<unknown[]> => {
+			if (sorted !== undefined) {
+				let qb = exprCtx.db
+					.selectFrom(
+						base.select(sorted.columns).offset(sql.lit(0)).as(SORTED_ROWS),
+					)
+					.selectAll(SORTED_ROWS);
+				for (const part of sorted.terms)
+					qb = qb.orderBy(part.expression, part.direction);
+				if (args.limit !== undefined) qb = qb.limit(args.limit);
+				if (args.offset !== undefined) qb = qb.offset(args.offset);
+				return qb.execute();
+			}
+			let qb = leadingOrder === undefined ? base : base.orderBy(leadingOrder);
+			if (positioned && datumPosition !== undefined)
+				qb = qb
+					.orderBy(datumPosition, "asc")
+					.orderBy("c.opened_on", "asc")
+					.orderBy("c.case_id", "asc");
+			else if (
+				args.sort === undefined &&
+				!(args.datumOrder && args.searchPopulation?.request)
+			)
+				// The durable default ordering fact: creation time, then the
+				// id purely as a deterministic total-order key. Authored
+				// opaque ids carry no timestamp, so heap order and id order
+				// are both wrong as an "insertion order" claim.
+				qb = qb.orderBy("c.opened_on", "asc").orderBy("c.case_id", "asc");
+			if (args.limit !== undefined) qb = qb.limit(args.limit);
+			if (args.offset !== undefined) qb = qb.offset(args.offset);
+			return qb.execute();
+		};
 
-		if (args.limit !== undefined) {
-			qb = qb.limit(args.limit);
-		}
-		if (args.offset !== undefined) {
-			qb = qb.offset(args.offset);
-		}
-
-		// `qb.execute()` returns row objects carrying both the
-		// `selectAll("c")` columns AND the per-calculated-column
-		// PREFIXED aliases at the top level. Reshape each row into
-		// `CaseRow & { calculated }` by reading each prefixed alias
-		// into the calculated map under the column's uuid, then
-		// stripping the prefixed slot from the row's top-level shape.
-		// The cases-side scalar columns flow through untouched
-		// because the prefix puts the calculated slots in a disjoint
-		// keyspace.
-		const rows = (await qb.execute()) as Array<
-			CaseRow & Record<string, unknown>
-		>;
+		// The rows carry both the `selectAll("c")` columns AND the
+		// per-calculated-column PREFIXED aliases at the top level. Reshape
+		// each row into `CaseRow & { calculated }` by reading each prefixed
+		// alias into the calculated map under the column's uuid, then
+		// stripping the prefixed slot and the sort's hidden columns from the
+		// row's top-level shape. The cases-side scalar columns flow through
+		// untouched because the prefix puts the calculated slots in a
+		// disjoint keyspace.
+		const rows = (await read()) as Array<CaseRow & Record<string, unknown>>;
 
 		const shaped = rows.map((row) =>
 			this.shapeCaseRow(
 				row,
 				calcAliases,
-				[],
+				sorted?.aliases ?? [],
 				args.searchPopulation !== undefined,
 				args.caseTypeSchemas,
 			),
@@ -3212,11 +3273,7 @@ export class PostgresCaseStore implements CaseStore {
 
 	private async readCaseGroups(
 		args: GroupedQueryArgs,
-		{
-			qb: base,
-			exprCtx,
-			calcAliases,
-		}: ReturnType<PostgresCaseStore["buildCaseSelect"]>,
+		{ qb: base, exprCtx, calcAliases, leadingOrder }: CaseSelect,
 		db: Kysely<Database>,
 	): Promise<GroupedQueryResult> {
 		// Two selected edges are enough to detect Core's cardinality error;
@@ -3246,26 +3303,44 @@ export class PostgresCaseStore implements CaseStore {
 		// The user's sort, as a window ORDER BY. `row_number()` is
 		// evaluated after WHERE, so this ordinal is the position the row
 		// holds in the fully filtered, fully sorted list — the exact input
-		// `groupEntities` clusters over. The ungrouped default is repeated
+		// `groupEntities` clusters over. Each sort value is a hidden column
+		// of the filtered read, computed only for the rows the list holds,
+		// and the window reads it from the query around that read
+		// (`sortKeys.ts::sortedBy`). The ungrouped default is repeated
 		// rather than shared with `query` because the two express it in
 		// different syntax (an `orderBy` chain there, a window clause
 		// here); `__tests__` pin that they agree.
-		const sorted =
-			args.sort === undefined || args.sort.length === 0
-				? undefined
-				: sortedBy(base, args.sort, exprCtx, args.caseType);
-		const orderBy =
+		const filtered = (
+			leadingOrder === undefined ? base : base.orderBy(leadingOrder)
+		).select(selectedKeys.as(GROUP_CONNECTIONS_ALIAS));
+		const sorted = args.sort?.length
+			? sortedBy(args.sort, exprCtx, args.caseType)
+			: undefined;
+		const windowOrder = (terms: readonly SortTerm[]) =>
+			sql<number>`row_number() over (order by ${sql.join(
+				terms.map(
+					(part) =>
+						sql`${part.expression} ${part.direction === "desc" ? sql`desc` : sql`asc`}`,
+				),
+				sql`, `,
+			)})`.as(ROW_ORDINAL_ALIAS);
+		const selected =
 			sorted === undefined
-				? [sql`c.opened_on asc`, sql`c.case_id asc`]
-				: sorted.terms.map(
-						(part) =>
-							sql`${part.expression} ${part.direction === "desc" ? sql`desc` : sql`asc`}`,
-					);
-		const rowOrdinal = sql<number>`row_number() over (order by ${sql.join(orderBy, sql`, `)})`;
-
-		const selected = (sorted?.query ?? base)
-			.select(selectedKeys.as(GROUP_CONNECTIONS_ALIAS))
-			.select(rowOrdinal.as(ROW_ORDINAL_ALIAS));
+				? filtered.select(
+						windowOrder([
+							{ expression: sql`c.opened_on`, direction: "asc" },
+							{ expression: sql`c.case_id`, direction: "asc" },
+						]),
+					)
+				: exprCtx.db
+						.selectFrom(
+							filtered
+								.select(sorted.columns)
+								.offset(sql.lit(0))
+								.as(SORTED_ROWS),
+						)
+						.selectAll(SORTED_ROWS)
+						.select(windowOrder(sorted.terms));
 
 		// One statement, four window levels:
 		//
@@ -3343,7 +3418,7 @@ export class PostgresCaseStore implements CaseStore {
 				this.shapeCaseRow(
 					row,
 					calcAliases,
-					GROUPED_ROW_ALIASES,
+					[...GROUPED_ROW_ALIASES, ...(sorted?.aliases ?? [])],
 					args.searchPopulation !== undefined,
 					args.caseTypeSchemas,
 				),

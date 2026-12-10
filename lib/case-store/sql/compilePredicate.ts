@@ -1451,15 +1451,25 @@ function compileOrderedComparison(
 			operator === "<" ||
 			operator === "<=")
 	) {
-		const threshold = compileValueExprOperand(right, ctx);
 		const count = compileValueExprOperand(left, ctx);
 		// HQ normalizes to a strict greater-than bucket and its complement.
 		// That bucket is built only from parents present in the matching children.
 		const minimum = operator === ">=" || operator === "<" ? 1 : 0;
-		return sql<SqlBool>`${count} ${sql.raw(operator)} case
+		const compare = (threshold: AliasableExpression<unknown>) =>
+			sql<SqlBool>`${count} ${sql.raw(operator)} case
 			when ${threshold} is null then null
 			else greatest(${threshold}, ${sql.lit(minimum)})
 			end`;
+		// The comparison always reads the threshold: a computed one is read
+		// once for its null test and its bucket. A term stays inline.
+		const threshold = compileValueExprOperand(right, ctx);
+		return right.kind === "term"
+			? compare(threshold)
+			: (readOnce(
+					"count_threshold",
+					threshold,
+					compare,
+				) as Expression<SqlBool>);
 	}
 	if (
 		ctx.reading === "search" &&
@@ -1576,42 +1586,54 @@ function compileOrderedComparison(
 				typeof concrete === "string"
 					? searchIndexedTemporalValue(concrete)
 					: undefined;
-			const value =
+			const instant =
 				mode === "date"
 					? temporal?.kind === "date"
 						? sql<Date>`timezone('UTC', (${temporal.value})::date::timestamp)`
 						: sql<Date>`timezone('UTC', (${bound})::date::timestamp)`
 					: sql<Date>`(${bound})::timestamptz`;
-			const millis =
-				temporal?.kind === "datetime"
-					? eb.val(
-							temporal.epochSecond * 1000 +
-								Math.floor(temporal.microsecond / 1000),
-						)
-					: sql<number>`extract(epoch from date_trunc('milliseconds', ${value})) * 1000`;
-			// Elasticsearch fills missing time parts for > and <=.
-			const upper =
-				mode === "date"
-					? sql<number>`${millis} + 86399999`
-					: temporal?.kind === "datetime"
-						? sql<number>`${millis} + ${temporal.fillsSecond ? 999 : 0}::bigint`
-						: sql<number>`case when ${value} = date_trunc('second', ${value})
-							then ${millis} + 999 else ${millis} end`;
-			// Nova emits a closed range for native instant equality.
-			const matchesDate = (indexed: AliasableExpression<unknown>) =>
-				operator === "="
-					? eb.and([eb(indexed, ">=", millis), eb(indexed, "<=", upper)])
-					: eb(
-							indexed,
-							operator,
-							operator === ">" || operator === "<=" ? upper : millis,
-						);
-			return nested === undefined
-				? matchesDate(indexedSearchDate(raw))
-				: eb.or([
-						matchesDate(indexedSearchDate(raw)),
-						matchesDate(indexedSearchDate(nested)),
-					]);
+			const compareTo = (value: AliasableExpression<unknown>) => {
+				const millis =
+					temporal?.kind === "datetime"
+						? eb.val(
+								temporal.epochSecond * 1000 +
+									Math.floor(temporal.microsecond / 1000),
+							)
+						: sql<number>`extract(epoch from date_trunc('milliseconds', ${value})) * 1000`;
+				// Elasticsearch fills missing time parts for > and <=.
+				const upper =
+					mode === "date"
+						? sql<number>`${millis} + 86399999`
+						: temporal?.kind === "datetime"
+							? sql<number>`${millis} + ${temporal.fillsSecond ? 999 : 0}::bigint`
+							: sql<number>`case when ${value} = date_trunc('second', ${value})
+								then ${millis} + 999 else ${millis} end`;
+				// Nova emits a closed range for native instant equality.
+				const matchesDate = (indexed: AliasableExpression<unknown>) =>
+					operator === "="
+						? eb.and([eb(indexed, ">=", millis), eb(indexed, "<=", upper)])
+						: eb(
+								indexed,
+								operator,
+								operator === ">" || operator === "<=" ? upper : millis,
+							);
+				return nested === undefined
+					? matchesDate(indexedSearchDate(raw))
+					: eb.or([
+							matchesDate(indexedSearchDate(raw)),
+							matchesDate(indexedSearchDate(nested)),
+						]);
+			};
+			// Every test reads the instant, through its first millisecond or
+			// its last: a computed one is read once for all of them. A value
+			// decided before the query runs stays inline.
+			return temporal === undefined && right.kind !== "term"
+				? (readOnce(
+						"search_instant",
+						instant,
+						compareTo,
+					) as Expression<SqlBool>)
+				: compareTo(instant);
 		}
 	}
 	if (
@@ -1676,11 +1698,17 @@ function compileOrderedComparison(
 					: compileExpression(right, sqlCtx);
 			const nextDay = operator === ">" || operator === "<=";
 			const midnight = sql<Date>`timezone(${zone}, ((${day})::date + ${nextDay ? 1 : 0}::integer)::timestamp)`;
+			const sameDay = (start: AliasableExpression<unknown>) =>
+				eb.and([
+					eb(instant, ">=", sql<Date>`${start}`),
+					eb(instant, "<", sql<Date>`${start} + interval '24 hours'`),
+				]);
+			// Both bounds read the day; the first always runs, so a computed
+			// day is read once for the two. A term stays inline.
 			return operator === "="
-				? eb.and([
-						eb(instant, ">=", midnight),
-						eb(instant, "<", sql<Date>`${midnight} + interval '24 hours'`),
-					])
+				? parsed?.kind === "date" || right.kind === "term"
+					? sameDay(midnight)
+					: (readOnce("system_day", midnight, sameDay) as Expression<SqlBool>)
 				: eb(
 						instant,
 						operator,
@@ -2072,146 +2100,173 @@ function compileMatch(
 		(fixed?.searchJsonNumber && keywordNumber === undefined)
 	)
 		throw invalidJsonArgument();
-	const nativeDouble =
+	const doubleOperand =
 		pred.mode === "fuzzy" &&
 		ctx.reading === "search" &&
 		pred.value.kind === "double"
 			? compileValueExprOperand(pred.value, ctx)
 			: undefined;
-	const valueSql =
-		nativeDouble !== undefined
-			? sql<string>`public.nova_hq_python_double((${nativeDouble})::float8)`
-			: numberText !== undefined
-				? eb.val(numberText)
-				: ctx.reading === "search" &&
-						(pred.mode === "fuzzy" || pred.mode === "fuzzy-date")
-					? searchKeywordValue(
-							compileValueExprOperand(pred.value, ctx),
-							pred.value,
-							scalarDataType(
-								typeOf(pred.value, recordQueryContextFor(ctx))?.data,
-							),
-						)
-					: eb.cast<string>(compileValueExprOperand(pred.value, ctx), "text");
-
-	// A prefix, similar or computed fuzzy date match reads the value in each
-	// reading's test, and a search's similar match tests it first; every mode
-	// reads a calculated property. Each is read once (`readOnce`), in the
-	// order the inline form evaluates them: a similar or fuzzy date match
-	// reads the value first, a prefix or phonetic match the property.
-	const compileWith = (
-		valueRead: AliasableExpression<string>,
-		readings: readonly AliasableExpression<string>[],
+	// A fuzzy match of a number reads it in the value and in each reading's
+	// exact test, and the value is always read first: it is read once. The
+	// count of the Project's terms within reach reads the value as written,
+	// so that for a value that reads no row it runs once per query.
+	const writtenValue =
+		doubleOperand === undefined
+			? undefined
+			: sql<string>`public.nova_hq_python_double((${doubleOperand})::float8)`;
+	const compileOver = (
+		nativeDouble: AliasableExpression<unknown> | undefined,
 	): Expression<SqlBool> => {
-		const matches = (
-			propRead: AliasableExpression<string>,
+		const valueSql =
+			nativeDouble !== undefined
+				? sql<string>`public.nova_hq_python_double((${nativeDouble})::float8)`
+				: numberText !== undefined
+					? eb.val(numberText)
+					: ctx.reading === "search" &&
+							(pred.mode === "fuzzy" || pred.mode === "fuzzy-date")
+						? searchKeywordValue(
+								compileValueExprOperand(pred.value, ctx),
+								pred.value,
+								scalarDataType(
+									typeOf(pred.value, recordQueryContextFor(ctx))?.data,
+								),
+							)
+						: eb.cast<string>(compileValueExprOperand(pred.value, ctx), "text");
+
+		// A prefix, similar or computed fuzzy date match reads the value in each
+		// reading's test, and a search's similar match tests it first; every mode
+		// reads a calculated property. Each is read once (`readOnce`), in the
+		// order the inline form evaluates them: a similar or fuzzy date match
+		// reads the value first, a prefix or phonetic match the property.
+		const compileWith = (
+			valueRead: AliasableExpression<string>,
+			readings: readonly AliasableExpression<string>[],
+			asked: Expression<unknown> = askedWords,
 		): Expression<SqlBool> => {
-			switch (pred.mode) {
-				case "starts-with":
-					// `starts_with(string, prefix)` returns boolean directly
-					// without LIKE-meta-character escaping concerns.
-					return ctx.reading === "search"
-						? sql<boolean>`coalesce(starts_with(${indexedSearchKeyword(propRead)}, ${valueRead}), false)`
-						: (eb.fn<boolean>("starts_with", [
-								propRead,
-								valueRead,
-							]) as unknown as Expression<SqlBool>);
-				case "fuzzy": {
-					const exactNeedle =
-						nativeDouble !== undefined
-							? sql<string>`public.nova_device_decimal_text((${nativeDouble})::float8)`
-							: keywordNumber === undefined
-								? valueRead
-								: eb.val(keywordNumber);
-					const matched = certifiedFuzzyMatch(
-						propRead,
-						valueRead,
-						ctx,
-						exactNeedle,
-						valueSql,
-					);
-					return sql<boolean>`coalesce(${matched}, ${ctx.searchBound === "possible"})`;
-				}
-				case "phonetic":
-					return sql<boolean>`${phoneticWords(propRead)} && ${askedWords}`;
-				case "fuzzy-date":
-					// Keep the literal fast path: it validates the authoring-time value and
-					// binds only the surviving permutations. Dynamic expressions use the
-					// SQL lowering below, where the same 16 candidates are constructed and
-					// calendar-validated per request.
-					if (
-						pred.value.kind === "term" &&
-						pred.value.term.kind === "literal" &&
-						typeof pred.value.term.value === "string"
-					) {
-						return compileLiteralFuzzyDate(
+			const matches = (
+				propRead: AliasableExpression<string>,
+			): Expression<SqlBool> => {
+				switch (pred.mode) {
+					case "starts-with":
+						// `starts_with(string, prefix)` returns boolean directly
+						// without LIKE-meta-character escaping concerns.
+						return ctx.reading === "search"
+							? sql<boolean>`coalesce(starts_with(${indexedSearchKeyword(propRead)}, ${valueRead}), false)`
+							: (eb.fn<boolean>("starts_with", [
+									propRead,
+									valueRead,
+								]) as unknown as Expression<SqlBool>);
+					case "fuzzy": {
+						const exactNeedle =
+							nativeDouble !== undefined
+								? sql<string>`public.nova_device_decimal_text((${nativeDouble})::float8)`
+								: keywordNumber === undefined
+									? valueRead
+									: eb.val(keywordNumber);
+						const matched = certifiedFuzzyMatch(
 							propRead,
-							pred.value.term.value,
+							valueRead,
+							ctx,
+							exactNeedle,
+							writtenValue ?? valueSql,
+						);
+						return sql<boolean>`coalesce(${matched}, ${ctx.searchBound === "possible"})`;
+					}
+					case "phonetic":
+						return sql<boolean>`${phoneticWords(propRead)} && ${asked}`;
+					case "fuzzy-date":
+						// Keep the literal fast path: it validates the authoring-time value and
+						// binds only the surviving permutations. Dynamic expressions use the
+						// SQL lowering below, where the same 16 candidates are constructed and
+						// calendar-validated per request.
+						if (
+							pred.value.kind === "term" &&
+							pred.value.term.kind === "literal" &&
+							typeof pred.value.term.value === "string"
+						) {
+							return compileLiteralFuzzyDate(
+								propRead,
+								pred.value.term.value,
+								ctx.reading === "search",
+								pred.property.kind === "prop"
+									? pred.property.property
+									: "Search condition",
+							);
+						}
+						return compileDynamicFuzzyDate(
+							propRead,
+							valueRead,
 							ctx.reading === "search",
-							pred.property.kind === "prop"
-								? pred.property.property
-								: "Search condition",
+						);
+					default: {
+						const _exhaustive: never = pred.mode;
+						throw new Error(
+							unhandledKindMessage({
+								where: "compilePredicate.compileMatch",
+								family: "MatchMode",
+								received: _exhaustive,
+								knownKinds: ["fuzzy", "phonetic", "fuzzy-date", "starts-with"],
+							}),
 						);
 					}
-					return compileDynamicFuzzyDate(
-						propRead,
-						valueRead,
-						ctx.reading === "search",
-					);
-				default: {
-					const _exhaustive: never = pred.mode;
-					throw new Error(
-						unhandledKindMessage({
-							where: "compilePredicate.compileMatch",
-							family: "MatchMode",
-							received: _exhaustive,
-							knownKinds: ["fuzzy", "phonetic", "fuzzy-date", "starts-with"],
-						}),
-					);
 				}
-			}
+			};
+			const hit = eb.or(readings.map(matches));
+			if (ctx.reading === "search" && pred.mode === "fuzzy")
+				return sql<boolean>`case when ${valueRead} = ''
+					then ${searchIndexedPropertyMissing(readings)} else ${hit} end`;
+			return hit;
 		};
-		const hit = eb.or(readings.map(matches));
-		if (ctx.reading === "search" && pred.mode === "fuzzy")
-			return sql<boolean>`case when ${valueRead} = ''
-				then ${searchIndexedPropertyMissing(readings)} else ${hit} end`;
-		return hit;
+		// A phonetic match reads the value only through its words. Every
+		// reading's test reads them, the first always: words of a value read
+		// from the row are computed once for all of the readings, and the words
+		// of a value decided before the query runs once per query.
+		const askedWords = phoneticWords(valueSql);
+		const unboundValue =
+			pred.mode === "phonetic" ||
+			(pred.mode === "fuzzy-date" &&
+				pred.value.kind === "term" &&
+				pred.value.term.kind === "literal" &&
+				typeof pred.value.term.value === "string");
+		const withValue = (
+			body: (value: AliasableExpression<string>) => Expression<SqlBool>,
+		): Expression<SqlBool> =>
+			unboundValue
+				? body(valueSql)
+				: readOnce("match_value", valueSql, (bound) =>
+						body(bound as AliasableExpression<string>),
+					);
+		const withReadings = (
+			body: (
+				readings: readonly AliasableExpression<string>[],
+			) => Expression<SqlBool>,
+		): Expression<SqlBool> =>
+			calculated === undefined
+				? body(storedReadings ?? [])
+				: readOnce("match_property", calculated, (bound) =>
+						body([bound as AliasableExpression<string>]),
+					);
+		return pred.mode === "fuzzy" || pred.mode === "fuzzy-date"
+			? withValue((value) =>
+					withReadings((readings) => compileWith(value, readings)),
+				)
+			: withReadings((readings) =>
+					pred.mode === "phonetic" &&
+					readings.length > 1 &&
+					pred.value.kind !== "term"
+						? readOnce("asked_words", askedWords, (asked) =>
+								compileWith(valueSql, readings, asked),
+							)
+						: withValue((value) => compileWith(value, readings)),
+				);
 	};
-	// A phonetic match reads the value only through its words, computed once
-	// for every reading; unbound, the words of a value that reads no row are
-	// computed once per query.
-	const askedWords = phoneticWords(valueSql);
-	const unboundValue =
-		pred.mode === "phonetic" ||
-		(pred.mode === "fuzzy-date" &&
-			pred.value.kind === "term" &&
-			pred.value.term.kind === "literal" &&
-			typeof pred.value.term.value === "string");
-	const withValue = (
-		body: (value: AliasableExpression<string>) => Expression<SqlBool>,
-	): Expression<SqlBool> =>
-		unboundValue
-			? body(valueSql)
-			: readOnce("match_value", valueSql, (bound) =>
-					body(bound as AliasableExpression<string>),
-				);
-	const withReadings = (
-		body: (
-			readings: readonly AliasableExpression<string>[],
-		) => Expression<SqlBool>,
-	): Expression<SqlBool> =>
-		calculated === undefined
-			? body(storedReadings ?? [])
-			: readOnce("match_property", calculated, (bound) =>
-					body([bound as AliasableExpression<string>]),
-				);
-	return pred.mode === "fuzzy" || pred.mode === "fuzzy-date"
-		? withValue((value) =>
-				withReadings((readings) => compileWith(value, readings)),
-			)
-		: withReadings((readings) =>
-				withValue((value) => compileWith(value, readings)),
-			);
+	return doubleOperand === undefined
+		? compileOver(undefined)
+		: (readOnce(
+				"match_double",
+				doubleOperand,
+				compileOver,
+			) as Expression<SqlBool>);
 }
 
 /**
