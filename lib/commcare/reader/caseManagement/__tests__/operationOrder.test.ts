@@ -16,6 +16,7 @@ import {
 	read,
 	U,
 } from "../../../__tests__/advancedPlacementFixture";
+import { planPlacements } from "../../../placement";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { READER_CANONICAL_CHOICES } from "../../assemble";
@@ -341,7 +342,7 @@ describe("a change of a case's type another change of the form may read as its e
 // scope sort (`operationOrder.ts`, `formHoldsCaseEffectLayout`). Beside a
 // child case Case Management opens in each row of a repeat, a root block at
 // any place in the form, or in the operations group, still reads into an
-// order the form's case blocks keep: no source CommCare HQ holds reaches the
+// order the form's case blocks keep: no probed source reaches the
 // no-order row (`questions/a-keyed-savetocase-create-in-no-order-nova-holds-beside-the-form-s-other-changes`).
 describe("a root block beside a repeat's Case Management child case", () => {
 	const visit = {
@@ -873,11 +874,13 @@ describe("the moved order across two repeats, and beside an Advanced change", ()
 		condition: onMove,
 	} as CaseOperation;
 
+	/** Each probe, whether its repeats nest, its changes in the order written,
+	 *  and what the reading gives: `"whole"`, or the entries it names. */
 	const probes: readonly (readonly [
 		string,
 		boolean,
 		CaseOperation[],
-		boolean,
+		"whole" | readonly string[],
 	])[] = [
 		[
 			"two sibling repeats' updates of the create, then its conditional type change",
@@ -888,7 +891,7 @@ describe("the moved order across two repeats, and beside an Advanced change", ()
 				inRepeat(testUuid("two-pet") as Uuid, "pet_score", PETS, MADE),
 				retypeLater,
 			],
-			true,
+			"whole",
 		],
 		[
 			"two sibling repeats' updates of the create, then its conditional close",
@@ -899,7 +902,7 @@ describe("the moved order across two repeats, and beside an Advanced change", ()
 				inRepeat(testUuid("two-pet") as Uuid, "pet_score", PETS, MADE),
 				closeLater,
 			],
-			true,
+			"whole",
 		],
 		[
 			"the later sibling repeat's update first, then the earlier's, then the conditional type change",
@@ -910,7 +913,7 @@ describe("the moved order across two repeats, and beside an Advanced change", ()
 				inRepeat(KID, "kid_score", KIDS, MADE),
 				retypeLater,
 			],
-			true,
+			"whole",
 		],
 		[
 			"two sibling repeats' creates linking the create, then its conditional type change",
@@ -921,7 +924,7 @@ describe("the moved order across two repeats, and beside an Advanced change", ()
 				kidOf(PETS, testUuid("two-pet") as Uuid, "pet", MADE),
 				later({ retype: "kid", retypeCondition: onMove }),
 			],
-			true,
+			"whole",
 		],
 		[
 			"an outer repeat's create linking the create, an inner repeat's update of it, then the conditional type change",
@@ -937,7 +940,9 @@ describe("the moved order across two repeats, and beside an Advanced change", ()
 				} as CaseOperation,
 				later({ retype: "photo", retypeCondition: onMove }),
 			],
-			false,
+			[
+				"questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id",
+			],
 		],
 		[
 			"the conditional type change, an inner repeat's update of an outer repeat's create, then that create",
@@ -953,7 +958,9 @@ describe("the moved order across two repeats, and beside an Advanced change", ()
 				} as CaseOperation,
 				kidOf(KIDS, KID, "kid", MADE),
 			],
-			false,
+			[
+				"questions/a-savetocase-change-a-device-refuses-a-blank-case-id-or-a-link-of-its-case-to-itself",
+			],
 		],
 		[
 			"an outer repeat's update of the create, an inner repeat's update of it, then the conditional type change",
@@ -964,7 +971,7 @@ describe("the moved order across two repeats, and beside an Advanced change", ()
 				inRepeat(testUuid("two-pet") as Uuid, "pet_score", PETS, MADE),
 				retypeLater,
 			],
-			true,
+			"whole",
 		],
 		[
 			"an inner repeat's update of the create ahead of an outer repeat's, then the conditional type change",
@@ -975,7 +982,7 @@ describe("the moved order across two repeats, and beside an Advanced change", ()
 				inRepeat(KID, "kid_score", KIDS, MADE),
 				retypeLater,
 			],
-			true,
+			"whole",
 		],
 	];
 
@@ -1068,6 +1075,124 @@ describe("the moved order across two repeats, and beside an Advanced change", ()
 		},
 	);
 
+	// Nova writes no Advanced change of a case a form creates after a Save to
+	// Case block of it: the one such change, an Advanced open's conditional
+	// close, moves the open and its close to Save to Case blocks together
+	// (`placement.ts::planAdvancedCore`).
+	it.each(advancedProbes)(
+		"plans an advanced form's %s as Save to Case blocks, the open included",
+		(_, operations) => {
+			const { doc, formUuid } = advancedFixture({
+				formType: "followup",
+				menu: "households",
+				operations: () => operations,
+			});
+			const { placements } = planPlacements(doc, formUuid);
+			expect(
+				operations.map(
+					({ uuid }) => placements.get(uuid)?.placement.kind ?? "none",
+				),
+			).toEqual(operations.map(() => "save-to-case"));
+		},
+	);
+
+	// CommCare HQ's own Advanced open with a close condition, beside a
+	// repeat's Save to Case block that names the open's case: an app made in
+	// HQ, not Nova's export. HQ's build appends the open's block, its close
+	// included, after the authored blocks (`app_manager/xform.py::
+	// XForm._create_casexml`), so the reading meets the Advanced change last.
+	it.each([
+		["a repeat's create linking the open", [visit, pet]],
+		["a repeat's create linking the open, its block first", [pet, visit]],
+	] as const)(
+		"reads HQ's Advanced open with a close condition beside %s with no reader defect",
+		async (_, operations) => {
+			const { doc } = advancedFixture({
+				formType: "followup",
+				menu: "households",
+				operations: () => [...operations],
+			});
+			let opens = 0;
+			const body = exportedBody(doc, {
+				modules: (modules) =>
+					modules.map((module) => ({
+						...module,
+						forms: (module.forms as Record<string, unknown>[]).map((form) => {
+							const actions = form.actions as
+								| { open_cases?: Record<string, unknown>[] }
+								| undefined;
+							if (actions?.open_cases === undefined) return form;
+							return {
+								...form,
+								actions: {
+									...actions,
+									open_cases: actions.open_cases.map((open) => {
+										if (open.case_type !== "visit") return open;
+										opens += 1;
+										return {
+											...open,
+											close_condition: {
+												type: "if",
+												question: "/data/status",
+												answer: "yes",
+												operator: "=",
+												doc_type: "FormActionCondition",
+											},
+										};
+									}),
+								},
+							};
+						}),
+					})),
+			});
+			expect(opens).toBe(1);
+			const outcome = await readHqApp(await inputFor(body), {
+				claims: "full",
+			});
+			expect(outcome.defects).toEqual([]);
+			if (outcome.kind !== "read")
+				throw new Error(
+					JSON.stringify(outcome.findings.map(({ code }) => code)),
+				);
+			expect(gateCaseCodes(outcome.draft.doc)).toEqual([]);
+			// The reading holds HQ's open as the Advanced action it is, its
+			// close beside it under its condition, and the repeat's create as
+			// its block, in an order the gate admits.
+			const form = Object.values(outcome.draft.doc.forms).find((one) =>
+				(one.caseOperations ?? []).some(({ id }) => id === "pet"),
+			);
+			expect(
+				(form?.caseOperations ?? [])
+					.filter((op) => op.action !== "own")
+					.map((op) => ({
+						action: op.action,
+						caseType: op.caseType,
+						placement: op.placement?.kind,
+						conditional: op.condition !== undefined,
+					})),
+			).toEqual([
+				{
+					action: "create",
+					caseType: "visit",
+					placement: "advanced",
+					conditional: false,
+				},
+				{
+					action: "close",
+					caseType: "visit",
+					placement: undefined,
+					conditional: true,
+				},
+				{
+					action: "create",
+					caseType: "pet",
+					placement: "save-to-case",
+					conditional: false,
+				},
+			]);
+		},
+	);
+
 	it.each(probes)(
 		"reads %s (nested: %s) with no reader defect",
 		async (_, nested, operations, whole) => {
@@ -1079,8 +1204,14 @@ describe("the moved order across two repeats, and beside an Advanced change", ()
 				claims: "full",
 			});
 			expect(outcome.defects).toEqual([]);
-			if (!whole) {
-				expect(outcome.kind).toBe("account");
+			if (whole !== "whole") {
+				// Nova never writes either order; each reads under the entry its
+				// inner repeat's read of the outer row's create names.
+				if (outcome.kind === "read")
+					throw Error("The refused order read whole.");
+				expect([...new Set(outcome.findings.map(({ code }) => code))]).toEqual(
+					whole,
+				);
 				return;
 			}
 			if (outcome.kind !== "read")

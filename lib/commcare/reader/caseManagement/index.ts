@@ -800,9 +800,10 @@ function detail(
  * - `CASE_OPERATION_EXECUTION_ORDER` (`lib/doc/caseOperationOrder.ts::
  *   caseOperationWireOrderViolations`), if the reading's scope ordering
  *   (`operationOrder.ts::inWireScopeOrder`) cannot give the case blocks their
- *   physical traversal order: no source reaches it
+ *   physical traversal order: no probed source reaches it
  *   (`__tests__/operationOrder.test.ts`), so it names no entry, and where no
- *   other finding stands it is the reader's defect `gate-refusal-unplaced`;
+ *   other finding stands anywhere in the form it is the reader's defect
+ *   `gate-refusal-unplaced`;
  * - `CASE_OPERATION_TARGET_TYPE_MISMATCH` reason `type-change`
  *   (`caseOperationTargetTypeOrderViolations`, a violation that is
  *   `retyped`): a block that gives a case another type where a later link,
@@ -1237,9 +1238,9 @@ function settleCaseChanges(
 			// gate's scope order (`holdWireScopeOrder`), a layout holds every
 			// change, and `saveToCase.ts::withTargetOrder` keeps a move across
 			// scopes only where the moved order prints the source more closely;
-			// no source reaches an order the gate refuses
+			// no probed source reaches an order the gate refuses
 			// (`__tests__/operationOrder.test.ts`). One that does, with no
-			// other finding standing, is the reader's own defect.
+			// other finding standing in the form, is the reader's own defect.
 			case "CASE_OPERATION_EXECUTION_ORDER":
 				unplaced.push({ uuid: named, code: finding.code });
 				break;
@@ -1316,9 +1317,27 @@ function settleCaseChanges(
 			ctx.accounting.finding(claim, place);
 		}
 	}
+	// An order the gate refuses is the form's, not one block's: a finding
+	// standing anywhere in the form already keeps it from being held, and the
+	// order of a reading with a refused change may follow from that change.
+	const formPlace = form.place;
+	const findingInForm = () =>
+		formPlace.kind === "form" &&
+		ctx.accounting
+			.findings()
+			.some(
+				({ place }) =>
+					(place.kind === "form" || place.kind === "question") &&
+					place.menu === formPlace.menu &&
+					place.form === formPlace.form,
+			);
 	for (const { uuid, code } of unplaced) {
 		const place = uuid === undefined ? form.place : placeOf(uuid);
-		if (!refusedAtBlock(uuid) && !ctx.accounting.hasFindingAt(place))
+		if (
+			!refusedAtBlock(uuid) &&
+			!ctx.accounting.hasFindingAt(place) &&
+			!(code === "CASE_OPERATION_EXECUTION_ORDER" && findingInForm())
+		)
 			ctx.accounting.defect(
 				place,
 				"mug:SaveToCase",

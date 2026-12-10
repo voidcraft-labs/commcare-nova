@@ -3,14 +3,17 @@
  *
  * Contract: a reading whose changes stand in an order the commit gate refuses
  * by scope (`CASE_OPERATION_EXECUTION_ORDER`, `lib/doc/caseOperationOrder.ts::
- * caseOperationWireOrderViolations`), with no other finding standing at the
- * form, is the reader's defect `gate-refusal-unplaced`, never a document held
- * with nothing said and never a finding under a manifest entry. No source
- * CommCare HQ holds reaches that order: the reading sorts a form with no case
- * effect layout into the gate's scope order, a layout holds every change,
- * and a move across scopes is kept only where the moved order prints the
- * source more closely (`operationOrder.test.ts` holds every probed family).
- * So this test makes the gate refuse the reading's order itself.
+ * caseOperationWireOrderViolations`), with no other finding standing anywhere
+ * in the form, is the reader's defect `gate-refusal-unplaced`, never a
+ * document held with nothing said and never a finding under a manifest
+ * entry; beside a finding standing in the form, the refusal is that
+ * finding's. No probed source reaches that order: the reading sorts a form
+ * with no case effect layout into the gate's scope order, a layout holds
+ * every change, and a move across scopes is kept only where the moved order
+ * prints the source more closely (`operationOrder.test.ts` holds every
+ * probed family, an app made in CommCare HQ with an Advanced open's close
+ * among them). So this test makes the gate refuse the reading's order
+ * itself.
  *
  * The plausible failure: a refusal the reader names under no entry, or one
  * the reader hides by reporting a manifest entry no HQ shape reaches.
@@ -126,6 +129,49 @@ describe("a reading whose case changes stand in an order the gate refuses", () =
 		});
 		expect(outcome.defects).toEqual([]);
 		expect(outcome.kind).toBe("read");
+	});
+
+	// A finding standing elsewhere in the form already keeps it from being
+	// held, and the order of a reading with a refused change may follow from
+	// that change: the refusal belongs to the standing finding, not to the
+	// reader. Here the second block names its case by a type it does not
+	// hold, so a finding stands at the form, and the gate is made to refuse
+	// the order at the first block.
+	it("belongs to a finding standing elsewhere in the form, with no defect", async () => {
+		const marker = 'vellum:case_type="patient"';
+		const input = await inputFor(
+			exportedBody(visitApp(), {
+				xml: (xml) => {
+					const at = xml.lastIndexOf(marker);
+					if (at < 0) throw Error("The export names no patient block.");
+					return `${xml.slice(0, at)}vellum:case_type="visit"${xml.slice(at + marker.length)}`;
+				},
+			}),
+		);
+		const plain = readHqApp(input, { claims: "full" });
+		expect(plain.defects).toEqual([]);
+		if (plain.kind === "read")
+			throw Error("The block naming another type read whole.");
+		const standing = plain.findings.map(({ code, place }) => ({ code, place }));
+		expect(standing).toEqual([
+			{
+				code: "forms-and-case-writes/case-references-data-save-differing-from-that-computation",
+				place: {
+					kind: "form",
+					menu: 0,
+					form: 0,
+					menuName: "Patients",
+					name: "Visit",
+				},
+			},
+		]);
+		refusal.forced = true;
+		const outcome = readHqApp(input, { claims: "full" });
+		expect(outcome.defects).toEqual([]);
+		if (outcome.kind === "read") throw Error("The refused order read whole.");
+		expect(
+			outcome.findings.map(({ code, place }) => ({ code, place })),
+		).toEqual(standing);
 	});
 
 	it("is the reader's own defect, under no manifest entry", async () => {

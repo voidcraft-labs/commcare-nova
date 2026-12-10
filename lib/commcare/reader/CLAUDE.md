@@ -1091,10 +1091,12 @@ A change that holds one removes its line.
   HQ groups the submitted blocks by their case ID and applies the create first. Signed Preview
   exposes the device result as the worker continues, and persists the HQ result for the next sync.
   The physical-scope order rule still protects the order of authored changes when no positions
-  are stored. No source reaches an order that rule refuses (`caseManagement/__tests__/
-  operationOrder.test.ts` holds every probed family, one repeat and two, and an advanced form),
-  so `CASE_OPERATION_EXECUTION_ORDER` on a reading names no entry: where no other finding stands
-  it is the reader's defect `gate-refusal-unplaced` (`__tests__/executionOrderGuard.test.ts`).
+  are stored. No probed source reaches an order that rule refuses (`caseManagement/__tests__/
+  operationOrder.test.ts` holds every probed family, one repeat and two, an advanced form, and an
+  app made in CommCare HQ whose Advanced open closes under a condition beside a repeat's block that
+  links its case), so `CASE_OPERATION_EXECUTION_ORDER` on a reading names no entry: where no other
+  finding stands anywhere in the form it is the reader's defect `gate-refusal-unplaced`, and beside
+  such a finding it is that finding's (`__tests__/executionOrderGuard.test.ts`).
 - **Names of profile or place information that differ only in capitalization**: a
   `location_data` read of another such name, or one the gate refuses for a location property, under
   `expressions-and-data/a-read-of-a-place-s-location-data-under-a-name-no-location-property-takes`
