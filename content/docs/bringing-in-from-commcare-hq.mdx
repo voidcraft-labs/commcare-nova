@@ -158,20 +158,23 @@ before changing the mapping.
 
 An Advanced form that chooses a case under the one chosen before it follows a
 case link name, which CommCare reads as part of that case list's filter. If
-the name is blank, starts with a digit, holds a space, a letter CommCare can't
-read there, a star (`*`) or a path such as `my/parent`, neither Web Apps nor
+the name is blank, starts with a digit, holds a space between two words or a
+character CommCare can't read there, or is a star (`*`), a path such as
+`my/parent` or an attribute such as `@relationship`, neither Web Apps nor
 Android can use the list, so the review lists it as something to change in
-CommCare HQ. A name with a letter only Web Apps reads, such as a Georgian
-letter, runs in Web Apps, and Nova can't hold it yet. A name such as `parent`,
+CommCare HQ. Nova can't hold some other names yet, such as a name with a
+letter only Web Apps reads (a Georgian letter, for example), a name with a
+space after it, or a name with a condition beside it. A name such as `parent`,
 `my.parent` or `métrique` comes in as it is.
 
 A menu whose Search runs on its own screen keeps the worker's answers only for
 the search results. If the menu's case list filter, its search button's
-display condition or its form context line reads those answers, Web Apps and
-Android stop there, because no search has run yet, so the review lists it as
-something to change in CommCare HQ. A menu display condition or badge that
-reads them can't come in yet: Android reads them as no answers, and Web Apps
-can't show the app's menus.
+display condition or its form context line reads those answers, CommCare reads
+them before any search has loaded them: in Web Apps the case list or the
+chosen case stops, and on Android the case list doesn't load, or the worker
+sees an error and can't save the form. A menu display condition or badge that
+reads them stops both Web Apps and Android from showing the app's menus. The
+review lists each as something to change in CommCare HQ.
 
 A Save to Case update or close in a Basic registration can refer to the same
 case Case Management creates. CommCare checks the authored block first and
