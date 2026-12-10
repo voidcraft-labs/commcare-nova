@@ -1,5 +1,6 @@
 /** Read the ordering of managed actions and authored blocks together.
  * The reader keeps physical case effects in the same places across a publish. */
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
@@ -9,6 +10,12 @@ import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc, CaseOperation, Uuid } from "@/lib/domain";
 import { eq, formField, literal, term } from "@/lib/domain/expression";
 import { proseText } from "@/lib/domain/prose";
+import {
+	advancedFixture,
+	OP,
+	read,
+	U,
+} from "../../../__tests__/advancedPlacementFixture";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { READER_CANONICAL_CHOICES } from "../../assemble";
@@ -746,6 +753,336 @@ describe("a repeat's block naming a root change ahead of a later root change of 
 				claims: "full",
 			});
 			expect(outcome.defects).toEqual([]);
+			if (outcome.kind !== "read")
+				throw new Error(
+					JSON.stringify(outcome.findings.map(({ code }) => code)),
+				);
+			expect(gateCaseCodes(outcome.draft.doc)).toEqual([]);
+		},
+	);
+});
+
+// The same family across two repeats, sibling or one inside the other, whose
+// scope ranks (`caseOperationMultiplicityScopes`: the root, then each repeat
+// in post-order, an inner repeat ahead of the one that holds it) could rank
+// the target order's two repeat blocks apart from the scope order's; and the
+// same family in an advanced form with no position, where the later root
+// change of the created case could be an Advanced action. A Save to Case
+// block names only a create of its form by an operation's id (the gate's
+// `priorCreates`), and an Advanced action changes a case its form loads or
+// opens; the one Advanced change of a created case, a conditional close of
+// an Advanced open, moves the open and the close to Save to Case blocks
+// (`placement.ts::planAdvancedCore`), so the probes read a form with the
+// open, its close and a repeat block, whose case changes Nova prints all
+// as Save to Case blocks and Case Management's own. Every probe reads with
+// no reader defect (a reading left in an order the gate refuses is the
+// defect `gate-refusal-unplaced`, `executionOrderGuard.test.ts`); each the
+// gate admits in some order reads whole into an order the gate admits. An
+// inner repeat's change of the create in its outer row is refused by the gate
+// in either order (`CASE_OPERATION_REFERENCE_ORDER` ahead of the create,
+// `CASE_OPERATION_EXECUTION_ORDER` after it), so Nova writes neither, and
+// each reads under an entry of its own.
+describe("the moved order across two repeats, and beside an Advanced change", () => {
+	const PETS = testUuid("order-pets");
+	const PET_NAME = testUuid("order-pet-name");
+	const MADE = testUuid("two-made") as Uuid;
+	const KID = testUuid("two-kid") as Uuid;
+	const note = term(formField(NOTE));
+	const onMove = eq(note, literal("move"));
+	const rowName = (repeat: Uuid) => (repeat === PETS ? PET_NAME : KID_NAME);
+
+	/** `visitApp` with a second repeat of pets, beside the kids or inside them. */
+	function twoRepeatApp(
+		operations: CaseOperation[],
+		nested: boolean,
+	): BlueprintDoc {
+		return produce(visitApp(operations), (draft) => {
+			draft.fields[PETS] = {
+				...draft.fields[KIDS],
+				uuid: PETS,
+				id: "pets",
+			} as never;
+			draft.fields[PET_NAME] = {
+				...draft.fields[KID_NAME],
+				uuid: PET_NAME,
+				id: "pet_name",
+			} as never;
+			draft.fieldOrder[PETS] = [PET_NAME];
+			draft.fieldOrder[PET_NAME] = [];
+			const parent = nested ? KIDS : FORM;
+			draft.fieldOrder[parent] = [...(draft.fieldOrder[parent] ?? []), PETS];
+		});
+	}
+
+	const made: CaseOperation = {
+		uuid: MADE,
+		id: "made",
+		action: "create",
+		caseType: "patient",
+		target: { kind: "new" },
+		name: note,
+	};
+	const inRepeat = (
+		uuid: Uuid,
+		id: string,
+		repeat: Uuid,
+		target: Uuid,
+		extra: Readonly<Record<string, unknown>> = {},
+	) =>
+		({
+			uuid,
+			id,
+			action: "update",
+			caseType: "patient",
+			target: { kind: "op", opUuid: target },
+			forEach: { repeat },
+			writes: [{ property: "score", value: term(formField(rowName(repeat))) }],
+			...extra,
+		}) as CaseOperation;
+	const kidOf = (repeat: Uuid, uuid: Uuid, id: string, parent: Uuid) =>
+		({
+			uuid,
+			id,
+			action: "create",
+			caseType: "kid",
+			target: { kind: "new" },
+			name: term(formField(rowName(repeat))),
+			forEach: { repeat },
+			links: [
+				{
+					identifier: "parent",
+					targetType: "patient",
+					target: { kind: "op", opUuid: parent },
+					relationship: "child",
+				},
+			],
+		}) as CaseOperation;
+	const later = (extra: Readonly<Record<string, unknown>>) =>
+		({
+			uuid: testUuid("two-later"),
+			id: "later",
+			action: "update",
+			caseType: "patient",
+			target: { kind: "op", opUuid: MADE },
+			...extra,
+		}) as CaseOperation;
+	const retypeLater = later({ retype: "photo", retypeCondition: onMove });
+	const closeLater = {
+		...later({}),
+		action: "close",
+		condition: onMove,
+	} as CaseOperation;
+
+	const probes: readonly (readonly [
+		string,
+		boolean,
+		CaseOperation[],
+		boolean,
+	])[] = [
+		[
+			"two sibling repeats' updates of the create, then its conditional type change",
+			false,
+			[
+				made,
+				inRepeat(KID, "kid_score", KIDS, MADE),
+				inRepeat(testUuid("two-pet") as Uuid, "pet_score", PETS, MADE),
+				retypeLater,
+			],
+			true,
+		],
+		[
+			"two sibling repeats' updates of the create, then its conditional close",
+			false,
+			[
+				made,
+				inRepeat(KID, "kid_score", KIDS, MADE),
+				inRepeat(testUuid("two-pet") as Uuid, "pet_score", PETS, MADE),
+				closeLater,
+			],
+			true,
+		],
+		[
+			"the later sibling repeat's update first, then the earlier's, then the conditional type change",
+			false,
+			[
+				made,
+				inRepeat(testUuid("two-pet") as Uuid, "pet_score", PETS, MADE),
+				inRepeat(KID, "kid_score", KIDS, MADE),
+				retypeLater,
+			],
+			true,
+		],
+		[
+			"two sibling repeats' creates linking the create, then its conditional type change",
+			false,
+			[
+				made,
+				kidOf(KIDS, KID, "kid", MADE),
+				kidOf(PETS, testUuid("two-pet") as Uuid, "pet", MADE),
+				later({ retype: "kid", retypeCondition: onMove }),
+			],
+			true,
+		],
+		[
+			"an outer repeat's create linking the create, an inner repeat's update of it, then the conditional type change",
+			true,
+			[
+				made,
+				kidOf(KIDS, KID, "kid", MADE),
+				{
+					...inRepeat(testUuid("two-pet") as Uuid, "pet_score", PETS, KID),
+					caseType: "kid",
+					writes: [],
+					rename: term(formField(PET_NAME)),
+				} as CaseOperation,
+				later({ retype: "photo", retypeCondition: onMove }),
+			],
+			false,
+		],
+		[
+			"the conditional type change, an inner repeat's update of an outer repeat's create, then that create",
+			true,
+			[
+				made,
+				later({ retype: "photo", retypeCondition: onMove }),
+				{
+					...inRepeat(testUuid("two-pet") as Uuid, "pet_score", PETS, KID),
+					caseType: "kid",
+					writes: [],
+					rename: term(formField(PET_NAME)),
+				} as CaseOperation,
+				kidOf(KIDS, KID, "kid", MADE),
+			],
+			false,
+		],
+		[
+			"an outer repeat's update of the create, an inner repeat's update of it, then the conditional type change",
+			true,
+			[
+				made,
+				inRepeat(KID, "kid_score", KIDS, MADE),
+				inRepeat(testUuid("two-pet") as Uuid, "pet_score", PETS, MADE),
+				retypeLater,
+			],
+			true,
+		],
+		[
+			"an inner repeat's update of the create ahead of an outer repeat's, then the conditional type change",
+			true,
+			[
+				made,
+				inRepeat(testUuid("two-pet") as Uuid, "pet_score", PETS, MADE),
+				inRepeat(KID, "kid_score", KIDS, MADE),
+				retypeLater,
+			],
+			true,
+		],
+	];
+
+	const visit: CaseOperation = {
+		uuid: OP("visit"),
+		id: "visit",
+		action: "create",
+		caseType: "visit",
+		target: { kind: "new" },
+		name: read("name"),
+	};
+	const pet = {
+		uuid: OP("pet"),
+		id: "pet",
+		action: "create",
+		caseType: "pet",
+		target: { kind: "new" },
+		name: read("kid_name"),
+		forEach: { repeat: U("kids") },
+		links: [
+			{
+				identifier: "parent",
+				targetType: "visit",
+				target: { kind: "op", opUuid: OP("visit") },
+				relationship: "child",
+			},
+		],
+	} as CaseOperation;
+	const visitRemark = {
+		uuid: OP("visit-remark"),
+		id: "visit_remark",
+		action: "update",
+		caseType: "visit",
+		target: { kind: "op", opUuid: OP("visit") },
+		forEach: { repeat: U("kids") },
+		writes: [{ property: "remark", value: read("kid_name") }],
+	} as CaseOperation;
+	const close = {
+		uuid: OP("visit-close"),
+		id: "visit_close",
+		action: "close",
+		caseType: "visit",
+		target: { kind: "op", opUuid: OP("visit") },
+		condition: eq(read("name"), literal("done")),
+	} as CaseOperation;
+	const advancedProbes: readonly (readonly [string, CaseOperation[]])[] = [
+		[
+			"a repeat's create linking an open, then the open's conditional close",
+			[visit, pet, close],
+		],
+		[
+			"a repeat's update of an open, then the open's conditional close",
+			[visit, visitRemark, close],
+		],
+		[
+			"the open's conditional close ahead of a repeat's create linking it",
+			[visit, close, pet],
+		],
+	];
+
+	it.each(advancedProbes)(
+		"reads an advanced form's %s whole, in an order the gate admits",
+		async (_, operations) => {
+			const doc = advancedFixture({
+				formType: "followup",
+				menu: "households",
+				operations: () => operations,
+			}).doc;
+			const outcome = await readHqApp(await inputFor(exportedBody(doc)), {
+				claims: "full",
+			});
+			expect(outcome.defects).toEqual([]);
+			if (outcome.kind !== "read")
+				throw new Error(
+					JSON.stringify(outcome.findings.map(({ code }) => code)),
+				);
+			expect(gateCaseCodes(outcome.draft.doc)).toEqual([]);
+			// No Advanced action of the reading changes the created visit.
+			expect(
+				Object.values(outcome.draft.doc.forms).flatMap((form) =>
+					(form.caseOperations ?? []).flatMap((op) =>
+						op.action !== "own" &&
+						op.caseType === "visit" &&
+						op.placement?.kind === "advanced"
+							? [op.id]
+							: [],
+					),
+				),
+			).toEqual([]);
+		},
+	);
+
+	it.each(probes)(
+		"reads %s (nested: %s) with no reader defect",
+		async (_, nested, operations, whole) => {
+			const doc = twoRepeatApp(operations, nested);
+			// The order of the operations as written is one the gate refuses by
+			// scope, or by reference ahead of the create.
+			expect(gateCaseCodes(doc)).not.toEqual([]);
+			const outcome = await readHqApp(await inputFor(exportedBody(doc)), {
+				claims: "full",
+			});
+			expect(outcome.defects).toEqual([]);
+			if (!whole) {
+				expect(outcome.kind).toBe("account");
+				return;
+			}
 			if (outcome.kind !== "read")
 				throw new Error(
 					JSON.stringify(outcome.findings.map(({ code }) => code)),

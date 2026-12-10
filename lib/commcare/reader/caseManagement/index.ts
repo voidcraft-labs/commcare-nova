@@ -797,7 +797,9 @@ function detail(
  * - `CASE_OPERATION_EXECUTION_ORDER` (`lib/doc/caseOperationOrder.ts::
  *   caseOperationWireOrderViolations`), if the reading's scope ordering
  *   (`operationOrder.ts::inWireScopeOrder`) cannot give the case blocks their
- *   physical traversal order;
+ *   physical traversal order: no source reaches it
+ *   (`__tests__/operationOrder.test.ts`), so it names no entry, and where no
+ *   other finding stands it is the reader's defect `gate-refusal-unplaced`;
  * - `CASE_OPERATION_TARGET_TYPE_MISMATCH` reason `type-change`
  *   (`caseOperationTargetTypeOrderViolations`, a violation that is
  *   `retyped`): a block that gives a case another type where a later link,
@@ -945,8 +947,6 @@ function workerUpdatesBesideAnother(
 	return { held, besideAdvanced };
 }
 
-function settleCaseChanges(
-	ctx: ReadContext,
 /** Whether `sent`, the changes of a form that send an update of the
  *  worker's record, is the shape CommCare HQ's editor makes and both case
  *  processors walk: one Advanced load of the record whose own change only
@@ -988,6 +988,8 @@ function walkedBesideAdvancedWorkerLoad(
 	);
 }
 
+function settleCaseChanges(
+	ctx: ReadContext,
 	doc: BlueprintDoc,
 	form: DraftForm,
 ): void {
@@ -1158,7 +1160,7 @@ function walkedBesideAdvancedWorkerLoad(
 	// Every other such refusal names a block another finding already stands
 	// at (a block outside Nova's shape); one that names none is the reader's
 	// own defect, kept until every finding is placed.
-	const ownCaseUnplaced: { uuid: Uuid | undefined; code: string }[] = [];
+	const unplaced: { uuid: Uuid | undefined; code: string }[] = [];
 	const ownCaseBeforeCreate = (
 		block: CaseOperation | undefined,
 		code: (typeof PLACED_GATE_REFUSALS)[number],
@@ -1170,7 +1172,7 @@ function walkedBesideAdvancedWorkerLoad(
 			block.condition?.kind !== "match-none"
 		)
 			refuseBlock(block.uuid, SAVE_TO_CASE_CLAIMS.beforeManagedCreate);
-		else ownCaseUnplaced.push({ uuid: named, code });
+		else unplaced.push({ uuid: named, code });
 	};
 	for (const uuid of besideOwnUnwalked)
 		refuseBlock(uuid, SAVE_TO_CASE_CLAIMS.ownCaseBesideUnwalked);
@@ -1201,8 +1203,15 @@ function walkedBesideAdvancedWorkerLoad(
 				if (block !== undefined)
 					refuseBlock(block.uuid, SAVE_TO_CASE_CLAIMS.caseTypeXPath);
 				break;
+			// The reading sorts a form with no case effect layout into the
+			// gate's scope order (`holdWireScopeOrder`), a layout holds every
+			// change, and `saveToCase.ts::withTargetOrder` keeps a move across
+			// scopes only where the moved order prints the source more closely;
+			// no source reaches an order the gate refuses
+			// (`__tests__/operationOrder.test.ts`). One that does, with no
+			// other finding standing, is the reader's own defect.
 			case "CASE_OPERATION_EXECUTION_ORDER":
-				atForm.add(ORDER_CLAIMS.noOrder);
+				unplaced.push({ uuid: named, code: finding.code });
 				break;
 			case "CASE_OPERATION_TARGET_TYPE_MISMATCH":
 				if (reason === ("declared-type" satisfies TargetTypeMismatchReason))
@@ -1277,7 +1286,7 @@ function walkedBesideAdvancedWorkerLoad(
 			ctx.accounting.finding(claim, place);
 		}
 	}
-	for (const { uuid, code } of ownCaseUnplaced) {
+	for (const { uuid, code } of unplaced) {
 		const place = uuid === undefined ? form.place : placeOf(uuid);
 		if (!refusedAtBlock(uuid) && !ctx.accounting.hasFindingAt(place))
 			ctx.accounting.defect(

@@ -40,12 +40,6 @@ import { defineClaims, refuse, take } from "../claims";
 const OWNER_NODE_PREFIX = generatedBaseName("owner", "");
 
 export const ORDER_CLAIMS = defineClaims("caseManagement.operationOrder", {
-	/** A form whose changes stand in no order the gate admits once the
-	 *  reading's own is applied (`index.ts::settleCaseChanges`). */
-	noOrder: refuse(
-		"questions/a-keyed-savetocase-create-in-no-order-nova-holds-beside-the-form-s-other-changes",
-		"mug:SaveToCase",
-	),
 	/** A form two of whose case blocks a device and CommCare HQ's server
 	 *  apply to one case in opposite orders, neither a create, so the case
 	 *  may keep one value on the device until sync and another at HQ

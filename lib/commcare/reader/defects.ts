@@ -88,12 +88,13 @@ function positionSlot(n: number): string {
 }
 
 /** The commit gate's case change refusals the case management stage names an
- *  entry for by the operation the gate names
- *  (`caseManagement/index.ts::settleCaseChanges`), the only codes a
+ *  entry for by the operation the gate names, or none no reading reaches
+ *  (`caseManagement/index.ts::settleCaseChanges`): the only codes a
  *  `gateRefusalUnplaced` line writes. */
 export const PLACED_GATE_REFUSALS = [
 	"CASE_WRITE_DUPLICATE_PROPERTY",
 	"CASE_OPERATION_CLOSES_OWN_CASE",
+	"CASE_OPERATION_EXECUTION_ORDER",
 ] as const;
 
 /** The emitters a reader stage runs over what it read, by name. */
@@ -326,7 +327,7 @@ export const readerDefect = {
 	 *  refuses with nothing said. */
 	gateRefusalUnplaced(place: HqPlace, code: string): ReaderDefectWhy {
 		return why(
-			`Nova's commit gate refuses a case change Nova read from CommCare HQ under ${oneOf(code, PLACED_GATE_REFUSALS, "another-code")}, at ${placeKey(place)}, and the reading names no entry for it. Check the case the reading reached in \`caseManagement/index.ts::settleCaseChanges\`, which names each such refusal's entry by the change the gate names.`,
+			`Nova's commit gate refuses a case change Nova read from CommCare HQ under ${oneOf(code, PLACED_GATE_REFUSALS, "another-code")}, at ${placeKey(place)}, and the reading names no entry for it. Check the case the reading reached in \`caseManagement/index.ts::settleCaseChanges\`, which names each such refusal's entry by the change the gate names, and the order the reading holds its changes in (\`holdWireScopeOrder\`, \`saveToCase.ts::withTargetOrder\`).`,
 		);
 	},
 } as const;
