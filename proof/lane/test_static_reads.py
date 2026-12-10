@@ -25,7 +25,8 @@ Contracts (``proof.lane.static_reads``, ``proof/conftest.py``):
   in ``async`` tests and class methods too. Every other use of a document's
   directory in those modules is refused where it is written: kept in a
   name, handed to a call, joined by a method, read by a fixture of a
-  conftest.py, or reached through a helper's own argument. A document
+  conftest.py, or reached through a helper's own argument; a module it
+  cannot parse is refused, not skipped. A document
   handed to the lane's shared modules outside the readers' packages is not
   followed, as the module's docstring says. The plausible failures: a test
   reading ``restore.xml`` beside a document that declares none (its
@@ -219,6 +220,10 @@ def restored(document):
 def listed(document):
     return sorted(document.root.iterdir())  # refused
 """,
+    "android/test_planted_unreadable.py": """
+def test_unreadable(android_documents):
+    (android_documents["targeted-unreadable"].root / "restore.xml"  # refused
+""",
     "android/test_planted_reads.py": """
 import os
 from pathlib import Path
@@ -385,6 +390,9 @@ def test_the_analysis_refuses_each_use_of_a_documents_directory_it_cannot_hold_w
     [through] = [refusal for refusal in analysis.refusals if refusal.where.endswith("android/helpers.py")]
     assert "test_hands_a_document_to_a_helper_that_escapes" in through.said, through
     assert all("Spell the read as" in static_reads.refusal_said(refusal) for refusal in analysis.refusals)
+    # A module the check cannot parse is refused, never skipped as though it read nothing.
+    [unreadable] = [refusal for refusal in analysis.refusals if refusal.where.endswith("test_planted_unreadable.py")]
+    assert "cannot be read as Python" in unreadable.said, unreadable
 
 
 def test_every_reader_test_reads_only_files_its_corpus_document_holds():

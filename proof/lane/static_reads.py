@@ -40,7 +40,8 @@ document.root``), handed to a call (``Path(document.root, "x")``, a helper
 that takes the directory), or used another way
 (``document.root.joinpath("x")``); a document the source does not name (a
 fixture's value, a parameter no followed call hands a document, a name bound
-to two documents); and a file name that is not literal.
+to two documents); a file name that is not literal; and a module the check
+cannot parse, in which it could see no read.
 
 What the check does not hold, so that only a reader's night meets a fault
 there:
@@ -336,6 +337,8 @@ class _Index:
         self.root = root
         self.held = {path.resolve() for path in held}
         self._modules: dict[str, _Module | None] = {}
+        # Why a module could not be read: (its path, the line, what Python said).
+        self.unread: dict[str, tuple[str, int, str]] = {}
 
     def path_of(self, name: str) -> Path | None:
         parts = name.split(".")
@@ -363,8 +366,16 @@ class _Index:
 
     def _load(self, name: str, path: Path) -> _Module | None:
         try:
+            relative = path.resolve().relative_to(self.root.parent.resolve()).as_posix()
+        except ValueError:
+            relative = str(path)
+        try:
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        except (OSError, SyntaxError, ValueError):
+        except SyntaxError as error:
+            self.unread[name] = (relative, error.lineno or 1, error.msg)
+            return None
+        except (OSError, ValueError) as error:
+            self.unread[name] = (relative, 1, str(error))
             return None
         functions: dict[str, _Function] = {}
         classes: dict[str, str] = {}
@@ -396,10 +407,6 @@ class _Index:
                 lineno=1,
             )
         parents = {id(child): parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
-        try:
-            relative = path.resolve().relative_to(self.root.parent.resolve()).as_posix()
-        except ValueError:
-            relative = str(path)
         return _Module(
             name=name,
             relative=relative,
@@ -623,7 +630,14 @@ def analyze(modules: list[Path], root: Path = PROOF_DIR) -> Analysis:
     every function they call by a name the check can follow, and every use of a document's directory the check
     cannot hold (the module docstring)."""
     index = _Index(root, set(modules))
-    held = [module for module in (index.module(index.name_of(path)) for path in modules) if module is not None]
+    names = [index.name_of(path) for path in modules]
+    held = [module for module in (index.module(name) for name in names) if module is not None]
+    analysis = Analysis()
+    for name in names:
+        if name in index.unread:
+            where, line, said = index.unread[name]
+            # A module the check cannot parse is one it cannot see a read in, so it is refused rather than skipped.
+            analysis.refusals.append(Refusal(where, line, f"cannot be read as Python ({said}), so nothing it reads is seen"))
     summaries: dict[Key, _Summary] = {}
     # The calls into each function a summarized function makes: {callee: {(caller, argument)}}.
     callers: dict[Key, list[tuple[Key, ast.expr, str, int]]] = {}
@@ -697,7 +711,6 @@ def analyze(modules: list[Path], root: Path = PROOF_DIR) -> Analysis:
                         summary.escapes[rooted].add(escape)
                         changed = True
 
-    analysis = Analysis()
     handed: set[tuple[Key, str]] = set()
     for callee_key, calls in callers.items():
         for caller_key, argument, parameter, line in calls:
