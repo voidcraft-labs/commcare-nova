@@ -1239,7 +1239,13 @@ function placeUnhanded(
 					: AFTER_SUBMIT.datumsIncomplete[form.docType],
 		),
 	);
-	for (const claim of claims) ctx.accounting.finding(claim, form.place);
+	for (const claim of claims)
+		ctx.accounting.findingAt(claim, form.place, linksPointer(form));
+}
+
+/** Where a form's links stand in the app's JSON, where a refusal of them is recorded. */
+function linksPointer(form: DraftForm): string {
+	return `${form.json.pointer}/form_links`;
 }
 
 /** Each read link's own cursor, by the link's uuid: a later stage that
@@ -1474,9 +1480,10 @@ export function settleAfterSubmit(ctx: ReadContext, form: DraftForm): void {
 	if (reading.whole !== true || reading.links === undefined) return;
 	reading.bound = writeBound(ctx, reading);
 	if (reading.bound && leavesTargetCaseEmpty(ctx, form)) {
-		ctx.accounting.finding(
+		ctx.accounting.findingAt(
 			AFTER_SUBMIT.datumsIncomplete[form.docType],
 			form.place,
+			linksPointer(form),
 		);
 		reading.bound = false;
 		// No later reader takes a link Nova refused.
