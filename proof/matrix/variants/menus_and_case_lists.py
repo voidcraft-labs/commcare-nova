@@ -506,6 +506,20 @@ def fixed_text_callout(authoring, app_id):
     )
 
 
+def fixed_text_callout_with_stray_spaces(authoring, app_id):
+    """Patients' fixed-text lookup whose name and action keep a stray space as HQ's import stores them. Android reads
+    both untrimmed (``CalloutParser.parse``), draws no name on a case list's lookup
+    (``EntitySelectSearchUI.setupActionImage``) and starts the Intent the action names as written
+    (``EntitySelectCalloutSetup.buildCalloutIntent``)."""
+    fixed_text_callout(authoring, app_id)
+    _set_each(
+        authoring,
+        app_id,
+        ("/modules/0/case_details/short/lookup_action", "org.example.SCAN "),
+        ("/modules/0/case_details/short/lookup_name", " Scan a card"),
+    )
+
+
 def fixed_text_callout_with_worker_name(authoring, app_id):
     """Patients' lookup passes the signed-in worker's username beside a fixed argument."""
     fixed_text_callout(authoring, app_id)

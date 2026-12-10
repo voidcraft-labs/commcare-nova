@@ -10730,6 +10730,10 @@ def _case_list_lookup_shapes():
         "menus-and-case-lists/lookup-enabled-lookup-action": (
             use(refused, "lookup_action", lookup_action=""),
             use(refused, "lookup_action", lookup_name=""),
+            use(refused, "lookup_action", lookup_action=" "),
+            use(refused, "lookup_action", lookup_name=" \t"),
+            use(accepted, "lookup_action", lookup_name=" Scan a card"),
+            use(accepted, "lookup_action", lookup_action="org.example.SCAN "),
             use(accepted, "lookup_action", lookup_extras=dynamic),
             use(accepted, "lookup_action", lookup_extras=[{"key": "mode", "value": "1+ 2"}]),
             use(accepted, "lookup_action", lookup_extras=[{"key": "mode", "value": "1+2"}]),
