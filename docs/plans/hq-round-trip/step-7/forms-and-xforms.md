@@ -906,7 +906,7 @@ above keep explicit negative controls. The parent plan owns the shared release r
 | `menus-and-case-lists` | `advanced-module-nova-would-write-as-a-basic-one` | F1 |
 | `menus-and-case-lists` | `case-type-commcare-user-on-an-advancedmodule` | F1 |
 | `menus-and-case-lists` | `auto-select-case-on-an-advanced-module` | F1 |
-| `questions` | `a-keyed-savetocase-create-in-no-order-nova-holds-beside-the-form-s-other-changes` | F4 |
+| `questions` | `a-keyed-savetocase-create-in-no-order-nova-holds-beside-the-form-s-other-changes`, retired: no source CommCare HQ holds reads into an order the gate refuses, and a reading that did would raise a reader defect | F4 |
 | `questions` | `a-savetocase-change-a-device-and-hq-s-server-apply-in-opposite-orders` | F4 |
 | `questions` | `a-change-of-a-case-that-may-hold-several-types-writing-a-property-they-declare-unlike` | F4 |
 | `questions` | `a-savetocase-change-of-a-case-s-type-another-change-of-the-form-may-read-as-its-earlier-type` | F4 |

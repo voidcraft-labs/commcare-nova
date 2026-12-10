@@ -66,7 +66,8 @@ def _lookup_case_list(
         ],
     )
     held = operations.held_app(state, app_id).modules[0].case_details.short
-    assert held.lookup_enabled and held.lookup_action == action and held.lookup_name == name
+    # CommCare HQ holds an empty name as no name.
+    assert held.lookup_enabled and held.lookup_action == action and (held.lookup_name or "") == name
     assert held.lookup_extras == lookup["lookup_extras"]
     assert held.lookup_responses == lookup["lookup_responses"]
     assert held.lookup_field_header == ({} if result_heading is None else {"en": result_heading})
