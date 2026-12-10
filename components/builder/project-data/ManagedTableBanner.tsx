@@ -33,6 +33,7 @@ import {
 	beginLookupTakeoverWorkbookReviewAction,
 	letHqManageLookupTableAction,
 	manageLookupTableInNovaAction,
+	type SelectedLookupWorkbook,
 } from "@/lib/deployment/managedDataActions";
 import {
 	cancelManagedInventoryAction,
@@ -154,11 +155,11 @@ export function ManagedTableBanner({
 				projectId: string,
 				tableId: string,
 				reviewDigest: string,
-				workbook?: FormData,
+				workbook?: SelectedLookupWorkbook,
 			) => Promise<ManagedTableOutcome>,
 			reviewDigest: string,
 		) =>
-		async (workbook?: FormData): Promise<string | null> => {
+		async (workbook?: SelectedLookupWorkbook): Promise<string | null> => {
 			const answer = await run(
 				table.projectId,
 				table.id,

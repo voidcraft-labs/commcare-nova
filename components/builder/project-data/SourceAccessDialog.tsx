@@ -145,12 +145,12 @@ export function SourceAccessDialog({
 					selectedUpload = uploaded.uploadId;
 					setUploadId(selectedUpload);
 				}
-				const form = new FormData();
-				form.set("uploadId", selectedUpload);
-				form.set("sourceReviewToken", workbookReview);
-				form.set("confirmedCurrentWorkbook", "true");
-				if (refreshInventory) form.set("refreshInventory", "true");
-				const result = await attestSourceWorkbookAction(projectId, id, form);
+				const result = await attestSourceWorkbookAction(projectId, id, {
+					uploadId: selectedUpload,
+					sourceReviewToken: workbookReview,
+					confirmedCurrentWorkbook: true,
+					...(refreshInventory && { refreshInventory: true }),
+				});
 				if (token !== version.current) return;
 				if (result.ok) {
 					setReceipt(result.receipt);
