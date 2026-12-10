@@ -34,6 +34,7 @@ import {
 import { withNavigationWidth } from "@/lib/preview/engine/previewDevice";
 import type { PreviewScreen } from "@/lib/preview/engine/types";
 import { useCaseListRegistrationAdmission } from "@/lib/preview/hooks/useCaseListRegistrationAdmission";
+import { documentDigest } from "@/lib/preview/hooks/useDocumentDigest";
 import { usePreviewEntryAutoCases } from "@/lib/preview/hooks/usePreviewEntryAutoCases";
 import { usePreviewMenuSource } from "@/lib/preview/hooks/usePreviewMenuSource";
 import {
@@ -57,6 +58,7 @@ import {
 } from "@/lib/preview/registrationReturnSearch";
 import { runtimeMessage } from "@/lib/preview/runtimeMessages";
 import { standingSearchResponseStatus } from "@/lib/preview/standingSearchRunAgain";
+import { searchResultsDocument } from "@/lib/preview/workerModule";
 import { useNavigate } from "@/lib/routing/hooks";
 import {
 	pushBuilderHistory,
@@ -510,9 +512,11 @@ function ConfiguredFormEntry({
 							...searchFrames.references.map((frame) => frame.menu),
 							...searchFrames.replays.map((replay) => replay.menu),
 						]) {
+							/* Each menu's Search ran on its own document
+							 * (`workerModule.ts::searchResultsDocument`). */
 							const status = standingSearchResponseStatus(
 								standingSearches[menu],
-								blueprintDigest,
+								await documentDigest(searchResultsDocument(doc, menu).doc),
 								runsAgain,
 							);
 							if (status.kind === "running-again") return { kind: "loading" };
@@ -527,9 +531,10 @@ function ConfiguredFormEntry({
 					}
 					const calculationSearches = searchFrames?.references.slice();
 					if (!stored && calculationSearches && searchFrames?.replays.length) {
-						const blueprint = toRscSerializableDoc(doc);
 						for (const { menu, search } of searchFrames.replays) {
-							const mod = doc.modules[menu];
+							/* The document the menu's Results list ran its Search on. */
+							const listed = searchResultsDocument(doc, menu);
+							const mod = listed.menu;
 							/* The cases the worker chose on the list the earlier
 							 * response served, which Web Apps keeps confirmed. */
 							const chosen =
@@ -547,7 +552,7 @@ function ConfiguredFormEntry({
 								moduleUuid: menu,
 								caseType: mod.caseType,
 								formUuid: screen.formUuid,
-								blueprint,
+								blueprint: toRscSerializableDoc(listed.doc),
 								caseListConfig: mod.caseListConfig,
 								excludedOwnerIdsExpression:
 									mod.caseSearchConfig?.excludedOwnerIds,
@@ -583,13 +588,13 @@ function ConfiguredFormEntry({
 						}
 					}
 					if (!stored && calculationSearches && searchFrames?.returns.length) {
-						const blueprint = toRscSerializableDoc(doc);
 						for (const {
 							menu,
 							search,
 							run: starting,
 						} of searchFrames.returns) {
-							const mod = doc.modules[menu];
+							const listed = searchResultsDocument(doc, menu);
+							const mod = listed.menu;
 							if (starting.kind === "refused")
 								return { kind: "data-refused", reason: starting.reason };
 							if (starting.kind === "unavailable")
@@ -606,7 +611,7 @@ function ConfiguredFormEntry({
 									moduleUuid: menu,
 									caseType: mod.caseType,
 									formUuid: screen.formUuid,
-									blueprint,
+									blueprint: toRscSerializableDoc(listed.doc),
 									caseListConfig: mod.caseListConfig,
 									excludedOwnerIdsExpression:
 										mod.caseSearchConfig?.excludedOwnerIds,

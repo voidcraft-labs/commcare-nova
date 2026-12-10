@@ -7,8 +7,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { BlueprintDoc } from "@/lib/domain";
+import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { blueprintRevisionDigest } from "../engine/caseDataBindingClient";
+import { searchResultsDocument } from "../workerModule";
 
 const digests = new WeakMap<BlueprintDoc, Promise<string>>();
 
@@ -49,4 +50,48 @@ export function useDocumentDigest(
 		};
 	}, [doc]);
 	return held !== undefined && held.doc === doc ? held.digest : undefined;
+}
+
+/** The digest of the document each menu's Search runs on
+ *  (`workerModule.ts::searchResultsDocument`), by menu, once every one is
+ *  worked out, and `undefined` until then. A menu listing another menu's
+ *  forms runs its Search on a document of its own; any other menu runs it on
+ *  `doc`. */
+export function useSearchDocumentDigests(
+	doc: BlueprintDoc | undefined,
+	menus: readonly Uuid[],
+): Readonly<Record<string, string>> | undefined {
+	const key = [...new Set(menus)].sort().join("\u0000");
+	const [held, setHeld] = useState<{
+		readonly doc: BlueprintDoc;
+		readonly key: string;
+		readonly digests: Readonly<Record<string, string>>;
+	}>();
+	useEffect(() => {
+		if (doc === undefined) return;
+		let live = true;
+		const keyed = key === "" ? [] : (key.split("\u0000") as Uuid[]);
+		Promise.all(
+			keyed.map(
+				async (menu) =>
+					[
+						menu,
+						await documentDigest(searchResultsDocument(doc, menu).doc),
+					] as const,
+			),
+		).then(
+			(entries) => {
+				if (live) setHeld({ doc, key, digests: Object.fromEntries(entries) });
+			},
+			() => {
+				/* No digest: nothing waits on one, as `useDocumentDigest`. */
+			},
+		);
+		return () => {
+			live = false;
+		};
+	}, [doc, key]);
+	return held !== undefined && held.doc === doc && held.key === key
+		? held.digests
+		: undefined;
 }

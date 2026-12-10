@@ -4,6 +4,7 @@ import { CaptureSubmissionRejectedError } from "@/lib/case-store/errors";
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import { afterEmptySearchRegistrationFormOf } from "@/lib/domain/menuForms";
+import { searchResultsDocument } from "../workerModule";
 import { formSearchFrameReferencesSchema } from "./formOpeningSnapshot";
 import { resolveAuthorizedPreviewContext } from "./previewAuthorization";
 import type { PreviewDevice } from "./previewDevice";
@@ -103,7 +104,6 @@ export async function readSubmissionSearchFrames(args: {
 	});
 	if (context.kind !== "ready")
 		throw new CaptureSubmissionRejectedError(SEARCH_FRAME_UNAVAILABLE);
-	const ranOn = searchDocumentDigest(args.doc);
 	const result: CompletedFormSearch[] = [];
 	for (const [menu, read] of needed) {
 		const request = requested.get(menu);
@@ -122,7 +122,11 @@ export async function readSubmissionSearchFrames(args: {
 				moduleUuid: menu,
 				caseType,
 				submission: request.submission,
-				document: ranOn,
+				/* The document the menu's Results list ran its Search on: a
+				 * menu listing another menu's forms runs it on its own. */
+				document: searchDocumentDigest(
+					searchResultsDocument(args.doc, menu).doc,
+				),
 			},
 			context,
 			request.resultReceipt,

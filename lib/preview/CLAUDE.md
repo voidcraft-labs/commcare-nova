@@ -2357,6 +2357,14 @@ Search settings and the document the Search ran on
 holds). A search runs on that document's own settings for its menu: a read
 that leaves out the menu's list settings or its owner exclusion is refused,
 not read as having none (`caseDataBinding.ts::candidateSearchEnvironment`).
+That document is the one the menu's Results list sends
+(`workerModule.ts::searchResultsDocument`): the app as the builder holds it,
+except that a menu listing another menu's forms carries the case type and
+selection of the menu it lists. Every reader of a kept response, in the
+browser (`StandingSearchKeeper`, `useSearchResultsSnapshot`,
+`FormEntryScreen`) and on the server (`submissionSearchFrames.ts`), names
+that menu's document, never the app's whole digest, so such a menu's
+response is found and stays current until the app changes.
 Preview runs a Search on the app as the builder has it, saved or not;
 a form opens on that response, and a submission reads it, only where the
 saved app is that document. The session holds the document each kept

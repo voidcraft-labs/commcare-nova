@@ -110,17 +110,19 @@ function answersFitSearch(
 
 /**
  * The standing searches whose kept response was kept for a document other
- * than `document` (the digest of `doc`): each one the edited app's Search
- * can take (`run`), and each one it cannot (`changed`: its menu no longer has
- * a Search its forms read, its answers name a field that Search no longer
- * has, or its device values were worked out from anything `doc` and the
- * worker's `session` now give otherwise). A search already refused for
- * `document` is in neither.
+ * than the one their menu's Search now runs on (`documentOf`, the digest of
+ * `workerModule.ts::searchResultsDocument` for `doc` and the menu): each one
+ * the edited app's Search can take (`run`), and each one it cannot
+ * (`changed`: its menu no longer has a Search its forms read, its answers
+ * name a field that Search no longer has, or its device values were worked
+ * out from anything `doc` and the worker's `session` now give otherwise). A
+ * search already refused for its document, or whose document is not worked
+ * out yet, is in neither.
  */
 export function standingSearchesToRunAgain(
 	doc: BlueprintDoc,
 	searches: Readonly<Record<string, PreviewSearchState | undefined>>,
-	document: string,
+	documentOf: (moduleUuid: string) => string | undefined,
 	session: PreviewSearchSessionValues,
 ): {
 	readonly run: readonly StandingSearchToRunAgain[];
@@ -129,7 +131,9 @@ export function standingSearchesToRunAgain(
 	const run: StandingSearchToRunAgain[] = [];
 	const changed: StandingSearchToRunAgain[] = [];
 	for (const [moduleUuid, search] of Object.entries(searches)) {
+		const document = documentOf(moduleUuid);
 		if (
+			document === undefined ||
 			standingSearchResponseStatus(search, document, true).kind !==
 				"running-again" ||
 			search?.kind !== "completed"

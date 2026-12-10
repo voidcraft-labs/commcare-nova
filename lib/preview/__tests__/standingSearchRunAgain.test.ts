@@ -7,6 +7,7 @@
 // (`hooks/useSearchResultsSnapshot.ts`) act on exactly these.
 
 import { describe, expect, it } from "vitest";
+import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	HOST_MODULE,
 	noMatchesDoc,
@@ -24,6 +25,7 @@ import {
 } from "@/lib/session/previewSearchState";
 import type { PreviewSearchState } from "@/lib/session/types";
 import { caseListRegistrationAdmission } from "../caseListRegistration";
+import { blueprintRevisionDigest } from "../engine/caseDataBindingClient";
 import {
 	SEARCH_RAN_ON_EARLIER_APP,
 	STANDING_SEARCH_CHANGED,
@@ -37,6 +39,7 @@ import {
 	standingSearchesToRunAgain,
 	standingSearchResponseStatus,
 } from "../standingSearchRunAgain";
+import { searchResultsDocument, workerListDocument } from "../workerModule";
 
 type Completed = Extract<PreviewSearchState, { kind: "completed" }>;
 
@@ -185,7 +188,7 @@ describe("an Android companion reads the response its Search kept", () => {
 			standingSearchesToRunAgain(
 				before,
 				{ [HOST_MODULE]: detailOnly },
-				"doc-after",
+				() => "doc-after",
 				worker,
 			),
 		).toEqual({ run: [], changed: [] });
@@ -228,7 +231,7 @@ describe("after an edit, the standing Search runs again", () => {
 			standingSearchesToRunAgain(
 				doc,
 				{ [HOST_MODULE]: { ...empty, automatic: true } },
-				"doc-after",
+				() => "doc-after",
 				worker,
 			),
 		).toEqual({
@@ -249,7 +252,7 @@ describe("after an edit, the standing Search runs again", () => {
 			standingSearchesToRunAgain(
 				doc,
 				{ [HOST_MODULE]: empty },
-				"doc-before",
+				() => "doc-before",
 				worker,
 			),
 		).toEqual({ run: [], changed: [] });
@@ -270,7 +273,7 @@ describe("after an edit, the standing Search runs again", () => {
 			standingSearchesToRunAgain(
 				doc,
 				{ [HOST_MODULE]: rerun },
-				"doc-after",
+				() => "doc-after",
 				worker,
 			).run,
 		).toEqual([
@@ -310,7 +313,7 @@ describe("after an edit, the standing Search runs again", () => {
 			standingSearchesToRunAgain(
 				edited,
 				{ [HOST_MODULE]: empty },
-				"doc-after",
+				() => "doc-after",
 				worker,
 			),
 		).toMatchObject({ run: [], changed: [{ submission: "maya" }] });
@@ -324,7 +327,7 @@ describe("after an edit, the standing Search runs again", () => {
 			standingSearchesToRunAgain(
 				unread,
 				{ [HOST_MODULE]: empty },
-				"doc-after",
+				() => "doc-after",
 				worker,
 			),
 		).toMatchObject({ run: [], changed: [{ submission: "maya" }] });
@@ -339,7 +342,7 @@ describe("after an edit, the standing Search runs again", () => {
 						answers: { "patient_name:blank": "true" },
 					},
 				},
-				"doc-after",
+				() => "doc-after",
 				worker,
 			).changed,
 		).toEqual([]);
@@ -386,7 +389,7 @@ describe("after an edit, the standing Search runs again", () => {
 			standingSearchesToRunAgain(
 				renamed,
 				{ [HOST_MODULE]: searched },
-				"doc-after",
+				() => "doc-after",
 				worker,
 			),
 		).toMatchObject({ run: [{ submission: "maya" }], changed: [] });
@@ -395,7 +398,7 @@ describe("after an edit, the standing Search runs again", () => {
 			standingSearchesToRunAgain(
 				reading("district"),
 				{ [HOST_MODULE]: searched },
-				"doc-after",
+				() => "doc-after",
 				worker,
 			),
 		).toMatchObject({ run: [], changed: [{ submission: "maya" }] });
@@ -405,7 +408,7 @@ describe("after an edit, the standing Search runs again", () => {
 			standingSearchesToRunAgain(
 				renamed,
 				{ [HOST_MODULE]: searched },
-				"doc-after",
+				() => "doc-after",
 				{ ...worker, user: { clinic: "South" } },
 			),
 		).toMatchObject({ run: [], changed: [{ submission: "maya" }] });
@@ -421,7 +424,7 @@ describe("after an edit, the standing Search runs again", () => {
 			standingSearchesToRunAgain(
 				reading("district"),
 				{ [HOST_MODULE]: past },
-				"doc-after",
+				() => "doc-after",
 				worker,
 			),
 		).toMatchObject({
@@ -434,7 +437,7 @@ describe("after an edit, the standing Search runs again", () => {
 			standingSearchesToRunAgain(
 				renamed,
 				{ [HOST_MODULE]: { ...searched, deviceValues: { value } as never } },
-				"doc-after",
+				() => "doc-after",
 				worker,
 			),
 		).toMatchObject({ run: [], changed: [{ submission: "maya" }] });
@@ -657,7 +660,7 @@ describe("after an edit, the standing Search runs again", () => {
 			standingSearchesToRunAgain(
 				doc,
 				{ [HOST_MODULE]: refused },
-				"doc-after",
+				() => "doc-after",
 				worker,
 			),
 		).toEqual({ run: [], changed: [] });
@@ -665,9 +668,83 @@ describe("after an edit, the standing Search runs again", () => {
 			standingSearchesToRunAgain(
 				doc,
 				{ [HOST_MODULE]: refused },
-				"doc-next",
+				() => "doc-next",
 				worker,
 			).run,
 		).toHaveLength(1);
+	});
+});
+
+describe("a menu listing another menu's forms keeps its Search on its own document", () => {
+	const LISTING = testUuid("standing-search-listing-menu");
+	/** Menu "Listing" lists the patient menu's forms and has its own Search. */
+	function listingDoc(): BlueprintDoc {
+		const doc = noMatchesDoc();
+		const host = doc.modules[HOST_MODULE];
+		const { caseType: _type, ...listed } = host;
+		return {
+			...doc,
+			modules: {
+				...doc.modules,
+				[LISTING]: {
+					...listed,
+					uuid: LISTING,
+					name: "Listing",
+					formsFromMenu: { menuUuid: HOST_MODULE },
+					...(host.caseListConfig && {
+						caseListConfig: { ...host.caseListConfig, selection: undefined },
+					}),
+				},
+			},
+			moduleOrder: [...doc.moduleOrder, LISTING],
+		};
+	}
+
+	it("reads the listed menu's case type on the document its Results list sends", async () => {
+		const doc = listingDoc();
+		const read = searchResultsDocument(doc, LISTING);
+		expect(read.menu?.caseType).toBe("patient");
+		expect(read.menu?.caseSearchConfig).toEqual(
+			doc.modules[LISTING].caseSearchConfig,
+		);
+		// The Results list sends `workerListDocument` for its Search, and its
+		// response is kept for that document's digest.
+		expect(await blueprintRevisionDigest(read.doc)).toBe(
+			await blueprintRevisionDigest(workerListDocument(doc, LISTING)),
+		);
+		expect(await blueprintRevisionDigest(read.doc)).not.toBe(
+			await blueprintRevisionDigest(doc),
+		);
+		// One object per document and menu; any other menu reads the document.
+		expect(searchResultsDocument(doc, LISTING)).toBe(read);
+		expect(searchResultsDocument(doc, HOST_MODULE).doc).toBe(doc);
+	});
+
+	it("runs nothing again while the listing menu's response was kept for its document", async () => {
+		const doc = listingDoc();
+		const listed = await blueprintRevisionDigest(
+			searchResultsDocument(doc, LISTING).doc,
+		);
+		const kept: Completed = { ...empty, resultDocument: listed };
+		expect(standingSearchResponseStatus(kept, listed, true)).toEqual({
+			kind: "current",
+		});
+		// Compared with the builder's whole document, the response would
+		// never be current, and the form would wait on a run forever.
+		expect(
+			standingSearchResponseStatus(
+				kept,
+				await blueprintRevisionDigest(doc),
+				true,
+			),
+		).toEqual({ kind: "running-again" });
+		expect(
+			standingSearchesToRunAgain(
+				doc,
+				{ [LISTING]: kept },
+				(menu) => (menu === LISTING ? listed : undefined),
+				worker,
+			),
+		).toEqual({ run: [], changed: [] });
 	});
 });

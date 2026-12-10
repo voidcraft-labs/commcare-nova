@@ -55,6 +55,7 @@ import {
 	type StandingSearchResponseStatus,
 	standingSearchResponseStatus,
 } from "../standingSearchRunAgain";
+import { searchResultsDocument } from "../workerModule";
 import { useDocumentDigest } from "./useDocumentDigest";
 import { useRegistrationReturnSearch } from "./useRegistrationReturnSearch";
 import {
@@ -297,7 +298,13 @@ export function useSearchResultsSnapshot(args: {
 		!completed.rerunPastList &&
 		completed.registeredCaseId === undefined &&
 		completed.resultReceipt !== undefined;
-	const document = useDocumentDigest(readsKeptResponse ? args.doc : undefined);
+	/* The document the menu's Search ran on, which its kept response names
+	 * (`workerModule.ts::searchResultsDocument`). */
+	const document = useDocumentDigest(
+		readsKeptResponse && args.moduleUuid !== undefined
+			? searchResultsDocument(args.doc, args.moduleUuid).doc
+			: undefined,
+	);
 	const responseStatus: StandingSearchResponseStatus | { kind: "waiting" } =
 		!readsKeptResponse
 			? { kind: "current" }
@@ -343,19 +350,14 @@ export function useSearchResultsSnapshot(args: {
 		if (key === undefined) return;
 		let current = true;
 		const input = latest.current;
-		const mod =
-			input.moduleUuid === undefined
-				? undefined
-				: input.doc.modules[input.moduleUuid];
+		if (input.appId === undefined || input.moduleUuid === undefined) return;
+		/* The document the menu's Results list ran its Search on: a menu
+		 * listing another menu's forms reads that menu's case type there. */
+		const listed = searchResultsDocument(input.doc, input.moduleUuid);
+		const mod = listed.menu;
 		const search =
 			input.searchState?.kind === "completed" ? input.searchState : undefined;
-		if (
-			input.appId === undefined ||
-			input.moduleUuid === undefined ||
-			mod?.caseType === undefined ||
-			search === undefined
-		)
-			return;
+		if (mod?.caseType === undefined || search === undefined) return;
 		const restarted = latestRestart.current;
 		const returned =
 			restarted.kind === "ready" && search.searchesFromStart
@@ -367,7 +369,7 @@ export function useSearchResultsSnapshot(args: {
 			caseType: mod.caseType,
 			moduleUuid: input.moduleUuid,
 			formUuid: input.formUuid,
-			blueprint: toRscSerializableDoc(input.doc),
+			blueprint: toRscSerializableDoc(listed.doc),
 			caseListConfig: mod.caseListConfig,
 			excludedOwnerIdsExpression: mod.caseSearchConfig?.excludedOwnerIds,
 			/* After the case list registration form registers a case, the search is that

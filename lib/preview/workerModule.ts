@@ -398,6 +398,43 @@ export function workerListDocument(
 	};
 }
 
+const searchResultsDocuments = new WeakMap<
+	BlueprintDoc,
+	Map<Uuid, SearchResultsDocument>
+>();
+
+/** The document a menu's Search runs on and its response is kept for, and
+ * the menu as it reads there. */
+export interface SearchResultsDocument {
+	readonly doc: BlueprintDoc;
+	readonly menu: Module | undefined;
+}
+
+/** The document a menu's Search results are read under, and the menu as it
+ * reads there: the document its Results list sends (`workerListDocument`).
+ * A menu listing another menu's forms reads that menu's case type and
+ * selection, and a kept response is found under the document the list ran
+ * its Search on, so a response's document is compared with this one's
+ * digest. Any other menu reads the document as it is. One object per
+ * document and menu, so its digest is worked out once. */
+export function searchResultsDocument(
+	doc: BlueprintDoc,
+	moduleUuid: Uuid,
+): SearchResultsDocument {
+	let byMenu = searchResultsDocuments.get(doc);
+	if (byMenu === undefined) {
+		byMenu = new Map();
+		searchResultsDocuments.set(doc, byMenu);
+	}
+	let read = byMenu.get(moduleUuid);
+	if (read === undefined) {
+		const listed = workerListDocument(doc, moduleUuid);
+		read = { doc: listed, menu: listed.modules[moduleUuid] };
+		byMenu.set(moduleUuid, read);
+	}
+	return read;
+}
+
 /** A Basic shared entry's selection still uses the source menu's population
  * and cardinality, even when another menu supplies its screen. */
 export function menuWithWorkerSelection(menu?: Module, selected?: Module) {
