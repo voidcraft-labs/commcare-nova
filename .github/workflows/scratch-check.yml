@@ -150,7 +150,7 @@ jobs:
           while IFS= read -r line || [ -n "$line" ]; do
             case "$line" in ''|'#'*) continue ;; esac
             echo "::group::vitest run $line"
-            if ! eval "node_modules/.bin/vitest run --maxWorkers=2 $line"; then
+            if ! eval "node_modules/.bin/vitest run --maxWorkers=2 $line" < /dev/null; then
               failed=1
               echo "::error::Failed: vitest run $line"
             fi
@@ -261,7 +261,7 @@ jobs:
             reuse=0
             if [ -f .next/standalone/server.js ]; then reuse=1; fi
             echo "::group::npm run test:smoke -- $line"
-            if ! eval "SMOKE_REUSE_BUILD=$reuse npm run test:smoke -- $line --fail-on-flaky-tests"; then
+            if ! eval "SMOKE_REUSE_BUILD=$reuse npm run test:smoke -- $line --fail-on-flaky-tests" < /dev/null; then
               failed=1
               echo "::error::Failed: npm run test:smoke -- $line"
             fi
