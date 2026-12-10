@@ -758,6 +758,33 @@ export class PostgresCaseStore implements CaseStore {
 		).execute(body);
 	}
 
+	/** A read that remembers the device's restore order writes it in its own
+	 * repeatable-read transaction (`deviceRestoreOrder.ts`). Another request of
+	 * the same device that changed the order after this read's snapshot fails
+	 * the write with a serialization failure, and the whole read runs again.
+	 * Inside a caller's transaction the caller owns the retry. */
+	private async rereadOnRestoreOrderChange<T>(
+		read: () => Promise<T>,
+		alsoRetry?: (error: unknown) => boolean,
+	): Promise<T> {
+		for (let attempt = 0; ; attempt++) {
+			try {
+				return await read();
+			} catch (error) {
+				if (
+					this.db.isTransaction ||
+					attempt === 3 ||
+					!(
+						(this.deviceRestoreKey !== undefined &&
+							(error as { code?: string } | null)?.code === "40001") ||
+						alsoRetry?.(error)
+					)
+				)
+					throw error;
+			}
+		}
+	}
+
 	/** Hold the live app's placement stable for one actor-free schema write. */
 	private async authorizeSchemaMutation(
 		trx: Transaction<Database>,
@@ -1488,23 +1515,13 @@ export class PostgresCaseStore implements CaseStore {
 			if (transaction !== undefined) return readRows(transaction);
 			// A case row and the declaration that formats its numbers must
 			// describe the same committed schema, including during retypes.
-			for (let attempt = 0; ; attempt++) {
-				try {
-					return await (rememberDatum ||
-					args.reading.columns === "casedb" ||
-					args.restoreScope?.readOnlyWorkerProfile !== undefined
-						? this.dataTransaction(readRows, true)
-						: readRows(this.db));
-				} catch (error) {
-					if (
-						!rememberDatum ||
-						this.db.isTransaction ||
-						attempt === 3 ||
-						(error as { code?: string } | null)?.code !== "40001"
-					)
-						throw error;
-				}
-			}
+			return this.rereadOnRestoreOrderChange(() =>
+				rememberDatum ||
+				args.reading.columns === "casedb" ||
+				args.restoreScope?.readOnlyWorkerProfile !== undefined
+					? this.dataTransaction(readRows, true)
+					: readRows(this.db),
+			);
 		}
 		const resolve = async (tx: Transaction<Database>) => {
 			const ids = await this.resolveServerSearchIds(
@@ -2201,60 +2218,62 @@ export class PostgresCaseStore implements CaseStore {
 	) {
 		if (values.size === 0 || recordKey === undefined)
 			return { rows: [], totalCount: 0, offset: 0 };
-		return this.dataTransaction(
-			async (tx) =>
-				this.withCaseSelect(
-					args,
-					async (built) => {
-						const key =
-							recordKey.kind === "record-id"
-								? sql<string>`${recordKey.prefix ?? ""}::text || c.case_id || ${recordKey.suffix ?? ""}::text`
-								: compileDeviceTextExpression(
-										recordKey.expression,
-										built.exprCtx,
-									);
-						const keys = [...values.keys()];
-						const ordinal = sql`array_position(${keys}::text[], ${key})`;
-						const retained = built.qb.where(
-							sql<boolean>`${key} = any(${keys}::text[])`,
-						);
-						const counted = await retained
-							.clearSelect()
-							.clearOrderBy()
-							.select((eb) => eb.fn.countAll<string>().as("total"))
-							.executeTakeFirst();
-						const totalCount = Number(counted?.total ?? 0);
-						if (!totalCount) return { rows: [], totalCount, offset: 0 };
-						const offset =
-							args.limit === undefined
-								? (args.offset ?? 0)
-								: Math.min(
-										args.offset ?? 0,
-										Math.floor((totalCount - 1) / args.limit) * args.limit,
-									);
-						const alias = "__nova_calc__android_callout_strength";
-						const strengths = JSON.stringify(Object.fromEntries(values));
-						const strength = sql<string>`${strengths}::jsonb ->> (${key})`.as(
-							alias,
-						);
-						const rows = await this.readCasePage(
-							{ ...args, offset },
-							{
-								...built,
-								leadingOrder: ordinal,
-								qb: retained.clearOrderBy().select(strength),
-								display: [...built.display, strength],
-								calcAliases: [
-									...built.calcAliases,
-									{ alias, uuid: ANDROID_CALLOUT_STRENGTH },
-								],
-							},
-						);
-						return { rows, totalCount, offset };
-					},
-					tx,
-				),
-			true,
+		return this.rereadOnRestoreOrderChange(() =>
+			this.dataTransaction(
+				async (tx) =>
+					this.withCaseSelect(
+						args,
+						async (built) => {
+							const key =
+								recordKey.kind === "record-id"
+									? sql<string>`${recordKey.prefix ?? ""}::text || c.case_id || ${recordKey.suffix ?? ""}::text`
+									: compileDeviceTextExpression(
+											recordKey.expression,
+											built.exprCtx,
+										);
+							const keys = [...values.keys()];
+							const ordinal = sql`array_position(${keys}::text[], ${key})`;
+							const retained = built.qb.where(
+								sql<boolean>`${key} = any(${keys}::text[])`,
+							);
+							const counted = await retained
+								.clearSelect()
+								.clearOrderBy()
+								.select((eb) => eb.fn.countAll<string>().as("total"))
+								.executeTakeFirst();
+							const totalCount = Number(counted?.total ?? 0);
+							if (!totalCount) return { rows: [], totalCount, offset: 0 };
+							const offset =
+								args.limit === undefined
+									? (args.offset ?? 0)
+									: Math.min(
+											args.offset ?? 0,
+											Math.floor((totalCount - 1) / args.limit) * args.limit,
+										);
+							const alias = "__nova_calc__android_callout_strength";
+							const strengths = JSON.stringify(Object.fromEntries(values));
+							const strength = sql<string>`${strengths}::jsonb ->> (${key})`.as(
+								alias,
+							);
+							const rows = await this.readCasePage(
+								{ ...args, offset },
+								{
+									...built,
+									leadingOrder: ordinal,
+									qb: retained.clearOrderBy().select(strength),
+									display: [...built.display, strength],
+									calcAliases: [
+										...built.calcAliases,
+										{ alias, uuid: ANDROID_CALLOUT_STRENGTH },
+									],
+								},
+							);
+							return { rows, totalCount, offset };
+						},
+						tx,
+					),
+				true,
+			),
 		);
 	}
 
@@ -2375,26 +2394,21 @@ export class PostgresCaseStore implements CaseStore {
 					tx,
 				);
 			}, true);
-		try {
-			return await read();
-		} catch (error) {
-			if (
-				!snapshotOf ||
-				this.db.isTransaction ||
-				typeof error !== "object" ||
-				error === null ||
-				!("code" in error) ||
-				(error.code !== "40001" &&
-					(error.code !== "23505" ||
-						!("constraint" in error) ||
-						error.constraint !==
-							"preview_case_selections_one_snapshot_per_edit"))
-			)
-				throw error;
-			// A concurrent Continue can create the same snapshot after this
-			// transaction's view was taken. Re-read the draft and live list.
-			return read();
-		}
+		// A concurrent Continue can create the same snapshot after this
+		// transaction's view was taken. Re-read the draft and live list.
+		return this.rereadOnRestoreOrderChange(
+			read,
+			(error) =>
+				snapshotOf !== undefined &&
+				typeof error === "object" &&
+				error !== null &&
+				"code" in error &&
+				(error.code === "40001" ||
+					(error.code === "23505" &&
+						"constraint" in error &&
+						error.constraint ===
+							"preview_case_selections_one_snapshot_per_edit")),
+		);
 	}
 
 	async queryAutomaticSelection(
@@ -2772,19 +2786,7 @@ export class PostgresCaseStore implements CaseStore {
 					...(rows.length > 0 && { legacyTimeTagsKnown: true }),
 				};
 			}, true);
-		for (let attempt = 0; ; attempt++) {
-			try {
-				return await read();
-			} catch (error) {
-				if (
-					this.deviceRestoreKey === undefined ||
-					this.db.isTransaction ||
-					attempt === 3 ||
-					(error as { code?: string } | null)?.code !== "40001"
-				)
-					throw error;
-			}
-		}
+		return this.rereadOnRestoreOrderChange(read);
 	}
 
 	async readCaseDatabasePatch(args: {
