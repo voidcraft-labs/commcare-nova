@@ -682,6 +682,17 @@ function comparisonCaseValue(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
+	// A predicate that compares one operand in several arms (`in`'s items)
+	// reads it here, not through `compileExpression`: share it the same way.
+	const sharing = sharingScope(ctx.sharedOperands, expr);
+	if (sharing !== undefined)
+		return sharedOperandRead(
+			sharing,
+			expr,
+			[ctx.anchorAlias, ctx.relationPathDepth ?? 0, ctx.lookupRowScope],
+			(enclosing) =>
+				comparisonCaseValue(expr, { ...ctx, sharedOperands: enclosing }),
+		);
 	const selected = compileCaseValueBranches(expr, ctx, comparisonCaseValue);
 	if (selected !== undefined) return selected;
 	const leaf = storedCaseCopyLeaf(expr, ctx);

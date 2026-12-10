@@ -1,0 +1,202 @@
+// lib/case-store/postgres/__tests__/sortAfterFilters.postgres.test.ts
+//
+// A list's sort value is computed only for the rows the list holds: after the
+// hold, the restore and the authored filter have removed theirs. A value that
+// fails for a row the list never shows (here, a division by zero) cannot fail
+// the read, whatever order the planner joins in, and a sort key that reads no
+// row is never computed for an empty list.
+
+import type { Kysely } from "kysely";
+import { beforeEach, describe, expect, it } from "vitest";
+import type { CaseType } from "@/lib/domain";
+import {
+	arith,
+	double,
+	literal,
+	prop,
+	term,
+	today,
+} from "@/lib/domain/expression/builders";
+import { CASEDB_READING } from "@/lib/domain/expression/temporalType";
+import type { Expression } from "@/lib/domain/expression/types";
+import { proseText } from "@/lib/domain/prose";
+import { HeuristicCaseGenerator } from "../../sample/heuristic";
+import { setupPerTestDatabase } from "../../sql/__tests__/perTestDatabase";
+import type { Database } from "../../sql/database";
+import type { SortKey } from "../../store";
+import { PostgresCaseStore } from "../store";
+
+const h = setupPerTestDatabase({
+	schema: "migrated",
+	databaseNamePrefix: "sort_after_filters_",
+});
+
+const APP_ID = "sort-after-filters-app";
+const PROJECT_ID = "sort-after-filters-project";
+const WORKER = "worker-a";
+const OTHER = "worker-b";
+const RESTORE = { ownerIds: [WORKER] } as const;
+
+const schemas = new Map<string, CaseType>([
+	[
+		"household",
+		{
+			name: "household",
+			properties: [
+				{ name: "size", label: proseText("Size"), data_type: "int" },
+			],
+		},
+	],
+]);
+
+beforeEach(async () => {
+	await h.pool.query(
+		`INSERT INTO apps (id, owner, project_id, app_name, app_name_lower)
+		 VALUES ($1, 'member', $2, 'Sorted', 'sorted')`,
+		[APP_ID, PROJECT_ID],
+	);
+});
+
+function store() {
+	return new PostgresCaseStore({
+		projectId: PROJECT_ID,
+		actorUserId: "member",
+		ownerId: WORKER,
+		db: h.db as unknown as Kysely<Database>,
+		sampleGenerator: new HeuristicCaseGenerator(),
+	});
+}
+
+async function addHousehold(
+	id: string,
+	owner: string,
+	size: string,
+	tenant: { appId: string; projectId: string } = {
+		appId: APP_ID,
+		projectId: PROJECT_ID,
+	},
+): Promise<void> {
+	await h.pool.query(
+		`INSERT INTO cases
+		 (case_id, app_id, project_id, owner_id, case_type, case_name, status, properties)
+		 VALUES ($1, $2, $3, $4, 'household', $1, 'open', $5::jsonb)`,
+		[id, tenant.appId, tenant.projectId, owner, JSON.stringify({ size })],
+	);
+}
+
+async function park(id: string): Promise<void> {
+	await h.pool.query(
+		`INSERT INTO parked_case_values
+		 (app_id, case_id, case_type, property, original_value, reason, from_type, to_type)
+		 VALUES ($1, $2, 'household', 'size', '"big"', 'retype', 'text', 'integer')`,
+		[APP_ID, id],
+	);
+}
+
+/** Other tenants' households, analysed, so the planner estimates many rows. */
+async function crowd(): Promise<void> {
+	await h.pool.query(
+		`INSERT INTO apps (id, owner, project_id, app_name, app_name_lower)
+		 VALUES ('crowd-app', 'member', 'crowd-project', 'Crowd', 'crowd')`,
+	);
+	for (let index = 0; index < 200; index++)
+		await addHousehold(`crowd-${index}`, WORKER, "0", {
+			appId: "crowd-app",
+			projectId: "crowd-project",
+		});
+	await h.pool.query("ANALYZE cases");
+	await h.pool.query("ANALYZE parked_case_values");
+}
+
+/** `1 div <value>`: a division by zero for a row whose value is 0. */
+function reciprocalSort(divisor: Expression): SortKey[] {
+	return [
+		{
+			kind: "expression",
+			expression: arith("div", term(literal(1)), divisor),
+			comparator: "decimal",
+			direction: "asc",
+			blanks: "last",
+		},
+	];
+}
+
+const BY_SIZE = reciprocalSort(term(prop("household", "size")));
+/** Reads no row: today's day number less itself, which is zero every
+ *  time it runs. `today()` is STABLE, so Postgres cannot fold the division
+ *  while it plans; it fails only where it runs. */
+const BY_NO_ROW = reciprocalSort(arith("-", double(today()), double(today())));
+
+const list = {
+	reading: CASEDB_READING,
+	appId: APP_ID,
+	caseType: "household",
+	caseTypeSchemas: schemas,
+	restoreScope: RESTORE,
+} as const;
+
+/** The three reads a list's sort reaches: a page, the grouped page and a
+ *  detail read of named cases. */
+async function reads(sort: SortKey[], caseIds: readonly string[]) {
+	const records = store();
+	const page = await records.query({ ...list, sort, limit: 10 });
+	const grouped = await records.queryGrouped({
+		...list,
+		sort,
+		indexIdentifier: "parent",
+		groupOffset: 0,
+		groupLimit: 10,
+	});
+	const detail = await records.query({ ...list, sort, caseIds });
+	return {
+		page: page.map((row) => row.case_id),
+		grouped: grouped.groups.flatMap((group) =>
+			group.rows.map((row) => row.case_id),
+		),
+		detail: detail.map((row) => row.case_id),
+	};
+}
+
+describe("a sort value is computed only for the rows a list holds", () => {
+	beforeEach(async () => {
+		await addHousehold("halves", WORKER, "2");
+		await addHousehold("quarters", WORKER, "4");
+		await crowd();
+	});
+
+	it("leaves out a held case whose value fails", async () => {
+		await addHousehold("held", WORKER, "0");
+		await park("held");
+		await h.pool.query("ANALYZE cases");
+		const shown = ["quarters", "halves"];
+		await expect(
+			reads(BY_SIZE, ["held", "halves", "quarters"]),
+		).resolves.toEqual({ page: shown, grouped: shown, detail: shown });
+	});
+
+	it("leaves out a case the restore does not hold whose value fails", async () => {
+		await addHousehold("elsewhere", OTHER, "0");
+		await h.pool.query("ANALYZE cases");
+		const shown = ["quarters", "halves"];
+		await expect(
+			reads(BY_SIZE, ["elsewhere", "halves", "quarters"]),
+		).resolves.toEqual({ page: shown, grouped: shown, detail: shown });
+	});
+
+	it("computes no row-independent value for a list that holds no case", async () => {
+		await park("halves");
+		await park("quarters");
+		await addHousehold("elsewhere", OTHER, "1");
+		await h.pool.query("ANALYZE cases");
+		await expect(
+			reads(BY_NO_ROW, ["halves", "quarters", "elsewhere"]),
+		).resolves.toEqual({ page: [], grouped: [], detail: [] });
+	});
+
+	it("computes the value for every case the list shows, so a shown zero fails", async () => {
+		await addHousehold("zero", WORKER, "0");
+		await expect(
+			store().query({ ...list, sort: BY_SIZE, limit: 10 }),
+		).rejects.toThrow(/division by zero/);
+	});
+});

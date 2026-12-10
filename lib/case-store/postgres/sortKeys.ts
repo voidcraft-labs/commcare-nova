@@ -1,12 +1,12 @@
 // lib/case-store/postgres/sortKeys.ts
 //
-// A case list's sort keys as `ORDER BY` terms. Each key's value is projected
-// once per row, in a lateral one-row subquery the read joins, and every term
-// of the key reads that projection.
+// A case list's sort keys as `ORDER BY` terms. Each key's value is a hidden
+// column of the fully filtered read, computed once per row the list holds;
+// a query around that read orders and pages by terms that read the columns.
 
 import {
 	type AliasableExpression,
-	type AliasedExpression,
+	type AliasedRawBuilder,
 	type RawBuilder,
 	sql,
 } from "kysely";
@@ -93,10 +93,10 @@ function compileCaseMapping(
  *      `integer` whether the untruncated number is at least zero, which puts
  *      `-0.5` before `0` ascending as Core's negative zero sorts.
  *
- * Every term but the blanks term takes the key's direction. The terms read
- * the value from `alias`, a lateral one-row projection the caller joins
- * (`sortedBy`), so each row computes it once for all of them; a column is
- * read in place.
+ * Every term but the blanks term takes the key's direction. The value is
+ * the hidden column `alias` of the filtered read (`sortedBy`), so each row
+ * the list holds computes it once for all of the terms, which read it from
+ * the query around that read.
  */
 function compileSortKey(
 	key: SortKey,
@@ -104,14 +104,9 @@ function compileSortKey(
 	caseType: string,
 	alias: string,
 ): {
-	/** The projection to join, absent where the value is a column. */
-	readonly projection:
-		| AliasedExpression<{ value: unknown }, string>
-		| undefined;
-	readonly terms: {
-		readonly expression: RawBuilder<unknown>;
-		readonly direction: "asc" | "desc";
-	}[];
+	/** The value, as a column of the filtered read. */
+	readonly column: AliasedRawBuilder<unknown, string>;
+	readonly terms: SortTerm[];
 } {
 	const context = key.showOwner
 		? { ...exprCtx, showColumnOwnerName: true }
@@ -138,14 +133,8 @@ function compileSortKey(
 		key.kind === "distance"
 			? compileCaseDistance(rawValue, exprCtx.bindings.viewerLocation)
 			: rawValue;
-	const projection =
-		computed.toOperationNode().kind === "ReferenceNode"
-			? undefined
-			: exprCtx.db
-					.selectNoFrom(sql`(${computed})`.as("value"))
-					.offset(sql.lit(0))
-					.as(alias);
-	const value = projection === undefined ? computed : sql.ref(`${alias}.value`);
+	const column = sql<unknown>`(${computed})`.as(alias);
+	const value = sortedColumn(alias);
 	const blanks = {
 		expression: sql<unknown>`((${value}) is null or (${value})::text = '')`,
 		direction: key.blanks === "first" ? ("desc" as const) : ("asc" as const),
@@ -156,7 +145,7 @@ function compileSortKey(
 			: "text";
 	if (comparator === "text") {
 		return {
-			projection,
+			column,
 			terms: [
 				blanks,
 				{
@@ -167,7 +156,7 @@ function compileSortKey(
 		};
 	}
 	return {
-		projection,
+		column,
 		terms: [
 			blanks,
 			...coreSortNumber(value, comparator, exprCtx.bindings.viewerTimeZone).map(
@@ -177,46 +166,71 @@ function compileSortKey(
 	};
 }
 
+/** One `ORDER BY` term over the sorted rows, with its direction. */
+export interface SortTerm {
+	readonly expression: RawBuilder<unknown>;
+	readonly direction: "asc" | "desc";
+}
+
 /**
- * `query` joined to each sort key's value projection, and the `ORDER BY`
- * terms that read them, in order.
+ * A list's order, in two halves. `columns` are hidden columns the caller
+ * selects on its fully filtered read: each sort key's value, and `leading`
+ * where a datum's own order comes ahead of the sort. Postgres computes a
+ * select-list column only for a row every join and filter kept, so a value
+ * is never computed for a held case, a case the restore leaves out, or a
+ * list that holds no case. The caller selects from that read under
+ * `SORTED_ROWS` with `OFFSET 0` on it, which keeps Postgres from merging the
+ * two levels, and orders by `terms`, which read the columns there; each
+ * value is computed once for all of its key's terms. `aliases` names the
+ * columns, for the caller to strip from each row.
  */
-export function sortedBy<Query>(
-	query: Query,
+export function sortedBy(
 	sort: readonly SortKey[],
 	exprCtx: ExpressionCompileContext,
 	caseType: string,
+	leading?: AliasableExpression<unknown>,
 ): {
-	readonly query: Query;
-	readonly terms: {
-		readonly expression: RawBuilder<unknown>;
-		readonly direction: "asc" | "desc";
-	}[];
+	readonly columns: AliasedRawBuilder<unknown, string>[];
+	readonly terms: SortTerm[];
+	readonly aliases: string[];
 } {
-	let joined = query;
-	const terms = sort.flatMap((key, index) => {
+	const columns: AliasedRawBuilder<unknown, string>[] = [];
+	const terms: SortTerm[] = [];
+	if (leading !== undefined) {
+		columns.push(sql<unknown>`(${leading})`.as(LEADING_ORDER_ALIAS));
+		terms.push({
+			expression: sortedColumn(LEADING_ORDER_ALIAS),
+			direction: "asc",
+		});
+	}
+	sort.forEach((key, index) => {
 		const compiled = compileSortKey(
 			key,
 			exprCtx,
 			caseType,
 			`${SORT_VALUE_ALIAS}_${index}`,
 		);
-		if (compiled.projection !== undefined)
-			joined = (joined as SortableCaseQuery).crossJoinLateral(
-				compiled.projection,
-			) as Query;
-		return compiled.terms;
+		columns.push(compiled.column);
+		terms.push(...compiled.terms);
 	});
-	return { query: joined, terms };
+	return {
+		columns,
+		terms,
+		aliases: [
+			...(leading === undefined ? [] : [LEADING_ORDER_ALIAS]),
+			...sort.map((_, index) => `${SORT_VALUE_ALIAS}_${index}`),
+		],
+	};
 }
 
-/** The one method `sortedBy` needs of a case query; the join adds no
- *  column the query selects, so the query keeps its own type. */
-interface SortableCaseQuery {
-	crossJoinLateral(
-		table: AliasedExpression<{ value: unknown }, string>,
-	): unknown;
+/** The filtered read, as the query that orders it selects from it. */
+export const SORTED_ROWS = "__nova_sorted_rows";
+
+function sortedColumn(alias: string): RawBuilder<unknown> {
+	return sql.ref(`${SORTED_ROWS}.${alias}`);
 }
 
-/** A sort key's value projection: private to the read, like the window columns. */
+/** A sort key's value column: private to the read, like the window columns. */
 const SORT_VALUE_ALIAS = "__nova_sort_value";
+/** The order a datum gives its rows ahead of the sort. */
+const LEADING_ORDER_ALIAS = "__nova_leading_order";

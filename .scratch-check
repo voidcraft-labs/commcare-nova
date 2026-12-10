@@ -1,36 +1,7 @@
 # One line of `vitest run` arguments per selection. Removed before the PR heads.
 lib/preview/app-tests/__tests__/registrationReturnSearch.postgres.test.ts --reporter=verbose
 lib/case-store/sql/__tests__/operandBinding.test.ts
-lib/collab/__tests__/ReconcilerProvider.test.ts
-lib/collab/__tests__/reconciler.test.ts
-lib/collab
-lib/doc/hooks/__tests__/useAutoSave.runtime.test.tsx
-lib/preview/app-tests/__tests__/platformSessions.postgres.test.ts
-lib/preview/app-tests
-lib/preview/engine/__tests__/searchResultReceipt.postgres.test.ts -t "keeps no Search run again"
-lib/preview/__tests__/standingSearchRunAgain.test.ts
-lib/case-store/postgres/__tests__/store.postgres.test.ts -t "restores a parked"
-lib/case-store/postgres/__tests__/store.postgres.test.ts -t "keeps the text a worker reads across every retype"
-lib/preview/hooks/__tests__/searchResultsLoadState.test.ts
-lib/session/__tests__/previewSearchState.test.ts
-lib/preview/hooks/__tests__/searchSubmissionValues.test.ts
-lib/preview/__tests__/searchStanding.test.ts
-lib/routing/__tests__/builderHistoryState.test.ts
-lib/preview/__tests__/caseListRegistration.test.ts
-lib/preview/engine/__tests__/caseDataBindingActions.test.ts
-lib/preview/engine/__tests__/caseDataBindingTelemetry.test.ts
-lib/case-store/postgres/__tests__/store.postgres.test.ts -t "retype"
-lib/case-store/sql/__tests__/viewerTimeZone.postgres.test.ts
-lib/preview/engine/__tests__/workerHistoryReplay.test.ts
-lib/commcare/__tests__/encryption.test.ts
-lib/preview/engine/__tests__/searchResultReceipt.postgres.test.ts
-lib/preview/engine/__tests__/engineControllerPublication.test.ts
+lib/case-store/postgres/__tests__/sortAfterFilters.postgres.test.ts
 lib/case-store
-lib/preview
 lib/db
-lib/mcp/__tests__/sharedToolAdapter.postgres.test.ts
-lib/agent/authoring/__tests__/evaluationContext.postgres.test.ts
-__tests__/integration/case-list-authoring.postgres.test.ts
-__tests__/integration/case-list-search-running-app.postgres.test.tsx
-components/preview
-lib/domain/__tests__/temporalValues.test.ts
+lib/preview
