@@ -1552,8 +1552,20 @@ function compileOrderedComparison(
 			}
 			if (mode === "exact-text" && typeof exactValue === "string")
 				return eb(raw, operator, eb.val(exactValue));
+			// Under a search bound a number comparison reads the value only in
+			// the `else` of `case when <uncertain>`, so a row whose stored text
+			// is uncertain never computes it. An operand shared around the arms
+			// (`compileSharingOperands`) would be computed for that row as
+			// well, so there the value compiles outside every sharing scope: no
+			// arm reads it through one, and it is not bound. No predicate
+			// reaches this with a shared operand today (an `=` takes no number
+			// mode, and `between` shares its left side, here a property term,
+			// which is never shared); this keeps the rule true if one does.
+			const guarded = ctx.searchBound !== undefined && mode === "number";
 			const bound = compileExpression(right, {
-				...expressionContextFor(ctx),
+				...expressionContextFor(
+					guarded ? { ...ctx, sharedOperands: undefined } : ctx,
+				),
 				searchValueField: property,
 			});
 			if (mode === "exact-text")

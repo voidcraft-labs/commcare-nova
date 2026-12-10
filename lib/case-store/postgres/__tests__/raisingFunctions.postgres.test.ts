@@ -57,7 +57,11 @@ import { RAISING_DEVICE_FUNCTIONS } from "../../migrations/20261211032000_device
 import { HeuristicCaseGenerator } from "../../sample/heuristic";
 import { setupPerTestDatabase } from "../../sql/__tests__/perTestDatabase";
 import type { Database } from "../../sql/database";
-import { buildCaseTypeMap, type SortKey } from "../../store";
+import {
+	buildCaseTypeMap,
+	type CaseRowWithCalculated,
+	type SortKey,
+} from "../../store";
 import { PostgresCaseStore } from "../store";
 
 const database = setupPerTestDatabase({
@@ -634,6 +638,383 @@ describe("a list's sort value, computed only for the cases the list holds", () =
 			grouped: [],
 			detail: [],
 		});
+	});
+});
+
+describe("a page's display columns, computed only for the cases the page holds", () => {
+	const WORKER = "actor";
+	const list = {
+		appId: APP,
+		caseType: "household",
+		reading: CASEDB_READING,
+		caseTypeSchemas: SCHEMAS,
+		restoreScope: { ownerIds: [WORKER] },
+	};
+	/** A checksum of the code: fails for a code that is not digits. */
+	const calculated = [
+		{
+			uuid: VALUE_COLUMN,
+			expression: call(
+				"checksum",
+				text("verhoeff"),
+				term(prop("household", "code")),
+			),
+			deviceText: true as const,
+		},
+	];
+	const byName: SortKey[] = [
+		{
+			kind: "expression",
+			expression: term(prop("household", "case_name")),
+			comparator: "text",
+			direction: "asc",
+			blanks: "last",
+		},
+	];
+	const detail = (window: { offset: number; limit: number }) => ({
+		selected: list,
+		caseId: "a-first",
+		caseType: "household",
+		source: {
+			kind: "cases" as const,
+			source: "casedb" as const,
+			where: [eq({ kind: "case-row-type" }, literal("household"))],
+		},
+		calculated,
+		related: [],
+		sort: byName,
+		...window,
+	});
+	/** Each row's ID and whether its checksum column holds a value. */
+	const shown = (rows: readonly CaseRowWithCalculated[]) =>
+		rows.map((row) => [
+			row.case_id,
+			typeof row.calculated[VALUE_COLUMN] === "string" &&
+				row.calculated[VALUE_COLUMN] !== "",
+		]);
+
+	beforeEach(async () => {
+		// Named and opened in one order, so the sort and the default order
+		// agree: the case whose code is not digits comes last.
+		for (const [index, [id, code]] of [
+			["a-first", "123"],
+			["b-second", "456"],
+			["z-letters", "abc"],
+		].entries())
+			await database.pool.query(
+				`INSERT INTO cases (case_id, app_id, project_id, owner_id, case_type, case_name, opened_on, properties)
+				VALUES ($1, $2, $3, $4, 'household', $1, timestamp '2026-01-01' + $5 * interval '1 day', jsonb_build_object('code', $6::text))`,
+				[id, APP, PROJECT, WORKER, index, code],
+			);
+		await sql`INSERT INTO cases (case_id, app_id, project_id, owner_id, case_type, case_name, properties)
+			SELECT 'other-' || n, ${OTHER_APP}, ${OTHER_PROJECT}, 'actor', 'household', 'Other',
+				jsonb_build_object('code', 'abc')
+			FROM generate_series(1, 2000) AS n`.execute(kysely());
+		await sql`ANALYZE cases`.execute(kysely());
+	});
+
+	it.each([
+		["sorted", byName],
+		["in the default order", undefined],
+	] as const)(
+		"leaves a failing column to the cases past the page, %s",
+		async (_, sort) => {
+			const store = storeOver();
+			await applySchemas(store);
+			const page = (window: { offset: number; limit: number }) =>
+				store.query({
+					...list,
+					sort: sort && [...sort],
+					calculated,
+					...window,
+				});
+			expect(shown(await page({ offset: 0, limit: 2 }))).toEqual([
+				["a-first", true],
+				["b-second", true],
+			]);
+			expect(shown(await page({ offset: 1, limit: 1 }))).toEqual([
+				["b-second", true],
+			]);
+			await expect(page({ offset: 1, limit: 2 })).rejects.toThrow(
+				/decimal digits/,
+			);
+		},
+	);
+
+	it.each([
+		["sorted", true],
+		["in the default order", false],
+	] as const)(
+		"leaves a failing column to the cases before the page, %s",
+		async (_, sorted) => {
+			const store = storeOver();
+			await applySchemas(store);
+			// The letters come first in either order.
+			await database.pool.query(
+				`UPDATE cases SET opened_on = timestamp '2025-12-31' WHERE case_id = 'z-letters'`,
+			);
+			const rows = await store.query({
+				...list,
+				...(sorted && {
+					sort: [{ ...(byName[0] as SortKey), direction: "desc" as const }],
+				}),
+				calculated,
+				offset: 1,
+				limit: 2,
+			});
+			expect(shown(rows)).toEqual(
+				sorted
+					? [
+							["b-second", true],
+							["a-first", true],
+						]
+					: [
+							["a-first", true],
+							["b-second", true],
+						],
+			);
+		},
+	);
+
+	it("leaves a failing column to the cases before a callout's page", async () => {
+		const store = storeOver();
+		await applySchemas(store);
+		// The callout's own order: the letters first.
+		const matched = await store.queryAndroidCalloutMatches(
+			{ ...list, calculated, offset: 1, limit: 2 },
+			{ kind: "record-id" },
+			new Map([
+				["z-letters", "1"],
+				["a-first", "2"],
+				["b-second", "3"],
+			]),
+		);
+		expect(shown(matched.rows)).toEqual([
+			["a-first", true],
+			["b-second", true],
+		]);
+	});
+
+	// Which shape each kind of read takes, from the statement the store
+	// sends: a window of the list computes its display columns around the
+	// page (`) as "c"`, the page under the case's alias), and a read that
+	// shows every row keeps one level.
+	it.each([
+		["a list page", { limit: 2, offset: 2 }, "page"],
+		["a first page", { limit: 2 }, "page"],
+		["rows skipped with no limit", { offset: 1 }, "page"],
+		[
+			"a Search result read with no limit (offset 0)",
+			{ offset: 0 },
+			"one level",
+		],
+		["a read of named cases", {}, "one level"],
+	] as const)("%s takes the %s shape", async (_, window, shape) => {
+		const sent: string[] = [];
+		const db = new Kysely<Database>({
+			dialect: new PostgresDialect({
+				// The harness owns the pool; this handle only borrows it.
+				pool: {
+					connect: () => (database.pool as unknown as PostgresPool).connect(),
+					end: async () => {},
+					options: (database.pool as unknown as PostgresPool).options,
+				},
+			}),
+			log: (event) => {
+				if (event.level === "query") sent.push(event.query.sql);
+			},
+		});
+		try {
+			const store = storeOver(db);
+			await applySchemas(store);
+			for (const sort of [byName, undefined]) {
+				sent.length = 0;
+				await store.query({
+					...list,
+					...window,
+					sort: sort && [...sort],
+					calculated: [
+						{
+							uuid: VALUE_COLUMN,
+							expression: term(prop("household", "code")),
+							deviceText: true,
+						},
+					],
+				});
+				const read = sent.find((statement) =>
+					statement.includes(`__nova_calc__${VALUE_COLUMN}`),
+				);
+				expect(
+					read !== undefined && /\) as "c"(?: order by [\s\S]*)?$/.test(read)
+						? "page"
+						: "one level",
+					`${sort ? "sorted" : "unsorted"}: ${read}`,
+				).toBe(shape);
+			}
+		} finally {
+			await db.destroy();
+		}
+	});
+
+	it("leaves a failing column to the groups past a grouped page", async () => {
+		const store = storeOver();
+		await applySchemas(store);
+		await database.pool.query(
+			`INSERT INTO case_indices (case_id, ancestor_id, target_case_type, identifier, relationship, depth)
+			SELECT id, village, 'village', 'parent', 'child', 1
+			FROM (VALUES ('a-first', 'big'), ('b-second', 'big'), ('z-letters', 'small'))
+				AS edge(id, village)`,
+		);
+		const grouped = (groupOffset: number) =>
+			store.queryGrouped({
+				...list,
+				sort: byName,
+				calculated,
+				indexIdentifier: "parent",
+				groupOffset,
+				groupLimit: 1,
+			});
+		const page = await grouped(0);
+		expect(page.groups.map((group) => [group.key, shown(group.rows)])).toEqual([
+			[
+				"big",
+				[
+					["a-first", true],
+					["b-second", true],
+				],
+			],
+		]);
+		expect([page.totalGroups, page.totalRows]).toEqual([2, 3]);
+		await expect(grouped(1)).rejects.toThrow(/decimal digits/);
+	});
+
+	// The device's own submitted cases are CTEs that shadow the case tables.
+	// The page beneath a detail's display columns names them, and the query
+	// around it declares them again, so the sort, the page and the column all
+	// read the device's copy.
+	it("reads a detail's page through the cases the device submitted", async () => {
+		const store = storeOver();
+		await applySchemas(store);
+		const device = await store.readCaseDatabasePatch({
+			appId: APP,
+			caseIds: ["a-first"],
+		});
+		const rows = await store.readDetailCaseRows({
+			...detail({ offset: 0, limit: 2 }),
+			selected: {
+				...list,
+				deviceCasePatch: {
+					...device,
+					rows: device.rows.map((row) => ({
+						...row,
+						case_name: "Local before syncing",
+					})),
+				},
+			},
+			calculated: [
+				{
+					uuid: VALUE_COLUMN,
+					expression: term(prop("household", "case_name")),
+					deviceText: true,
+				},
+			],
+		});
+		expect(
+			rows.map((row) => [row.case_id, row.calculated[VALUE_COLUMN]]),
+		).toEqual([
+			["b-second", "b-second"],
+			["a-first", "Local before syncing"],
+		]);
+	});
+
+	it("leaves a failing column to the cases past a detail's page", async () => {
+		const store = storeOver();
+		await applySchemas(store);
+		expect(
+			shown(await store.readDetailCaseRows(detail({ offset: 0, limit: 2 }))),
+		).toEqual([
+			["a-first", true],
+			["b-second", true],
+		]);
+		await expect(
+			store.readDetailCaseRows(detail({ offset: 2, limit: 1 })),
+		).rejects.toThrow(/decimal digits/);
+	});
+});
+
+describe("pages of cases that share a sort value", () => {
+	const WORKER = "actor";
+	const COUNT = 60;
+	const list = {
+		appId: APP,
+		caseType: "household",
+		reading: CASEDB_READING,
+		caseTypeSchemas: SCHEMAS,
+		restoreScope: { ownerIds: [WORKER] },
+	};
+	const byCode: SortKey[] = [
+		{
+			kind: "expression",
+			expression: term(prop("household", "code")),
+			comparator: "text",
+			direction: "asc",
+			blanks: "last",
+		},
+	];
+
+	beforeEach(async () => {
+		// One code for every household, each under a village of its own, all
+		// opened at one moment: only the case ID tells them apart.
+		await database.pool.query(
+			`INSERT INTO cases (case_id, app_id, project_id, owner_id, case_type, case_name, opened_on, properties)
+			SELECT 'tie-' || md5(n::text), $1, $2, $3, 'household', 'Tie ' || n, timestamp '2026-01-01', '{"code": "5"}'::jsonb
+			FROM generate_series(1, $4::int) AS n`,
+			[APP, PROJECT, WORKER, COUNT],
+		);
+		await database.pool.query(
+			`INSERT INTO case_indices (case_id, ancestor_id, target_case_type, identifier, relationship, depth)
+			SELECT case_id, 'village-' || case_id, 'village', 'parent', 'child', 1
+			FROM cases WHERE app_id = $1`,
+			[APP],
+		);
+		await sql`ANALYZE cases`.execute(kysely());
+	});
+
+	it("shows each case on exactly one page", async () => {
+		const store = storeOver();
+		await applySchemas(store);
+		const seen: string[] = [];
+		for (let offset = 0; offset < COUNT; offset += 7)
+			for (const row of await store.query({
+				...list,
+				sort: byCode,
+				offset,
+				limit: 7,
+			}))
+				seen.push(row.case_id);
+		expect(seen).toHaveLength(COUNT);
+		expect(new Set(seen).size).toBe(COUNT);
+		expect(seen).toEqual([...seen].sort());
+	});
+
+	it("shows each group on exactly one grouped page", async () => {
+		const store = storeOver();
+		await applySchemas(store);
+		const seen: string[] = [];
+		for (let groupOffset = 0; groupOffset < COUNT; groupOffset += 7)
+			for (const group of (
+				await store.queryGrouped({
+					...list,
+					sort: byCode,
+					indexIdentifier: "parent",
+					groupOffset,
+					groupLimit: 7,
+				})
+			).groups)
+				seen.push(...group.rows.map((row) => row.case_id));
+		expect(seen).toHaveLength(COUNT);
+		expect(new Set(seen).size).toBe(COUNT);
+		expect(seen).toEqual([...seen].sort());
 	});
 });
 

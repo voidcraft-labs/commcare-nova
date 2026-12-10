@@ -715,8 +715,13 @@ export interface GroupedQueryResult {
  * reinterprets one pair of numbers for both meanings; Nova does not,
  * because a caller that mixed them up would silently return the wrong
  * page rather than fail.
+ *
+ * A datum's own order has no place here: it is the order an automatic
+ * selection reads a Search's results in, where no list is drawn, and a
+ * grouped list is always one a worker sees.
  */
-export interface GroupedQueryArgs extends Omit<QueryArgs, "limit" | "offset"> {
+export interface GroupedQueryArgs
+	extends Omit<QueryArgs, "limit" | "offset" | "datumOrder"> {
 	/**
 	 * The case-index identifier whose target is the group key — the
 	 * storage-side reading of the wire's `string(./index/<id>)`.
@@ -1394,7 +1399,9 @@ export interface CaseStore extends SchemaCaseStore {
 	>;
 
 	/** A completed search's primary rows, in server order, with the direct
-	 * indices those rows held in the same authorized database snapshot. */
+	 * indices those rows held in the same authorized database snapshot.
+	 * `grouping` is refused with `args.datumOrder`, as `GroupedQueryArgs`
+	 * leaves a datum's order out. */
 	querySearchResults(
 		args: QueryArgs,
 		grouping?: Pick<

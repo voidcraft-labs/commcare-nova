@@ -174,7 +174,18 @@ function shown(observation: Record<string, unknown>, id: string) {
 	return questions?.find((question) => question.path === id)?.value;
 }
 
-it("reads the menu's search run again from its starting values, not what the worker searched", async () => {
+// Each test below drives one whole journey, and every action of it is the
+// contract: the menu, the search that finds nothing, the registration, its
+// answer and submission, and the Visit that runs the search again. Each action
+// is its own locked transaction, and each list read and form evaluation in it
+// runs in a fresh bounded worker thread (`engine/evaluateForm.ts::
+// runEvaluationWorker`), about 0.3 s each on the hosted runner. The first
+// journey runs about nine: nearly 3 s of the 3.2 to 4.1 s it took on an idle
+// runner, against under 0.3 s of SQL, and 5.8 s on a busy shard. Give each
+// journey the budget of the other complete App Test journeys.
+it("reads the menu's search run again from its starting values, not what the worker searched", {
+	timeout: 15_000,
+}, async () => {
 	const step = await journey(
 		visitReadsSearch({}),
 		["Amina", "Beatriz", "Chen"],
@@ -188,7 +199,9 @@ it("reads the menu's search run again from its starting values, not what the wor
 	expect(shown(visit, "searched")).toBe("");
 });
 
-it("opens no form where the starting values find other patients", async () => {
+it("opens no form where the starting values find other patients", {
+	timeout: 15_000,
+}, async () => {
 	const step = await journey(
 		visitReadsSearch({ startingName: "Nobody registered" }),
 		["Amina"],
@@ -200,7 +213,9 @@ it("opens no form where the starting values find other patients", async () => {
 	});
 });
 
-it("runs a skip-to-results menu's search again as its default search", async () => {
+it("runs a skip-to-results menu's search again as its default search", {
+	timeout: 15_000,
+}, async () => {
 	const step = await journey(
 		visitReadsSearch({ workflow: "skipToResults", required: true }),
 		[],
