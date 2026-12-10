@@ -2,3 +2,5 @@
 lib/commcare/reader proof/reader/__tests__
 lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts lib/commcare/surface/__tests__
 lib/commcare/validator lib/doc lib/publish/__tests__/hqFindingCopy.test.ts lib/publish/__tests__/hqFindings.test.ts
+lib/mcp
+lib/deployment/__tests__/publishSequence.postgres.test.ts

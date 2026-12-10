@@ -1,6 +1,9 @@
 import { pendingInstallationTarget } from "@/__tests__/helpers/pendingInstallationTarget";
 import { serveWorkingInstallationInventory } from "@/__tests__/helpers/workingInstallationInventory";
-import { publishFromSession as publishAppToHq } from "@/lib/deployment/__tests__/publishWithGrant";
+import {
+	publishFromSession as publishAppToHq,
+	publishSession,
+} from "@/lib/deployment/__tests__/publishWithGrant";
 /** Publish persisted apps through the actual SDK, compiler, ledger and HTTP. */
 
 import { createHash } from "node:crypto";
@@ -10,6 +13,7 @@ import type { Client } from "@modelcontextprotocol/client";
 import AdmZip from "adm-zip";
 import { sql } from "kysely";
 import type { MockAgent } from "undici";
+import { v7 } from "uuid";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as XLSX from "xlsx";
 import { isSaveCounterPath } from "@/__tests__/helpers/hqSaveCounter";
@@ -40,6 +44,8 @@ import {
 } from "@/lib/db/__tests__/heldPlacementApp";
 import { restoreApp, softDeleteApp } from "@/lib/db/apps";
 import { openRemoteWrite } from "@/lib/db/openRemoteWrite";
+import { withAppTx } from "@/lib/db/pg";
+import { jsonLookupPeer } from "@/lib/deployment/__tests__/lookupJsonPeer";
 import {
 	acceptImport,
 	connect,
@@ -63,9 +69,17 @@ import {
 	accessLostWhilePublishing,
 	appDeletedWhilePublishing,
 } from "@/lib/deployment/errors";
+import {
+	pendingLookupRewrites,
+	startLookupRewrite,
+} from "@/lib/deployment/lookupJsonCoordination";
 import { APP_PREVIEW_NOTE } from "@/lib/deployment/remoteChanges";
 import { activeRemoteApp } from "@/lib/deployment/resources";
-import { refreshDeployment } from "@/lib/deployment/service";
+import {
+	type PublishOutcome,
+	publishAppToHq as publishThroughService,
+	refreshDeployment,
+} from "@/lib/deployment/service";
 import {
 	readDeployment,
 	readDeploymentNovaRevisions,
@@ -79,7 +93,13 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { log } from "@/lib/logger";
-import { createLookupTable, replaceLookupRows } from "@/lib/lookup/service";
+import { applyLookupAuthoringBatchInTransaction } from "@/lib/lookup/authoringBatch";
+import {
+	createLookupTable,
+	getLookupTable,
+	replaceLookupRows,
+} from "@/lib/lookup/service";
+import { authorizeLookupWriteInTransaction } from "@/lib/lookup/writerTransaction";
 import {
 	createLocation,
 	describeArchiveImpact,
@@ -162,6 +182,12 @@ function storeBytes(bytes: Buffer, key?: string) {
 		return Readable.from([bytes]);
 	});
 }
+/* Passed through, so a test can read what the tool handed the publish and
+ * what the publish answered. */
+vi.mock("@/lib/deployment/service", async (original) => {
+	const service = await original<typeof import("@/lib/deployment/service")>();
+	return { ...service, publishAppToHq: vi.fn(service.publishAppToHq) };
+});
 /* Passed through, so a test can make the read after a landed app fault. */
 vi.mock("@/lib/deployment/store", async (original) => {
 	const store = await original<typeof import("@/lib/deployment/store")>();
@@ -3973,6 +3999,267 @@ describe("an app that stops being the publisher's to publish while a publish run
 			expect(
 				await h.db().selectFrom("hq_remote_writes").select("id").execute(),
 			).toEqual(writes);
+		});
+	});
+});
+
+/* Nova stops a lookup table's publish itself, at a checkpoint or for an
+ * update window the publisher starts. Each stop answers its own tag with the
+ * publish's own sentence and continuation, never as CommCare HQ refusing the
+ * upload, and the upload that sends the continuation back hands it to the
+ * publish, which goes on from there. A label with a leading space is one the
+ * workbook can't carry exactly, so the table travels as JSON. */
+describe("a lookup publish Nova stops for itself", () => {
+	const lookup = { projectId: PROJECT, actorId: ACTOR, role: "editor" };
+
+	async function seedKinds() {
+		await h.seedProjectMember(ACTOR, PROJECT, "editor");
+		const table = await createLookupTable(lookup, {
+			name: "Kinds",
+			tag: "types",
+			columns: [
+				{ wireName: "code", label: "Code", dataType: "text" },
+				{ wireName: "name", label: "Name", dataType: "text" },
+			],
+		});
+		const [code, name] = table.columns;
+		await replaceLookupRows(lookup, {
+			tableId: table.id,
+			expectedTableRevision: table.tableRevision,
+			rows: [
+				{ [code.id]: "001", [name.id]: " Clinic " },
+				{ [code.id]: "002", [name.id]: "Hospital" },
+			],
+		});
+		await seed(
+			buildDoc({
+				appName: "Facility kinds",
+				modules: [
+					{
+						name: "Visits",
+						forms: [
+							{
+								name: "Visit",
+								type: "survey",
+								fields: [
+									{
+										id: "kind",
+										kind: "single_select",
+										optionsSource: {
+											kind: "lookup",
+											tableId: table.id,
+											valueColumnId: code.id,
+											labelColumnId: name.id,
+										},
+									},
+								],
+							},
+						],
+					},
+				],
+			}),
+		);
+		vi.mocked(publishThroughService).mockClear();
+		return table.id;
+	}
+
+	/** Edit the table in Nova, as its Project data page does. */
+	async function editKinds(tableId: string, column?: string) {
+		const table = await getLookupTable(lookup, tableId);
+		const id = (wireName: string) =>
+			table.columns.find((candidate) => candidate.wireName === wireName)?.id ??
+			fail();
+		const rows = await h
+			.db()
+			.selectFrom("lookup_rows")
+			.select("id")
+			.where("table_id", "=", tableId)
+			.orderBy("order_key")
+			.execute();
+		await withAppTx(async (tx) =>
+			applyLookupAuthoringBatchInTransaction(
+				tx,
+				await authorizeLookupWriteInTransaction(tx, lookup, "edit"),
+				{
+					operationId: v7(),
+					updateTables: [
+						{
+							tableId: table.id,
+							expectedTableRevision: table.tableRevision,
+							...(column !== undefined && {
+								columnOperations: [
+									{
+										kind: "add" as const,
+										key: "new",
+										column: {
+											wireName: column,
+											label: "District",
+											dataType: "text" as const,
+										},
+									},
+								],
+							}),
+							rowOperations: rows.map(({ id: rowId }, index) => ({
+								kind: "update" as const,
+								rowId,
+								cells: [
+									{ columnId: id("code"), value: index === 0 ? "001" : "002" },
+									{
+										columnId: id("name"),
+										value:
+											index === 0
+												? column === undefined
+													? " Clinic East "
+													: " Clinic "
+												: "Hospital",
+									},
+									...(column !== undefined
+										? [{ columnKey: "new", value: "North" }]
+										: []),
+								],
+							})),
+						},
+					],
+				},
+			),
+		);
+	}
+
+	/** What the publish answered the tool on its `index`th call. */
+	async function publishAnswer(index: number): Promise<PublishOutcome> {
+		const result = vi.mocked(publishThroughService).mock.results[index];
+		if (result?.type !== "return") throw new Error("The publish never ran.");
+		return result.value;
+	}
+
+	/** What the tool handed the publish on its `index`th call. */
+	function handedContinuation(index: number) {
+		return vi.mocked(publishThroughService).mock.calls[index]?.[0]
+			.lookupContinuation;
+	}
+
+	it("answers hq_lookup_publish_checkpoint with the publish's message and continuation, and hands the continuation back on the next upload", async () => {
+		const tableId = await seedKinds();
+		await withManagedPeer(async (peer) => {
+			let rowPosts = 0;
+			let edited = false;
+			/* A row edited in Nova just after the last row was sent: the
+			 * publish keeps what it sent and stops at a checkpoint. */
+			jsonLookupPeer(peer, {
+				after: async (method, path) => {
+					if (method === "POST" && path.endsWith("/lookup_table_item/v2/"))
+						rowPosts++;
+					if (
+						method === "GET" &&
+						path.endsWith("/fixture/v1/") &&
+						rowPosts === 2 &&
+						!edited
+					) {
+						edited = true;
+						await editKinds(tableId);
+					}
+				},
+			});
+			acceptImport(peer, "clinic", 201);
+			serveSource(peer, "clinic", "source-shell");
+			serveSource(peer, "clinic", "source-shell");
+			await asUser(async (client) => {
+				const stopped = body(await call(client), true);
+				const answer = await publishAnswer(0);
+				if (answer.landed) throw new Error("Expected the publish to stop.");
+				expect(answer.refusal.failure.code).toBe(
+					"hq_lookup_publish_checkpoint",
+				);
+				expect(edited).toBe(true);
+				expect(stopped).toMatchObject({
+					error_type: "hq_lookup_publish_checkpoint",
+					message: answer.refusal.failure.message,
+					app_id: APP,
+					lookup_continuation: answer.refusal.lookupContinuation,
+				});
+				expect(stopped.lookup_continuation).toMatch(
+					/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+				);
+				expect(handedContinuation(0)).toBeUndefined();
+
+				serveSource(peer, "clinic", "source-shell");
+				serveSource(peer, "clinic", "source-shell");
+				acceptImport(peer, "clinic", 200);
+				serveSource(peer, "clinic", "source-after-create-then-update");
+				const resumed = await call(client, {
+					lookup_continuation: stopped.lookup_continuation,
+				});
+				expect(handedContinuation(1)).toBe(stopped.lookup_continuation);
+				expect(
+					body(resumed),
+					JSON.stringify(requests(peer).slice(-10)),
+				).toMatchObject({ hq_app_action: "created" });
+			});
+		});
+	});
+
+	it("answers hq_lookup_coordination_needed with the publish's message and continuation, and lands with it once the publisher starts the update window", async () => {
+		const tableId = await seedKinds();
+		await withManagedPeer(async (peer) => {
+			const hq = jsonLookupPeer(peer);
+			acceptImport(peer, "clinic", 201);
+			serveSource(peer, "clinic", "source-shell");
+			serveSource(peer, "clinic", "source-shell");
+			acceptImport(peer, "clinic", 200);
+			serveSource(peer, "clinic", "source-after-create-then-update");
+			await asUser(async (client) => {
+				body(await call(client));
+				const rowIds = [...hq.rows.keys()];
+
+				/* A new column on a table workers may already read. */
+				await editKinds(tableId, "district");
+				hq.writes.length = 0;
+				serveSource(peer, "clinic", "source-after-create-then-update");
+				const stopped = body(await call(client), true);
+				const answer = await publishAnswer(1);
+				if (answer.landed) throw new Error("Expected the publish to stop.");
+				expect(answer.refusal.failure.code).toBe(
+					"hq_lookup_coordination_needed",
+				);
+				expect(stopped).toMatchObject({
+					error_type: "hq_lookup_coordination_needed",
+					message: answer.refusal.failure.message,
+					app_id: APP,
+					lookup_continuation: answer.refusal.lookupContinuation,
+				});
+				expect(stopped.message).toContain("“Kinds”");
+				expect(stopped.message).toContain("Project data page");
+				expect(stopped.lookup_continuation).toMatch(
+					/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+				);
+				expect(hq.writes).toEqual([]);
+
+				/* The publisher starts the window on the table's Project data page. */
+				const [pending] = await pendingLookupRewrites(lookup, tableId);
+				if (!pending) throw new Error("Expected a pending update window.");
+				const session = await publishSession(ACTOR);
+				if (session.kind !== "session")
+					throw new Error("Expected a browser session.");
+				expect(
+					await startLookupRewrite(lookup, tableId, pending, session.sessionId),
+				).toEqual(expect.any(String));
+
+				serveSource(peer, "clinic", "source-after-create-then-update");
+				serveSource(peer, "clinic", "source-after-create-then-update");
+				acceptImport(peer, "clinic", 200);
+				serveSource(peer, "clinic", "source-after-create-then-update");
+				const resumed = await call(client, {
+					lookup_continuation: stopped.lookup_continuation,
+				});
+				expect(handedContinuation(2)).toBe(stopped.lookup_continuation);
+				expect(
+					body(resumed),
+					JSON.stringify(requests(peer).slice(-10)),
+				).toMatchObject({ hq_app_action: "updated" });
+				expect(hq.rows.get(rowIds[0] ?? fail())?.fields.district).toEqual([
+					{ field_value: "North", properties: {} },
+				]);
+			});
 		});
 	});
 });

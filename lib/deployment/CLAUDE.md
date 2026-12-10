@@ -1846,7 +1846,10 @@ authority take too, for a live app whose caller may edit it
   and scoped key's `edit_data` permission with a bounded empty read of the
   permission-gated device-log resource before direct or manual lookup delivery
   and again before each JSON mutation.
-- A lookup checkpoint carries an opaque continuation for the active publish.
+- A lookup checkpoint (`hq_lookup_publish_checkpoint`), and a stop for an
+  update window the publisher starts (`hq_lookup_coordination_needed`),
+  carries an opaque continuation for the active publish; the browser and the
+  MCP tool both hand it back on the next upload.
   It binds the app, actor, HQ connection, delegated grant, destination and
   local table revisions. A fresh publish compares each destination afresh.
   A larger scoped inventory can resume its ordered detail comparison while
