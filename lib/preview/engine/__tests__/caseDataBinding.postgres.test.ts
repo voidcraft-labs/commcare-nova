@@ -33,6 +33,7 @@ import {
 	startsWithMode,
 	tileCell,
 } from "@/lib/domain";
+import { availableDetailTabs } from "@/lib/domain/detailTabs";
 import {
 	and,
 	arith,
@@ -46,8 +47,10 @@ import {
 	matchAll,
 	matchNone,
 	not,
+	now,
 	or,
 	prop,
+	qualifiedLiteral,
 	selfPath,
 	sessionContext,
 	sessionUser,
@@ -4829,5 +4832,71 @@ describe("a Details tab that lists records", () => {
 		expect(detail.kind).toBe("row");
 		if (detail.kind !== "row") return;
 		expect(detail.row.calculated[rowField]).toBeUndefined();
+	});
+});
+
+// A tab whose display condition orders now() against a moment, as a tab
+// brought in from CommCare HQ holds it
+// (`reader/caseList/__tests__/momentComparison.retained.test.ts`). Nova's
+// publish prints the comparison of moments, which Core runs for the chosen
+// case to decide which tabs Details shows (`Detail.getDisplayableChildDetails`
+// through `EntityScreen.getLongDetailList`); the walk
+// `proof/formplayer/test_case_list_moments.py` opens Details in Web Apps.
+describe("a Details tab shown while now() is after a moment", () => {
+	it("shows the tab whose moment has passed and hides the one still to come", async () => {
+		const store = makeStore(PROJECT_A, OWNER_A);
+		const blueprint = buildBlueprint([PATIENT_CASE_TYPE]);
+		await seedSchema(store, blueprint, "patient");
+		await store.insert({
+			appId: APP_ID,
+			row: {
+				case_id: ALICE_CASE_ID,
+				case_type: "patient",
+				case_name: "Alice",
+				status: "open",
+				properties: { age: 30 },
+			},
+		});
+		const nowPassed = (moment: string) =>
+			gt(now(), term(qualifiedLiteral(moment, "datetime")));
+		const passed = testUuid("50000000-0000-0000-0000-0000000000d1");
+		const coming = testUuid("50000000-0000-0000-0000-0000000000d2");
+		const always = testUuid("50000000-0000-0000-0000-0000000000d3");
+		const config = resolveCaseListConfig({
+			columns: [plainColumn(NAME_COLUMN_UUID, "case_name", "Name")],
+			searchInputs: [],
+			detailTabs: [
+				{ uuid: always, title: "Case", startColumnUuid: NAME_COLUMN_UUID },
+				{
+					uuid: passed,
+					title: "Since 2020",
+					startColumnUuid: NAME_COLUMN_UUID,
+					displayCondition: nowPassed("2020-01-01T00:00:00.000Z"),
+				},
+				{
+					uuid: coming,
+					title: "From 2999",
+					startColumnUuid: NAME_COLUMN_UUID,
+					displayCondition: nowPassed("2999-01-01T00:00:00.000Z"),
+				},
+			],
+		});
+		const detail = await readCaseData(store, {
+			reading: CASEDB_READING,
+			appId: APP_ID,
+			caseType: "patient",
+			caseId: ALICE_CASE_ID,
+			ancestorDepth: 5,
+			caseListConfig: config,
+		});
+		expect(detail.kind).toBe("row");
+		if (detail.kind !== "row") return;
+		expect(detail.row.calculated[passed]).toBe(true);
+		expect(detail.row.calculated[coming]).not.toBe(true);
+		expect(
+			availableDetailTabs(config, config.columns, detail.row.calculated)?.map(
+				({ tab }) => tab.uuid,
+			),
+		).toEqual([always, passed]);
 	});
 });
