@@ -1,3 +1,4 @@
-lib/commcare/reader/caseManagement/__tests__/datetimeSavedStraight.test.ts lib/commcare/reader/caseManagement/__tests__/basicActions.hqShapes.test.ts lib/commcare/reader/caseList/__tests__/columns.hqFormats.test.ts
-lib/commcare/reader/expressions/__tests__ lib/deployment/reading/__tests__/fixedPoint.test.ts lib/deployment/reading/__tests__/acceptance.doctored.test.ts
-lib/commcare/reader/__tests__/bases.retained.test.ts lib/commcare/reader/__tests__/claimsBindManifest.test.ts lib/commcare/surface/__tests__/entryCoverage.test.ts
+lib/commcare/reader
+lib/deployment/reading lib/deployment/hqChanges/__tests__/cap.test.ts
+lib/commcare/surface/__tests__/entryCoverage.test.ts lib/publish/__tests__/hqFindingCopy.test.ts lib/commcare/reader/search/__tests__/promptRefusals.test.ts lib/commcare/reader/caseManagement/__tests__/operationOrder.test.ts
+lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts
