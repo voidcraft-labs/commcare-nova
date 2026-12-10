@@ -875,14 +875,22 @@ def _direct_lookup_count_uses(found, held, entry, *, guarded):
 
 def _ordered_count_uses(found, held, entry):
     """Each read of the ordered companion counts the manifest check's value class holds
-    (``manifest_value_classes.py::ordered_lookup_counts``), in a form or in an opening value or a link its entry
-    evaluates on the same frame, read from the retained expression as the observed lane reads it through Core."""
-    for expression in found.expressions:
-        if "fingerprintquery" not in expression.text:
+    (``manifest_value_classes.py::ordered_lookup_counts``): an expression slot's text, in a form or in an opening
+    value or a link its entry evaluates on the same frame, that reads ``session/data/fingerprintquery``, judged at the
+    slot as the observed lane judges the session path Core's parse finds there."""
+    seen = set()
+    for one in found.uses:
+        at = one.at
+        if isinstance(at, manifest_usage.JsonAt):
+            text = at.value
+        elif isinstance(at, manifest_usage.XmlAt) and at.attribute is not None:
+            text = at.element.get(at.attribute)
+        else:
             continue
-        use = manifest_usage.Use(
-            "session-path:session/data/fingerprintquery", expression.artifact, expression.where, expression.at
-        )
+        if not isinstance(text, str) or "fingerprintquery" not in text or (one.artifact, one.where) in seen:
+            continue
+        seen.add((one.artifact, one.where))
+        use = manifest_usage.Use("session-path:session/data/fingerprintquery", one.artifact, one.where, at)
         try:
             held_read = ordered_lookup_counts(use, held)
         except manifest_usage.ObservationMissing:
@@ -1102,7 +1110,8 @@ def _forms_variant_uses(found, held, entries):
     wanted = {
         INACTIVE_INLINE, ROOT_ADVANCED_INLINE_SEARCH, *OPEN_RELATIONSHIP_CLASSES,
         AUTOMATIC_MULTI, LOCATION_WRITE, HYPHEN_TAG, EXTENDED_OPEN_INDEX, UNICODE_OPEN_INDEX, SHADOW_LOAD, SUPPLY_POINT,
-        RETYPE_OLD_EDITOR_LABEL, DIRECT_CREATE_EDITOR_LABEL, BASIC_OWN_TEXT_OVERLAP, BASIC_WORKER_TEXT_OVERLAP, LOOKUP_COUNT, BARE_LOOKUP_COUNT, GUARDED_LOOKUP_FALLBACK, ITEMSET_FILTER, ITEMSET_PREDICATE, HELD_AVAILABLE_CASES, QUERIED_CHOICES,
+        RETYPE_OLD_EDITOR_LABEL, DIRECT_CREATE_EDITOR_LABEL, BASIC_OWN_TEXT_OVERLAP, BASIC_WORKER_TEXT_OVERLAP, LOOKUP_COUNT,
+        ORDERED_LOOKUP_COUNTS, BARE_LOOKUP_COUNT, GUARDED_LOOKUP_FALLBACK, ITEMSET_FILTER, ITEMSET_PREDICATE, HELD_AVAILABLE_CASES, QUERIED_CHOICES,
         PARENT_USER_WRITE, FIRST_ADVANCED_PARENT_WRITE, *UNBOUND_WRITES.values(), ORDERED_LINK_WRITE,
         *REGISTRATION_ENTRIES, *RETYPE_ENTRIES,
         CONDITIONAL_WORKER_UPDATE, REPEATED_WORKER_UPDATE, NESTED_WORKER_UPDATE, LATER_OWNER_ON_CREATE,
@@ -1391,8 +1400,7 @@ def added_uses(base_source: dict, variant_source: dict, *, entries=(), variant_e
 
     def decisions(source, entry_suites=(), lookup_fields=()):
         found = source_uses(source, held, entry_suites=entry_suites, lookup_fields=lookup_fields,
-                            keep_expressions=bool({SUPPLY_POINT, LOOKUP_COUNT, ORDERED_LOOKUP_COUNTS, BARE_LOOKUP_COUNT,
-                                                  GUARDED_LOOKUP_FALLBACK}.intersection(entries)))
+                            keep_expressions=bool({SUPPLY_POINT, LOOKUP_COUNT, BARE_LOOKUP_COUNT, GUARDED_LOOKUP_FALLBACK}.intersection(entries)))
         decided, _ = decided_uses(found, held)
         decided.extend(_forms_variant_uses(found, held, entries))
         decided.extend(_shadowed_positive_uses(found, held, entries))
