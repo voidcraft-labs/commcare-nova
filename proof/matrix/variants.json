@@ -3040,6 +3040,78 @@
 		}
 	},
 	{
+		"id": "hq-advanced/load-index-named-with-an-attribute",
+		"base": "hq-advanced",
+		"entry": "forms-and-case-writes/load-index-name-no-worker-runs-in-the-list-filter",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "form",
+			"menu": 1,
+			"form": 0,
+			"menuName": "Member visits",
+			"name": "Untitled Form"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/1/forms/0/actions/load_update_cases/1/case_index/reference_id",
+			"value": "@relationship"
+		}
+	},
+	{
+		"id": "hq-advanced/load-index-named-with-a-space-after",
+		"base": "hq-advanced",
+		"entry": "forms-and-case-writes/load-index-name-a-worker-runs-that-nova-does-not-hold",
+		"standing": "not-yet",
+		"place": {
+			"kind": "form",
+			"menu": 1,
+			"form": 0,
+			"menuName": "Member visits",
+			"name": "Untitled Form"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/1/forms/0/actions/load_update_cases/1/case_index/reference_id",
+			"value": "parent "
+		}
+	},
+	{
+		"id": "hq-advanced/load-index-named-with-a-predicate",
+		"base": "hq-advanced",
+		"entry": "forms-and-case-writes/load-index-name-a-worker-runs-that-nova-does-not-hold",
+		"standing": "not-yet",
+		"place": {
+			"kind": "form",
+			"menu": 1,
+			"form": 0,
+			"menuName": "Member visits",
+			"name": "Untitled Form"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/1/forms/0/actions/load_update_cases/1/case_index/reference_id",
+			"value": "parent[1]"
+		}
+	},
+	{
+		"id": "hq-advanced/load-index-named-with-an-or",
+		"base": "hq-advanced",
+		"entry": "forms-and-case-writes/load-index-name-a-worker-runs-that-nova-does-not-hold",
+		"standing": "not-yet",
+		"place": {
+			"kind": "form",
+			"menu": 1,
+			"form": 0,
+			"menuName": "Member visits",
+			"name": "Untitled Form"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/1/forms/0/actions/load_update_cases/1/case_index/reference_id",
+			"value": "parent or true()"
+		}
+	},
+	{
 		"id": "hq-advanced/open-index-named-with-a-web-only-letter",
 		"base": "hq-advanced",
 		"entry": "forms-and-case-writes/root-open-index-unavailable-on-either-worker",
@@ -54930,7 +55002,7 @@
 		"id": "hq-search/menu-shown-by-the-searched-village",
 		"base": "hq-search",
 		"entry": "expressions-and-data/search-input-results-read-in-a-menu-s-display-condition-or-badge",
-		"standing": "not-yet",
+		"standing": "fix-in-hq",
 		"place": {
 			"kind": "menu",
 			"menu": 0,
@@ -54940,15 +55012,29 @@
 			"op": "set-json",
 			"pointer": "/modules/0/module_filter",
 			"value": "count(instance('search-input:results')/input/field[@name = 'village']) = 0"
+		}
+	},
+	{
+		"id": "hq-search/badge-counts-the-searched-village",
+		"base": "hq-search",
+		"entry": "expressions-and-data/search-input-results-read-in-a-menu-s-display-condition-or-badge",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "menu",
+			"menu": 0,
+			"name": "Clients"
 		},
-		"second": {
-			"entry": "menus-and-case-lists/navigation-condition-outside-typed-worker-context",
-			"standing": "never",
-			"place": {
-				"kind": "menu",
-				"menu": 0,
-				"name": "Clients"
-			}
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/custom_icons",
+			"value": [
+				{
+					"doc_type": "CustomIcon",
+					"form": "badge",
+					"text": {},
+					"xpath": "count(instance('search-input:results')/input/field[@name = 'village'])"
+				}
+			]
 		}
 	},
 	{

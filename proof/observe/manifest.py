@@ -791,7 +791,7 @@ def _iso_tracks(data):
 # judge reads through Core's parser like a form's or suite's (Form.form_filter, Module.module_filter,
 # Detail.filter, a calculated DetailColumn.field, FormLink.xpath, FormDatum.xpath, a default search
 # property's defaultValue, a detail tab's nodeset_filter and an Assertion's test, a Search field's required and
-# validation conditions among them).
+# validation conditions among them, and CaseSearch.search_button_display_condition).
 APP_EXPRESSION_SLOTS = (
     ("form_filter", None),
     ("module_filter", None),
@@ -802,6 +802,7 @@ APP_EXPRESSION_SLOTS = (
     ("defaultValue", None),
     ("nodeset_filter", None),
     ("test", None),
+    ("search_button_display_condition", None),
 )
 
 
