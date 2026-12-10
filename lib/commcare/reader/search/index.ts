@@ -1998,31 +1998,21 @@ function settleUntoldChecks(
 				for (const { source, ...rewrite } of result.rewrites)
 					if (source === 0) recordExpressionRewrite(ctx, index, rewrite);
 			}
+			// A check with no message in any language is always kept with Core's own
+			// message (`usesNativeMessage`: `guardEnding` gives every ending a whole
+			// guard or a rule), so a check left here holds text in some language that
+			// Nova cannot read as its own message beside the guard's. A check with no
+			// message that Nova's publish would print otherwise is the settings'
+			// own finding (`settings.ts::settleSearchSettings`).
 			if (!kept) {
 				const place = searchPlace(module);
-				if (Object.values(stored).every((text) => text === "")) {
-					const claim = SETTING_CLAIMS.checkWithoutMessageGuarded;
-					const detail = { name: prompt.name };
-					ctx.accounting.findingAt(
-						claim,
-						place,
-						`${prompt.cursor.pointer}/validations`,
-						detail,
-					);
-					settleDeferredRefusal(
-						ctx,
-						index,
-						manifestFindingOf(claim, place, detail),
-					);
-				} else {
-					const detail = { name: "schema:Assertion.text" };
-					ctx.accounting.circumstance("unrecognized", place, detail);
-					settleDeferredRefusal(
-						ctx,
-						index,
-						circumstanceFinding("unrecognized", place, detail),
-					);
-				}
+				const detail = { name: "schema:Assertion.text" };
+				ctx.accounting.circumstance("unrecognized", place, detail);
+				settleDeferredRefusal(
+					ctx,
+					index,
+					circumstanceFinding("unrecognized", place, detail),
+				);
 				if (rule) untoldRuleRefusal(ctx, held, index, rule);
 				continue;
 			}

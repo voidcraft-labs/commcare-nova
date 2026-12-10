@@ -1991,6 +1991,44 @@ describe("a check CommCare HQ holds with no message in any language", () => {
 		},
 	);
 
+	// `settleUntoldChecks` keeps every guarded check blank in every language with Core's own
+	// message (`usesNativeMessage`: each guard ending is the whole guard or has a rule ahead of it),
+	// whether its text is empty or blank under each language: Nova's guard alone, a rule ahead of
+	// it, the guard grouped and `true()` ahead of it each read with no message, and none of them
+	// is left unrecognized as a check whose message Nova cannot place.
+	it.each([
+		["{guard}", {}],
+		["{guard}", { en: "", es: "" }],
+		["{rule} and {guard}", {}],
+		["{rule} and {guard}", { en: "", es: "" }],
+		["({guard})", { en: "", es: "" }],
+		["true() and {guard}", { en: "", es: "" }],
+	])(
+		"reads %s with text %j with Core's own message",
+		async (template, text) => {
+			const baseline = await documentOf((body) => {
+				delete third(body).validations;
+			});
+			const [guard] = third(exportedBody(baseline.doc)).validations as {
+				test: string;
+			}[];
+			const stored = template
+				.replace("{guard}", () => guard.test)
+				.replace("{rule}", () => typedRule("status", "^[a-z]+$"));
+			const { doc } = await documentOf((body) => {
+				third(body).validations = [{ test: stored, text }];
+			});
+			const input = doc.modules[
+				doc.moduleOrder[0]
+			].caseListConfig?.searchInputs.find(({ name }) => name === "status");
+			const validation =
+				input && "validation" in input ? input.validation : undefined;
+			expect(validation).toBeDefined();
+			expect(validation && "message" in validation).toBe(false);
+			expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		},
+	);
+
 	// `false() and G` is a rule of its own: it refuses every answer, where the guard alone
 	// refuses only some, so it is never read as the guard.
 	it("keeps false() ahead of the guard as its own rule", async () => {
@@ -3586,6 +3624,30 @@ describe("Nova's guard of two conjuncts held in the other order with no message"
 		]);
 		expect(runValidation(doc, promptLookupContext)).toEqual([]);
 	});
+
+	// `settleUntoldChecks` keeps every guarded check that is blank in every language with Core's
+	// own message (`usesNativeMessage`), so none is left there as a check with no message: the
+	// guard in another order is the settings' finding, once, and nothing reads `unrecognized`.
+	it.each([[{}], [{ en: "" }]])(
+		"reports the guard in another order with text %j once, on the settings' entry",
+		async (text) => {
+			const { one, two } = await guardOf();
+			const body = exportedBody(searchPromptFixture("prompt-guards"), {
+				expand,
+			});
+			first(body).validations = [{ test: `${two} and ${one}`, text }];
+			const outcome = readHqApp(await inputFor(body));
+			expect(outcome.defects).toEqual([]);
+			if (outcome.kind !== "account")
+				throw new Error("Expected the check to stay on its entry.");
+			expect(outcome.findings).toMatchObject([
+				{
+					code: `${S}a-check-with-no-message-on-a-field-nova-s-search-guards`,
+					detail: { name: "months" },
+				},
+			]);
+		},
+	);
 
 	it.each([["{second} and {first}"], ["({second}) and ({first})"]])(
 		"reports %s as a check Nova does not hold yet",
