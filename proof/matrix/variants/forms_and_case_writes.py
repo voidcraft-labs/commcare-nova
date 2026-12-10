@@ -546,6 +546,30 @@ def load_writes_a_preloaded_banner(authoring, app_id):
     ops.set_json(authoring, app_id, f"{_VISIT_LOADS}/1/preload/~1data~1seen_label", "notes")
 
 
+def load_writes_a_confirmation_preloaded_from_an_earlier_case(authoring, app_id):
+    """The member's load saves an interactive confirmation whose starting answer comes from the earlier household."""
+    load_writes_an_interactive_label(authoring, app_id)
+    ops.set_json(authoring, app_id, f"{_VISIT_LOADS}/0/preload/~1data~1seen_label", "village")
+
+
+def load_writes_a_banner_preloaded_from_an_earlier_case(authoring, app_id):
+    """The member's load saves a floating banner whose starting answer comes from the earlier household."""
+    load_writes_a_banner(authoring, app_id)
+    ops.set_json(authoring, app_id, f"{_VISIT_LOADS}/0/preload/~1data~1seen_label", "village")
+
+
+def load_writes_a_confirmation_preloaded_from_two_cases(authoring, app_id):
+    """The member's load saves an interactive confirmation both the household's and the member's loads fill."""
+    load_writes_a_confirmation_preloaded_from_an_earlier_case(authoring, app_id)
+    ops.set_json(authoring, app_id, f"{_VISIT_LOADS}/1/preload/~1data~1seen_label", "notes")
+
+
+def load_writes_a_banner_preloaded_from_two_cases(authoring, app_id):
+    """The member's load saves a floating banner both the household's and the member's loads fill."""
+    load_writes_a_banner_preloaded_from_an_earlier_case(authoring, app_id)
+    ops.set_json(authoring, app_id, f"{_VISIT_LOADS}/1/preload/~1data~1seen_label", "notes")
+
+
 def load_writes_a_label_preloaded_from_an_earlier_case(authoring, app_id):
     """The member saves a label whose starting answer comes from the earlier household."""
     load_writes_a_label(authoring, app_id)

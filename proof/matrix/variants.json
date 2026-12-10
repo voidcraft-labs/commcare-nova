@@ -2498,6 +2498,118 @@
 		]
 	},
 	{
+		"id": "hq-advanced/load-writes-a-confirmation-preloaded-from-an-earlier-case",
+		"base": "hq-advanced",
+		"entry": "forms-and-case-writes/an-advanced-follow-up-update-from-its-root-passive-label",
+		"change": { "op": "named", "name": "load_writes_a_confirmation_preloaded_from_an_earlier_case" },
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [1, 0] }],
+				"pointer": "/caseOperations/0/placement/tag",
+				"value": "load_member1"
+			},
+			{
+				"key": ["form", { "$xmlns": [1, 0] }],
+				"pointer": "/caseOperations/0/writes/1/property",
+				"value": "seen"
+			},
+			{
+				"key": ["form", { "$xmlns": [1, 0] }],
+				"pointer": "/openingAssignments/0/property",
+				"value": "village"
+			},
+			{
+				"key": ["form", { "$xmlns": [1, 0] }],
+				"pointer": "/openingAssignments/0/source/kind",
+				"value": "selection"
+			}
+		]
+	},
+	{
+		"id": "hq-advanced/load-writes-a-banner-preloaded-from-an-earlier-case",
+		"base": "hq-advanced",
+		"entry": "forms-and-case-writes/an-advanced-follow-up-update-from-its-root-passive-label",
+		"change": { "op": "named", "name": "load_writes_a_banner_preloaded_from_an_earlier_case" },
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [1, 0] }],
+				"pointer": "/caseOperations/0/placement/tag",
+				"value": "load_member1"
+			},
+			{
+				"key": ["form", { "$xmlns": [1, 0] }],
+				"pointer": "/caseOperations/0/writes/1/property",
+				"value": "seen"
+			},
+			{
+				"key": ["form", { "$xmlns": [1, 0] }],
+				"pointer": "/openingAssignments/0/property",
+				"value": "village"
+			},
+			{
+				"key": ["form", { "$xmlns": [1, 0] }],
+				"pointer": "/openingAssignments/0/source/kind",
+				"value": "selection"
+			}
+		]
+	},
+	{
+		"id": "hq-advanced/load-writes-a-confirmation-preloaded-from-two-cases",
+		"base": "hq-advanced",
+		"entry": "forms-and-case-writes/an-advanced-follow-up-update-from-its-root-passive-label",
+		"change": { "op": "named", "name": "load_writes_a_confirmation_preloaded_from_two_cases" },
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [1, 0] }],
+				"pointer": "/caseOperations/0/placement/tag",
+				"value": "load_member1"
+			},
+			{
+				"key": ["form", { "$xmlns": [1, 0] }],
+				"pointer": "/caseOperations/0/writes/1/property",
+				"value": "seen"
+			},
+			{
+				"key": ["form", { "$xmlns": [1, 0] }],
+				"pointer": "/openingAssignments/0/property",
+				"value": "village"
+			},
+			{
+				"key": ["form", { "$xmlns": [1, 0] }],
+				"pointer": "/openingAssignments/2/property",
+				"value": "notes"
+			}
+		]
+	},
+	{
+		"id": "hq-advanced/load-writes-a-banner-preloaded-from-two-cases",
+		"base": "hq-advanced",
+		"entry": "forms-and-case-writes/an-advanced-follow-up-update-from-its-root-passive-label",
+		"change": { "op": "named", "name": "load_writes_a_banner_preloaded_from_two_cases" },
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [1, 0] }],
+				"pointer": "/caseOperations/0/placement/tag",
+				"value": "load_member1"
+			},
+			{
+				"key": ["form", { "$xmlns": [1, 0] }],
+				"pointer": "/caseOperations/0/writes/1/property",
+				"value": "seen"
+			},
+			{
+				"key": ["form", { "$xmlns": [1, 0] }],
+				"pointer": "/openingAssignments/0/property",
+				"value": "village"
+			},
+			{
+				"key": ["form", { "$xmlns": [1, 0] }],
+				"pointer": "/openingAssignments/2/property",
+				"value": "notes"
+			}
+		]
+	},
+	{
 		"id": "hq-advanced/load-writes-a-label-preloaded-from-an-earlier-case",
 		"base": "hq-advanced",
 		"entry": "forms-and-case-writes/an-advanced-follow-up-update-from-its-root-passive-label",
