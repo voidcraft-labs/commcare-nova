@@ -5,19 +5,20 @@
  * (`managed`) gives: an Advanced worker load whose own update writes the
  * worker's record after a repeat's Save to Case updates of it.
  *
- * Contract: the reading names the form not yet held under exactly
- * `questions/a-savetocase-update-of-commcare-user-beside-an-advanced-action-of-the-form-on-the-worker-s-record`
- * (`reader/caseManagement/index.ts::workerUpdatesBesideAnother`), and the
- * proof test asserts the same account of its first read, so reader and lane
- * agree. The plausible failure: the reading holds the form, or names it under
- * another entry, while the lane asserts the account.
+ * Contract: that exhibit runs on CommCare Core against a device case
+ * database and through HQ's server case processing, and both keep the
+ * Advanced load's value, so the reading holds the form whole, both updates
+ * as written (`reader/caseManagement/index.ts::
+ * walkedBesideAdvancedWorkerLoad`), and the proof test republishes what it
+ * reads. The plausible failure: the reading names the walked shape not yet
+ * held, or drops one of the two updates.
  */
 
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { type LaneReadInput, readForLane } from "../laneReading";
 
-it("names the Advanced worker load's own update beside a repeat's worker updates not yet held", async () => {
+it("holds the Advanced worker load's own update beside a repeat's worker updates as written", async () => {
 	const fixture = JSON.parse(
 		readFileSync(
 			"proof/hq-reads/worker-choice-journeys/repeat-and-advanced-worker-source.json",
@@ -25,8 +26,21 @@ it("names the Advanced worker load's own update beside a repeat's worker updates
 		),
 	) as LaneReadInput;
 	const imported = await readForLane(fixture);
-	if (imported.kind !== "account") throw Error(JSON.stringify(imported));
-	expect([...new Set(imported.findings.map(({ code }) => code))]).toEqual([
-		"questions/a-savetocase-update-of-commcare-user-beside-an-advanced-action-of-the-form-on-the-worker-s-record",
+	if (imported.kind !== "read") throw Error(JSON.stringify(imported));
+	const doc = imported.doc;
+	const updates = Object.values(doc.forms).flatMap((form) =>
+		(form.caseOperations ?? []).filter(
+			(op) => op.action !== "own" && op.target.kind === "worker-record",
+		),
+	);
+	expect(
+		updates.map((op) => ({
+			placement: op.placement?.kind,
+			inRepeat: op.forEach !== undefined,
+			writes: op.writes?.map(({ property }) => property),
+		})),
+	).toEqual([
+		{ placement: "advanced", inRepeat: false, writes: ["visits"] },
+		{ placement: "save-to-case", inRepeat: true, writes: ["visits"] },
 	]);
 });

@@ -1236,8 +1236,15 @@ A change that holds one removes its line.
   `questions/a-savetocase-update-of-commcare-user-beside-another-update-of-the-worker-s-record`
   (`caseManagement/index.ts::workerUpdatesBesideAnother`): every such change is an
   update, and a device and HQ's server both apply one case's updates in the form's order.
-  Beside an Advanced action of the form itself on the worker's record, which no walk
-  shows, the block reads under
+  Beside the form's own Advanced load of the worker's record, the shape CommCare HQ's
+  editor makes is held the same way (`walkedBesideAdvancedWorkerLoad`): the load's own
+  change only writes properties, and each block stands in a repeat, runs on every row
+  and only writes properties. That app runs on Core against a device case database and
+  through HQ's server case processing, both keep the load's value
+  (`proof/editors/test_save_to_case_worker_condition.py`, `managed`). Any other shape
+  beside an Advanced action of the form on the worker's record (a block at the root or
+  under a condition of its own, a rename, owner, link or close, an Advanced change that
+  does more than write properties, two Advanced actions) has no such exhibit and reads under
   `questions/a-savetocase-update-of-commcare-user-beside-an-advanced-action-of-the-form-on-the-worker-s-record`
   (`SAVE_TO_CASE_CLAIMS.workerBesideAdvanced`).
 - **Separate changes to the same case**. HQ appends the managed changes

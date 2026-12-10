@@ -1204,29 +1204,6 @@ def test_repeated_save_to_case_and_advanced_worker_load_update_one_profile(
                     assert "other-worker" not in applied.touched
 
         observe("source")
-        if not authored_alias:
-            # The Advanced worker load's own update beside the repeat's worker
-            # updates runs above on Core and HQ's server, but no Formplayer or
-            # Android walk shows it yet, so Nova's reading names the form not
-            # yet held under exactly its entry and nothing is republished
-            # (`proof/reader/__tests__/workerBesideAdvanced.test.ts`).
-            from corehq import privileges
-
-            from proof.hq import redis as hq_redis
-            from proof.hq.seams import also_granted, api_rate_limits
-            from proof.matrix import retain
-
-            with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
-                credential = operations.seed_api_user(state, "worker-beside-advanced@example.com", edit_locations=True)
-                answers = retain.app_reads(author, app_id, credential)
-                project, media = retain.project_data_reads(author, app_id, credential)
-            source = retain.reading_input(answers, project, media, base, claims="full")
-            write_evidence(f"{journey}-reader-source", source)
-            [read] = retain.run_bundle([{"id": f"linked-case-{journey}-source", "mode": "first-read", "input": source}])
-            assert read["kind"] == "account" and {finding["code"] for finding in read["findings"]} == {
-                "questions/a-savetocase-update-of-commcare-user-beside-an-advanced-action-of-the-form-on-the-worker-s-record",
-            }, read
-            return
         review_hq = republish_linked_form(
             author, base, app_id, 1, 0, "/data/notes", journey,
             capture_source=lambda source: write_evidence(f"{journey}-reader-source", source),

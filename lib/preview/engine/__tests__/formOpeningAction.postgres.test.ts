@@ -12241,12 +12241,11 @@ it.each([
 );
 
 // The Advanced worker load's own update of the worker's record beside a
-// repeat's Save to Case updates of it (`managed`). The app made in CommCare
-// HQ's editor reads not yet held under
-// `questions/a-savetocase-update-of-commcare-user-beside-an-advanced-action-of-the-form-on-the-worker-s-record`
-// (`proof/reader/__tests__/workerBesideAdvanced.test.ts`), so this row runs
-// the same shape as a Nova document the gate admits: the retained alias
-// reading with its alias block given to the Advanced worker load.
+// repeat's Save to Case updates of it. The app made in CommCare HQ's editor
+// reads whole (`proof/reader/__tests__/workerBesideAdvanced.test.ts`) and its
+// rows run with no alias; the `managed` rows run the same shape as a Nova
+// document: the retained alias reading with its alias block given to the
+// Advanced worker load.
 function withManagedWorkerLoad(doc: BlueprintDoc): BlueprintDoc {
 	const [, module] = doc.moduleOrder;
 	const [form] = doc.formOrder[module];
@@ -12309,6 +12308,8 @@ it.each([
 	["name", "edit", "  "],
 	["owner_id", "always", "  "],
 	["owner_id", "edit", "  "],
+	["visits", "always", "Final note from the worker load", 0],
+	["visits", "always", "Final note from the worker load", 2],
 	["visits", "always", "Final note from the worker load", 0, "managed"],
 	["visits", "always", "Final note from the worker load", 2, "managed"],
 	["visits", "always", "Final note from the worker load", 0, "selected-worker"],
@@ -12331,7 +12332,9 @@ it.each([
 		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic advanced worker opening proof");
 		const fixtureName =
 			facet === "visits"
-				? `repeat-and-advanced-worker-${alias === "managed" ? "selected-worker" : alias}-reader-source`
+				? alias === undefined
+					? "repeat-and-advanced-worker-source"
+					: `repeat-and-advanced-worker-${alias === "managed" ? "selected-worker" : alias}-reader-source`
 				: `advanced-worker-${facet}-${mode}-source`;
 		const fixture = JSON.parse(
 			readFileSync(

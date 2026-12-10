@@ -934,7 +934,9 @@ function workerUpdatesBesideAnother(
 		const sent = worker.filter(sends);
 		if (sent.length < 2) continue;
 		const advanced =
-			index === 0 && sent.some((op) => op.placement?.kind === "advanced");
+			index === 0 &&
+			sent.some((op) => op.placement?.kind === "advanced") &&
+			!walkedBesideAdvancedWorkerLoad(sent);
 		for (const op of sent)
 			if (op.placement?.kind === "save-to-case")
 				(advanced ? besideAdvanced : held).add(op.uuid);
@@ -945,6 +947,47 @@ function workerUpdatesBesideAnother(
 
 function settleCaseChanges(
 	ctx: ReadContext,
+/** Whether `sent`, the changes of a form that send an update of the
+ *  worker's record, is the shape CommCare HQ's editor makes and both case
+ *  processors walk: one Advanced load of the record whose own change only
+ *  writes properties, beside Save to Case updates that each stand in a repeat,
+ *  run on every row and only write properties. HQ's build appends the
+ *  Advanced action after the authored blocks (`app_manager/xform.py::
+ *  XForm._create_casexml`); Core's runtime applies the blocks in that order
+ *  and HQ's server case processing keeps it for one case's updates, so both
+ *  keep the Advanced load's value
+ *  (`proof/editors/test_save_to_case_worker_condition.py::
+ *  test_repeated_save_to_case_and_advanced_worker_load_update_one_profile`,
+ *  `managed`). A block at the form's root or under a condition of its own,
+ *  one that renames the record, sets its owner, links or closes it, and an
+ *  Advanced change that does more than write properties, have no such
+ *  exhibit. */
+function walkedBesideAdvancedWorkerLoad(
+	sent: readonly CaseOperation[],
+): boolean {
+	const onlyWrites = (op: CaseOperation) =>
+		op.action === "update" &&
+		op.target.kind === "worker-record" &&
+		op.rename === undefined &&
+		op.owner === undefined &&
+		op.ownerCondition === undefined &&
+		op.closeAfter === undefined &&
+		op.closeCondition === undefined &&
+		op.retype === undefined &&
+		op.retypeExpression === undefined &&
+		op.links === undefined &&
+		op.condition === undefined &&
+		(op.writes ?? []).every((write) => write.via === undefined);
+	const advanced = sent.filter((op) => op.placement?.kind === "advanced");
+	const blocks = sent.filter((op) => op.placement?.kind === "save-to-case");
+	return (
+		advanced.length === 1 &&
+		blocks.length + advanced.length === sent.length &&
+		[...advanced, ...blocks].every(onlyWrites) &&
+		blocks.every((op) => op.forEach !== undefined)
+	);
+}
+
 	doc: BlueprintDoc,
 	form: DraftForm,
 ): void {

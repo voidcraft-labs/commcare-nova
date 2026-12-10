@@ -5455,7 +5455,9 @@ def save_to_case_worker_update_beside_an_advanced_worker_load(authoring, app_id)
     """hq-advanced's "Member visits" form with the worker's record loaded by an auto-selected load after the
     member, as the Advanced Case Management page appends one (``case_config_ui.js::addFormAction``, mode
     ``usercase``), saving ``last_visit_seen``, and a Save to Case update of the worker's record (``commcare-user``)
-    writing ``notes``."""
+    writing ``notes`` at the form's root. The walked shape, such updates each in a repeat
+    (``proof/editors/test_save_to_case_worker_condition.py``, ``managed``), is held; a root block has no exhibit
+    run on Core and HQ's server case processing."""
     from proof.matrix.variants.forms_and_case_writes import _VISIT_LOADS, _visit_loads, _worker_load
 
     ops.set_json(authoring, app_id, _VISIT_LOADS, [*_visit_loads(authoring, app_id), _worker_load()])

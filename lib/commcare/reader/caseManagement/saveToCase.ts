@@ -287,15 +287,19 @@ export const SAVE_TO_CASE_CLAIMS = defineClaims("caseManagement.saveToCase", {
 	 *  updates that record in another change: another block, Case
 	 *  Management's worker update, a load of the record, the record as an
 	 *  entry's own case, or the record an entry that shares the form loads in
-	 *  place of a case. Every such change is an update, run in the form's
-	 *  order on a device and on HQ's server (`index.ts::settleCaseChanges`). */
+	 *  place of a case, or the form's own Advanced load of the record in the
+	 *  shape an exhibit walks (`index.ts::walkedBesideAdvancedWorkerLoad`).
+	 *  Every such change is an update, run in the form's order on a device
+	 *  and on HQ's server (`index.ts::settleCaseChanges`). */
 	workerBeside: take(
 		`${Q}/a-savetocase-update-of-commcare-user-beside-another-update-of-the-worker-s-record`,
 		MUG,
 	),
 	/** A Save to Case update of the worker's record in an advanced form that
-	 *  also loads or opens that record in an Advanced action of its own, which
-	 *  no walk shows yet (`index.ts::settleCaseChanges`). */
+	 *  also loads or opens that record in an Advanced action of its own, in a
+	 *  shape no exhibit walks yet: any but the one
+	 *  `index.ts::walkedBesideAdvancedWorkerLoad` names
+	 *  (`index.ts::settleCaseChanges`). */
 	workerBesideAdvanced: refuse(
 		`${Q}/a-savetocase-update-of-commcare-user-beside-an-advanced-action-of-the-form-on-the-worker-s-record`,
 		MUG,
