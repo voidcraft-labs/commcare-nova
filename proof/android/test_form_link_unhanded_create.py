@@ -93,6 +93,9 @@ def test_android_opens_the_destination_of_a_follow_up_s_automatic_link_on_the_ho
     assert destination["session"]["command"] == "m1-f0", destination
     assert destination["session"]["selectedCase"] == household, (destination, created)
     assert destination["form"]["loaded"] is True, destination
+    # The destination's own write reaches the household, and no block of it names the new member.
+    assert len(sent) == 2, sent
+    assert _blocks(sent[1:]) == [(household, None)], (sent[1], household, created)
 
 
 def test_android_stops_after_a_registration_whose_automatic_link_reads_a_case_its_session_lacks(
