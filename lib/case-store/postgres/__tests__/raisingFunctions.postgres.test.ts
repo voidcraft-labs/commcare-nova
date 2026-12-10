@@ -35,7 +35,6 @@ import {
 	sql,
 } from "kysely";
 import { beforeEach, describe, expect, it } from "vitest";
-import { testUuid } from "@/__tests__/helpers/uuid";
 import type { CaseType } from "@/lib/domain";
 import {
 	and,
@@ -540,35 +539,14 @@ describe("a list's sort value, computed only for the cases the list holds", () =
 		);
 	}
 
-	/** The page, the page of named cases, the grouped page, a detail's case
-	 *  rows and a Preview selection of one list, each as the cases it shows
-	 *  or how it failed. */
+	/** The page, the page of named cases, the grouped page and a detail's
+	 *  case rows of one list, each as the cases it shows or how it failed.
+	 *  A Preview selection of the same list is held in
+	 *  `previewSelectionSort.postgres.test.ts`, beside the worker's session. */
 	async function reads(store: PostgresCaseStore, sort: SortKey[]) {
 		const shown = async (read: Promise<readonly { case_id: string }[]>) => {
 			try {
 				return (await read).map((row) => row.case_id).sort();
-			} catch (error) {
-				return error instanceof Error ? error.message : String(error);
-			}
-		};
-		const selection = async () => {
-			try {
-				const status = await store.createPreviewSelection(
-					{ ...list, sort },
-					{
-						app: APP,
-						project: PROJECT,
-						actor: WORKER,
-						session: "raising-session",
-						worker: WORKER,
-						run: testUuid("raising-run"),
-						module: testUuid("raising-module"),
-						blueprintDigest: "raising-digest",
-					},
-					10,
-					true,
-				);
-				return status?.offered;
 			} catch (error) {
 				return error instanceof Error ? error.message : String(error);
 			}
@@ -610,19 +588,10 @@ describe("a list's sort value, computed only for the cases the list holds", () =
 					limit: 50,
 				}),
 			),
-			selection: await selection(),
 		};
 	}
 
 	beforeEach(async () => {
-		await database.pool.query(
-			`INSERT INTO public.auth_user (id, name, email, "emailVerified", "createdAt", "updatedAt")
-			VALUES ('actor', 'actor', 'actor@dimagi.com', true, now(), now())`,
-		);
-		await database.pool.query(
-			`INSERT INTO auth_session (id, "userId", token, "createdAt", "updatedAt", "expiresAt")
-			VALUES ('raising-session', 'actor', 'raising-session', now(), now(), now() + interval '1 day')`,
-		);
 		// Another tenant's households fill the table, analysed, so the planner
 		// expects many rows where the list holds none.
 		await sql`INSERT INTO cases (case_id, app_id, project_id, owner_id, case_type, case_name, properties)
@@ -646,7 +615,6 @@ describe("a list's sort value, computed only for the cases the list holds", () =
 			named: ["shown-1", "shown-2"],
 			grouped: ["shown-1", "shown-2"],
 			detail: ["shown-1", "shown-2"],
-			selection: 2,
 		});
 		await expect(
 			reads(store, byChecksum(term(prop("household", "code")))),
@@ -665,7 +633,6 @@ describe("a list's sort value, computed only for the cases the list holds", () =
 			named: [],
 			grouped: [],
 			detail: [],
-			selection: 0,
 		});
 	});
 });
