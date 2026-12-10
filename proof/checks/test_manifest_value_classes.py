@@ -2456,6 +2456,14 @@ def _settings_and_forms():
     def links(**link):
         return {"doc_type": "FormLink", "form_id": "f2", **link}
 
+    def automatic(requires="none", case_type="patient", *, source=QUESTIONS, several=False, subcases=()):
+        """A form of a ``case_type`` menu (choosing several cases where ``several``) whose XForm is ``source``,
+        linked automatically to a patient follow-up (``f2``)."""
+        form = {**_form_json(requires, subcases=list(subcases)), "form_links": [links(datums=[])]}
+        module = _module([form], case_type=case_type, **(multi if several else {}))
+        target = {**_form_json("case"), "unique_id": "f2"}
+        return _with_forms(_app([module, _module([target], unique_id="m2")]), f=source, f2=QUESTIONS)
+
     translated_icon = "jr://file/commcare/image/mapped.png"
 
     def icon_profile(languages, carrier):
@@ -3429,6 +3437,67 @@ def _settings_and_forms():
             accepted(
                 "app",
                 _linked(links(datums=[{"name": "case_id", "xpath": case_id}]), search_config=SEARCHING),
+                "schema:Form.form_links",
+                "/modules/0/forms/0/form_links",
+            ),
+            # An automatic link: HQ writes a datum it fills from nothing as the session's value of its own id,
+            # which a registration's session does not hold, with or without a Save to Case create of its type.
+            refused("app", automatic(), "schema:Form.form_links", "/modules/0/forms/0/form_links"),
+            refused(
+                "app",
+                automatic(source=SAVE_TO_CASE_FORM),
+                "schema:Form.form_links",
+                "/modules/0/forms/0/form_links",
+            ),
+            # A follow-up of another type: its session's case_id fills the datum's place, no create of its type.
+            refused("app", automatic("case", "household"), "schema:Form.form_links", "/modules/0/forms/0/form_links"),
+            # Matched by type to the follow-up's own case, and the place of a Save to Case create's own entry.
+            accepted("app", automatic("case"), "schema:Form.form_links", "/modules/0/forms/0/form_links"),
+            accepted(
+                "app",
+                automatic("case", "household", source=SAVE_TO_CASE_FORM),
+                "schema:Form.form_links",
+                "/modules/0/forms/0/form_links",
+            ),
+        ),
+        "forms-and-case-writes/automatic-form-link-matching-a-created-case-hq-hands-on-to-nothing": (
+            # A household follow-up creating a patient in Save to Case, linked to a patient follow-up.
+            refused(
+                "app",
+                automatic("case", "household", source=SAVE_TO_CASE_FORM),
+                "schema:Form.form_links",
+                "/modules/0/forms/0/form_links",
+            ),
+            # No such create; a registration's session holds no case_id; matched to the follow-up's own case.
+            accepted("app", automatic("case", "household"), "schema:Form.form_links", "/modules/0/forms/0/form_links"),
+            accepted(
+                "app", automatic(source=SAVE_TO_CASE_FORM), "schema:Form.form_links", "/modules/0/forms/0/form_links"
+            ),
+            accepted(
+                "app",
+                automatic("case", source=SAVE_TO_CASE_FORM),
+                "schema:Form.form_links",
+                "/modules/0/forms/0/form_links",
+            ),
+        ),
+        "forms-and-case-writes/form-link-reading-a-several-case-form-s-subcase-no-case-is-created-under": (
+            # A household follow-up of a list that chooses several households, keeping a patient subcase, linked
+            # to a patient follow-up: HQ matches the subcase's session value, under which it creates no case.
+            refused(
+                "app",
+                automatic("case", "household", several=True, subcases=[_subcase(case_type="patient")]),
+                "schema:Form.form_links",
+                "/modules/0/forms/0/form_links",
+            ),
+            accepted(
+                "app",
+                automatic("case", "household", subcases=[_subcase(case_type="patient")]),
+                "schema:Form.form_links",
+                "/modules/0/forms/0/form_links",
+            ),
+            accepted(
+                "app",
+                automatic("case", "household", several=True),
                 "schema:Form.form_links",
                 "/modules/0/forms/0/form_links",
             ),
