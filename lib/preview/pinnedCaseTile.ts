@@ -136,9 +136,15 @@ function keepsTileOnScreen(
 	moduleUuid: Uuid,
 ): boolean {
 	const module = modules[moduleUuid];
+	/* A menu listing another menu's forms chooses as many cases as that menu
+	 * does (`listedForms.ts::menuWithInheritedCaseSettings`). */
+	const selecting = module?.formsFromMenu
+		? modules[module.formsFromMenu.menuUuid]
+		: module;
 	return (
 		module !== undefined &&
-		caseSelectionCardinality(module) === "single" &&
+		selecting !== undefined &&
+		caseSelectionCardinality(selecting) === "single" &&
 		resolveCaseFormContext(modules, moduleUuid) !== undefined
 	);
 }

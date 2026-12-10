@@ -1044,6 +1044,37 @@ describe("the cases a screen's session holds, and the tile it pins", () => {
 			moduleUuid: CHILD,
 			caseId: "bo",
 		});
+		// A menu listing that menu's forms stores no selection of its own and
+		// chooses as many cases as the menu it lists, so its tile is not
+		// pinned either.
+		const LISTING = testUuid("pinned-tile-listing-menu");
+		const { caseType: _type, ...listed } = modules[ROOT];
+		const listing = {
+			...modules,
+			[LISTING]: {
+				...listed,
+				uuid: LISTING,
+				formsFromMenu: { menuUuid: ROOT },
+				caseListConfig: { ...config, selection: undefined },
+			},
+		};
+		expect(
+			previewPinnedCaseTile(
+				listing,
+				[{ moduleUuid: LISTING, cases: [ana] }],
+				"form",
+				web,
+			),
+		).toBeUndefined();
+		config.selection = undefined;
+		expect(
+			previewPinnedCaseTile(
+				listing,
+				[{ moduleUuid: LISTING, cases: [ana] }],
+				"form",
+				web,
+			),
+		).toEqual({ moduleUuid: LISTING, caseId: "ana" });
 	});
 
 	it("pins the tile above a search on Web Apps and not on Android", () => {
