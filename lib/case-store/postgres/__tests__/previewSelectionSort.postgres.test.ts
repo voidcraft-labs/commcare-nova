@@ -136,7 +136,7 @@ async function offered(
 				worker: WORKER,
 				run: testUuid("selection-sort-run"),
 				module: testUuid("selection-sort-module"),
-				blueprintDigest: "selection-sort-digest",
+				blueprintDigest: "d".repeat(64),
 			},
 			10,
 			true,
