@@ -56,7 +56,7 @@ describe("a case list filter that draws random()", () => {
 		["hq-search", 4, "a menu whose own search condition matches every case"],
 	] as const)(
 		"holds random() > 0.5 as the list's filter of %s menu %i (%s), with no finding",
-		async (base, index) => {
+		async (base, index, _why) => {
 			const reading = await readWithFilter(base, index, "random() > 0.5");
 			if (reading.kind !== "read")
 				throw new Error(
