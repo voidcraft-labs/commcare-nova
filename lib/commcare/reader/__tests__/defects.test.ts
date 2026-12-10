@@ -172,7 +172,7 @@ describe("each line is its template, from closed slots", () => {
 			],
 			[
 				readerDefect.gateRefusalUnplaced(place, MARKER),
-				`Nova's commit gate refuses a case change Nova read from CommCare HQ under another-code, at ${key}, and the reading names no entry for it. Check the case the reading reached in \`caseManagement/index.ts::settleCaseChanges\`, which names each such refusal's entry by the change the gate names.`,
+				`Nova's commit gate refuses a case change Nova read from CommCare HQ under another-code, at ${key}, and the reading names no entry for it. Check the case the reading reached in \`caseManagement/index.ts::settleCaseChanges\`, which names each such refusal's entry by the change the gate names, and the order the reading holds its changes in (\`holdWireScopeOrder\`, \`saveToCase.ts::withTargetOrder\`).`,
 			],
 			[
 				readerDefect.emissionThrew(place, MARKER),
