@@ -20,6 +20,10 @@ on:
         description: Run the pinned CommCare case property name proof on Android 23
         type: boolean
         default: false
+      nativeNewerCaseNames:
+        description: Run the pinned CommCare connection name proof on Android 29 and 35
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -30,7 +34,7 @@ concurrency:
 
 jobs:
   android-preview:
-    if: ${{ (!inputs.nativeNavigation && !inputs.nativeCaseNames && !inputs.nativeCasePropertyNames) || inputs.emulator }}
+    if: ${{ (!inputs.nativeNavigation && !inputs.nativeCaseNames && !inputs.nativeCasePropertyNames && !inputs.nativeNewerCaseNames) || inputs.emulator }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -89,7 +93,7 @@ jobs:
             ${{ runner.temp }}/nova-android-preview/
 
   native-navigation:
-    if: inputs.nativeNavigation || inputs.nativeCaseNames || inputs.nativeCasePropertyNames
+    if: inputs.nativeNavigation || inputs.nativeCaseNames || inputs.nativeCasePropertyNames || inputs.nativeNewerCaseNames
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -110,7 +114,8 @@ jobs:
           set -euo pipefail
           version="$(jq -r .gradle.version proof/android/toolchain.json)"
           where="$RUNTIME/commcare-android/app/instrumentation-tests/src/org/commcare"
-          cp proof/android/NavigationImageDeviceTest.java proof/android/BasicCaseIndexDeviceTest.java proof/android/CasePropertyNameDeviceTest.java "$where/"
+          cp proof/android/NavigationImageDeviceTest.java proof/android/BasicCaseIndexDeviceTest.java proof/android/CasePropertyNameDeviceTest.java \
+            proof/android/NewerAndroidIndexNameDeviceTest.java "$where/"
           export GRADLE_USER_HOME="$RUNTIME/gradle-home"
           export ANDROID_SDK_ROOT="$ANDROID_HOME"
           TZ=UTC "$RUNTIME/gradle-dist/gradle-$version/bin/gradle" --no-daemon --no-configuration-cache --max-workers=2 \
@@ -170,3 +175,30 @@ jobs:
         with:
           name: native-case-property-name-receipt
           path: ${{ runner.temp }}/nova-native-case-property-names
+      - name: Open case forms through the Android 29 parser
+        if: inputs.nativeNewerCaseNames
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          RUNTIME: ${{ steps.runtime.outputs.runtime }}
+        with:
+          api-level: 29
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: bash proof/android/newer-index-name-device.sh
+      - name: Open case forms through the Android 35 parser
+        if: always() && inputs.nativeNewerCaseNames
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          RUNTIME: ${{ steps.runtime.outputs.runtime }}
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: bash proof/android/newer-index-name-device.sh
+      - uses: actions/upload-artifact@v7
+        if: always() && inputs.nativeNewerCaseNames
+        with:
+          name: native-newer-connection-name-receipt
+          path: ${{ runner.temp }}/nova-newer-connection-names
