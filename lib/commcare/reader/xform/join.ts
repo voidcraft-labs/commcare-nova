@@ -270,17 +270,53 @@ function dataNodeKey(node: DataNode): string {
 		: "xform:model/instance//*";
 }
 
+/** Where a wildcard step's matches sit: the children of one data node (`null`
+ * is the data root), no node of the form, or anywhere, where the reading cannot
+ * resolve the path in front of the wildcard. */
+type StepContext =
+	| { readonly kind: "node"; readonly node: DataNode | null }
+	| { readonly kind: "nothing" }
+	| { readonly kind: "anywhere" };
+
+const ANYWHERE: StepContext = { kind: "anywhere" };
+
+/** What the form's own expressions can select in its instance: each name a
+ * step names, and for each wildcard step that can select a leaf, the node
+ * whose children it selects. */
+type MainInstanceReads = {
+	readonly names: Set<string>;
+	readonly wildcardParents: Set<DataNode | null>;
+	wildcardAnywhere: boolean;
+};
+
+/** Whether the form's own expressions can select a leaf: by its name, or by a
+ * wildcard over its parent or over a path the reading cannot resolve. */
+function readsObserve(reads: MainInstanceReads, node: DataNode): boolean {
+	return (
+		reads.names.has(node.name) ||
+		reads.wildcardAnywhere ||
+		reads.wildcardParents.has(node.parent)
+	);
+}
+
 /** A generated-looking URL may itself be read as a Hidden Value. Keep
  * its original node when another expression can observe its name or row.
  * The binds and setvalues of the case region are left out: the case
  * management stage reads a Save to Case row that reads the link, and settles
  * the link as generated only where the row is a capture write it recognizes
- * (`caseManagement/saveToCase.ts::settleSibling`). */
-function modelExpressionStepNames(
+ * (`caseManagement/saveToCase.ts::settleSibling`). A bind's expressions are
+ * read in the context of the node it binds, as Core evaluates them. */
+function modelExpressionReads(
 	root: Element,
 	caseRegion: ReadonlySet<Element>,
-): ReadonlySet<string> {
-	const reads = new Set<string>();
+	tree: DataTree,
+	bindContext: ReadonlyMap<Element, DataNode>,
+): MainInstanceReads {
+	const reads: MainInstanceReads = {
+		names: new Set(),
+		wildcardParents: new Set(),
+		wildcardAnywhere: false,
+	};
 	const attributes = new Set([
 		"calculate",
 		"constraint",
@@ -297,6 +333,9 @@ function modelExpressionStepNames(
 		elements.push(...element.children.filter(isTag));
 		if (caseRegion.has(element)) continue;
 		const local = splitName(element.name).local;
+		const bound = local === "bind" ? bindContext.get(element) : undefined;
+		const context: StepContext =
+			bound === undefined ? ANYWHERE : { kind: "node", node: bound };
 		for (const [key, text] of Object.entries(element.attribs)) {
 			const attribute = splitName(key).local;
 			if (
@@ -306,7 +345,14 @@ function modelExpressionStepNames(
 				continue;
 			const syntax = sharedFormSyntax(text);
 			if (syntax.ok && syntax.node)
-				collectMainInstanceNames(syntax.node, reads, false, false);
+				collectMainInstanceNames(syntax.node, {
+					reads,
+					text,
+					tree,
+					external: false,
+					followedByNamedChild: false,
+					context,
+				});
 		}
 	}
 	return reads;
@@ -351,81 +397,135 @@ function namedStep(node: FormSyntax): boolean {
 	}
 }
 
+/** A path that starts at the document root (`/data/...`). */
+function startsAtRoot(node: FormSyntax): boolean {
+	switch (node.kind) {
+		case "child":
+			return node.left === undefined || startsAtRoot(node.left);
+		case "filter":
+			return startsAtRoot(node.base);
+		default:
+			return false;
+	}
+}
+
+/** The node whose children a step after `left` selects, resolved as
+ * `readNodePath` resolves a reference: a path of named steps, past any
+ * predicates, from the document root or from the context node. A path that
+ * names no node of the form selects nothing. Anything else (a wildcard, a
+ * call such as `current()`, a descendant step, a path relative to rows the
+ * reading does not follow) may reach any node. */
+function stepParent(
+	left: FormSyntax,
+	text: string,
+	tree: DataTree,
+	context: StepContext,
+): StepContext {
+	const absolute = startsAtRoot(left);
+	if (!absolute && context.kind !== "node") return ANYWHERE;
+	const base = context.kind === "node" ? context.node : null;
+	const read = readNodePath(
+		text.slice(left.from, left.to),
+		tree,
+		absolute ? null : base,
+		"pass",
+	);
+	switch (read.kind) {
+		case "node":
+			return read.attribute === undefined
+				? { kind: "node", node: read.node }
+				: { kind: "nothing" };
+		case "root":
+			return read.attribute === undefined
+				? { kind: "node", node: null }
+				: { kind: "nothing" };
+		case "none":
+			return { kind: "nothing" };
+		default:
+			return ANYWHERE;
+	}
+}
+
+type CollectState = {
+	readonly reads: MainInstanceReads;
+	readonly text: string;
+	readonly tree: DataTree;
+	/** The path's rows are another instance's. */
+	readonly external: boolean;
+	/** A named child step follows this one. */
+	readonly followedByNamedChild: boolean;
+	/** The node a relative step starts from. */
+	readonly context: StepContext;
+};
+
 /** The element names a form expression can select in the form's own
- * instance, `*` for a wildcard step that can select a leaf. A name test in
- * a path over another instance (`instance('casedb')/casedb/case/index/*`)
- * selects none of the form's nodes, nor does an attribute name test or a
- * wildcard followed by a named child step (a root wildcard in front of
- * `show` selects the data root, then `show`): a generated node is a leaf,
- * so it is never the wildcard's match there. A predicate's relative paths
- * start at the rows of the path it filters. */
-function collectMainInstanceNames(
-	node: FormSyntax,
-	reads: Set<string>,
-	external: boolean,
-	followedByNamedChild: boolean,
-): void {
+ * instance, and the node each wildcard step that can select a leaf selects
+ * the children of. A name test in a path over another instance
+ * (`instance('casedb')/casedb/case/index/*`) selects none of the form's
+ * nodes, nor does an attribute name test or a wildcard followed by a named
+ * child step (a root wildcard in front of `show` selects the data root, then
+ * `show`): a generated node is a leaf, so it is never the wildcard's match
+ * there. A wildcard over `/data/other_group` selects only that group's
+ * children. A predicate's relative paths start at the rows of the path it
+ * filters, which the reading does not resolve. */
+function collectMainInstanceNames(node: FormSyntax, state: CollectState): void {
+	const { reads, external, followedByNamedChild, context } = state;
+	const inner = (
+		child: FormSyntax,
+		changes: Partial<Omit<CollectState, "reads" | "text" | "tree">>,
+	) => collectMainInstanceNames(child, { ...state, ...changes });
 	switch (node.kind) {
 		case "name":
-			if (!external && !(node.wildcard && followedByNamedChild))
-				reads.add(node.wildcard ? "*" : node.name);
+			if (external || (node.wildcard && followedByNamedChild)) return;
+			if (!node.wildcard) reads.names.add(node.name);
+			else if (context.kind === "anywhere") reads.wildcardAnywhere = true;
+			else if (context.kind === "node") reads.wildcardParents.add(context.node);
 			return;
 		case "axis":
 			if (node.axis !== "attribute")
-				collectMainInstanceNames(
-					node.value,
-					reads,
-					external,
-					followedByNamedChild,
-				);
+				inner(node.value, {
+					context: node.axis === "child" ? context : ANYWHERE,
+				});
 			return;
 		case "group":
-			collectMainInstanceNames(
-				node.value,
-				reads,
-				external,
-				followedByNamedChild,
-			);
+			inner(node.value, {});
 			return;
 		case "negative":
-			collectMainInstanceNames(node.value, reads, external, false);
+			inner(node.value, { followedByNamedChild: false });
 			return;
-		case "child":
+		case "child": {
 			if (node.left !== undefined)
-				collectMainInstanceNames(
-					node.left,
-					reads,
-					external,
-					namedStep(node.step),
-				);
-			collectMainInstanceNames(
-				node.step,
-				reads,
-				node.left === undefined ? false : pathIsExternal(node.left, external),
-				followedByNamedChild,
-			);
+				inner(node.left, { followedByNamedChild: namedStep(node.step) });
+			const stepExternal =
+				node.left === undefined ? false : pathIsExternal(node.left, external);
+			inner(node.step, {
+				external: stepExternal,
+				context: stepExternal
+					? ANYWHERE
+					: node.descendant
+						? ANYWHERE
+						: node.left === undefined
+							? // `/*` selects the data root, never a leaf.
+								{ kind: "nothing" }
+							: stepParent(node.left, state.text, state.tree, context),
+			});
 			return;
+		}
 		case "filter":
-			collectMainInstanceNames(
-				node.base,
-				reads,
-				external,
-				followedByNamedChild,
-			);
-			collectMainInstanceNames(
-				node.where,
-				reads,
-				pathIsExternal(node.base, external),
-				false,
-			);
+			inner(node.base, {});
+			inner(node.where, {
+				external: pathIsExternal(node.base, external),
+				followedByNamedChild: false,
+				context: ANYWHERE,
+			});
 			return;
 		case "binary":
-			collectMainInstanceNames(node.left, reads, external, false);
-			collectMainInstanceNames(node.right, reads, external, false);
+			inner(node.left, { followedByNamedChild: false });
+			inner(node.right, { followedByNamedChild: false });
 			return;
 		case "call":
 			for (const argument of node.args)
-				collectMainInstanceNames(argument, reads, external, false);
+				inner(argument, { followedByNamedChild: false });
 			return;
 		default:
 			return;
@@ -1482,12 +1582,15 @@ export function joinForm(input: JoinInput): JoinedForm {
 			!node.name.startsWith("nova_")
 		)
 			readQuestion(node, undefined, dataParent(node));
-	const urlReferenceNames = () => {
+	const urlReferenceReads = () => {
 		const inCaseRegion = (node: DataNode | undefined) =>
 			node !== undefined && roles.get(node)?.kind === "case-region";
 		const caseRegion = new Set<Element>();
-		for (const [node, bind] of input.binds)
+		const bindContext = new Map<Element, DataNode>();
+		for (const [node, bind] of input.binds) {
+			bindContext.set(bind.element, node);
 			if (inCaseRegion(node)) caseRegion.add(bind.element);
+		}
 		for (const bind of input.attributeBinds)
 			if (inCaseRegion(bind.node)) caseRegion.add(bind.element);
 		for (const setvalue of input.setvalues) {
@@ -1498,18 +1601,24 @@ export function joinForm(input: JoinInput): JoinedForm {
 			)
 				caseRegion.add(setvalue.element);
 		}
-		return modelExpressionStepNames(input.parsed.html, caseRegion);
+		return modelExpressionReads(
+			input.parsed.html,
+			caseRegion,
+			tree,
+			bindContext,
+		);
 	};
-	let namedReads: ReadonlySet<string> | undefined;
+	let namedReads: MainInstanceReads | undefined;
 	for (const node of tree.order) {
 		if (!open(node) || node.children.length > 0) continue;
 		accounting.noteRebuild();
 		const role = recognizeGenerated(node, input.binds, fields);
-		if (role?.purpose === "url") namedReads ??= urlReferenceNames();
+		if (role?.purpose === "url") namedReads ??= urlReferenceReads();
 		if (
 			role === undefined ||
 			(role.purpose === "url" &&
-				(namedReads?.has(node.name) || namedReads?.has("*")))
+				namedReads !== undefined &&
+				readsObserve(namedReads, node))
 		) {
 			readQuestion(node, undefined, dataParent(node));
 			continue;
