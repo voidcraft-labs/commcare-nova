@@ -1090,18 +1090,20 @@ it("keeps who CommCare HQ gives each surviving row to when a person discards an 
 	/* A person edited the row in CommCare HQ and another row appeared there;
 	 * the publish showed both and the person chose Nova's version. */
 	const before = await readLookupJsonDestination(h.db(), key);
-	const ledger = before.ledger;
-	if (!ledger?.remoteTableId) throw new Error("Expected the adopted ledger.");
+	const { ledger, revision } = before;
+	if (!ledger || revision === null)
+		throw new Error("Expected the adopted ledger.");
 	const [held] = ledger.rows;
+	const addedInHq = "f".repeat(32);
 	expect(
 		await withAppTx((tx) =>
 			reviseLookupJsonBaselineForDiscard(tx, key, {
-				expectedRevision: before.revision,
-				remoteTableId: ledger.remoteTableId as string,
+				expectedRevision: revision,
+				remoteTableId: ledger.remoteTableId,
 				rows: [
 					{ id: held.remoteId, sortKey: held.sortKey, digest: "b".repeat(64) },
 					{
-						id: "added-in-hq",
+						id: addedInHq,
 						sortKey: held.sortKey + 1,
 						digest: "c".repeat(64),
 					},
@@ -1131,7 +1133,7 @@ it("keeps who CommCare HQ gives each surviving row to when a person discards an 
 		),
 	).toEqual({
 		[held.remoteId]: [["worker", app, persona, "native-worker"]],
-		"added-in-hq": null,
+		[addedInHq]: null,
 	});
 	expect(await ownersStillMatch()).toBe(true);
 });
