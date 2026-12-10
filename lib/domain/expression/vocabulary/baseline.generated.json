@@ -34772,6 +34772,7 @@
 			"call:sqrt/node-test",
 			"call:string-length/node-test",
 			"call:tan/node-test",
+			"call:uuid/node-test",
 			"call:weighted-checklist/arity-4",
 			"call:weighted-checklist/arity-4-typed",
 			"arm:if/condition"
@@ -34800,6 +34801,10 @@
 			"call:id-compress/typed",
 			"call:json-property/literal",
 			"call:json-property/typed",
+			"call:uuid/literal",
+			"call:uuid/typed",
+			"call:uuid/arity-1",
+			"call:uuid/arity-1-typed",
 			"arm:if/value",
 			"arm:switch/value"
 		],
@@ -34968,13 +34973,6 @@
 			"call:upper-case/literal",
 			"call:upper-case/typed",
 			"call:upper-case/node-test"
-		],
-		"arm-unavailable:call>menus-and-case-lists/detail-filter-value-outside-predicate(call:uuid)": [
-			"call:uuid/literal",
-			"call:uuid/typed",
-			"call:uuid/arity-1",
-			"call:uuid/arity-1-typed",
-			"call:uuid/node-test"
 		],
 		"arm-unavailable:weighted-checklist-without-factors>menus-and-case-lists/detail-filter-value-outside-predicate": [
 			"call:weighted-checklist/literal",
@@ -59347,6 +59345,7 @@
 			"call:sqrt/node-test",
 			"call:string-length/node-test",
 			"call:tan/node-test",
+			"call:uuid/node-test",
 			"call:weighted-checklist/arity-4",
 			"call:weighted-checklist/arity-4-typed",
 			"arm:if/condition"
@@ -59375,6 +59374,10 @@
 			"call:id-compress/typed",
 			"call:json-property/literal",
 			"call:json-property/typed",
+			"call:uuid/literal",
+			"call:uuid/typed",
+			"call:uuid/arity-1",
+			"call:uuid/arity-1-typed",
 			"arm:if/value",
 			"arm:switch/value"
 		],
@@ -59543,13 +59546,6 @@
 			"call:upper-case/literal",
 			"call:upper-case/typed",
 			"call:upper-case/node-test"
-		],
-		"arm-unavailable:call>menus-and-case-lists/detail-filter-value-outside-predicate(call:uuid)": [
-			"call:uuid/literal",
-			"call:uuid/typed",
-			"call:uuid/arity-1",
-			"call:uuid/arity-1-typed",
-			"call:uuid/node-test"
 		],
 		"arm-unavailable:weighted-checklist-without-factors>menus-and-case-lists/detail-filter-value-outside-predicate": [
 			"call:weighted-checklist/literal",

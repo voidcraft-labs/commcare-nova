@@ -130,3 +130,50 @@ describe("a case list filter that orders now() against a number", () => {
 		expect(reading.kind).toBe("read");
 	}, 180_000);
 });
+
+/**
+ * `uuid()` in a case list's filter. Core names a new identifier each time it
+ * evaluates the call (`XPathUuidFunc.evalBody`, which nothing caches), so
+ * each case of the list is tested with its own, as `random()` draws; HQ's
+ * case search registers no `uuid`, so a searching menu holds it as the
+ * device runs it. The plausible failure: the filter refused as a value
+ * outside Nova's predicate (`call:uuid`). `sleep()` stays there: the case
+ * store has no reading of a pause per case.
+ */
+describe("a case list filter that reads uuid()", () => {
+	it.each([
+		["hq-case-lists", 0, "string-length(uuid()) > 0"],
+		["hq-case-lists", 0, "string-length(uuid(8)) = 8"],
+		["hq-search", 0, "uuid() != ''"],
+		["hq-search", 2, "uuid() != ''"],
+	] as const)(
+		"holds the filter of %s menu %i, %s, with no finding",
+		async (base, index, filter) => {
+			const reading = await readWithFilter(base, index, filter);
+			expect(reading.kind).toBe("read");
+			if (reading.kind !== "read") return;
+			const uuid = reading.doc.moduleOrder[index];
+			const menu = uuid === undefined ? undefined : reading.doc.modules[uuid];
+			expect(JSON.stringify(menu?.caseListConfig?.filter)).toContain(
+				'"fn":"uuid"',
+			);
+		},
+		180_000,
+	);
+
+	it("places sleep() under the filter's own entry", async () => {
+		const reading = await readWithFilter(
+			"hq-case-lists",
+			0,
+			"sleep(0, true())",
+		);
+		if (reading.kind !== "account")
+			throw new Error(`Expected findings, the reading was ${reading.kind}.`);
+		expect(reading.findings.map((one) => [one.code, one.detail])).toEqual([
+			[
+				"menus-and-case-lists/detail-filter-value-outside-predicate",
+				{ name: "filter", reason: "call:sleep" },
+			],
+		]);
+	}, 180_000);
+});

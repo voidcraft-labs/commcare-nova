@@ -129,3 +129,36 @@ describe("a case list filter that draws random()", () => {
 		expect(counts.every((count) => count > 0 && count < CASES)).toBe(true);
 	});
 });
+
+const UUID: Expression = { kind: "call", fn: "uuid", args: [] };
+const length = (value: Expression): Expression => ({
+	kind: "call",
+	fn: "string-length",
+	args: [value],
+});
+
+// `uuid()` names a new identifier each time Core evaluates it
+// (`XPathUuidFunc.evalBody`), never blank: a filter that reads one keeps the
+// cases its test of a fresh identifier passes. The plausible failure: a read
+// the store cannot compile, or a blank identifier that keeps no case.
+describe("a case list filter that reads uuid()", () => {
+	it("keeps every case whose test of a fresh identifier passes", async () => {
+		const store = await seededStore();
+		const all = await listed(store, gt(number(1), number(0)));
+		expect(await listed(store, gt(length(UUID), number(0)))).toEqual(all);
+		expect(
+			await listed(store, {
+				kind: "eq",
+				left: length({ kind: "call", fn: "uuid", args: [number(8)] }),
+				right: number(8),
+			}),
+		).toEqual(all);
+		expect(
+			await listed(store, {
+				kind: "eq",
+				left: UUID,
+				right: term(literal("")),
+			}),
+		).toEqual([]);
+	});
+});

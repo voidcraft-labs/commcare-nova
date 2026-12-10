@@ -201,6 +201,62 @@ def test_web_apps_draws_a_random_filter_for_each_case_on_each_load(
     assert "refused" in outcomes and len(outcomes - {"refused"}) == 1, chosen
 
 
+def test_web_apps_tests_each_case_with_a_fresh_uuid_on_each_load(
+    hq, formplayer_runner, editor_driver, formplayer_documents, evidence,
+):
+    """A list filter of ``string-length(uuid()) > 0``, saved by HQ's Case List tab, keeps every case: Formplayer tests
+    each case of the nodeset with the filter as its predicate (``EntityScreenHelper.java::initEntities``), and
+    ``XPathUuidFunc`` names a new identifier each time it is evaluated, never blank. Choosing a listed case tests it
+    again (``EntityScreen.java::setSelectedEntity``) with a fresh identifier, which passes too, so every case opens."""
+    from proof.matrix.bases.case_lists import save_list
+
+    document = formplayer_documents["hq-case-lists"]
+    database = casedata.document_case_database(document)
+    sample = next(case for case in database.cases if case.case_type == "patient")
+    patients = tuple(replace(sample, case_id=f"uuid-patient-{i}") for i in range(8))
+    database = replace(database, cases=patients)
+    every = {case.case_id for case in patients}
+    with webapps_hq.authored_project(document, "A") as project:
+        app = operations.held_app(project.unit, project.app_id)
+        list_view = app.get_module(0).case_details.short
+        author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
+        columns = [column.to_json() for column in list_view.columns]
+        save_list(
+            author, project.app_id, 0, columns=columns, sort_elements=[], filter="string-length(uuid()) > 0",
+        )
+        with project.released(
+            formplayer_runner, driver=editor_driver,
+            saves=((pages.CASE_LIST, project.module_id(0)),), database=database,
+        ) as release, release.run("uuid-filter"):
+            assert release.doc["modules"][0]["case_details"]["short"]["filter"] == "string-length(uuid()) > 0"
+            web = apps.web(formplayer_runner, release)
+
+            def patients_list():
+                top = web.navigate()
+                titles = [command["displayText"] for command in top["commands"]]
+                response = web.navigate([str(titles.index("Patients"))], cases_per_page=50)
+                if screen_kind(response) == "commands":
+                    response = web.navigate(
+                        [*response["selections"], str(len(response["commands"]) - 1)], cases_per_page=50,
+                    )
+                assert screen_kind(response) == "entities", response
+                assert response["pageCount"] <= 1, response
+                return response
+
+            loads = [sorted(entity["id"] for entity in patients_list().get("entities") or []) for _ in range(3)]
+            selections = patients_list()["selections"]
+            chosen = {}
+            for case_id in sorted(every):
+                screen = web.navigate([*selections, case_id])
+                message = (screen.get("notification") or {}).get("message") or screen.get("exception") or ""
+                chosen[case_id] = (
+                    "refused" if f"Could not select case {case_id}" in message else screen_kind(screen)
+                )
+    evidence("uuid-filter-loads", {"every": sorted(every), "loads": loads, "chosen": chosen})
+    assert all(kept == sorted(every) for kept in loads), loads
+    assert "refused" not in set(chosen.values()) and len(set(chosen.values())) == 1, chosen
+
+
 @pytest.mark.parametrize("screen", ["short", "long"])
 def test_hq_case_list_editor_and_build_with_a_null_column(
     hq, formplayer_documents, editor_driver, evidence, screen,

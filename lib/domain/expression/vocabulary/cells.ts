@@ -137,9 +137,12 @@ export function siteCallCell(
 	if (facts.ruleSet === "form") return HELD;
 	if (CALL_READINGS[at.calls](row, facts)) return HELD;
 	if (facts.nodeTest && caseRowTest(row)) return HELD;
-	// HQ's case search registers no `random` (`csql-fn:*`), so a filter it reads stays out.
+	// A device draw per case row: `random()` and `uuid()`, which Core evaluates
+	// anew each time and caches nowhere (`XPathRandomFunc`, `XPathUuidFunc`).
+	// HQ's case search registers neither (`csql-fn:*`), so a filter it reads
+	// stays out.
 	if (
-		fn === "random" &&
+		(fn === "random" || fn === "uuid") &&
 		facts.nodeTest &&
 		at.caseRowDraw &&
 		!facts.serverSearch

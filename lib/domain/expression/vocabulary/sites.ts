@@ -118,10 +118,11 @@ export interface SiteFacts {
 	 *  (`typeChecker.ts::rowPositionInScope`). `device` holds it only while
 	 *  CommCare HQ's case search does not read the slot. */
 	readonly rowPosition: "never" | "in-scope" | "device";
-	/** `random()` as a test of each device case row: the device draws once
-	 *  per case it tests (Core's `XPathRandomFunc`, which nothing caches), and
-	 *  the case store draws once per listed row
-	 *  (`compileExpression.ts::compileCaseRowDraw`). */
+	/** `random()` and `uuid()` as tests of each device case row: the device
+	 *  draws once per case it tests (Core's `XPathRandomFunc` and
+	 *  `XPathUuidFunc`, which nothing caches), and the case store draws once
+	 *  per listed row (`compileExpression.ts::compileCaseRowDraw`, and
+	 *  `gen_random_uuid()` for `uuid()`). */
 	readonly caseRowDraw: boolean;
 }
 
