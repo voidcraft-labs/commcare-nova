@@ -12310,8 +12310,12 @@ it.each([
 	["owner_id", "edit", "  "],
 	["visits", "always", "Final note from the worker load", 0],
 	["visits", "always", "Final note from the worker load", 2],
+	["visits", "always", "", 0],
+	["visits", "always", "", 2],
 	["visits", "always", "Final note from the worker load", 0, "managed"],
 	["visits", "always", "Final note from the worker load", 2, "managed"],
+	["visits", "always", "", 0, "managed"],
+	["visits", "always", "", 2, "managed"],
 	["visits", "always", "Final note from the worker load", 0, "selected-worker"],
 	["visits", "always", "Final note from the worker load", 2, "selected-worker"],
 	[
@@ -12537,10 +12541,16 @@ it.each([
 					properties: {
 						hq_user_id: member.id,
 						kept: "Original value",
+						// The Advanced load saves its answer whenever its question
+						// exists, a blank one too, after the repeat's updates
+						// (`test_repeated_save_to_case_and_advanced_worker_load_update_one_profile`);
+						// a conditional alias saves only a filled answer.
 						visits:
-							facet === "visits"
-								? note || (repeatRows === 2 ? "member-1" : "before")
-								: "before",
+							facet !== "visits"
+								? "before"
+								: alias === undefined || alias === "managed"
+									? note
+									: note || (repeatRows === 2 ? "member-1" : "before"),
 					},
 				},
 			]);

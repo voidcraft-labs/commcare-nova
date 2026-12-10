@@ -1240,14 +1240,17 @@ A change that holds one removes its line.
   (`caseManagement/index.ts::workerUpdatesBesideAnother`): every such change is an
   update, and a device and HQ's server both apply one case's updates in the form's order.
   Beside the form's own Advanced load of the worker's record, the shape CommCare HQ's
-  editor makes is held the same way (`walkedBesideAdvancedWorkerLoad`): the load's own
-  change only writes properties, and each block stands in a repeat, runs on every row
-  and only writes properties. That app runs on Core against a device case database and
-  through HQ's server case processing, both keep the load's value
+  editor makes is held the same way (`walkedBesideAdvancedWorkerLoad`): one load whose
+  own change only writes properties, and one block in a repeat no other repeat holds,
+  with no condition of its own, every write saved on every run. That app runs on Core
+  against a device case database and through HQ's server case processing, with a filled
+  and a blank final answer, and both keep the load's value
   (`proof/editors/test_save_to_case_worker_condition.py`, `managed`). Any other shape
-  beside an Advanced action of the form on the worker's record (a block at the root or
-  under a condition of its own, a rename, owner, link or close, an Advanced change that
-  does more than write properties, two Advanced actions) has no such exhibit and reads under
+  beside an Advanced action of the form on the worker's record (a block at the root,
+  under a condition of its own, in a repeat inside another or beside a second block; a
+  write under a condition, saved only if changed or only when its answer is present; a
+  rename, owner, link or close; an Advanced change that does more than write properties;
+  two Advanced actions) has no such exhibit and reads under
   `questions/a-savetocase-update-of-commcare-user-beside-an-advanced-action-of-the-form-on-the-worker-s-record`
   (`SAVE_TO_CASE_CLAIMS.workerBesideAdvanced`).
 - **Separate changes to the same case**. HQ appends the managed changes

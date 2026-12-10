@@ -12,7 +12,10 @@
  * written back.
  */
 
-import { analyzeCaseOperationTargetOrder } from "@/lib/doc/caseOperationOrder";
+import {
+	analyzeCaseOperationTargetOrder,
+	caseOperationRepeatScopes,
+} from "@/lib/doc/caseOperationOrder";
 import type { BlueprintDoc, CaseOperation, Uuid } from "@/lib/domain";
 import { entryOperationCaseType } from "@/lib/domain/advancedEntryDatums";
 import {
@@ -938,7 +941,7 @@ function workerUpdatesBesideAnother(
 		const advanced =
 			index === 0 &&
 			sent.some((op) => op.placement?.kind === "advanced") &&
-			!walkedBesideAdvancedWorkerLoad(sent);
+			!walkedBesideAdvancedWorkerLoad(doc, formUuid, sent);
 		for (const op of sent)
 			if (op.placement?.kind === "save-to-case")
 				(advanced ? besideAdvanced : held).add(op.uuid);
@@ -949,22 +952,40 @@ function workerUpdatesBesideAnother(
 
 /** Whether `sent`, the changes of a form that send an update of the
  *  worker's record, is the shape CommCare HQ's editor makes and both case
- *  processors walk: one Advanced load of the record whose own change only
- *  writes properties, beside Save to Case updates that each stand in a repeat,
- *  run on every row and only write properties. HQ's build appends the
- *  Advanced action after the authored blocks (`app_manager/xform.py::
- *  XForm._create_casexml`); Core's runtime applies the blocks in that order
- *  and HQ's server case processing keeps it for one case's updates, so both
- *  keep the Advanced load's value
+ *  processors walk: one Advanced load of the record and one Save to Case
+ *  update of it in a repeat no other repeat holds, each with no block
+ *  condition and no change but property writes, every write saved on every
+ *  run (no condition of its own, no "only if changed", no present-answer
+ *  check, no write through a link or from a linked record) and keeping its
+ *  value's own class. HQ's build appends the Advanced action after the
+ *  authored blocks (`app_manager/xform.py::XForm._create_casexml`), and
+ *  writes the load's property whenever its question exists, blank or not
+ *  (`xform.py::CaseBlock.add_case_updates`, `count(path) > 0`); Core's runtime
+ *  applies the blocks in that order and HQ's server case processing keeps it
+ *  for one case's updates, so both keep the Advanced load's value, a blank
+ *  final answer included
  *  (`proof/editors/test_save_to_case_worker_condition.py::
  *  test_repeated_save_to_case_and_advanced_worker_load_update_one_profile`,
- *  `managed`). A block at the form's root or under a condition of its own,
- *  one that renames the record, sets its owner, links or closes it, and an
+ *  `managed`, with 0 and 2 rows). How the repeat counts its rows changes no
+ *  block. A block at the form's root, under a condition of its own, in a
+ *  repeat inside another, or beside a second block; a write under a
+ *  condition, saved only if changed or only when its answer is present; one
+ *  that renames the record, sets its owner, links or closes it; and an
  *  Advanced change that does more than write properties, have no such
  *  exhibit. */
 function walkedBesideAdvancedWorkerLoad(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
 	sent: readonly CaseOperation[],
 ): boolean {
+	const plainWrite = (write: NonNullable<CaseOperation["writes"]>[number]) =>
+		write.condition === undefined &&
+		write.onlyIfChanged === undefined &&
+		write.requiresPresentAnswer === undefined &&
+		write.via === undefined &&
+		write.fromLinkedRecord === undefined &&
+		write.nativeScalar === undefined &&
+		write.untypedAnswer === undefined;
 	const onlyWrites = (op: CaseOperation) =>
 		op.action === "update" &&
 		op.target.kind === "worker-record" &&
@@ -977,14 +998,23 @@ function walkedBesideAdvancedWorkerLoad(
 		op.retypeExpression === undefined &&
 		op.links === undefined &&
 		op.condition === undefined &&
-		(op.writes ?? []).every((write) => write.via === undefined);
+		(op.writes ?? []).every(plainWrite);
 	const advanced = sent.filter((op) => op.placement?.kind === "advanced");
 	const blocks = sent.filter((op) => op.placement?.kind === "save-to-case");
+	const [block] = blocks;
+	const scope =
+		block?.forEach === undefined
+			? undefined
+			: caseOperationRepeatScopes(doc, formUuid).find(
+					({ repeat }) => repeat === block.forEach?.repeat,
+				);
 	return (
 		advanced.length === 1 &&
-		blocks.length + advanced.length === sent.length &&
+		blocks.length === 1 &&
+		sent.length === 2 &&
 		[...advanced, ...blocks].every(onlyWrites) &&
-		blocks.every((op) => op.forEach !== undefined)
+		scope !== undefined &&
+		scope.parentRepeat === undefined
 	);
 }
 

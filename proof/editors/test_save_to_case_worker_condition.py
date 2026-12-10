@@ -1181,7 +1181,10 @@ def test_repeated_save_to_case_and_advanced_worker_load_update_one_profile(
             with admitted(core_runner, arrange(built.files, tmp_path / stage)) as admission:
                 assert admission["admitted"], admission["problems"]
                 message = "Final note from the worker load"
-                answers = (message, "") if last_write == "conditional-selected-worker" else (message,)
+                # HQ's build writes the Advanced load's property whenever its
+                # question exists (`count(path) > 0`), so a blank final answer
+                # is saved too and is the value both processors keep.
+                answers = (message, "") if last_write in ("conditional-selected-worker", "managed") else (message,)
                 for rows, answer in ((rows, answer) for rows in (0, 2) for answer in answers):
                     run = _survey_run(core_runner, admission["app"], held, {
                         "/data/profile_repeat_count": str(rows), "/data/notes": answer,
@@ -1192,8 +1195,9 @@ def test_repeated_save_to_case_and_advanced_worker_load_update_one_profile(
                     values = [block.findtext(f"{{{CASE}}}update/{{{CASE}}}visits")
                               for block in etree.fromstring(submission).iter(f"{{{CASE}}}case")
                               if block.get("case_id") == WORKER_CASE]
-                    assert values == [*(f"member-{i}" for i in range(rows)), answer or None]
-                    final = answer or (f"member-{rows - 1}" if rows else "before")
+                    last = answer if not authored_alias else answer or None
+                    assert values == [*(f"member-{i}" for i in range(rows)), last]
+                    final = answer if not authored_alias else answer or (f"member-{rows - 1}" if rows else "before")
                     device = etree.fromstring(form_step(run)["caseDb"].encode())
                     assert device.findtext(f"case[@case_id='{WORKER_CASE}']/visits") == final
                     known = operations.process_case_blocks(state, _submission(*initial))
