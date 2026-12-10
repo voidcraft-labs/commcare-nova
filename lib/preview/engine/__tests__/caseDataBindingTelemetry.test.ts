@@ -18,6 +18,7 @@ import {
 	ParkedValueNotFoundError,
 	SchemaNotSyncedError,
 	SubmissionRejectedError,
+	ViewerTimeZoneUnreadableError,
 } from "@/lib/case-store";
 import { log } from "@/lib/logger";
 import { reportUnexpectedActionError } from "../caseDataBindingTelemetry";
@@ -69,6 +70,8 @@ describe("reportUnexpectedActionError", () => {
 				reason: "blank",
 				maxKeyLength: 205,
 			}),
+			// A time zone the server cannot read: each action shows its message.
+			new ViewerTimeZoneUnreadableError("Nowhere/Land"),
 		];
 		for (const err of expectedErrors) {
 			expect(

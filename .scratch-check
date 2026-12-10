@@ -1,6 +1,46 @@
 # One line of `vitest run` arguments per selection. Removed before the PR heads.
 --project unit lib/commcare/reader/caseManagement/__tests__/ownCaseBeside.test.ts lib/commcare/reader/__tests__/filteredLookupChoices.test.ts lib/domain/expression/vocabulary/__tests__/characterization.test.ts lib/domain/expression/vocabulary/__tests__/cells.test.ts lib/commcare/reader/expressions/__tests__/findings.test.ts lib/commcare/surface/__tests__/entryCoverage.test.ts lib/commcare/surface/__tests__/manifest.test.ts lib/commcare/reader/__tests__/claimsBindManifest.test.ts lib/commcare/reader/caseManagement/__tests__/operationOrder.test.ts
 --project unit lib/commcare/surface/__tests__ proof/ci/__tests__ lib/commcare/reader/caseManagement/__tests__/ownCaseBeside.test.ts lib/commcare/reader/caseManagement/__tests__/operationOrder.test.ts lib/commcare/reader/caseManagement/__tests__/workerRecordKeys.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCaseOwnerGuard.retained.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.boundary.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.roundTrip.test.ts lib/commcare/reader/__tests__/formClaimPlaces.retained.test.ts
+--project unit lib/commcare/reader/__tests__/foldedWorldNames.test.ts lib/commcare/reader/__tests__/targetedReadBack.test.ts lib/commcare/__tests__/menuAboveEmission.test.ts lib/commcare/reader/search/__tests__/promptRefusals.test.ts lib/commcare/reader/search/__tests__/requestOrder.test.ts lib/commcare/reader/menus/__tests__/firstMenuCaseOnAndroid.test.ts lib/commcare/reader/caseManagement/__tests__/afterSync.test.ts lib/commcare/reader/caseManagement/__tests__/typeChangeMet.test.ts lib/commcare/reader/caseManagement/__tests__/workerRecordKeys.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.roundTrip.test.ts lib/commcare/reader/caseManagement/__tests__/advancedActions.hqShapes.test.ts lib/commcare/reader/search/__tests__/hqSaves.test.ts lib/deployment/hqChanges/__tests__/readings.test.ts lib/commcare/reader/__tests__/identityMapParity.test.ts
+--project unit lib/preview/engine/__tests__/workerHistoryReplay.test.ts lib/preview/engine/__tests__/submissionReplayLimit.test.ts lib/preview/engine/__tests__/queryRepeatPlacement.test.ts lib/preview/engine/__tests__/formEngine.test.ts lib/preview/engine/__tests__/formEngineOperationAnswers.test.ts lib/preview/engine/__tests__/formEngineInstanceReads.test.ts lib/preview/engine/__tests__/engineController.test.ts lib/preview/engine/__tests__/engineControllerAsync.test.ts lib/preview/engine/__tests__/caseDataBindingActions.test.ts lib/preview/engine/__tests__/searchPhase.test.ts lib/session/__tests__/previewSearchState.test.ts lib/preview/__tests__/standingSearchRunAgain.test.ts lib/preview/__tests__/registrationReturnSearch.test.ts lib/preview/engine/__tests__/shadowEntrySearchReads.test.ts
+lib/case-store/postgres/__tests__/submissionEnvelope.postgres.test.ts
+lib/case-store/postgres/__tests__/store.postgres.test.ts
+lib/case-store/sql/__tests__/viewerTimeZone.postgres.test.ts lib/case-store/migrations/__tests__/caseModifier.postgres.test.ts
+lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts lib/preview/engine/__tests__/submissionRequest.postgres.test.ts lib/preview/engine/__tests__/startingSearchDefault.postgres.test.ts
+lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts
+lib/preview/engine/__tests__/searchResultReceipt.postgres.test.ts
+lib/preview/app-tests/__tests__/platformSessions.postgres.test.ts lib/preview/app-tests/__tests__/registrationReturnSearch.postgres.test.ts
+lib/deployment/__tests__/sharedLookupJourney.postgres.test.ts
+lib/preview/engine/__tests__/caseDataBinding.postgres.test.ts
+lib/case-store/sql/__tests__/compileExpression.harness.postgres.test.ts lib/case-store/sql/__tests__/compileTerm.harness.postgres.test.ts lib/case-store/sql/__tests__/readings.postgres.test.ts
+lib/preview/app-tests/__tests__/platformSessions.postgres.test.ts
+lib/preview/app-tests
+lib/preview/engine/__tests__/searchResultReceipt.postgres.test.ts -t "keeps no Search run again"
+lib/preview/__tests__/standingSearchRunAgain.test.ts
+lib/case-store/postgres/__tests__/store.postgres.test.ts -t "restores a parked"
+lib/case-store/postgres/__tests__/store.postgres.test.ts -t "keeps the text a worker reads across every retype"
+lib/preview/hooks/__tests__/searchResultsLoadState.test.ts
+lib/session/__tests__/previewSearchState.test.ts
+lib/preview/hooks/__tests__/searchSubmissionValues.test.ts
+lib/preview/__tests__/searchStanding.test.ts
+lib/routing/__tests__/builderHistoryState.test.ts
+lib/preview/__tests__/caseListRegistration.test.ts
+lib/preview/engine/__tests__/caseDataBindingActions.test.ts
+lib/preview/engine/__tests__/caseDataBindingTelemetry.test.ts
+lib/case-store/postgres/__tests__/store.postgres.test.ts -t "retype"
+lib/case-store/sql/__tests__/viewerTimeZone.postgres.test.ts
+lib/preview/engine/__tests__/workerHistoryReplay.test.ts
+lib/commcare/__tests__/encryption.test.ts
+lib/preview/engine/__tests__/engineControllerPublication.test.ts
+lib/case-store
+lib/db/__tests__/casePropertyRenameCommit.postgres.test.ts
+lib/db/__tests__/casePropertyRemoval.postgres.test.ts
+lib/domain/__tests__/temporalValues.test.ts
+lib/preview/__tests__/platformRuleReaders.test.ts
+lib/preview/__tests__/platform.test.ts
+lib/preview/__tests__/registrationReturnSearch.test.ts
+lib/preview
+components/preview
 --project unit lib/commcare/reader/caseManagement/__tests__/saveToCaseOwnerGuard.retained.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.retained.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts lib/commcare/reader/caseManagement/__tests__/oneCauseOneFinding.test.ts lib/commcare/reader/caseManagement/__tests__/blockGateRefusals.test.ts lib/commcare/reader/__tests__/claimsBindManifest.test.ts lib/commcare/surface/__tests__/manifest.test.ts lib/commcare/surface/__tests__/inventory.test.ts lib/commcare/surface/__tests__/standing.test.ts lib/publish/__tests__/hqFindingCopy.test.ts proof/ci/__tests__/manifestReaders.test.ts
 --project unit lib/commcare/reader/caseManagement/__tests__/saveToCaseOwnerGuard.retained.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.retained.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.boundary.test.ts lib/commcare/reader/caseManagement/__tests__/oneCauseOneFinding.test.ts lib/commcare/reader/caseManagement/__tests__/blockGateRefusals.test.ts lib/commcare/reader/__tests__/claimsBindManifest.test.ts lib/commcare/reader/__tests__/formClaimPlaces.retained.test.ts
 --project unit lib/commcare/validator/rules/__tests__/groupedRootCase.test.ts lib/commcare/reader/menus/__tests__/modules.roundTrip.test.ts lib/commcare/reader/__tests__/claimsCounted.test.ts lib/doc/__tests__/userFacingErrors.test.ts lib/commcare/surface/__tests__/manifest.test.ts lib/commcare/surface/__tests__/inventory.test.ts lib/commcare/reader/__tests__/claimsBindManifest.test.ts proof/ci/__tests__/manifestReaders.test.ts lib/commcare/validator/__tests__/gate.test.ts
@@ -75,7 +115,6 @@ lib/case-store/migrations/__tests__/migrationNames.test.ts lib/case-store/sql/__
 lib/case-store/postgres/__tests__/store.postgres.test.ts lib/case-store/postgres/__tests__/queryGrouped.postgres.test.ts
 proof/corpus/__tests__/vitestWriters.test.ts proof/ci/__tests__/laneWorkflow.test.ts
 lib/commcare/reader/__tests__/targetedReadBack.test.ts
-lib/preview/engine/__tests__/searchResultReceipt.postgres.test.ts
 lib/commcare/reader/__tests__/canon.test.ts lib/commcare/reader/__tests__/canonicalRowsKeepExport.test.ts lib/commcare/reader/__tests__/assemble.test.ts lib/commcare/reader/xform/__tests__/generated.test.ts
 lib/commcare/reader/caseManagement/__tests__/advancedActions.hqShapes.test.ts lib/commcare/reader/caseManagement/__tests__/operationOrder.test.ts lib/commcare/reader/caseManagement/__tests__/operationReadBack.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts
 lib/deployment/hqChanges/__tests__/plan.test.ts lib/deployment/hqChanges/__tests__/plan.fuzz.test.ts
@@ -97,7 +136,6 @@ lib/preview/__tests__/entryPointClaims.postgres.test.ts lib/preview/engine/__tes
 --project unit components/builder/shared components/builder/case-operations lib/mcp/__tests__/servedSchemas.test.ts lib/preview/xpath
 --project unit lib/domain/__tests__/fieldDisplay.test.ts lib/commcare/__tests__/caseWriteBoundary.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.keys.test.ts lib/doc/__tests__/scalarWriterCatalog.test.ts lib/commcare/validator/__tests__/caseOperations.test.ts components/builder/case-operations/__tests__/caseOperationValidByConstruction.test.ts
 --project postgres lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts
-lib/preview/engine/__tests__/caseDataBindingActions.test.ts
 lib/preview/__tests__/platformRuleReaders.test.ts lib/preview/__tests__/platformCells.test.ts
 lib/case-store/sql/__tests__/harness.postgres.test.ts lib/case-store/postgres/__tests__/fixedCaseIndexes.postgres.test.ts
 lib/case-store/sql/__tests__/compileTerm.test.ts lib/case-store/sql/__tests__/compileTerm.harness.postgres.test.ts
@@ -144,7 +182,6 @@ lib/commcare/reader/__tests__/targetedReadBack.test.ts proof/corpus/__tests__/hq
 --project unit lib/preview/engine/__tests__/formEngine.test.ts lib/preview/xpath components/builder/shared
 lib/agent/__tests__/officeConversion.test.ts
 scripts/__tests__/lookupTableBytes.postgres.test.ts
-lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts
 e2e/lib/smokeSeedFactory.postgres.test.ts
 lib/preview/engine/__tests__/serverDataRefusal.test.ts lib/preview/__tests__/entryPointLaunchAction.test.ts
 lib/commcare/reader/caseList/__tests__/listsReadBack.test.ts lib/preview/engine/__tests__/formLinkEvaluation.test.ts
@@ -152,7 +189,6 @@ lib/case-store/__tests__/followupTouch.postgres.test.ts lib/case-store/migration
 lib/commcare/reader/expressions/__tests__/resultsInListColumn.test.ts lib/commcare/reader/caseList/__tests__/resultDetailText.test.ts lib/commcare/reader/search/__tests__/settings.test.ts
 lib/commcare/suite/case-list/__tests__ lib/preview/engine/__tests__/useCaseDatabaseSnapshot.test.ts
 lib/commcare/reader/caseManagement/__tests__/workerRecordKeys.test.ts
-lib/deployment/__tests__/sharedLookupJourney.postgres.test.ts
 lib/commcare/__tests__/derivedOnce.property.test.ts lib/domain/__tests__/structuralLookups.property.test.ts lib/commcare/reader/__tests__/readerWork.test.ts
 lib/domain/__tests__/casePropertyName.test.ts lib/commcare/validator/rules/__tests__/caseOwnOperation.test.ts lib/commcare/validator/__tests__/lookupOptionsSource.test.ts
 --project postgres lib/case-store/sql/__tests__/functionVectors.postgres.test.ts

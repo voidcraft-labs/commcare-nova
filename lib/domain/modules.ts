@@ -5935,6 +5935,19 @@ export function searchOpensOnList(
 	return workflow === "listFirst" || workflow === "listFirstWithDefaultResults";
 }
 
+/** The two workflows whose query is the menu's default search
+ * (`default_search`): Formplayer runs it with no prompt's answer and past
+ * any prompt's error (`MenuSessionRunnerService.handleQueryScreen`,
+ * `doQuery` with `isDefaultSearch`), whenever the address asks for no
+ * manual search. */
+export function searchWorkflowRunsDefaultSearch(
+	workflow: SearchWorkflow | undefined,
+): workflow is "skipToResults" | "listFirstWithDefaultResults" {
+	return (
+		workflow === "skipToResults" || workflow === "listFirstWithDefaultResults"
+	);
+}
+
 /** The authored workflow of this search; absent is search first. */
 export function searchWorkflow(
 	config: OrdinaryCaseSearchConfig,

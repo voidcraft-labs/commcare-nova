@@ -85,7 +85,7 @@ it plays. No other module under `lib/preview`, `components/preview`,
 `lib/preview/app-tests` or the authoring evaluator compares a platform value:
 each reads a field, or calls `platformUnavailableSentence` (the refusal for a
 platform the app does not declare) or `engine/previewDevice.ts`'s
-`serverPreviewDevice` and `withNavigationWidth`. Three Android values no source
+`serverPreviewDevice`, `withNavigationWidth` and `atNavigationWidth`. Three Android values no source
 reading settles (Markwon's label rendering, a tile cell's vertical alignment,
 and what a phone does with a form for a case it lacks) are each held by an
 Android reader test over `targeted-preview-android-renders` that asserts what
@@ -705,9 +705,9 @@ that case.
 
 An entry that reads case or lookup values keeps its authorized opening projection through the running form. The signed manifest binds the app, Project, signed-in member and session, effective worker and persona, device, preview run, physical route, form, entry and committed revision. Manual choices and automatic values are ordered by their supplying identities. An initial case-form opening checks the ordered bound and parent selection counts before loading lookup rows or the worker's case snapshot. SQL evaluates case expressions and finds indexed destinations in that view, then verifies the current target's type and worker access under its write lock. Returning to an in-memory checkpoint uses its original entry. A full page reload starts a new preview session and device. Nova has no persisted worker-form draft. Durable submission receipts survive the entry and answer identical retries before the old data is consulted.
 
-The signed opening of a form that reads Search keeps the completed Search receipt or the query manager's starting and hidden answers. Direct openings evaluate their starting answers once in the worker's calendar, before the form uses them. The mounted form, ready actions and submission replay read that instance again when the worker resumes.
+The signed opening of a form that reads Search keeps the completed Search receipt or the query manager's starting and hidden answers. Submission reads only the Search receipts that signed opening names; a submission cannot name one, and an opening whose form reads no Search names none. Direct openings evaluate their starting answers once in the worker's calendar, before the form uses them. Web Apps supplies the current navigation width for that evaluation. A resumed form reads the saved answers even after the window is resized. The signed device data carries the worker's case-sharing groups, including when no case row is needed to open. The mounted form, ready actions and submission replay read that instance again when the worker resumes.
 
-An entry whose case changes read a numeric Hidden Value records the order of the worker's edits, repeat gestures, Android returns and saves. The isolated submission worker replays those actions against the signed opening and checks the resulting answers and repeat positions. It uses the device's calendar through asynchronous evaluation, including when a node value is read after an expression finishes. This preserves a repeat's total captured when its row was added and the local date of an evening answer that falls on the next day in UTC. The current runtime signals support while opening the form, and the completed signed opening records when replay is required. Entries without case, Search or journal inputs can sign their worker context without copying the restore. Case Choices and question text that reads a case or worker record keep the signed restore even when no expression references it. Clients compress the history in the JSON submission carrier. The submit action reconstructs the same receipt input for either carrier. A tab whose runtime predates this protocol can finish an entry using the earlier numeric writer. A saved string from a calculated numeric Hidden Value still needs verified evidence. An after-empty registration verifies that the kept Search response that supplies its answers had zero matches.
+An entry whose case changes read a numeric Hidden Value records the order of the worker's edits, repeat gestures, Android returns and saves. The isolated submission worker replays those actions against the signed opening and checks the resulting answers and repeat positions. It uses the device's calendar through asynchronous evaluation, including when a node value is read after an expression finishes. This preserves a repeat's total captured when its row was added and the local date of an evening answer that falls on the next day in UTC. Every submission of such an entry carries that history and a signed opening, and the replay is the only check of its numeric Hidden Values: it recomputes each one the case changes read, blank, default or calculated, with the class the replayed calculation held. A submission without the history, such as one from a tab opened before Preview recorded it, is refused with an invitation to refresh the page and open the form again. Entries without case, Search or journal inputs can sign their worker context without copying the restore. Case Choices and question text that reads a case or worker record keep the signed restore even when no expression references it. Clients compress the history in the JSON submission carrier. The submit action reconstructs the same receipt input for either carrier, and only after it has authorized the caller for the app: a caller with no access is told the app was not found before any of the archive is decoded, and an archive longer than a Server Action body can carry is refused unread (`workerHistoryArchive.ts`). An answer is replayed if its question was shown at any point from the start of the previous answers action to its own: Web Apps queues an answer behind the request in flight and Formplayer writes it even to a question that request hid, so Preview applies and records it the same way. A repeat click whose row a queued removal took away does nothing and records nothing. A Submit pressed again with no worker action, and no typed answer the number keypad refused, since the last pass that found the entry valid reuses that pass (`EngineController.validateAsync`; a refused answer leaves the instance as it was but makes the entry invalid, as Web Apps holds Submit disabled while it shows), so a request whose response was lost is sent again unchanged and the server answers it from its receipt or saves it exactly once. The replay runs in the zone the browser reports, read through the server's `Intl` (`lib/domain/deviceTimeZone.ts::resolveDeviceTimeZone`, the one definition the case store's SQL reads too), whether that is an `Area/Location` name, a name without a slash such as `EST5EDT`, or a fixed offset such as `+05:30`; a zone the server cannot read is named at opening and at submission (`unknownDeviceTimeZoneMessage`), and in place of a case list, a Search's results or a case's details whose reading needs it (`unreadableViewerTimeZoneMessage`, carried as the read's `error` with `timeZone` set, `caseDataBindingTypes.ts::ReadErrorResult`, and shown with no Try again, since reading again finds the same), instead of being read as UTC; a Search whose starting dates need it shows the message and stops (`useSearchRangeOpening`'s `stopped`). The replay earns its time as it moves (`submissionReplayLimit.ts`): 30 seconds, plus 500 ms for each action it has replayed and one for the action it is on, five to ten times what a 300-calculation Web Apps form costs per action on a hosted runner. The worker reports each replayed action to the request (`evaluateForm.ts::runEvaluationWorker`), so an action that stalls ends the replay one step after the last one that finished, and actions the history holds after it buy nothing. Whatever the history, a replay ends at five minutes, a ceiling fixed in code and not derived from Cloud Run's request limit (an hour, `config/runtime-capabilities.json`), and sooner if the request's own time, that limit less a 30-second reserve which every evaluation in the submission shares, runs out first. Running out of either tells the worker that nothing was saved, and is not reported as a fault. The replay takes a recorded screen or section move only to a screen or section the form has at that point, and a repeat gesture only on a repeat the worker adds and removes rows of (`FormEngine.replayWorkerAction`). The registration a menu offers after an empty Search opens and submits only on its own menu's kept response with zero matches, whether or not the form reads it (`xpathInstances.ts::formOpeningSearches`): no link, entry point or form link opens it. It always needs a signed opening (`formOpeningSnapshot.ts::formNeedsOpeningEvidence`), so Preview opens it through one and a submission that carries none is refused before anything is saved.
 
 A list with an authored limit above 100 uses the worker's saved collection. It is scoped to the signed-in actor, Project, app, worker, run, and source list. Preview reads and checks choices in pages. Automatic selection keeps datum order and stops before opening a form if the full eligible set exceeds the maximum. The signed opening binds the collection's revision and the selected order. The submission sends that opening evidence and the store rechecks the selection in the write transaction. The older flat selection evidence keeps its bounded verifier so an existing opening can finish. App Tests use a disposable namespace and use the bounded flat path only when the entire configured maximum fits. Direct Web Apps links carry their own ordered case arguments under the same scoped selection header. Each occurrence has its own ordinal and the authorized form opening and submission keep repeats. Choice-page edits and the final launch use revisioned handles, and list selection limits still apply to the list itself.
 
@@ -2315,8 +2315,25 @@ selections as confirmed (`RestoreFactory.isConfirmedSelection`,
 navigation records for an hour and a submission's commit clears
 (`RestoreFactory.commit`); past a submission the case is looked up in the new
 results again, and one they lack fails the step with "Could not select case"
-(`EntityScreen.setSelectedEntity`), shown over that list's results, which
-Preview does not play. The
+(`EntityScreen.setSelectedEntity`), shown over that list's results
+(`proof/formplayer/test_search.py::test_confirmed_visit_keeps_its_case_when_history_changes_search_answers`
+holds both halves: the case kept before a submission, the step refused after
+it), which Preview does not play: a worker who steps back past such a list
+after a submission sees Preview keep the case where Web Apps refuses it. A form opened there runs the search with the latest
+answers on the server (`caseDataBinding.ts::loadSearchResultsSnapshotAction`
+with `replayedSearch`, the response the list served, which the search keeps
+as `previousResultReceipt` through every later rerun, and `replayedSelection`,
+the cases the worker chose on that list): the choice must be among that
+response's primary matches, as Formplayer checked it when the worker made it,
+and the run is kept under a fresh receipt carrying exactly that choice as
+`confirmedSelectionIds`. A rerun from such a receipt served no list, so it
+takes the same choice and no other. `submissionSearchFrames.ts` opens the form
+only on exactly the confirmed cases, in place of the new matches, so another
+case the earlier list served cannot stand in for the choice, and no Register
+launch after an empty result accepts such a receipt. A rerun reference stands only on its own menu, on
+the platform that runs a form's Search again (`formSearchRerun`: Web Apps), in the session and for the worker whose response it names, and
+never beside a keyed read or a claim; anything else is refused as a changed
+search. The
 menu's default search (`automatic`) writes no query data and runs as the
 default search again; a Search screen asked for again and a search
 keyed to a registered case keep theirs. On Android a search is a step of the
@@ -2334,8 +2351,60 @@ within the same repeatable-read transaction as the Results page. It keeps the
 record values and direct indices that were returned. `engine/searchResultReceipt.ts`
 stores the response in the existing expiring form-opening store and returns
 only a digest to the session. Form entry reads that receipt while rechecking
-the app, Project, worker, browser session, Search attempt, device and current
-Search settings. Case edits and live claim authorization do not rewrite it.
+the app, Project, worker, browser session, Search attempt, device, current
+Search settings and the document the Search ran on
+(`searchResultReceipt.ts::searchDocumentDigest`, the digest a signed opening
+holds). A search runs on that document's own settings for its menu: a read
+that leaves out the menu's list settings or its owner exclusion is refused,
+not read as having none (`caseDataBinding.ts::candidateSearchEnvironment`).
+Preview runs a Search on the app as the builder has it, saved or not;
+a form opens on that response, and a submission reads it, only where the
+saved app is that document. The session holds the document each kept
+response ran on (`PreviewSearchState`'s `resultDocument`, and
+`previousResultDocument` with the `listed` answers and device values for the
+response that served a list history ran past). Once the builder holds another
+document (the author's edit, or another member's arriving over the realtime
+channel), `hooks/StandingSearchKeeper.tsx`, mounted beside
+`SearchDeviceValuesRecorder` above every screen, runs each standing Search
+again on the server for that document with the same answers and device values
+(`caseDataBinding.ts::keepStandingSearchAction`: authorized and checked against
+the live document's own settings as any Search is, kept under the search's
+own identity for that document's digest) and writes the new receipt, document
+and match count onto the search (`previewSearchState.ts::searchRanAgain`), on
+the platform that runs a form's Search again (`formSearchRerun`). The list on
+show reads the same Search for the same document, so a Register offered after
+an empty Search stays exactly where the run found nothing. A response kept
+before the edit stays evidence for its own document only. A fresh opening
+(`FormEntryScreen.tsx`) and a form's first read of the results
+(`hooks/useSearchResultsSnapshot.ts`) wait while the run is in flight
+(`standingSearchRunAgain.ts::standingSearchResponseStatus`); a running entry
+keeps the snapshot it opened with. What a run cannot cover stays with Search
+again: answers naming a field the edited Search no longer has, a menu whose
+forms no longer read the Search, device values worked out from Search rows,
+filter values or worker values the edit changed (each recorded value carries
+`searchCsqlRuntime.ts::searchDeviceValuesSource`, what it was worked out from,
+and the server folds whatever sits at a row position into the edited row, so a
+value is carried only where that source is unchanged)
+(`standingSearchesToRunAgain`'s `changed`), a run the server refuses, and a
+platform that keeps its step's response. The action builds its read from the
+fields a standing Search carries and keeps a response only where the server
+ran that Search's request: a read keyed by case ids is never kept as one. A form
+whose Search is no evidence for it (run before an edit and not run again,
+gone, or not the Search the form names) says so with Search again in place of
+Reopen form, since reopening would name the same Search
+(`submissionSearchFrames.ts::SearchFrameUnavailableError`, reason
+`unavailable`; `menuProjection.ts::previewSearchAgainReturn`): it opens that
+menu's Search screen, and the form opens on the Search the worker runs there.
+Where the run's results no longer hold the case the form opened on
+(`case-not-in-results`), or the registration offered after an empty Search
+stands on a run that now finds cases (`finds-cases`), the form says so with
+Back to results, which returns to the standing results. The run marks its count
+(`PreviewSearchState`'s `ranAgain`), so the client's admission of that
+registration (`caseListRegistration.ts::caseListRegistrationAdmission`) refuses
+`has-matches` only for the count of the worker's own Search: an entry already
+open stays open, and a fresh opening takes the server's answer. App Tests pin the
+revision they started on and refuse a continuation after an edit
+(`lib/db/appTests.ts`), so no journey stands on a Search across one. Case edits and live claim authorization do not rewrite it.
 The case a no-matches form registered, and the explicit Web Apps history query
 that runs with changed answers past the list, use their own entry reads.
 `xpathInstances.ts::searchResultsXPathInstance(rows, catalog)`
@@ -2348,9 +2417,10 @@ writes HQ's `CaseDBXMLGenerator` shape: every row `status="open"`,
 attempt, its answers, the case a case list registration added, the worker and
 the parent selection. It is never keyed by claims, because a search reads the
 Project's open cases rather than the restore and the claim posts as the form
-opens, nor by the document's identity: the entry keeps the snapshot it opened
-with through every rebuild and **Clear form**, as a device's session keeps its
-query step, and a new attempt reads again. The engine waits for it
+opens, nor by the document's identity or the receipt: the entry keeps the
+snapshot it opened with through every rebuild, **Clear form** and run of its
+Search for an edited app, as a device's session keeps its query step, and a
+new attempt reads again. The engine waits for it
 (`FormEngineRuntimeOptions.searchResults`, carried by `entrySessionData`), and
 the after-submit links read the same snapshot. With no completed attempt the
 form shows the case list registration form's refusal panel with **Go to Search** and the
@@ -2379,12 +2449,17 @@ wire's `case_list_form`) is admitted or refused by
 reads the module's slot, and both screens ask it. Results renders the **Register** action inside the
 empty notice only while `noMatchesActionAvailable` (completed with zero
 matches); pressing it sets `previewCaseTarget.searchLaunch = { moduleUuid,
-attempt }` and opens the form. `FormScreen` admits the form only for a launch
+attempt }` and opens the form. The form is admitted only for a launch
 naming its own module and the CURRENT completed empty attempt; a direct URL,
 another module's launch, a search still running or failed, matches found, or a
-launch a later search superseded shows the refusal panel ("This form opens
-after a search finds no matches" plus the next step and **Go to Search**),
-and the engine never activates. An admitted launch hands the attempt's answers
+launch a later search superseded shows the refusal panel
+(`components/preview/screens/CaseListRegistrationRefusal.tsx`: "This form
+opens after a search finds no matches" plus the next step and **Go to
+Search**), and the engine never activates. `FormEntryScreen` reads the same
+admission (`hooks/useCaseListRegistrationAdmission.ts`) before it asks for the
+form's signed opening, which this form always needs, so a refused entry shows
+that panel rather than the opening's answer that the Search is no longer
+available, and `FormScreen` reads it again before it runs the form. An admitted launch hands the attempt's answers
 to `useFormEngine → engineController → FormEngine.runtimeOptions.searchAnswers`:
 `xpathInstances.ts::searchInputXPathInstance` synthesizes the
 `search-input:results:inline` instance beside `commcaresession`, and
@@ -2457,7 +2532,49 @@ search, `CaseListFormReturnFrame.newCaseSearchModuleUuids`), that menu's search
 state is `recordRegisteredCase` of it, one match where the form created the
 case and none where it did not, so Results and the forms' `results:inline`
 read that case alone, as the frame's `case_fixture` query does; App Tests carry
-the same `registeredCaseId` on that menu's records screen. Where the frame ends
+the same `registeredCaseId` on that menu's records screen. In Web Apps, where
+the frame goes on past that search and chooses the created case, the keyed
+query serves the landing alone: Web Apps clears every query's answers as it
+renders the screen (`app.js`, `CloudcareUrl.onSubmit`), so a form opened there
+replays the address with none, and Formplayer runs the Search screen afresh
+from its starting and hidden values
+(`MenuSessionRunnerService.answerQueryPrompts`,
+`RemoteQuerySessionManager.initUserAnswers`) and looks the case up in what
+that run finds, the submission's commit having cleared its confirmed
+selections (`RestoreFactory.commit`). On a menu whose query is its default
+search (skip to results), the replay runs it as one (`doQuery` with
+`isDefaultSearch`): no prompt's answer is sent and a prompt's error stops
+nothing, so the server reads the run with `defaultSearch` and refuses a
+`startingSearch` whose `defaultSearch` differs from the menu's. The search
+records `searchesFromStart` (`registrationReturnSearch.ts::
+registrationReturnSearchesFromStart`, the one rule for the browser and App
+Tests, which reads the platform's `formSearchRerun`, whose records screen carries it too); the form's reads run that search
+(`registrationReturnSearch.ts`, which decides which menus a form's opening
+reruns, builds the request and judges the result for both browser callers,
+`hooks/useRegistrationReturnSearch.ts` for the device's starting values,
+`loadSearchResultsSnapshotAction` with `startingSearch`; App Tests'
+`records.ts::appTestStartingSearch`, the Search screen completed for the form
+with no answer) and read the starting answers (`formReadsCompletedSearch` is
+false), and a run that lacks the case stops the form as Web Apps does
+(`proof/formplayer/test_search.py::
+test_the_visit_after_registration_fails_where_the_starting_search_lacks_the_new_case`,
+`proof/webapps/test_empty_search_registration.py`). The kept response marks
+itself `fromStart`, and a form opens on it only where its answers are the
+starting values the opening evaluates for that menu on the worker's device
+(`openingSearchAnswers.ts::holdsStartingSearchAnswers`), a default search's
+prompt values included, which the request carries for its hidden values to
+read; an input whose starting value reads the clock, chance or the device's
+place is not compared. Preview always runs that search fresh. Formplayer does not where it still keeps results
+for the same request (`CaseSearchHelper`'s indexed storage, keyed by user, URL
+and parameters, released only by `clearVolatiles` for the query steps of the
+frame a form ends): a skip-to-results menu whose worker searched again before
+registering, or a search-first menu whose worker earlier pressed Search on its
+starting values, reads those results, which lack the new case, and Web Apps
+answers "Could not select case" (`proof/formplayer/test_search.py::
+test_the_visit_after_registration_reads_the_starting_search_formplayer_kept`,
+`..._on_a_skip_to_results_menu_reads_its_kept_default_search`). Android never reaches this landing: it stays
+on Search after an empty result (`QueryRequestActivity.processSuccess`), and
+its forms never read a search. Where the frame ends
 on that search (`RegistrationReturnLanding.endsOnSearchOf`), Results read no row
 (`listsNoRow`, above), on the records screen too. So `case-list`
 lands on the host's screen with no case chosen and no row, `new-case` with a
@@ -2690,7 +2807,7 @@ role values.
 `engine/evaluateFormSnapshot.ts` uses the same `buildEngineInput`, FormEngine,
 lookup projection and XPath dispatcher as Preview. The thread captures authorized
 records and lookup rows without materializing schemas, usercases or sample data.
-It is bounded to 30 seconds and a 128 MiB V8 heap, and the host always terminates and joins
+It is bounded to 30 seconds (a submission's replay to its own allowance, above) and a 128 MiB V8 heap, and the host always terminates and joins
 it. A result is question state and a proposed submission, not a storage receipt.
 A form Core would refuse at a setvalue is `FormRefusedError` (`form-refused`),
 with the sentence Preview shows. Each evaluation mints its own entry key before

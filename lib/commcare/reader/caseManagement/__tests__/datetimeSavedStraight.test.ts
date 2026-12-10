@@ -52,7 +52,7 @@ import { dateCoerce, formField, term } from "@/lib/domain/expression";
 import { proseText } from "@/lib/domain/prose";
 import { type LaneReadInput, readForLane } from "@/proof/reader/laneReading";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
-import { knownCaseTypesOf } from "../knownCaseTypes";
+import { heldAppOf } from "../../held";
 import { readHqApp } from "./heldReading";
 
 type Modules = {
@@ -706,9 +706,9 @@ describe("a date-and-time question saved straight to a case", () => {
 			);
 			if (count?.kind !== "int") throw new Error("Missing count question");
 			delete count.default_value;
-			const knownCaseTypes = knownCaseTypesOf(baseline);
+			const held = heldAppOf(baseline);
 			const unchanged = await readHqApp(
-				await inputFor(exportedBody(baseline), { knownCaseTypes }),
+				await inputFor(exportedBody(baseline), { held }),
 			);
 			if (unchanged.kind !== "read")
 				throw new Error(JSON.stringify(unchanged.findings));
@@ -722,7 +722,7 @@ describe("a date-and-time question saved straight to a case", () => {
 					xml.replace('calculate="7"', `calculate="${calculation}"`),
 			});
 			expect(source(body, 1)).toContain(`calculate="${calculation}"`);
-			const result = await readHqApp(await inputFor(body, { knownCaseTypes }));
+			const result = await readHqApp(await inputFor(body, { held }));
 			if (result.kind !== "read")
 				throw new Error(JSON.stringify(result.findings));
 			expect(

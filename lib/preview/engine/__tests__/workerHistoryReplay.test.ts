@@ -1,0 +1,1489 @@
+/** The submission's worker-history replay, run as the server runs it: the
+ * production program builder hands the recorded history to the real
+ * evaluation worker, which rebuilds the entry from the signed opening and
+ * replays each recorded action within the allowance its length earns. Each
+ * history here is recorded by the Preview controller a worker drives, then
+ * submitted as recorded or with actions added. */
+import { expect, it, vi } from "vitest";
+import { testUuid } from "@/__tests__/helpers/uuid";
+import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { CaptureSubmissionRejectedError } from "@/lib/case-store/errors";
+import { runValidation } from "@/lib/commcare/validator/runner";
+import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
+import { createBlueprintDocStore } from "@/lib/doc/store";
+import type { BlueprintDoc, Uuid } from "@/lib/domain";
+import { unknownDeviceTimeZoneMessage } from "@/lib/domain/deviceTimeZone";
+import {
+	and,
+	arith,
+	count,
+	eq,
+	formatDate,
+	formField,
+	gt,
+	ifExpr,
+	literal,
+	matchesPattern,
+	matchNone,
+	neq,
+	now,
+	term,
+} from "@/lib/domain/expression";
+import { evaluateInIsolatedDeviceZone } from "../../xpath/coreDays";
+import { createInProcessXPathWorkerFactory } from "../../xpath/inProcessWorkerClient";
+import {
+	XPathRuntime,
+	type XPathWorkerFactory,
+} from "../../xpath/workerClient";
+import { evaluateXPathWorkerRequest } from "../../xpath/workerRuntime";
+import { validateCaptureSubmissionProjection } from "../captureSubmissionValidation";
+import { buildCaseOperationProgramWithRuntime } from "../caseDataBindingHelpers";
+import type { SubmissionMutation } from "../caseDataBindingTypes";
+import { EngineController } from "../engineController";
+import {
+	EvaluationDeadlineError,
+	withEvaluationDeadline,
+} from "../evaluationDeadline";
+import type { FormOpeningProjection } from "../formOpeningSnapshot";
+import type { FormWorkerHistory } from "../formWorkerHistory";
+import { previewAsMe } from "../identity";
+import type { PreviewDevice } from "../previewDevice";
+import {
+	replayAllowedMs,
+	submissionReplayAllowance,
+} from "../submissionReplayLimit";
+import { androidDevice, webAppsDevice } from "./fixtures/previewDevices";
+
+const ENTRY = "11111111-1111-4111-8111-111111111111";
+const form = testUuid("replay-visit");
+const score = testUuid("replay-score");
+const amount = testUuid("replay-amount");
+const mode = testUuid("replay-mode");
+const UNREACHABLE =
+	"This form’s earlier answers or repeat rows no longer match. You can reopen the form and try again.";
+
+/** A visit whose case reads a numeric Hidden Value. `score` reads `amount`
+ * directly and through `mode`, and is declared first, so in Web Apps one
+ * answer to `amount` evaluates it before `mode` settles and again after: the
+ * first pass takes the branch with no `random()`, the second the one with.
+ * `flagged` checks `code` with a pattern Java's backtracking takes
+ * exponential time over on a long run of `a`. */
+const doc: BlueprintDoc = buildDoc(
+	{
+		appId: "worker-history-replay",
+		caseTypes: [
+			{
+				name: "patient",
+				properties: [{ name: "score", label: "Score", data_type: "decimal" }],
+			},
+		],
+		modules: [
+			{
+				uuid: testUuid("replay-visits"),
+				name: "Visits",
+				forms: [
+					{
+						uuid: form,
+						name: "Score a visit",
+						type: "survey",
+						fields: [
+							{
+								uuid: score,
+								kind: "hidden",
+								id: "score",
+								calculate: ifExpr(
+									and(
+										eq(formField(mode), literal("random")),
+										eq(formField(amount), literal(5)),
+									),
+									{ kind: "call", fn: "random", args: [] },
+									term(formField(amount)),
+								),
+							},
+							{
+								uuid: mode,
+								kind: "hidden",
+								id: "mode",
+								calculate: ifExpr(
+									eq(formField(amount), literal(5)),
+									term(literal("random")),
+									term(literal("fixed")),
+								),
+							},
+							{ uuid: amount, kind: "int", id: "amount", label: "Amount" },
+							{
+								uuid: testUuid("replay-code"),
+								kind: "text",
+								id: "code",
+								label: "Code",
+							},
+							{
+								kind: "hidden",
+								id: "flagged",
+								calculate: ifExpr(
+									matchesPattern(
+										formField(testUuid("replay-code")),
+										String.raw`^(a+)+\1!$`,
+									),
+									term(literal(1)),
+									term(literal(0)),
+								),
+							},
+							{
+								kind: "int",
+								id: "locked",
+								label: "Locked amount",
+								relevant: matchNone(),
+							},
+							{
+								uuid: testUuid("replay-meter"),
+								kind: "text",
+								id: "meter",
+								label: "Meter",
+								relevant: matchNone(),
+								androidApp: {
+									kind: "open-app",
+									action: "org.example.meter.READ",
+									send: [],
+									receive: [
+										{ name: "reading", question: testUuid("replay-reading") },
+									],
+								},
+							},
+							{
+								uuid: testUuid("replay-reading"),
+								kind: "text",
+								id: "reading",
+								label: "Reading",
+							},
+						],
+					},
+				],
+			},
+		],
+	},
+	(draft) => {
+		draft.forms[form].caseOperations = [
+			{
+				uuid: testUuid("replay-create"),
+				id: "score_visit",
+				action: "create",
+				caseType: "patient",
+				target: { kind: "new" },
+				name: term(literal("Visit")),
+				writes: [{ property: "score", value: term(formField(score)) }],
+			},
+		];
+	},
+);
+
+const identity = (() => {
+	const resolved = previewAsMe({ id: "replay-worker", name: "Worker" }, doc);
+	if (!resolved) throw new Error("Expected the worker's Preview identity.");
+	return resolved;
+})();
+
+/** What the signed opening of this survey holds: no records, no lookups,
+ * and the worker it was opened for. */
+const opening: FormOpeningProjection = {
+	cases: { rows: [], indices: [] },
+	lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
+	choices: [],
+	primaryCaseIds: [],
+	datums: {},
+	resolvedEntries: {},
+	sessionData: {},
+	workerIdentity: identity,
+	complete: true,
+};
+
+async function recordEntry(
+	device: PreviewDevice,
+	drive: (controller: EngineController) => Promise<void>,
+	entryDoc: BlueprintDoc = doc,
+	entryForm = form,
+	workerFactory: XPathWorkerFactory = createInProcessXPathWorkerFactory(),
+): Promise<SubmissionMutation> {
+	const store = createBlueprintDocStore();
+	store.getState().load(entryDoc);
+	store.getState().startTracking();
+	const controller = new EngineController(new XPathRuntime({ workerFactory }));
+	try {
+		controller.setDocStore(store);
+		controller.setPreviewDevice(device);
+		controller.setPreviewIdentity(identity);
+		expect(
+			await controller.activateFormAsync(
+				entryForm,
+				undefined,
+				{ rows: [], indices: [] },
+				undefined,
+				{
+					appId: "worker-history-replay",
+					boundCases: [],
+					menuSelections: {},
+					openedEntryKey: ENTRY,
+				},
+			),
+		).toBe(true);
+		await drive(controller);
+		const checked = await controller.validateAllAsync();
+		expect(checked.kind).toBe("valid");
+		const submitted = await controller.computeSubmissionMutationAsync(
+			{},
+			ENTRY,
+			checked,
+		);
+		if (!submitted?.mutation.operationAnswers?.workerHistory)
+			throw new Error("The entry did not record the worker's history.");
+		return submitted.mutation;
+	} finally {
+		controller.dispose();
+		await controller.awaitSettled();
+	}
+}
+
+function withHistory(
+	mutation: SubmissionMutation,
+	change: (history: FormWorkerHistory) => FormWorkerHistory,
+): SubmissionMutation {
+	const answers = mutation.operationAnswers;
+	if (!answers?.workerHistory) throw new Error("Expected recorded history.");
+	return {
+		...mutation,
+		operationAnswers: {
+			...answers,
+			workerHistory: change(answers.workerHistory),
+		},
+	};
+}
+
+function submitted(
+	device: PreviewDevice,
+	mutation: SubmissionMutation,
+	entryDoc: BlueprintDoc = doc,
+	viewerTimeZone?: string,
+) {
+	return buildCaseOperationProgramWithRuntime({
+		blueprint: entryDoc,
+		opening,
+		mutation,
+		projection: validateCaptureSubmissionProjection(mutation),
+		identity,
+		device,
+		...(viewerTimeZone !== undefined && { viewerTimeZone }),
+	});
+}
+
+/** Put one action into a recorded history at `index`, moving the readings and
+ * widget clocks taken during later actions along with them. */
+function insertAction(
+	history: FormWorkerHistory,
+	index: number,
+	action: FormWorkerHistory["actions"][number],
+): FormWorkerHistory {
+	// A reading's step is the 1-based position of the action that took it.
+	const moved = <T extends { step: number }>(entry: T): T =>
+		entry.step > index ? { ...entry, step: entry.step + 1 } : entry;
+	return {
+		...history,
+		actions: [
+			...history.actions.slice(0, index),
+			action,
+			...history.actions.slice(index),
+		],
+		reads: history.reads.map(moved),
+		widgetClocks: history.widgetClocks?.map(moved),
+	};
+}
+
+/** The in-process XPath worker, with one evaluation that can be held: the
+ * next request after `hold()` waits until it is released, so a test can act
+ * while a revision is in flight, as a worker types while a request is out. */
+function heldWorker() {
+	let next:
+		| { readonly arrived: () => void; readonly release: Promise<void> }
+		| undefined;
+	const workerFactory: XPathWorkerFactory = () => {
+		const worldCache: NonNullable<
+			Parameters<typeof evaluateXPathWorkerRequest>[2]
+		> = {};
+		return createInProcessXPathWorkerFactory(async (request, tools) => {
+			const held = next;
+			next = undefined;
+			if (held) {
+				held.arrived();
+				await held.release;
+			}
+			return evaluateXPathWorkerRequest(request, tools, worldCache);
+		})();
+	};
+	return {
+		workerFactory,
+		hold() {
+			let arrived = () => {};
+			let release = () => {};
+			const reached = new Promise<void>((resolve) => {
+				arrived = resolve;
+			});
+			const released = new Promise<void>((resolve) => {
+				release = resolve;
+			});
+			next = { arrived, release: released };
+			return { reached, release };
+		},
+	};
+}
+
+it("matches each recorded random() reading to the evaluation that ran it, past an earlier pass that read none", async () => {
+	const mutation = await recordEntry(webAppsDevice(), async (controller) => {
+		expect(await controller.setValueAtAsync("/data/amount", "5")).toBe(true);
+	});
+	const history = mutation.operationAnswers?.workerHistory;
+	// The answer is the first action; its one reading is the second pass's.
+	expect(history?.reads.filter(({ step }) => step === 1)).toEqual([
+		expect.objectContaining({ path: "/data/score" }),
+	]);
+	const value = mutation.operationAnswers?.root.find(
+		({ fieldUuid }) => fieldUuid === score,
+	)?.value;
+	expect(Number(value)).toBeGreaterThanOrEqual(0);
+	expect(Number(value)).toBeLessThan(1);
+	expect((await submitted(webAppsDevice(), mutation)).program).toBeDefined();
+});
+
+/* Core runs an answer's cascade once, in dependency order, and Formplayer
+ * loads the form again for every request, running each calculation once more
+ * before the request's change; the device runs nothing an answer does not
+ * reach. `proof/native/core/BranchEvaluationRuntimeTest.java`
+ * (`aCascadeRunsEachCalculationOnceInDependencyOrder`) holds Core to both on
+ * this form's calculations. */
+it.each([
+	["Android", androidDevice(), [1]],
+	["Web Apps", webAppsDevice(), [1, 2]],
+] as const)(
+	"draws random() where %s evaluates the score: once for its answer, and again for an unrelated one only in Web Apps",
+	async (_platform, device, steps) => {
+		const mutation = await recordEntry(device, async (controller) => {
+			expect(await controller.setValueAtAsync("/data/amount", "5")).toBe(true);
+			expect(await controller.setValueAtAsync("/data/code", "unrelated")).toBe(
+				true,
+			);
+		});
+		const reads = mutation.operationAnswers?.workerHistory?.reads ?? [];
+		expect(
+			reads
+				.filter(({ step }) => step <= 2)
+				.map(({ step, path }) => ({ step, path })),
+		).toEqual(steps.map((step) => ({ step, path: "/data/score" })));
+		expect((await submitted(device, mutation)).program).toBeDefined();
+	},
+);
+
+it.each([
+	["a question that is never shown", [{ path: "/data/locked", value: "9" }]],
+	["the Hidden Value itself", [{ path: "/data/score", value: "9" }]],
+	[
+		"an app result through a launcher that is never shown",
+		[{ path: "/data/reading", value: "9", androidApp: "/data/meter" }],
+	],
+])(
+	"refuses a recorded answer to %s, which the worker had no control to give",
+	async (_name, answers) => {
+		const mutation = await recordEntry(androidDevice(), async (controller) => {
+			expect(await controller.setValueAtAsync("/data/amount", "3")).toBe(true);
+		});
+		expect((await submitted(androidDevice(), mutation)).program).toBeDefined();
+		const forged = withHistory(mutation, (history) => ({
+			...history,
+			actions: [{ kind: "answers", answers }, ...history.actions],
+			reads: history.reads.map((read) => ({ ...read, step: read.step + 1 })),
+			widgetClocks: history.widgetClocks?.map((clock) => ({
+				...clock,
+				step: clock.step + 1,
+			})),
+		}));
+		const refused = submitted(androidDevice(), forged);
+		await expect(refused).rejects.toBeInstanceOf(
+			CaptureSubmissionRejectedError,
+		);
+		await expect(refused).rejects.toThrow(UNREACHABLE);
+	},
+);
+
+/* The transport packs a 12,000-action history in well under 64 KiB
+ * (`formWorkerHistory.test.ts`); the replay must finish such a history well
+ * within its limit, or a worker's long entry could never be submitted. */
+it("replays a long entry's every recorded edit inside the verification limit", async () => {
+	const mutation = await recordEntry(webAppsDevice(), async (controller) => {
+		expect(await controller.setValueAtAsync("/data/amount", "3")).toBe(true);
+	});
+	const edits = 12_000;
+	const long = withHistory(mutation, (history) => ({
+		...history,
+		actions: [
+			...Array.from({ length: edits }, (_, index) => ({
+				kind: "answers" as const,
+				answers: [{ path: "/data/amount", value: String((index % 4) + 1) }],
+			})),
+			...history.actions,
+		],
+		reads: history.reads.map((read) => ({ ...read, step: read.step + edits })),
+		widgetClocks: history.widgetClocks?.map((clock) => ({
+			...clock,
+			step: clock.step + edits,
+		})),
+	}));
+	const started = performance.now();
+	expect((await submitted(webAppsDevice(), long)).program).toBeDefined();
+	expect(performance.now() - started).toBeLessThan(10_000);
+}, 30_000);
+
+/* The replay evaluates an answer's patterns in the evaluation worker. A
+ * pattern that backtracks past the request's deadline must end there, with
+ * its worker, rather than hold the server's request thread. */
+it("ends a replay whose answer backtracks past the request deadline at that deadline", async () => {
+	const mutation = await recordEntry(webAppsDevice(), async (controller) => {
+		expect(await controller.setValueAtAsync("/data/amount", "3")).toBe(true);
+	});
+	const backtracking = withHistory(mutation, (history) => ({
+		...history,
+		actions: [
+			{
+				kind: "answers",
+				answers: [{ path: "/data/code", value: `${"a".repeat(32)}b` }],
+			},
+			...history.actions,
+		],
+		reads: history.reads.map((read) => ({ ...read, step: read.step + 1 })),
+		widgetClocks: history.widgetClocks?.map((clock) => ({
+			...clock,
+			step: clock.step + 1,
+		})),
+	}));
+	const started = performance.now();
+	await expect(
+		withEvaluationDeadline(Date.now() + 1_000, () =>
+			submitted(webAppsDevice(), backtracking),
+		),
+	).rejects.toBeInstanceOf(EvaluationDeadlineError);
+	expect(performance.now() - started).toBeLessThan(5_000);
+}, 30_000);
+
+/* Rows a query generates inside each row the worker adds take their values
+ * as each platform evaluates them; the replay rebuilds every nested row from
+ * the recorded additions and holds a changed nested value. */
+it.each([
+	["Web Apps", webAppsDevice()],
+	["Android", androidDevice()],
+] as const)(
+	"replays rows a query generates inside each row the worker added in %s",
+	async (_platform, device) => {
+		const nested = testUuid("replay-nested-form");
+		const visits = testUuid("replay-nested-visits");
+		const items = testUuid("replay-nested-items");
+		const total = testUuid("replay-nested-total");
+		const value = testUuid("replay-nested-value");
+		const nestedDoc = buildDoc(
+			{
+				appId: "worker-history-nested",
+				caseTypes: [
+					{
+						name: "patient",
+						properties: [{ name: "visits", label: "Visits", data_type: "int" }],
+					},
+				],
+				modules: [
+					{
+						name: "Visits",
+						forms: [
+							{
+								uuid: nested,
+								name: "Count items",
+								type: "survey",
+								fields: [
+									{
+										kind: "repeat",
+										uuid: visits,
+										id: "visits",
+										repeat_mode: "user_controlled",
+										children: [
+											{ kind: "text", id: "note", label: "Note" },
+											{
+												kind: "repeat",
+												uuid: items,
+												id: "items",
+												repeat_mode: "query_bound",
+												placement: "count",
+												data_source: { ids_query: term(literal("a b")) },
+												children: [
+													{
+														kind: "hidden",
+														uuid: value,
+														id: "visits_so_far",
+														calculate: term(formField(total)),
+													},
+												],
+											},
+										],
+									},
+									{
+										kind: "hidden",
+										uuid: total,
+										id: "total",
+										calculate: count(term(formField(visits))),
+									},
+								],
+							},
+						],
+					},
+				],
+			},
+			(draft) => {
+				draft.forms[nested].caseOperations = [
+					{
+						uuid: testUuid("replay-nested-create"),
+						id: "item_visit",
+						action: "create",
+						caseType: "patient",
+						target: { kind: "new" },
+						forEach: { repeat: items },
+						name: term(literal("Item")),
+						writes: [{ property: "visits", value: term(formField(value)) }],
+					},
+				];
+			},
+		);
+		expect(runValidation(nestedDoc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		const mutation = await recordEntry(
+			device,
+			async (controller) => {
+				for (let index = 0; index < 3; index++) {
+					await controller.addRepeatAsync(visits);
+					// Android moves to the new row's screen; Web Apps shows one page.
+					expect(
+						await controller.enterScreenAsync(`/data/visits[${index}]/note`),
+					).toBe(device.platform === "android");
+				}
+			},
+			nestedDoc,
+			nested,
+		);
+		const rows = mutation.operationAnswers?.repeats.find(
+			({ repeat }) => repeat === items,
+		);
+		expect(rows?.parentIterations).toEqual([0, 0, 1, 1, 2, 2]);
+		expect(
+			(await submitted(device, mutation, nestedDoc)).program,
+		).toBeDefined();
+		const changed: SubmissionMutation = {
+			...mutation,
+			operationAnswers: mutation.operationAnswers && {
+				...mutation.operationAnswers,
+				repeats: mutation.operationAnswers.repeats.map((scope) => ({
+					...scope,
+					iterations: scope.iterations.map((row, index) =>
+						scope.repeat === items && index === 3
+							? row.map((answer) =>
+									answer.fieldUuid === value
+										? { ...answer, value: "9" }
+										: answer,
+								)
+							: row,
+					),
+				})),
+			},
+		};
+		await expect(submitted(device, changed, nestedDoc)).rejects.toThrow(
+			"This form’s earlier answers or calculated values no longer match.",
+		);
+	},
+	30_000,
+);
+
+const CALCULATED =
+	"This form’s earlier answers or calculated values no longer match. You can reopen the form and try again.";
+
+/** A household: rows the worker adds, each with rows of its own, rows a
+ * query fills, and a Hidden Value counting the worker's rows. */
+const pagedForm = testUuid("replay-paged-form");
+const pagedRows = testUuid("replay-paged-rows");
+const pagedScore = testUuid("replay-paged-score");
+const householdOperation = (formUuid: Uuid, score: Uuid) => ({
+	uuid: testUuid(`replay-household-create-${formUuid}`),
+	id: "household_visit",
+	action: "create" as const,
+	caseType: "patient",
+	target: { kind: "new" as const },
+	name: term(literal("Household")),
+	writes: [{ property: "score", value: term(formField(score)) }],
+});
+const householdCaseTypes = [
+	{
+		name: "patient",
+		properties: [{ name: "score", label: "Score", data_type: "int" as const }],
+	},
+];
+const generatedRows = (uuid: Uuid) => ({
+	kind: "repeat" as const,
+	uuid,
+	id: "generated",
+	repeat_mode: "query_bound" as const,
+	placement: "count" as const,
+	data_source: { ids_query: term(literal("a b")) },
+	children: [{ kind: "text" as const, id: "slot", label: "Slot" }],
+});
+const pagedDoc = buildDoc(
+	{
+		appId: "worker-history-paged",
+		caseTypes: householdCaseTypes,
+		modules: [
+			{
+				name: "Visits",
+				forms: [
+					{
+						uuid: pagedForm,
+						name: "Household",
+						type: "survey",
+						fields: [
+							{
+								kind: "repeat",
+								uuid: pagedRows,
+								id: "rows",
+								repeat_mode: "user_controlled",
+								children: [
+									{ kind: "text", id: "note", label: "Note" },
+									{
+										kind: "repeat",
+										uuid: testUuid("replay-paged-inner"),
+										id: "inner",
+										repeat_mode: "user_controlled",
+										children: [{ kind: "text", id: "item", label: "Item" }],
+									},
+								],
+							},
+							generatedRows(testUuid("replay-paged-generated")),
+							{
+								uuid: pagedScore,
+								kind: "hidden",
+								id: "score",
+								calculate: count(term(formField(pagedRows))),
+							},
+						],
+					},
+				],
+			},
+		],
+	},
+	(draft) => {
+		draft.forms[pagedForm].caseOperations = [
+			householdOperation(pagedForm, pagedScore),
+		];
+	},
+);
+
+/** The same household in two sections, which hold no repeat the worker adds
+ * rows to: rows a query fills and their count, then a closing remark. */
+const sectionedForm = testUuid("replay-sectioned-form");
+const sectionedGenerated = testUuid("replay-sectioned-generated");
+const sectionedScore = testUuid("replay-sectioned-score");
+const closingPage = testUuid("replay-sectioned-closing");
+const sectionedDoc = buildDoc(
+	{
+		appId: "worker-history-sectioned",
+		caseTypes: householdCaseTypes,
+		modules: [
+			{
+				name: "Visits",
+				forms: [
+					{
+						uuid: sectionedForm,
+						name: "Household pages",
+						type: "survey",
+						fields: [
+							{
+								uuid: testUuid("replay-sectioned-members"),
+								kind: "section",
+								id: "members",
+								label: "Members",
+								children: [
+									generatedRows(sectionedGenerated),
+									{
+										uuid: sectionedScore,
+										kind: "hidden",
+										id: "score",
+										calculate: count(term(formField(sectionedGenerated))),
+									},
+								],
+							},
+							{
+								uuid: closingPage,
+								kind: "section",
+								id: "closing",
+								label: "Closing",
+								children: [{ kind: "text", id: "remark", label: "Remark" }],
+							},
+						],
+					},
+				],
+			},
+		],
+	},
+	(draft) => {
+		draft.forms[sectionedForm].caseOperations = [
+			householdOperation(sectionedForm, sectionedScore),
+		];
+	},
+);
+
+/* A worker adds rows only to a repeat the worker controls, at a row the
+ * entry holds, and moves only to a screen or section the form has. A
+ * history naming any other gesture is refused for it, before the replay's
+ * values are compared, even where replaying past it would change nothing. */
+it.each([
+	["Web Apps", webAppsDevice()],
+	["Android", androidDevice()],
+] as const)(
+	"refuses a recorded gesture the worker had no control to make in %s",
+	async (_platform, device) => {
+		const refusesEach = async (
+			entryDoc: BlueprintDoc,
+			mutation: SubmissionMutation,
+			forgeries: readonly (readonly [
+				string,
+				FormWorkerHistory["actions"][number],
+			])[],
+		) => {
+			// The honest history, gestures and moves included, replays.
+			expect(
+				(await submitted(device, mutation, entryDoc)).program,
+			).toBeDefined();
+			for (const [name, action] of forgeries) {
+				const forged = withHistory(mutation, (history) =>
+					insertAction(history, history.actions.length - 3, action),
+				);
+				await expect(submitted(device, forged, entryDoc), name).rejects.toThrow(
+					UNREACHABLE,
+				);
+			}
+		};
+		expect(runValidation(pagedDoc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		const added = await recordEntry(
+			device,
+			async (controller) => {
+				expect(await controller.addRepeatAsync(pagedRows)).toBe(0);
+			},
+			pagedDoc,
+			pagedForm,
+		);
+		expect(added.operationAnswers?.workerHistory?.actions).toContainEqual(
+			expect.objectContaining({ kind: "repeat-added", path: "/data/rows" }),
+		);
+		await refusesEach(pagedDoc, added, [
+			[
+				"a row added to the repeat a query fills",
+				{ kind: "repeat-added", path: "/data/generated" },
+			],
+			[
+				"a row removed from the repeat a query fills",
+				{ kind: "repeat-removed", path: "/data/generated", index: 0 },
+			],
+			[
+				"a row added inside a row the entry never held",
+				{ kind: "repeat-added", path: "/data/rows[4]/inner" },
+			],
+			[
+				"a row added to a question that is no repeat",
+				{ kind: "repeat-added", path: "/data/rows[0]/note" },
+			],
+			[
+				"a screen the form does not have",
+				{ kind: "screen-opened", path: "/data/nowhere" },
+			],
+		]);
+		expect(runValidation(sectionedDoc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		const moved = await recordEntry(
+			device,
+			async (controller) => {
+				expect(await controller.enterSectionAsync(closingPage)).toBe(true);
+			},
+			sectionedDoc,
+			sectionedForm,
+		);
+		expect(moved.operationAnswers?.workerHistory?.actions).toContainEqual({
+			kind: "section-opened",
+			section: closingPage,
+		});
+		await refusesEach(sectionedDoc, moved, [
+			[
+				"a section the form does not have",
+				{ kind: "section-opened", section: sectionedScore },
+			],
+			[
+				"a screen the form does not have",
+				{ kind: "screen-opened", path: "/data/members/nowhere" },
+			],
+			[
+				"a row added to the repeat a query fills",
+				{ kind: "repeat-added", path: "/data/members/generated" },
+			],
+		]);
+	},
+	30_000,
+);
+
+/* Each reading and widget clock belongs to the step, question and
+ * expression that took it, every one is used, and the entry ends by saving
+ * the screen, preparing Submit and checking the form, in that order. */
+it("refuses a history whose readings or closing steps the entry did not take", async () => {
+	const device = webAppsDevice();
+	const mutation = await recordEntry(device, async (controller) => {
+		expect(await controller.setValueAtAsync("/data/amount", "5")).toBe(true);
+	});
+	const recorded = mutation.operationAnswers?.workerHistory;
+	if (!recorded) throw new Error("Expected recorded history.");
+	const reading = recorded.reads.findIndex(
+		({ step, path }) => step === 1 && path === "/data/score",
+	);
+	expect(reading).toBeGreaterThanOrEqual(0);
+	expect((await submitted(device, mutation)).program).toBeDefined();
+	const last = recorded.actions.length;
+	const withReading = (
+		history: FormWorkerHistory,
+		change: Partial<FormWorkerHistory["reads"][number]>,
+	): FormWorkerHistory => ({
+		...history,
+		reads: history.reads.map((read, index) =>
+			index === reading ? { ...read, ...change } : read,
+		),
+	});
+	const forgeries: [
+		string,
+		(history: FormWorkerHistory) => FormWorkerHistory,
+	][] = [
+		[
+			"the screen's save before Submit dropped",
+			(history) => ({
+				...history,
+				actions: history.actions.filter((_action, index) => index !== last - 3),
+			}),
+		],
+		[
+			"the form checked before Submit was prepared",
+			(history) => ({
+				...history,
+				actions: [
+					...history.actions.slice(0, -2),
+					history.actions[last - 1],
+					history.actions[last - 2],
+				],
+			}),
+		],
+		[
+			"a reading no evaluation took",
+			(history) => ({
+				...history,
+				reads: [
+					...history.reads,
+					{
+						step: last,
+						path: "/data/score",
+						source: "random()",
+						values: [{ name: "random", value: 0.5 }],
+					},
+				],
+			}),
+		],
+		[
+			"a widget clock no question took",
+			(history) => ({
+				...history,
+				widgetClocks: [
+					...(history.widgetClocks ?? []),
+					{ step: last, value: 0 },
+				],
+			}),
+		],
+		[
+			"the reading moved to a later step",
+			(history) =>
+				withReading(history, { step: recorded.reads[reading].step + 1 }),
+		],
+		[
+			"the reading credited to another question",
+			(history) => withReading(history, { path: "/data/mode" }),
+		],
+		[
+			"the reading credited to another expression",
+			(history) => withReading(history, { source: "random()" }),
+		],
+	];
+	for (const [name, change] of forgeries)
+		await expect(
+			submitted(device, withHistory(mutation, change)),
+			name,
+		).rejects.toThrow(CALCULATED);
+}, 30_000);
+
+/** A visit with a choice that hides its detail question, another question,
+ * and the numeric Hidden Value its case reads. */
+const raceForm = testUuid("replay-race-form");
+const raceDoc = buildDoc(
+	{
+		appId: "worker-history-race",
+		caseTypes: [
+			{
+				name: "patient",
+				properties: [{ name: "score", label: "Score", data_type: "int" }],
+			},
+		],
+		modules: [
+			{
+				name: "Visits",
+				forms: [
+					{
+						uuid: raceForm,
+						name: "Visit with detail",
+						type: "survey",
+						fields: [
+							{
+								uuid: testUuid("replay-race-choice"),
+								kind: "text",
+								id: "choice",
+								label: "Choice",
+							},
+							{
+								kind: "text",
+								id: "detail",
+								label: "Detail",
+								relevant: neq(
+									formField(testUuid("replay-race-choice")),
+									literal("yes"),
+								),
+							},
+							{ kind: "text", id: "other", label: "Other" },
+							{
+								uuid: testUuid("replay-race-score"),
+								kind: "hidden",
+								id: "score",
+								calculate: term(literal(7)),
+							},
+						],
+					},
+				],
+			},
+		],
+	},
+	(draft) => {
+		draft.forms[raceForm].caseOperations = [
+			{
+				uuid: testUuid("replay-race-create"),
+				id: "race_visit",
+				action: "create",
+				caseType: "patient",
+				target: { kind: "new" },
+				name: term(literal("Visit")),
+				writes: [
+					{
+						property: "score",
+						value: term(formField(testUuid("replay-race-score"))),
+					},
+				],
+			},
+		];
+	},
+);
+
+/* A worker answers what the form shows. An answer given while an earlier
+ * answer's request is out reaches the form after that request, even when the
+ * request hid its question: Web Apps queues it and Formplayer writes it to
+ * the hidden question. The replay holds the answer to what the worker could
+ * see then, and still refuses one to a question hidden for longer. */
+it.each([
+	["Web Apps", webAppsDevice()],
+	["Android", androidDevice()],
+] as const)(
+	"replays an answer given while an earlier answer's request was out and then hid its question in %s",
+	async (_platform, device) => {
+		const worker = heldWorker();
+		const mutation = await recordEntry(
+			device,
+			async (controller) => {
+				const held = worker.hold();
+				const choice = controller.setValueAtAsync("/data/choice", "yes");
+				await held.reached;
+				// The request for "yes" is out, and the form still shows Detail.
+				const detail = controller.setValueAtAsync("/data/detail", "typed");
+				held.release();
+				expect(await choice).toBe(true);
+				expect(await detail).toBe(true);
+			},
+			raceDoc,
+			raceForm,
+			worker.workerFactory,
+		);
+		const history = mutation.operationAnswers?.workerHistory;
+		if (!history) throw new Error("Expected recorded history.");
+		const answers = history.actions.filter(({ kind }) => kind === "answers");
+		// The detail came in its own request, after the choice's.
+		expect(answers).toEqual([
+			{
+				kind: "answers",
+				answers: [expect.objectContaining({ path: "/data/choice" })],
+			},
+			{
+				kind: "answers",
+				answers: [expect.objectContaining({ path: "/data/detail" })],
+			},
+		]);
+		expect((await submitted(device, mutation, raceDoc)).program).toBeDefined();
+		/* The same answer after another request has come and gone is one the
+		 * worker could not have given: Detail was hidden all that time. */
+		const detailAt = history.actions.findIndex(
+			(action) =>
+				action.kind === "answers" &&
+				action.answers.some(({ path }) => path === "/data/detail"),
+		);
+		const forged = withHistory(mutation, (recorded) =>
+			insertAction(recorded, detailAt, {
+				kind: "answers",
+				answers: [{ path: "/data/other", value: "later" }],
+			}),
+		);
+		await expect(submitted(device, forged, raceDoc)).rejects.toThrow(
+			UNREACHABLE,
+		);
+	},
+	30_000,
+);
+
+/* A click on a row's Add, queued behind the removal of that row, reaches no
+ * repeat. The entry records only what it did, so its history replays. Only
+ * Web Apps offers Remove; Android draws no remove for a repeat. */
+it("records no click on a row a queued removal took away", async () => {
+	const device = webAppsDevice();
+	const repeatForm = testUuid("replay-row-form");
+	const outer = testUuid("replay-row-outer");
+	const inner = testUuid("replay-row-inner");
+	const rowScore = testUuid("replay-row-score");
+	const repeatDoc = buildDoc(
+		{
+			appId: "worker-history-rows",
+			caseTypes: [
+				{
+					name: "patient",
+					properties: [{ name: "score", label: "Score", data_type: "int" }],
+				},
+			],
+			modules: [
+				{
+					name: "Visits",
+					forms: [
+						{
+							uuid: repeatForm,
+							name: "Household",
+							type: "survey",
+							fields: [
+								{
+									kind: "repeat",
+									uuid: outer,
+									id: "outer",
+									repeat_mode: "user_controlled",
+									children: [
+										{ kind: "text", id: "note", label: "Note" },
+										{
+											kind: "repeat",
+											uuid: inner,
+											id: "inner",
+											repeat_mode: "user_controlled",
+											children: [{ kind: "text", id: "item", label: "Item" }],
+										},
+									],
+								},
+								{
+									uuid: rowScore,
+									kind: "hidden",
+									id: "score",
+									calculate: count(term(formField(outer))),
+								},
+							],
+						},
+					],
+				},
+			],
+		},
+		(draft) => {
+			draft.forms[repeatForm].caseOperations = [
+				{
+					uuid: testUuid("replay-row-create"),
+					id: "row_visit",
+					action: "create",
+					caseType: "patient",
+					target: { kind: "new" },
+					name: term(literal("Household")),
+					writes: [{ property: "score", value: term(formField(rowScore)) }],
+				},
+			];
+		},
+	);
+	const mutation = await recordEntry(
+		device,
+		async (controller) => {
+			await controller.addRepeatAsync(outer);
+			await controller.addRepeatAsync(outer);
+			const removal = controller.removeRepeatAsync(outer, 1, "/data/outer");
+			const click = controller.addRepeatAsync(inner, "/data/outer[1]/inner");
+			expect(await removal).toBe(true);
+			expect(await click).toBe(0);
+		},
+		repeatDoc,
+		repeatForm,
+	);
+	const actions = mutation.operationAnswers?.workerHistory?.actions;
+	expect(actions).not.toContainEqual({
+		kind: "repeat-added",
+		path: "/data/outer[1]/inner",
+	});
+	expect((await submitted(device, mutation, repeatDoc)).program).toBeDefined();
+}, 30_000);
+
+/* A worker adds a row only where the form offers Add: a repeat the form
+ * hides offers none. A recorded add the worker had no Add to press replays
+ * as nothing, so a submission holding that row does not match its replay. */
+it("replays no row added to a repeat the form hid at that step", async () => {
+	const device = webAppsDevice();
+	const hiddenForm = testUuid("replay-hidden-form");
+	const show = testUuid("replay-hidden-show");
+	const rows = testUuid("replay-hidden-rows");
+	const rowCount = testUuid("replay-hidden-count");
+	const hiddenDoc = buildDoc(
+		{
+			appId: "worker-history-hidden-rows",
+			caseTypes: [
+				{
+					name: "patient",
+					properties: [{ name: "score", label: "Score", data_type: "int" }],
+				},
+			],
+			modules: [
+				{
+					name: "Visits",
+					forms: [
+						{
+							uuid: hiddenForm,
+							name: "Household",
+							type: "survey",
+							fields: [
+								{ uuid: show, kind: "text", id: "show", label: "Show rows" },
+								{
+									kind: "repeat",
+									uuid: rows,
+									id: "rows",
+									repeat_mode: "user_controlled",
+									relevant: eq(term(formField(show)), literal("yes")),
+									children: [{ kind: "text", id: "note", label: "Note" }],
+								},
+								{
+									uuid: rowCount,
+									kind: "hidden",
+									id: "score",
+									calculate: count(term(formField(rows))),
+								},
+							],
+						},
+					],
+				},
+			],
+		},
+		(draft) => {
+			draft.forms[hiddenForm].caseOperations = [
+				{
+					uuid: testUuid("replay-hidden-create"),
+					id: "hidden_visit",
+					action: "create",
+					caseType: "patient",
+					target: { kind: "new" },
+					name: term(literal("Household")),
+					writes: [{ property: "score", value: term(formField(rowCount)) }],
+				},
+			];
+		},
+	);
+	expect(runValidation(hiddenDoc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+	const mutation = await recordEntry(
+		device,
+		async (controller) => {
+			expect(await controller.onValueChangeAsync(show, "yes")).toBe(true);
+			expect(await controller.addRepeatAsync(rows)).toBe(0);
+		},
+		hiddenDoc,
+		hiddenForm,
+	);
+	expect((await submitted(device, mutation, hiddenDoc)).program).toBeDefined();
+	/* The same submission, its add recorded before the answer that showed
+	 * the repeat. */
+	const forged = withHistory(mutation, (history) => {
+		const added = history.actions.findIndex(
+			(action) => action.kind === "repeat-added",
+		);
+		const shown = history.actions.findIndex(
+			(action) =>
+				action.kind === "answers" &&
+				action.answers.some((answer) => answer.path === "/data/show"),
+		);
+		expect(shown).toBeGreaterThanOrEqual(0);
+		expect(added).toBeGreaterThan(shown);
+		const taken = (entry: { step: number }) => entry.step === added + 1;
+		expect(history.reads.some(taken)).toBe(false);
+		expect(history.widgetClocks?.some(taken) ?? false).toBe(false);
+		const reordered = [...history.actions];
+		const [add] = reordered.splice(added, 1);
+		reordered.splice(shown, 0, add);
+		const step = <T extends { step: number }>(entry: T): T =>
+			entry.step > shown && entry.step <= added
+				? { ...entry, step: entry.step + 1 }
+				: entry;
+		return {
+			...history,
+			actions: reordered,
+			reads: history.reads.map(step),
+			widgetClocks: history.widgetClocks?.map(step),
+		};
+	});
+	await expect(submitted(device, forged, hiddenDoc)).rejects.toThrow(
+		CaptureSubmissionRejectedError,
+	);
+}, 30_000);
+
+/* The browser evaluates in the zone it reports, whatever its spelling: a
+ * name with no slash, an `Area/Location` name, or a fixed offset. The replay
+ * reads the same zone, so a value whose calendar day or hour depends on it
+ * matches; read in UTC, the same entry would not. */
+const zoneForm = testUuid("replay-zone-form");
+const zoneDoc = buildDoc(
+	{
+		appId: "worker-history-zone",
+		caseTypes: [
+			{
+				name: "patient",
+				properties: [
+					{ name: "score", label: "Score", data_type: "int" },
+					{ name: "visited", label: "Visited", data_type: "text" },
+				],
+			},
+		],
+		modules: [
+			{
+				name: "Visits",
+				forms: [
+					{
+						uuid: zoneForm,
+						name: "Visit hour",
+						type: "survey",
+						fields: [
+							{
+								uuid: testUuid("replay-zone-score"),
+								kind: "hidden",
+								id: "score",
+								calculate: term(literal(7)),
+							},
+							{
+								uuid: testUuid("replay-zone-visited"),
+								kind: "hidden",
+								id: "visited",
+								calculate: formatDate(now(), "%Y-%m-%d %H"),
+							},
+						],
+					},
+				],
+			},
+		],
+	},
+	(draft) => {
+		draft.forms[zoneForm].caseOperations = [
+			{
+				uuid: testUuid("replay-zone-create"),
+				id: "zone_visit",
+				action: "create",
+				caseType: "patient",
+				target: { kind: "new" },
+				name: term(literal("Visit")),
+				writes: [
+					{
+						property: "score",
+						value: term(formField(testUuid("replay-zone-score"))),
+					},
+					{
+						property: "visited",
+						value: term(formField(testUuid("replay-zone-visited"))),
+					},
+				],
+			},
+		];
+	},
+);
+
+it.each([
+	// 02:30 UTC on 1 March is still 28 February in each of these.
+	["EST5EDT", "2026-02-28 21"],
+	["-03:00", "2026-02-28 23"],
+	["Etc/GMT+12", "2026-02-28 14"],
+	["CET", "2026-03-01 03"],
+	["+05:30", "2026-03-01 08"],
+	["Pacific/Kiritimati", "2026-03-01 16"],
+	["GMT", "2026-03-01 02"],
+	["UTC", "2026-03-01 02"],
+] as const)(
+	"replays a worker's calendar in the zone their browser reports as %s",
+	async (zone, visited) => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		try {
+			vi.setSystemTime(new Date("2026-03-01T02:30:00Z"));
+			const mutation = await evaluateInIsolatedDeviceZone(zone, () =>
+				recordEntry(webAppsDevice(), async () => {}, zoneDoc, zoneForm),
+			);
+			expect(
+				mutation.operationAnswers?.root.find(
+					({ fieldUuid }) => fieldUuid === testUuid("replay-zone-visited"),
+				)?.value,
+			).toBe(visited);
+			expect(
+				(await submitted(webAppsDevice(), mutation, zoneDoc, zone)).program,
+			).toBeDefined();
+			if (visited.endsWith(" 02")) return;
+			await expect(
+				submitted(webAppsDevice(), mutation, zoneDoc, "UTC"),
+			).rejects.toThrow(
+				"This form’s earlier answers or calculated values no longer match.",
+			);
+		} finally {
+			vi.useRealTimers();
+		}
+	},
+	30_000,
+);
+
+it("refuses to check a submission in a time zone the server cannot read", async () => {
+	const mutation = await recordEntry(
+		webAppsDevice(),
+		async () => {},
+		zoneDoc,
+		zoneForm,
+	);
+	await expect(
+		submitted(webAppsDevice(), mutation, zoneDoc, "Nowhere/Land"),
+	).rejects.toThrow(unknownDeviceTimeZoneMessage("Nowhere/Land"));
+});
+
+/* A measurement, not a contract, so it runs only when asked
+ * (`NOVA_REPLAY_BENCHMARK=1`): the replay of a long entry in a heavy Web Apps
+ * form, where every answer reruns each calculation, condition and check. Its
+ * cost per recorded action is what the replay's allowance per action
+ * (`submissionReplayLimit.ts`) is measured against; a machine's speed is no
+ * pass or fail for the required suite. */
+it.runIf(process.env.NOVA_REPLAY_BENCHMARK === "1")(
+	"measures the replay of a long entry in a heavy Web Apps form",
+	async () => {
+		const heavyForm = testUuid("replay-heavy-form");
+		const level = testUuid("replay-heavy-level");
+		const heavyScore = testUuid("replay-heavy-score");
+		const heavyDoc = buildDoc(
+			{
+				appId: "worker-history-heavy",
+				caseTypes: [
+					{
+						name: "patient",
+						properties: [{ name: "score", label: "Score", data_type: "int" }],
+					},
+				],
+				modules: [
+					{
+						name: "Visits",
+						forms: [
+							{
+								uuid: heavyForm,
+								name: "Long interview",
+								type: "survey",
+								fields: [
+									{ uuid: level, kind: "int", id: "level", label: "Level" },
+									...Array.from({ length: 120 }, (_, index) => ({
+										kind: "text" as const,
+										id: `note_${index}`,
+										label: `Note ${index}`,
+										relevant: gt(formField(level), literal(index % 7)),
+									})),
+									...Array.from({ length: 180 }, (_, index) => ({
+										kind: "hidden" as const,
+										id: `step_${index}`,
+										calculate: arith(
+											"+",
+											term(formField(level)),
+											term(literal(index)),
+										),
+									})),
+									{
+										uuid: heavyScore,
+										kind: "hidden",
+										id: "score",
+										calculate: term(formField(level)),
+									},
+								],
+							},
+						],
+					},
+				],
+			},
+			(draft) => {
+				draft.forms[heavyForm].caseOperations = [
+					{
+						uuid: testUuid("replay-heavy-create"),
+						id: "heavy_visit",
+						action: "create",
+						caseType: "patient",
+						target: { kind: "new" },
+						name: term(literal("Interview")),
+						writes: [{ property: "score", value: term(formField(heavyScore)) }],
+					},
+				];
+			},
+		);
+		const recorded = await recordEntry(
+			webAppsDevice(),
+			async (controller) => {
+				expect(await controller.setValueAtAsync("/data/level", "3")).toBe(true);
+			},
+			heavyDoc,
+			heavyForm,
+		);
+		const edits = 400;
+		const long = withHistory(recorded, (history) => ({
+			...history,
+			actions: [
+				...Array.from({ length: edits }, (_, index) => ({
+					kind: "answers" as const,
+					answers: [{ path: "/data/level", value: String((index % 6) + 1) }],
+				})),
+				...history.actions,
+			],
+			reads: history.reads.map((read) => ({
+				...read,
+				step: read.step + edits,
+			})),
+			widgetClocks: history.widgetClocks?.map((clock) => ({
+				...clock,
+				step: clock.step + edits,
+			})),
+		}));
+		const actionCount =
+			long.operationAnswers?.workerHistory?.actions.length ?? 0;
+		const started = performance.now();
+		expect(
+			(await submitted(webAppsDevice(), long, heavyDoc)).program,
+		).toBeDefined();
+		const elapsed = performance.now() - started;
+		console.log(
+			`Heavy Web Apps replay: ${actionCount} actions in ${Math.round(elapsed)} ms, ${(elapsed / actionCount).toFixed(2)} ms per action; allowance ${replayAllowedMs(submissionReplayAllowance(), actionCount)} ms.`,
+		);
+	},
+	120_000,
+);

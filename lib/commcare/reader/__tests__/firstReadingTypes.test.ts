@@ -354,11 +354,7 @@ describe("a first reading of a property only a coercion or a function reads", ()
 				),
 			).toEqual([]);
 			const input = await readBackInput(one.doc, servedExport(one.doc));
-			const {
-				knownCaseTypes: _types,
-				knownLanguageCodes: _codes,
-				...told
-			} = input;
+			const { held: _held, ...told } = input;
 			const first = readHqApp({
 				...told,
 				resolver: mintingResolver(one.doc.appId),

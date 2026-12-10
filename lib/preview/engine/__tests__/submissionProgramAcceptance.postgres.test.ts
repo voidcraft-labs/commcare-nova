@@ -54,13 +54,18 @@ import { parseFormExpressionForSlot } from "@/lib/doc/expressionText";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { createBlueprintDocStore } from "@/lib/doc/store";
-import type {
-	BlueprintDoc,
-	CaseOperation,
-	Expression,
-	Uuid,
+import {
+	type BlueprintDoc,
+	type CaseOperation,
+	caseSelectionCardinality,
+	type Expression,
+	reachableCaseTypes,
+	type Uuid,
 } from "@/lib/domain";
-import { formCaseSelections } from "@/lib/domain/advancedEntryDatums";
+import {
+	formCaseSelections,
+	formEntryRecord,
+} from "@/lib/domain/advancedEntryDatums";
 import { authoredCaseIdPrefix } from "@/lib/domain/caseOperationIdentity";
 import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
 import {
@@ -108,10 +113,10 @@ import {
 } from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
 import { createInProcessXPathWorkerFactory } from "@/lib/preview/xpath/inProcessWorkerClient";
 import { XPathRuntime } from "@/lib/preview/xpath/workerClient";
-import { deserializeXPathWorkerValue } from "@/lib/preview/xpath/workerProjection";
 import { type LaneReadInput, readForLane } from "@/proof/reader/laneReading";
 import { sharedVisitEntries } from "../../../../proof/targeted/documents/sharedVisitEntries";
 import { validateCaptureSubmissionProjection } from "../captureSubmissionValidation";
+import { caseDatabaseToFormPreloads } from "../caseDataBindingClient";
 import {
 	buildCaseOperationProgramFromDoc,
 	buildCaseOperationProgramWithRuntime,
@@ -123,8 +128,8 @@ import {
 import { overlayCaseDatabasePatch } from "../caseDatabasePatch";
 import { EngineController } from "../engineController";
 import { buildEngineInput } from "../engineInput";
-import { entrySessionData } from "../entrySessionData";
-import { FormEngine, type FormEngineAsyncEvaluator } from "../formEngine";
+import { type EntrySessionInput, entrySessionData } from "../entrySessionData";
+import { FormEngine } from "../formEngine";
 import {
 	type FormOpeningProjection,
 	formNeedsOpeningEvidence,
@@ -132,12 +137,16 @@ import {
 } from "../formOpeningSnapshot";
 import type { ResolvedPreviewIdentity } from "../identity";
 import { openingCaseAssignments } from "../openingCaseAssignments";
+import type { PreviewDevice } from "../previewDevice";
 import {
 	openingCarryScope,
 	signFormOpening,
 	verifyFormOpening,
 } from "../signedFormOpening";
-import { caseDatabaseXPathInstance } from "../xpathInstances";
+import {
+	type CaseDatabaseSnapshot,
+	caseDatabaseXPathInstance,
+} from "../xpathInstances";
 import {
 	acceptanceDoc,
 	conditionalCloseDoc,
@@ -281,6 +290,69 @@ async function submit(
 			},
 		}),
 	);
+}
+
+/** Run one entry through the Preview controller, which records the worker
+ * history submission replays, and return the submission it prepares. */
+async function recordWorkerSubmission(args: {
+	readonly doc: BlueprintDoc;
+	readonly form: Uuid;
+	readonly entry: string;
+	readonly device: PreviewDevice;
+	readonly caseDatabase: CaseDatabaseSnapshot;
+	readonly caseId: string;
+	readonly entryChoices: EntrySessionInput["entryChoices"];
+	readonly heldEntryValues: EntrySessionInput["heldEntryValues"];
+}) {
+	const record = formEntryRecord(args.doc, args.form);
+	const caseData =
+		caseSelectionCardinality(record.menu ?? {}) === "single"
+			? caseDatabaseToFormPreloads(
+					args.caseDatabase,
+					args.caseId,
+					reachableCaseTypes(record.contentCaseType, args.doc.caseTypes ?? []),
+				)
+			: undefined;
+	const docStore = createBlueprintDocStore();
+	docStore.getState().load(args.doc);
+	docStore.getState().startTracking();
+	const controller = new EngineController(
+		new XPathRuntime({ workerFactory: createInProcessXPathWorkerFactory() }),
+	);
+	try {
+		controller.setDocStore(docStore);
+		controller.setPreviewDevice(args.device);
+		controller.setPreviewIdentity(IDENTITY);
+		expect(
+			await controller.activateFormAsync(
+				args.form,
+				caseData,
+				args.caseDatabase,
+				undefined,
+				{
+					appId: APP_ID,
+					boundCases: [],
+					menuSelections: {},
+					entryChoices: args.entryChoices,
+					openedEntryKey: args.entry,
+					heldEntryValues: args.heldEntryValues,
+				},
+			),
+		).toBe(true);
+		const checked = await controller.validateAllAsync();
+		expect(checked.kind).toBe("valid");
+		const submitted = await controller.computeSubmissionMutationAsync(
+			{ caseIds: [args.caseId] },
+			args.entry,
+			checked,
+		);
+		if (!submitted?.mutation.operationAnswers?.workerHistory)
+			throw new Error("The entry did not record the worker's history.");
+		return submitted.mutation;
+	} finally {
+		controller.dispose();
+		await controller.awaitSettled();
+	}
 }
 
 async function loadCase(store: CaseStore, caseId: string) {
@@ -2790,79 +2862,68 @@ describe("engine → builder → executor acceptance", () => {
 					complete: true,
 				});
 				if (change) await change();
-				const input = buildEngineInput(scopedDoc, form, null);
-				if (!input) throw new Error("Missing imported form");
-				const engine = new FormEngine(
-					input,
-					doc.modules[moduleUuid].caseType,
-					undefined,
-					IDENTITY,
-					null,
-					snapshot,
-					{
-						device,
-						sessionData: ready.data,
-						stagedAsync:
-							options.selectUsingPattern || options.selectUsingVolatile,
-					},
-				);
-				if (options.selectUsingPattern || options.selectUsingVolatile) {
-					const runtime = new XPathRuntime({
-						workerFactory: createInProcessXPathWorkerFactory(),
-					});
-					const world = engine.createWorkerWorld(entry);
+				let submitted: ReturnType<FormEngine["computeSubmissionMutation"]>;
+				if (options.copySavedDecimal) {
+					/* A copied numeric Hidden Value is checked only by replaying
+					 * the worker history the running entry recorded. */
 					const clock =
 						options.selectUsingVolatile &&
 						vi.spyOn(Date, "now").mockReturnValue(Date.UTC(2046, 5, 1));
 					try {
-						await engine.initializeAsync((async (
-							source,
-							path,
-							resultMode = "scalar",
-							state,
-							observationSlot?: Parameters<FormEngineAsyncEvaluator>[4],
-						) => {
-							const result = await runtime.request({
-								dayNumberEpoch: engine.dayNumberEpoch,
-								entryKey: entry,
-								revision: 0,
-								profile: "form",
-								source,
-								resultMode,
-								...(observationSlot && { observeVolatile: true }),
-								instances: engine.workerInstances(path, world, state),
-							});
-							if (!result.ok) throw new Error(result.error.code);
-							if (observationSlot)
-								engine.retainVolatileReadings(
-									path,
-									observationSlot,
-									result.observations,
-								);
-							return result.nodesetValues === undefined
-								? deserializeXPathWorkerValue(result.value)
-								: { kind: "nodeset-values", values: result.nodesetValues };
-						}) as FormEngineAsyncEvaluator);
+						submitted = await recordWorkerSubmission({
+							doc: scopedDoc,
+							form,
+							entry,
+							device,
+							caseDatabase: snapshot,
+							caseId: selectedId,
+							entryChoices: choices.map((row) => ({
+								selectionUuid: row.selection,
+								caseId: row.caseId,
+								caseName: row.caseId,
+							})),
+							heldEntryValues: ready.resolvedEntryValues,
+						});
 					} finally {
 						if (clock) clock.mockRestore();
-						runtime.dispose();
 					}
-				}
-				if (!options.omit && !options.copySavedDecimal)
-					engine.setValue(
-						options.answer?.path ?? path,
-						options.answer?.text ?? options.decimalAnswer ?? String(answer),
+				} else {
+					const input = buildEngineInput(scopedDoc, form, null);
+					if (!input) throw new Error("Missing imported form");
+					const engine = new FormEngine(
+						input,
+						doc.modules[moduleUuid].caseType,
+						undefined,
+						IDENTITY,
+						null,
+						snapshot,
+						{ device, sessionData: ready.data },
 					);
-				const submitted = engine.computeSubmissionMutation({
-					caseIds: [selectedId],
-					entryKey: entry,
-				});
-				if (options.selectUsingVolatile)
-					expect(
-						submitted.operationAnswers?.observations?.flatMap(({ readings }) =>
-							readings.map(({ name }) => name),
-						),
-					).toEqual(["now", "random", "uuid", "encrypt-iv"]);
+					if (!options.omit)
+						engine.setValue(
+							options.answer?.path ?? path,
+							options.answer?.text ?? options.decimalAnswer ?? String(answer),
+						);
+					submitted = engine.computeSubmissionMutation({
+						caseIds: [selectedId],
+						entryKey: entry,
+					});
+				}
+				if (options.selectUsingVolatile) {
+					const names =
+						submitted.operationAnswers?.workerHistory?.reads.flatMap(
+							({ values }) => values.map(({ name }) => name),
+						) ?? [];
+					expect(names.slice(0, 4)).toEqual([
+						"now",
+						"random",
+						"uuid",
+						"encrypt-iv",
+					]);
+					expect(new Set(names)).toEqual(
+						new Set(["now", "random", "uuid", "encrypt-iv"]),
+					);
+				}
 				const mutation =
 					options.forgedCalculatedText === undefined ||
 					!submitted.operationAnswers
@@ -3520,14 +3581,18 @@ describe("engine → builder → executor acceptance", () => {
 						copySavedDecimal: true,
 						forgedCalculatedText: "blue",
 					}),
-				).rejects.toThrow("A Hidden Value no longer matches the calculation");
+				).rejects.toThrow(
+					"This form’s earlier answers or calculated values no longer match.",
+				);
 				await expect(
 					submit("forged-absence-of-calculated-prerequisite", undefined, {
 						copySavedDecimal: true,
 						forgedCalculatedText: "blue",
 						omitCalculatedPrerequisite: true,
 					}),
-				).rejects.toThrow("A Hidden Value no longer matches the calculation");
+				).rejects.toThrow(
+					"This form’s earlier answers or calculated values no longer match.",
+				);
 				await sql`update cases set properties = properties || ${JSON.stringify({
 					retained_weight: "007",
 					use_reference_weight: "no",
@@ -3540,7 +3605,9 @@ describe("engine → builder → executor acceptance", () => {
 						forgedCalculatedText: "007",
 						forgedCalculatedClass: "number",
 					}),
-				).rejects.toThrow("A Hidden Value no longer matches the calculation");
+				).rejects.toThrow(
+					"This form’s earlier answers or calculated values no longer match.",
+				);
 				expect(
 					(
 						await db

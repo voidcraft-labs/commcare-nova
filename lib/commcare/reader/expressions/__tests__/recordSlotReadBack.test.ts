@@ -461,11 +461,7 @@ describe("record slots whose temporal values print alike in two spellings", () =
 				),
 			).toEqual([]);
 			const input = await readBackInput(one.doc, servedExport(one.doc));
-			const {
-				knownCaseTypes: _types,
-				knownLanguageCodes: _codes,
-				...told
-			} = input;
+			const { held: _held, ...told } = input;
 			const first = readHqApp({
 				...told,
 				resolver: mintingResolver(one.doc.appId),

@@ -15,6 +15,8 @@ import {
 import { formStructure } from "@/lib/domain/expression/formStructure";
 import { walkExpression } from "@/lib/domain/expression/walk";
 import { lookupTableIdSchema } from "@/lib/domain/lookupIds";
+import { afterEmptySearchRegistrationFormOf } from "@/lib/domain/menuForms";
+import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import { expressionSlotValues } from "@/lib/domain/referenceSlots";
 import type {
 	WebFormActivityEntry,
@@ -213,14 +215,16 @@ export interface FormOpeningProjection {
 	/** The completed searches that supplied this opening. An empty list signs
 	 * a route which opened with the Search screen's starting answers. */
 	readonly calculationSearches?: readonly FormSearchFrameReference[];
+	/** Kept prompt answers per Search on this signed entry's route. */
+	readonly completedSearchAnswers?: Readonly<
+		Record<string, readonly (readonly [string, string])[]>
+	>;
 	/** The query manager's initial instance when no completed Search supplied it. */
 	readonly startingSearchAnswers?: readonly (readonly [string, string])[];
 	/** Case IDs set by the form's root ready actions at its first opening. */
 	readonly caseCreateIds?: Readonly<Record<string, string>>;
 	/** The same initial values used by ready actions that assigned signed IDs. */
 	readonly openingCheckpoint?: import("./formEngine").FormEngineEntryCheckpoint;
-	/** This opening was issued to a runtime that records form input history. */
-	readonly workerHistoryRequired?: true;
 	/** Values available to expressions for the worker that opened this entry. */
 	readonly workerIdentity?: import("./identity").ResolvedPreviewIdentity;
 	readonly caseListSearchText?: string;
@@ -257,8 +261,8 @@ export interface FormOpeningState {
 	readonly next?: EntrySessionData["nextSelection"];
 }
 
-/** These inputs first exist when this form entry opens. A missing binding
- * would otherwise let submission reinterpret the worker's choices. */
+/** The form reads the moment it started (`now` on the form-start clock),
+ * which only the signed opening records. */
 export function formReadsStartingTime(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
@@ -277,15 +281,32 @@ export function formReadsStartingTime(
 	);
 }
 
+/** These inputs first exist when this form entry opens. A missing binding
+ * would otherwise let submission reinterpret the worker's choices, accept
+ * a numeric Hidden Value without the history that replays it, or save the
+ * registration a menu offers only after its Search found nothing without
+ * that empty Search, which the opening alone signs. */
 export function formNeedsOpeningEvidence(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
-	options?: { readonly legacyClient?: boolean },
+): boolean {
+	const menu = moduleUuidOfForm(doc, formUuid);
+	return (
+		formNeedsWorkerHistory(doc, formUuid) ||
+		formOpeningHoldsEntryInputs(doc, formUuid) ||
+		(menu !== undefined &&
+			afterEmptySearchRegistrationFormOf(doc, menu) === formUuid)
+	);
+}
+
+/** The entry's own choices, records, lookups and session values the opening
+ * signs, apart from the worker history a numeric Hidden Value needs. */
+export function formOpeningHoldsEntryInputs(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
 ): boolean {
 	const form = doc.forms[formUuid];
 	if (!form) return false;
-	if (!options?.legacyClient && formNeedsWorkerHistory(doc, formUuid))
-		return true;
 	if (
 		form.shadowOf !== undefined ||
 		form.activityKeyText !== undefined ||

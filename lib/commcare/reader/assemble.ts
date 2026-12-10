@@ -111,6 +111,10 @@ import {
 	groupedSearchWire,
 	searchGroupLocaleId,
 } from "../suite/case-search/searchGroups";
+import {
+	firstMenuCaseOnAndroid,
+	NO_FIRST_MENU_CASE_ON_ANDROID,
+} from "../validator/rules/firstMenuCaseOnAndroid";
 import { fieldBindType, hiddenAnswerTypeOf } from "../xform/bindType";
 import { applicationReading, type HeldTranslationKey } from "./appShell";
 import { withCandidate } from "./candidate";
@@ -175,6 +179,7 @@ import {
 	defaultPostSubmitAbsent,
 	searchLinkGuardsAreCarriedValues,
 } from "./menus/afterSubmit";
+import { heldOnWebAppsAlone } from "./menus/heldPlatform";
 import {
 	accountNavigationMediaOverride,
 	sourceNavigationMediaReading,
@@ -2478,6 +2483,29 @@ function judgeDeclaration(
 	return choices;
 }
 
+/**
+ * The declarations of `choices` that run on Web Apps alone, for an app Nova
+ * holds there whose first menu's chosen case keeps it off Android
+ * (`firstMenuCaseOnAndroid.ts`): the proposal stays on its choice, or moves
+ * to the first one left. Where no such choice runs the content, `choices` as
+ * they are, under which `settleMenuFrames` refuses what Android cannot run.
+ */
+function onWebAppsAlone(choices: DeclarationChoices): DeclarationChoices {
+	if (choices.kind === "none") return choices;
+	const left = choices.choices
+		.map((choice, index) => ({ choice, index }))
+		.filter(({ choice }) => choice.runsOnlyOn === "web-apps");
+	if (left.length === 0) return choices;
+	const stays = left.findIndex(({ index }) => index === choices.proposed);
+	return {
+		kind: "choices",
+		choices: left.map(({ choice }) => choice),
+		proposed: stays === -1 ? 0 : stays,
+		narrowedByHq: false,
+		keepsWebApps: false,
+	};
+}
+
 // ── Assembly ─────────────────────────────────────────────────────────────
 
 /** The document parsed whole, or the defect `assembly` where it does not parse. */
@@ -2671,7 +2699,9 @@ export function* assembleDocumentSteps(
 		}
 	}
 
-	// 2. The declaration, over the document as it stands, in every reading.
+	// 2. The declaration, over the document as it stands, in every reading:
+	// for an app Nova holds on Web Apps alone, on Web Apps alone where the
+	// first menu's chosen case keeps it off Android.
 	const assembled = withSearchValidationCaptions(
 		bindDeclaredWorkerReads(ctx.doc ?? provisionalDocument(ctx)),
 	);
@@ -2682,13 +2712,21 @@ export function* assembleDocumentSteps(
 	claimSearchHeadingsWithoutWording(ctx, texted);
 	claimNameChecksAdmittingBothQuotes(ctx, texted);
 	claimSearchTranslationLabels(ctx);
-	const declaration = judgeDeclaration(ctx, texted);
-	if (ctx.doc !== undefined)
+	const onAndroid =
+		ctx.doc === undefined
+			? undefined
+			: heldOnWebAppsAlone(ctx)
+				? firstMenuCaseOnAndroid(working)
+				: NO_FIRST_MENU_CASE_ON_ANDROID;
+	const judged = judgeDeclaration(ctx, texted);
+	const declaration = onAndroid?.refused ? onWebAppsAlone(judged) : judged;
+	if (onAndroid !== undefined)
 		settleMenuFrames(
 			ctx,
 			working,
 			declaration.kind === "choices" &&
 				declaration.choices.every((choice) => choice.runsOnlyOn === "web-apps"),
+			onAndroid,
 		);
 	settleLargeSelectionLimits(
 		ctx,

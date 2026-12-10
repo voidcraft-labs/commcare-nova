@@ -42,12 +42,9 @@ import { runValidation } from "../../../validator/runner";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { patients, uuid } from "../../caseList/__tests__/fixtures";
+import { heldAppOf } from "../../held";
 import { matchingResolver } from "../../identity";
-import {
-	externalIdentityMap,
-	knownAddressDefaultsOf,
-	knownParentPathSearchNamesOf,
-} from "../../identityMap";
+import { externalIdentityMap } from "../../identityMap";
 import { readHqApp } from "../../index";
 import type { ReaderInput } from "../../types";
 
@@ -639,7 +636,7 @@ it("reopens the authored address calculation and detects a later edit to the sam
 			edited.appId,
 			externalIdentityMap(edited, DERIVED_WIRE_IDENTITY),
 		),
-		knownAddressDefaults: knownAddressDefaultsOf(edited),
+		held: heldAppOf(edited),
 	};
 	const exported = exportedBody(edited);
 	for (const value of ["New address", "Next address"]) {
@@ -2108,7 +2105,7 @@ describe("a plain native parent Search field", () => {
 						renamed.appId,
 						externalIdentityMap(renamed, DERIVED_WIRE_IDENTITY),
 					),
-					knownParentPathSearchNames: knownParentPathSearchNamesOf(renamed),
+					held: heldAppOf(renamed),
 				}),
 			);
 			expect(reread.kind).toBe("read");

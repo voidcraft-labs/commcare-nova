@@ -4,6 +4,7 @@
 
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { unreadableViewerTimeZoneMessage } from "@/lib/domain/deviceTimeZone";
 import type { SearchCsqlRuntimeWire } from "@/lib/preview/engine/searchCsqlRuntime";
 import type { PreviewSearchState } from "@/lib/session/types";
 import type { SubmissionValuesState } from "../useSearchCsqlRuntime";
@@ -28,6 +29,19 @@ it("keeps a refused search's own message apart from a failed load", () => {
 		kind: "error",
 		message: "We couldn't load the cases. Try again.",
 	});
+});
+
+// A time zone the server cannot read fails the same way on every try, so the
+// form shows the zone's message with no Try again (`reason: "time-zone"`).
+it("keeps a time zone the server cannot read apart from a failed load", () => {
+	const message = unreadableViewerTimeZoneMessage("Nowhere/Land");
+	expect(
+		searchResultsLoadState({
+			kind: "error",
+			message,
+			timeZone: "Nowhere/Land",
+		}),
+	).toEqual({ kind: "error", message, reason: "time-zone" });
 });
 
 // A search that reads worker information the worker's device lacks is the

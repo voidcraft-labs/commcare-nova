@@ -135,7 +135,11 @@ export function caseListRegistrationAdmission(args: {
 	if (searchState.kind === "failed") {
 		return { kind: "refused", reason: "search-failed" };
 	}
-	if (searchState.matchCount !== 0) {
+	/* A count from the Search run again for an edited app refuses nothing
+	 * here: the form the worker opened on the empty Search keeps the opening
+	 * it has, and a new opening is the server's to answer (`finds-cases`,
+	 * with Back to results). */
+	if (searchState.matchCount !== 0 && searchState.ranAgain !== true) {
 		return { kind: "refused", reason: "has-matches" };
 	}
 	/* A search a registration's return keyed to its case is no search that
@@ -301,10 +305,16 @@ export function readFormSearchAnswers(args: {
 
 /** Whether a form of a menu whose forms read the search reads its module's
  * completed search (`formSearchAnswers`) rather than the Search fields'
- * starting values. */
+ * starting values. A form opened in Web Apps past a registration's return
+ * (`searchesFromStart`) reads the starting values: the return cleared the
+ * search's answers, and the form runs the search again without them. */
 export function formReadsCompletedSearch(
 	searchState: PreviewSearchState | undefined,
 	openedByLink: boolean,
 ): searchState is Extract<PreviewSearchState, { kind: "completed" }> {
-	return !openedByLink && searchState?.kind === "completed";
+	return (
+		!openedByLink &&
+		searchState?.kind === "completed" &&
+		searchState.searchesFromStart === undefined
+	);
 }

@@ -1333,8 +1333,8 @@ export function expressionEnvOf(ctx: ReadContext): ExpressionReadEnv {
 		numericSortColumns: numericSortColumns(ctx),
 		formPlaces,
 		computedDatums,
-		...(ctx.input.knownCaseTypes !== undefined && {
-			knownCaseTypes: ctx.input.knownCaseTypes,
+		...(ctx.input.held !== undefined && {
+			knownCaseTypes: ctx.input.held.caseTypes,
 		}),
 	};
 }

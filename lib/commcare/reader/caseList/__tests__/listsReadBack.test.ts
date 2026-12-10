@@ -35,9 +35,10 @@ import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { inputFor } from "../../__tests__/novaExport";
 import { retainedSourceBody } from "../../__tests__/readerInput";
 import { READER_CANONICAL_CHOICES } from "../../assemble";
+import { heldAppOf } from "../../held";
 import { matchingResolver } from "../../identity";
 import { externalIdentityMap } from "../../identityMap";
-import { knownCaseTypesOf, readHqApp } from "../../index";
+import { readHqApp } from "../../index";
 import type { ReaderLookupCatalog, ReaderMediaResolution } from "../../types";
 
 const JR_FILE = "jr://file/";
@@ -61,8 +62,11 @@ const EXPRESSION_KEYS = new Set([
 ]);
 
 function canonical(doc: BlueprintDoc): BlueprintDoc {
+	// A re-read of the document Nova holds keeps its source language wherever
+	// the export tells it (`languages.ts::readingSourceCode`).
+	const held = doc.localization?.sourceLanguage;
 	return READER_CANONICAL_CHOICES.reduce(
-		(current, choice) => choice.apply(current),
+		(current, choice) => choice.apply(current, held),
 		doc,
 	);
 }
@@ -184,7 +188,7 @@ async function listsReadBack(
 				doc.appId,
 				externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
 			),
-			knownCaseTypes: knownCaseTypesOf(doc),
+			held: heldAppOf(doc),
 			recordDialect: recordDialectRoundTrip,
 			lookup: lookupCatalog(document),
 			appStrings: readingAppStrings(lookupContextOf(document.lookup)),
