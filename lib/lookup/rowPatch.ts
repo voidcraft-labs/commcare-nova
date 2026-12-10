@@ -1,6 +1,7 @@
 import { type RawBuilder, sql, type Transaction } from "kysely";
 import type { AppDatabase } from "@/lib/db/pg";
 import type { LookupRowId, LookupTableId } from "@/lib/domain/lookupIds";
+import { canonicalJsonText } from "@/lib/utils/canonicalJsonText";
 import { validateLookupRowValues } from "./coercion";
 import { LOOKUP_MAX_CHANGE_BYTES, LOOKUP_MAX_ROW_BYTES } from "./constants";
 import { LookupError } from "./errors";
@@ -8,6 +9,7 @@ import {
 	applyPatchToExternalRefs,
 	dropRowExternalRefs,
 } from "./largeValues/projection";
+import { storedLookupRowContentSchema } from "./schema";
 import type {
 	LookupColumn,
 	LookupMember,
@@ -183,29 +185,95 @@ export async function patchLookupRowInTransaction(
 	return { delta: bytes - initialBytes, changed };
 }
 
+/** The replacement's occurrences, with each value's restored details checked
+ * against the stored row. A value CommCare HQ restored details on keeps them
+ * only through a replacement that hands them back with it (`echoed`, as the
+ * row editor does through a text change, a move or a removal); a replacement
+ * that cannot express them (`unexpressed`) is refused while any are held, and
+ * so is one over details too large to sit inline. */
+function settledRestoredDetails(
+	content: LookupRowContent,
+	stored: { occurrences: unknown; large: boolean },
+	restored: "echoed" | "unexpressed",
+): LookupRowContent {
+	const held = new Map<string, string[]>();
+	const occurrences = storedLookupRowContentSchema.shape.occurrences.parse(
+		stored.occurrences ?? undefined,
+	);
+	for (const [columnId, list] of Object.entries(occurrences ?? {}))
+		for (const item of list ?? [])
+			if (
+				item.restoredAttributes &&
+				Object.keys(item.restoredAttributes).length
+			)
+				held.set(columnId, [
+					...(held.get(columnId) ?? []),
+					canonicalJsonText(item.restoredAttributes),
+				]);
+	if (held.size && restored === "unexpressed")
+		throw new LookupError(
+			"invalid_input",
+			"Values in this row keep details from CommCare HQ that replacing the whole row would lose. You can change those values one at a time with a patch, which keeps those details.",
+		);
+	if (held.size && stored.large)
+		throw new LookupError(
+			"invalid_input",
+			"Values in this row keep large details from CommCare HQ that replacing the whole row would lose. You can change the values one at a time instead, which keeps those details.",
+		);
+	if (!content.occurrences) return content;
+	const settled: NonNullable<LookupRowContent["occurrences"]> = {};
+	for (const [columnId, list] of Object.entries(content.occurrences)) {
+		if (!list) continue;
+		const available = held.get(columnId) ?? [];
+		settled[columnId as keyof typeof settled] = list.map(
+			({ restoredAttributes, ...item }) => {
+				if (!restoredAttributes || !Object.keys(restoredAttributes).length)
+					return item;
+				const at = available.indexOf(canonicalJsonText(restoredAttributes));
+				if (at < 0)
+					throw new LookupError(
+						"invalid_input",
+						"A value's details from CommCare HQ no longer match this row. You can refresh the row and make the change again.",
+					);
+				available.splice(at, 1);
+				return { ...item, restoredAttributes };
+			},
+		);
+	}
+	return { ...content, occurrences: settled };
+}
+
 /** Replace the supplied projections on one row without returning its old
- * values. Omitting rich content preserves its bytes and all of its references. */
+ * values. Omitting rich content preserves its bytes and all of its references.
+ * Replaced rich content keeps the row's dormant data, and each value's
+ * restored details as `settledRestoredDetails` decides. */
 export async function replaceLookupRowInTransaction(
 	tx: Transaction<AppDatabase>,
 	scope: LookupScope,
 	tableId: LookupTableId,
 	rowId: LookupRowId,
 	values: LookupRowValues,
-	content: LookupRowContent | undefined,
+	replaced: LookupRowContent | undefined,
+	restored: "echoed" | "unexpressed",
 ) {
 	const address = sql`project_id=${scope.projectId} AND table_id=${tableId}::uuid AND id=${rowId}::uuid`;
 	const before = (
 		await sql<{
 			bytes: string;
-		}>`SELECT (value_bytes+external_bytes)::text AS bytes FROM lookup_rows WHERE ${address}`.execute(
-			tx,
-		)
+			occurrences: unknown;
+			large: boolean;
+		}>`SELECT (value_bytes+external_bytes)::text AS bytes, content->'occurrences' AS occurrences,
+			EXISTS(SELECT 1 FROM lookup_cell_value_refs WHERE project_id=${scope.projectId} AND table_id=${tableId}
+				AND row_id=${rowId} AND slot[1]='source-property') AS large
+			FROM lookup_rows WHERE ${address}`.execute(tx)
 	).rows[0];
 	if (!before)
 		throw new LookupError(
 			"not_found",
 			"The selected row no longer belongs to this table.",
 		);
+	const content =
+		replaced && settledRestoredDetails(replaced, before, restored);
 	const cells = sql`${JSON.stringify(values)}::jsonb`;
 	const body =
 		content === undefined

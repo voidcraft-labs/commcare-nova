@@ -269,6 +269,12 @@ Core dispatches the fixture source itself to that store.
   every row, including when its value is empty. A missing rich column, an explicitly
   empty list, and one occurrence with empty text are three different stored states.
   Each occurrence preserves exact text, its optional UUID-keyed details and order.
+  A value's restored details (what CommCare HQ still sends on a value after its
+  table stopped declaring the detail) stay with that value. A value patch keeps
+  them. A whole-row replacement from the row editor hands them back on each value,
+  through a text change, a move or a removal, and may carry only details the stored
+  row holds. A replacement that cannot express them (a model's row update) is
+  refused while the row holds any, and so is one over details stored as large text.
   Index status distinguishes indexed, unindexed, and source-managed unobserved.
 - A Project row may contain only attributes. A reader's column or member reference
   identifies its exact owner. The reference writer verifies it under the table lock.
@@ -634,7 +640,7 @@ A scalar source declaration describes a column. Individual worker rows can omit 
 
 HQ can declare a field or detail more than once. Its row JSON still has one value list per field name. The worker fixture emits that list once per declaration, in definition order. HQ's workbook also keeps each declaration in its types sheet. The last declaration for a field decides how the data sheet parses that field's values. Core accepts an absent terminal attribute on an existing generic XML path as an empty nodeset. The separate CaseDataInstance schema still requires the attribute to belong to the case template.
 
-When Nova takes ownership or makes a separate table, it binds the reviewed declaration layout to the local column and detail IDs. Renames carry each occurrence of the declaration along, and removing a field removes its declarations. Tables with an ordinary one-declaration layout continue to derive that order from their columns. The nullable layout is added by a schema migration, with no table rewrite or data backfill. For a rollback, keep the migration applied so a later forward release can read the layouts the new version wrote.
+When Nova takes ownership or makes a separate table, it binds the reviewed declaration layout to the local column and detail IDs. Renames carry each occurrence of the declaration along, and removing a field removes its declarations. The column's index stays the author's: the layout records only which of a field's declarations carries it, and a column indexed after the layout was bound indexes every declaration of its field. Tables with an ordinary one-declaration layout continue to derive that order from their columns. The nullable layout is added by a schema migration, with no table rewrite or data backfill. For a rollback, keep the migration applied so a later forward release can read the layouts the new version wrote.
 
 A full restore may contain unrelated cases and fixtures. The selected reader streams over them, authenticates the domain and worker in the completed envelope, and charges each selected row against the consumer's budget. Preview reads all selected tables for one HQ target and worker from one restore, including the worker groups it needs. Their membership and rows therefore come from the same HQ response. The table list is checked on both sides of the restore, and the local grant, worker binding and each table binding are rechecked before use. Preview charges its existing device limit as it binds each row. Bring-in and original-target publish can check a global source's choices page by page without establishing remote row identities.
 

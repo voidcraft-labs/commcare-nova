@@ -1318,6 +1318,7 @@ async function applyRowOperations(
 					operation.rowId,
 					values,
 					operation.content === undefined ? undefined : content,
+					"unexpressed",
 				);
 				work.dataBytes += updated.delta;
 				work.rowsChanged ||= updated.changed;
