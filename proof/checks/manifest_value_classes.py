@@ -5698,7 +5698,26 @@ def _advanced_selection_datums(app, module, target):
 
 
 def _selection_datums(app, link):
-    """The datums HQ's link editor offers for a form link's target (``views/forms.py::_get_form_datums``: the
+    """The ids of the datums HQ's link editor offers for a form link's target: an advanced target's
+    (``_advanced_selection_datums``), or a basic target's (``_selection_datum_rows``); None where they are not
+    followed here."""
+    target = app.forms_by_id.get(link.get("form_id"))
+    module = app.module_of(target) if target is not None else None
+    if (
+        target is not None
+        and module is not None
+        and module.get("doc_type") == "AdvancedModule"
+        and target.get("doc_type") == "AdvancedForm"
+        and not (module.get("search_config") or {}).get("data_registry")
+    ):
+        return _advanced_selection_datums(app, module, target)
+    rows = _selection_datum_rows(app, link)
+    return None if rows is None else {datum["id"] for datum in rows}
+
+
+def _selection_datum_rows(app, link):
+    """The datums, each ``{"id", "type"}``, HQ's link editor offers for a form link's target
+    (``views/forms.py::_get_form_datums``: the
     target form's datums that require a selection, ``EntriesHelper.get_datums_meta_for_form_generic``), where
     the target is a form in a basic menu with no registry: for a form that requires a case, its menu's
     selections (``_select_chain``), none for one that does not, each renamed as HQ aligns a child menu's
@@ -5710,14 +5729,6 @@ def _selection_datums(app, link):
     datums need HQ's suite."""
     target = app.forms_by_id.get(link.get("form_id"))
     module = app.module_of(target) if target is not None else None
-    if (
-        target is not None
-        and module is not None
-        and module.get("doc_type") == "AdvancedModule"
-        and target.get("doc_type") == "AdvancedForm"
-        and not (module.get("search_config") or {}).get("data_registry")
-    ):
-        return _advanced_selection_datums(app, module, target)
     if target is None or module is None or (module.get("doc_type") or "Module") != "Module":
         return None
     if (target.get("doc_type") or "Form") != "Form" or (module.get("search_config") or {}).get("data_registry"):
@@ -5753,7 +5764,7 @@ def _selection_datums(app, link):
             if parent_selects and remaining:
                 if remaining[0]["type"] == parent_type and remaining[0]["aligns"]:
                     remaining.pop(0)["id"] = parent
-    return {datum["id"] for datum in datums if datum["selects"]}
+    return [datum for datum in datums if datum["selects"]]
 
 
 def _blank(app, text):
@@ -5770,16 +5781,126 @@ def _blank(app, text):
     )
 
 
+def _source_datums(app, module, form):
+    """The session datums of an ordinary form's entry in a basic menu, each ``(id, case type)``, in the order HQ's
+    after-submit matching meets them (``workflow.py::WorkflowHelper.get_form_datums``): its menu's selections
+    (``_select_chain``; a list that chooses several cases selects them as one ``selected_cases``), then a new case's
+    for an active ``open_case`` of a form that requires none, then one per Case Management subcase outside a repeat
+    (``entries.py::EntriesHelper.get_new_case_id_datums_meta``, ``forms.py::Form.session_var_for_action``). None where
+    the menu's selections are not followed here."""
+    if (module.get("doc_type") or "Module") != "Module" or (form.get("doc_type") or "Form") != "Form":
+        return None
+    if module.get("root_module_id") or (module.get("search_config") or {}).get("data_registry"):
+        return None
+    rows = []
+    if _requires(form) == "case":
+        if _multi_select(module):
+            if (module.get("parent_select") or {}).get("active"):
+                return None
+            rows.append(("selected_cases", module.get("case_type")))
+        else:
+            chain = _select_chain(app, module)
+            if chain is None:
+                return None
+            rows.extend(chain)
+    actions = _actions(form)
+    opens = _requires(form) == "none" and _active(actions.get("open_case"))
+    if opens:
+        rows.append((f"case_id_new_{module.get('case_type')}_0", module.get("case_type")))
+    for position, subcase in enumerate(_subcases(form)):
+        if not subcase.get("repeat_context"):
+            number = position + 1 if opens else position
+            rows.append((f"case_id_new_{subcase.get('case_type')}_{number}", subcase.get("case_type")))
+    return rows
+
+
+def _automatic_frame(app, module, form, link):
+    """HQ's frame for an automatic ``link`` (no ``datums``) to a basic form: each target datum that asks for a
+    selection, with the source datum id HQ fills it from, or None where nothing fills it and HQ writes the
+    session's value of the target datum's own id (``workflow.py::_get_datums_matched_to_source``,
+    ``_find_best_match``: the first source datum of the target's case type; a match drops every source datum of the
+    target's id, ``WorkflowDatumMeta.to_stack_datum``). None where a side is not followed here."""
+    targets = _selection_datum_rows(app, link)
+    source = _source_datums(app, module, form)
+    if targets is None or source is None:
+        return None
+    unused = list(source)
+    frame = []
+    for datum in targets:
+        match = next((one for one in unused if one[1] and one[1] == datum["type"]), None)
+        if match is not None:
+            unused = [one for one in unused if one[0] != datum["id"]]
+        frame.append((datum, None if match is None else match[0]))
+    return frame, {one[0] for one in source}
+
+
+def _save_to_case_create_types(app, form):
+    """The case types of the form's Save to Case creates outside a repeat whose case id is drawn when the form opens
+    (a ``setvalue`` on ``@case_id``, no bind calculating it): the creates Nova's automatic link would carry
+    (``advancedEntryDatums.ts::candidateNewCases``) and HQ's build gives no session value. None where a create's type
+    is not its block's label or its case id is calculated, which this check does not follow."""
+    xform = app.xform(form)
+    if xform is None:
+        return None
+    types = set()
+    for node in xform.save_to_case:
+        if not _creates(node):
+            continue
+        path = xform.paths.get(node)
+        if path is None or xform.in_repeat(path):
+            continue
+        case_type = node.get(f"{{{VELLUM}}}case_type")
+        if not case_type or any(bind.get("calculate") for bind in xform.binds.get(f"{path}/case/@case_id", ())):
+            return None
+        types.add(case_type)
+    return types
+
+
+def _unhanded_creates(app, module, form, link):
+    """For an automatic link of an ordinary form in a basic menu whose list chooses one case: whether a target
+    datum HQ fills from nothing is of a type the form creates in Save to Case, as ``"present"`` where the source's
+    session holds the target datum's id and ``"absent"`` where not, ``"empty"`` where a datum is unfilled with no
+    such create, False where every datum is filled; None where not followed here."""
+    shaped = _automatic_frame(app, module, form, link)
+    if shaped is None:
+        return None
+    frame, held = shaped
+    unfilled = [datum for datum, source in frame if source is None]
+    if not unfilled:
+        return False
+    creates = _save_to_case_create_types(app, form)
+    if creates is None:
+        return None
+    for datum in unfilled:
+        if datum["type"] in creates:
+            return "present" if datum["id"] in held else "absent"
+    return "empty"
+
+
 def target_case_id_left_empty(use, manifest):
     """``forms-and-case-writes/form-links-datums-that-leave-the-target-s-case-id-empty``: a form link whose
-    datums give none, or a blank one, for a datum its target's case selection needs."""
+    datums give none, or a blank one, for a datum its target's case selection needs; or an automatic link (no
+    ``datums``) of an ordinary form that leaves a datum of its target unfilled (``_automatic_frame``), other than
+    one a Save to Case create of the form would fill in Nova where the form's session holds the datum's id
+    (``forms-and-case-writes/automatic-form-link-matching-a-created-case-hq-hands-on-to-nothing``). A datum a
+    several-case form's subcase fills is filled here, as HQ's matching fills it
+    (``forms-and-case-writes/form-link-reading-a-several-case-form-s-subcase-no-case-is-created-under``). Those two
+    HELD-NEW entries read the link's target as well as the link, which a HELD-NEW class may not
+    (``test_a_held_new_reader_decides_by_the_uses_own_value``), so the lane leaves them to their witness rows."""
     at, form = _form(use)
     if form is None:
         return None
+    module = at.app.module_of(form) or {}
     unsure = False
     for link in form.get("form_links") or []:
         link = link or {}
-        if not link.get("datums") or not link.get("form_id"):
+        if not link.get("form_id"):
+            continue
+        if not link.get("datums"):
+            # An automatic link whose frame is not followed here (an advanced or child menu's, one into a menu
+            # that is not basic) is left to the reader, as before automatic links were read here at all.
+            if _unhanded_creates(at.app, module, form, link) in ("absent", "empty"):
+                return True
             continue
         needed = _selection_datums(at.app, link)
         if needed is None:

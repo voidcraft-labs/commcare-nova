@@ -181,6 +181,9 @@ export interface ExpressionReadEnv {
 	/** Per advanced form: the ids its computed datums give
 	 *  (`arbitrary_datums`), which a session read may name. */
 	readonly computedDatums: ReadonlyMap<Uuid, ReadonlySet<string>>;
+	/** Per ordinary form whose list chooses several cases: the session values
+	 *  HQ's entry gives its Case Management subcases. */
+	readonly severalCaseSubcaseDatums?: ReadonlyMap<Uuid, ReadonlySet<string>>;
 	/** `ReaderInput.held.caseTypes`: the type the document Nova holds declares for each
 	 *  property step 1 declares (`noteProperty`). */
 	readonly knownCaseTypes?: ReaderKnownCaseTypes;
@@ -694,6 +697,10 @@ function declarationsOf(
 		operationIdPaths:
 			(form === undefined ? undefined : env.operationIdPaths.get(form)) ??
 			new Map(),
+		...(form !== undefined &&
+			env.severalCaseSubcaseDatums?.get(form) !== undefined && {
+				severalCaseSubcaseDatums: env.severalCaseSubcaseDatums.get(form),
+			}),
 	};
 }
 

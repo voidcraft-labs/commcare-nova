@@ -599,6 +599,11 @@ export const EXPRESSION_CLAIMS = defineClaims("expressions", {
 		"expressions-and-data/session-data-datum-the-entry-does-not-supply",
 		"session-path:session/data/*",
 	),
+	"form-link-reading-a-several-case-form-s-subcase-no-case-is-created-under":
+		refuse(
+			"forms-and-case-writes/form-link-reading-a-several-case-form-s-subcase-no-case-is-created-under",
+			"session-path:session/data/*",
+		),
 	"session-data-supply-point-id-anywhere-except-in-an-advanced-form": refuse(
 		"expressions-and-data/session-data-supply-point-id-anywhere-except-in-an-advanced-form",
 		"session-path:session/data/*",
@@ -2656,6 +2661,10 @@ export interface FormDeclarations {
 	readonly fingerprintQueryAlwaysAbsent?: boolean;
 	readonly computedDatums: ReadonlySet<string>;
 	readonly operationIdPaths: ReadonlyMap<string, Uuid>;
+	/** The session values HQ's entry gives the Case Management subcases of an
+	 *  ordinary form whose list chooses several cases, under which HQ's build
+	 *  creates no case (`xform/index.ts::severalCaseSubcaseDatums`). */
+	readonly severalCaseSubcaseDatums?: ReadonlySet<string>;
 }
 const NO_DECLARATIONS: FormDeclarations = {
 	instanceSources: new Map(),
@@ -3024,6 +3033,18 @@ export function parseIssueEntry(
 					bareLookupCountCalculate(pending, form)
 						? C["bare-fingerprint-query-without-a-supplier"].entry
 						: C["session-data-fingerprintquery"].entry,
+				);
+			// HQ's entry gives the subcase this value, and a link that reads it
+			// names a case HQ's build never creates.
+			if (
+				(ref.slot === "form_link_condition" ||
+					ref.slot === "form_link_datum_xpath") &&
+				names.some((name) => form.severalCaseSubcaseDatums?.has(name))
+			)
+				return answer(
+					C[
+						"form-link-reading-a-several-case-form-s-subcase-no-case-is-created-under"
+					].entry,
 				);
 			return answer(M1);
 		}

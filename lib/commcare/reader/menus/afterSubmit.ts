@@ -10,12 +10,14 @@
 
 import {
 	type BlueprintDoc,
+	type CaseOperation,
 	defaultPostSubmitOf,
 	type Expression,
 	type FormLink,
 	type FormLinkDatum,
 	type FormLinkTarget,
 	type FormOtherwise,
+	formLinkEntries,
 	guardedLinkDatums,
 	menuTargetOffered,
 	type OtherwiseDestination,
@@ -26,6 +28,8 @@ import {
 	resolveFormLinkTarget,
 	type Uuid,
 } from "@/lib/domain";
+import { carriedCreates } from "@/lib/domain/advancedEntryDatums";
+import { caseSlotFacts } from "@/lib/domain/basicCaseSlots";
 import {
 	type FormLinkDatumName,
 	formLinkSelectionName,
@@ -246,6 +250,14 @@ const AFTER_SUBMIT = {
 		refuse,
 		"form-links-datums-that-leave-the-target-s-case-id-empty",
 		"form_links",
+	),
+	createNotHandedOn: refuse(
+		`${F}/automatic-form-link-matching-a-created-case-hq-hands-on-to-nothing`,
+		"schema:Form.form_links",
+	),
+	subcaseNeverCreated: refuse(
+		`${F}/form-link-reading-a-several-case-form-s-subcase-no-case-is-created-under`,
+		"schema:Form.form_links",
 	),
 } as const;
 
@@ -1191,6 +1203,56 @@ function readOtherwiseAndLinks(
 			...(otherwise === undefined ? {} : { otherwise }),
 		});
 	});
+	// Nova's link would carry the case, and every stage that plans the form
+	// would plan it so: each such link is refused before any does. The rest
+	// are read on, so their own findings stand beside it.
+	const unhanded = unhandedLinks(provisionalDocument(ctx), form);
+	if (unhanded.size === 0) return;
+	placeUnhanded(ctx, form, unhanded);
+	reading.links = reads.filter((one) => !unhanded.has(one.uuid));
+	if (otherwise?.kind === "link" && unhanded.has(otherwise.uuid))
+		reading.otherwise = undefined;
+	ctx.writeDraft(() => {
+		const draft = form.form as { formLinks?: FormLink[]; otherwise?: unknown };
+		const kept = (draft.formLinks ?? []).filter(
+			(one) => !unhanded.has(one.uuid),
+		);
+		if (kept.length === 0) delete draft.formLinks;
+		else draft.formLinks = kept;
+		if (otherwise?.kind === "link" && unhanded.has(otherwise.uuid))
+			delete draft.otherwise;
+	});
+}
+
+/**
+ * Each unhanded link's finding, once per entry, at the form. The empty-target
+ * refusal is recorded at the form's links too, where the lane's check of its
+ * class judges them (`proof/checks/manifest_value_classes.py::
+ * target_case_id_left_empty`); the two not-yet entries read the link's target
+ * beside the link, which no class of a not-yet entry may, so the lane judges
+ * them by their witness rows and no record stands there for them.
+ */
+function placeUnhanded(
+	ctx: ReadContext,
+	form: DraftForm,
+	unhanded: ReadonlyMap<Uuid, Unhanded>,
+): void {
+	const kinds = new Set(unhanded.values());
+	if (kinds.has("absent"))
+		ctx.accounting.findingAt(
+			AFTER_SUBMIT.datumsIncomplete[form.docType],
+			form.place,
+			linksPointer(form),
+		);
+	if (kinds.has("names-another"))
+		ctx.accounting.finding(AFTER_SUBMIT.createNotHandedOn, form.place);
+	if (kinds.has("never-created"))
+		ctx.accounting.finding(AFTER_SUBMIT.subcaseNeverCreated, form.place);
+}
+
+/** Where a form's links stand in the app's JSON, where a refusal of them is recorded. */
+function linksPointer(form: DraftForm): string {
+	return `${form.json.pointer}/form_links`;
 }
 
 /** Each read link's own cursor, by the link's uuid: a later stage that
@@ -1425,9 +1487,10 @@ export function settleAfterSubmit(ctx: ReadContext, form: DraftForm): void {
 	if (reading.whole !== true || reading.links === undefined) return;
 	reading.bound = writeBound(ctx, reading);
 	if (reading.bound && leavesTargetCaseEmpty(ctx, form)) {
-		ctx.accounting.finding(
+		ctx.accounting.findingAt(
 			AFTER_SUBMIT.datumsIncomplete[form.docType],
 			form.place,
+			linksPointer(form),
 		);
 		reading.bound = false;
 		// No later reader takes a link Nova refused.
@@ -1439,6 +1502,217 @@ export function settleAfterSubmit(ctx: ReadContext, form: DraftForm): void {
 			delete target.otherwise;
 		});
 	}
+}
+
+/**
+ * How HQ's link hands on a case Nova's link would carry: `names-another`
+ * and `absent` for a create HQ's ordinary form gives no session value,
+ * `never-created` for a several-case form's subcase.
+ */
+type Unhanded = "names-another" | "absent" | "never-created";
+
+/**
+ * The links of an ordinary form that, in Nova, would carry a case the form
+ * creates, or that read a subcase's session value, where HQ's link hands on
+ * no created case, each with how HQ's frame reads in its place; empty where
+ * no link does.
+ *
+ * Nova's link carries a case the form creates into a destination that
+ * chooses one of its type, by automatic matching or by a carried value or
+ * condition that reads its session value (`advancedEntryDatums.ts::
+ * carriedCreates`). Which creates HQ's ordinary form gives a session value is
+ * a fact of the form as HQ holds it, never of Nova's plan for it, which can
+ * move a carried Save to Case create into a subcase: its active `open_case`
+ * and its Case Management subcases outside a repeat (`hqNewCaseTypes`).
+ *
+ * - A carried create of a type HQ gives no session value (a Save to Case
+ *   create, a registration's own case HQ holds in Save to Case) matches
+ *   nothing, and HQ writes the destination's case as the session's value of
+ *   its own name (`workflow.py::_get_datums_matched_to_source`,
+ *   `WorkflowDatumMeta.to_stack_datum`): `names-another` where the form's
+ *   session holds that value (Web Apps then stops at the destination's case
+ *   list and Android opens the destination on it), `absent` where it does not
+ *   (both stop once the form is sent): `proof/formplayer/
+ *   test_form_link_unhanded_create.py`, `proof/android/
+ *   test_form_link_unhanded_create.py`.
+ * - In a form whose list chooses several cases, HQ's link reads the session
+ *   value HQ gives a Case Management subcase, by automatic matching even where
+ *   the reading holds no operation for it, while HQ's build writes no case
+ *   under it (`xform.py::XForm._create_casexml`): `never-created` (Web Apps
+ *   stops at the destination's case list; Android runs no such form). A
+ *   carried value or condition that reads that value is placed as its
+ *   expression is read (`expressions/findings.ts`, `severalCaseSubcaseDatums`).
+ */
+function unhandedLinks(
+	doc: BlueprintDoc,
+	form: DraftForm,
+): ReadonlyMap<Uuid, Unhanded> {
+	const found = new Map<Uuid, Unhanded>();
+	if (form.docType !== "Form") return found;
+	const source = doc.forms[form.uuid];
+	if (source === undefined) return found;
+	const entries = formLinkEntries(source);
+	if (entries.length === 0) return found;
+	const moduleUuid = doc.moduleOrder.find((uuid) =>
+		(doc.formOrder[uuid] ?? []).includes(form.uuid),
+	);
+	if (moduleUuid === undefined) return found;
+	try {
+		const several = caseSlotFacts(doc, form.uuid).severalCases;
+		const moduleCaseType = doc.modules[moduleUuid]?.caseType;
+		const valued = hqNewCaseTypes(form, moduleCaseType);
+		// The own case's type is its menu's.
+		const typeOf = (operation: CaseOperation) =>
+			(operation.action === "own" ? moduleCaseType : operation.caseType) ?? "";
+		const operations = new Map(
+			(source.caseOperations ?? []).map((one) => [one.uuid, one]),
+		);
+		for (const entry of entries) {
+			// The creates this one link carries.
+			const alone = withCandidate(doc, (draft) => {
+				const own = draft.forms[form.uuid];
+				if (own === undefined) return;
+				if (entry.role === "destination") {
+					own.formLinks = [entry.link as FormLink];
+					delete own.otherwise;
+				} else delete own.formLinks;
+			});
+			const carried = [...carriedCreates(alone, form.uuid).keys()].flatMap(
+				(uuid) => {
+					const operation = operations.get(uuid);
+					return operation === undefined ? [] : [operation];
+				},
+			);
+			if (carried.length === 0) {
+				// A several-case form holds no case operation for a subcase HQ's
+				// build writes nothing of, yet HQ's automatic matching still fills
+				// the destination's case of its type from its session value.
+				if (
+					several &&
+					entry.link.datums === undefined &&
+					fillsFromSubcase(alone, form.uuid, entry.link.uuid, valued)
+				)
+					found.set(entry.link.uuid, "never-created");
+				continue;
+			}
+			// HQ's link fills a destination's case of type T from the form's
+			// own session values of T, as many as HQ's build gives.
+			const wanted = new Map<string, number>();
+			for (const one of carried)
+				wanted.set(typeOf(one), (wanted.get(typeOf(one)) ?? 0) + 1);
+			const short = new Set(
+				[...wanted].flatMap(([type, count]) =>
+					count > (valued.get(type) ?? 0) ? [type] : [],
+				),
+			);
+			if (short.size > 0)
+				found.set(
+					entry.link.uuid,
+					hqFrameReads(
+						alone,
+						form.uuid,
+						moduleUuid,
+						entry.link.uuid,
+						carried.filter((one) => short.has(typeOf(one))),
+					),
+				);
+			else if (several) found.set(entry.link.uuid, "never-created");
+		}
+	} catch (error) {
+		rethrowWorkStop(error);
+		// A form the projection cannot read is the expansion's to report.
+		return new Map();
+	}
+	return found;
+}
+
+/**
+ * Whether a destination's case Nova's projection of one automatic link
+ * leaves unmatched is of a type HQ's entry gives a subcase session value
+ * of, which HQ's matching then reads (`workflow.py::_find_best_match`).
+ */
+function fillsFromSubcase(
+	alone: BlueprintDoc,
+	formUuid: Uuid,
+	linkUuid: Uuid,
+	valued: ReadonlyMap<string, number>,
+): boolean {
+	const basic = formLinkProjectionContext(alone, { moduleKinds: "basic" });
+	const link = projectAfterSubmit(alone, basic, formUuid)?.links.find(
+		(one) => one.uuid === linkUuid,
+	);
+	return (
+		link?.unmatched.some(
+			(datum) =>
+				datum.caseType !== undefined && (valued.get(datum.caseType) ?? 0) > 0,
+		) === true
+	);
+}
+
+/**
+ * How many session values of each case type HQ's build gives an ordinary
+ * form's new cases, read from the form as HQ holds it
+ * (`entries.py::EntriesHelper.get_new_case_id_datums_meta`): its `open_case`
+ * where it is active on a form that requires no case
+ * (`forms.py::Form.active_actions`), and each Case Management subcase outside
+ * a repeat. A Save to Case create is no action, and has none.
+ */
+function hqNewCaseTypes(
+	form: DraftForm,
+	moduleCaseType: string | undefined,
+): ReadonlyMap<string, number> {
+	const counts = new Map<string, number>();
+	const add = (type: unknown) => {
+		if (typeof type === "string" && type !== "")
+			counts.set(type, (counts.get(type) ?? 0) + 1);
+	};
+	const actions = form.json.peek("actions");
+	if (!isJsonObject(actions)) return counts;
+	const requires = form.json.peek("requires") ?? "none";
+	const open = actions.open_case;
+	if (
+		requires === "none" &&
+		isJsonObject(open) &&
+		isJsonObject(open.condition) &&
+		(open.condition.type === "if" || open.condition.type === "always")
+	)
+		add(moduleCaseType);
+	for (const subcase of objectMembers(actions.subcases) ?? [])
+		if (!subcase.repeat_context) add(subcase.case_type);
+	return counts;
+}
+
+/**
+ * Whether HQ's frame for one link reads values the form's session holds:
+ * the link projected over the form with the creates HQ gives no session
+ * value taken out, as HQ's matching never meets them, every menu read as the
+ * ordinary one HQ holds.
+ */
+function hqFrameReads(
+	alone: BlueprintDoc,
+	formUuid: Uuid,
+	moduleUuid: Uuid,
+	linkUuid: Uuid,
+	unvalued: readonly CaseOperation[],
+): "names-another" | "absent" {
+	const out = new Set(unvalued.map((one) => one.uuid));
+	const hq = withCandidate(alone, (draft) => {
+		const own = draft.forms[formUuid];
+		if (own?.caseOperations !== undefined)
+			own.caseOperations = own.caseOperations.filter(
+				(one) => !out.has(one.uuid),
+			);
+	});
+	const basic = formLinkProjectionContext(hq, { moduleKinds: "basic" });
+	const held = new Set(
+		entryFrameDatums(hq, basic, moduleUuid, formUuid).map((one) => one.id),
+	);
+	const link = projectAfterSubmit(hq, basic, formUuid)?.links.find(
+		(one) => one.uuid === linkUuid,
+	);
+	return link?.unmatched.some((datum) => !held.has(datum.id)) === true
+		? "absent"
+		: "names-another";
 }
 
 /** Whether the gate's `FORM_LINK_DATUMS_INCOMPLETE` holds of the form's links over the

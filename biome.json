@@ -5,7 +5,7 @@
 		}
 	},
 	"files": {
-		"maxSize": 1310720,
+		"maxSize": 2097152,
 		"includes": [
 			"**",
 			"!!.*",

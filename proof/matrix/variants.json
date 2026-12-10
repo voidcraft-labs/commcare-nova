@@ -59011,5 +59011,85 @@
 			"op": "named",
 			"name": "save_to_case_date_opened_from_a_number_and_text"
 		}
+	},
+	{
+		"id": "hq-case-management/linked-member-from-a-follow-up",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/automatic-form-link-matching-a-created-case-hq-hands-on-to-nothing",
+		"standing": "not-yet",
+		"place": {
+			"kind": "form",
+			"menu": 0,
+			"form": 1,
+			"menuName": "Households",
+			"name": "Followup Form"
+		},
+		"change": {
+			"op": "named",
+			"name": "linked_member_from_a_follow_up"
+		}
+	},
+	{
+		"id": "hq-case-management/linked-member-from-a-registration",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/form-links-datums-that-leave-the-target-s-case-id-empty",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "form",
+			"menu": 0,
+			"form": 0,
+			"menuName": "Households",
+			"name": "Registration Form"
+		},
+		"change": {
+			"op": "named",
+			"name": "linked_member_from_a_registration"
+		}
+	},
+	{
+		"id": "hq-case-management/linked-child-member-from-a-follow-up",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/automatic-form-link-matching-a-created-case-hq-hands-on-to-nothing",
+		"standing": "not-yet",
+		"place": {
+			"kind": "form",
+			"menu": 0,
+			"form": 1,
+			"menuName": "Households",
+			"name": "Followup Form"
+		},
+		"change": {
+			"op": "named",
+			"name": "linked_child_member_from_a_follow_up"
+		}
+	},
+	{
+		"id": "hq-case-management/linked-subcase-of-a-several-case-follow-up",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/form-link-reading-a-several-case-form-s-subcase-no-case-is-created-under",
+		"standing": "not-yet",
+		"place": {
+			"kind": "form",
+			"menu": 0,
+			"form": 2,
+			"menuName": "Households",
+			"name": "Followup"
+		},
+		"change": {
+			"op": "named",
+			"name": "linked_subcase_of_a_several_case_follow_up"
+		},
+		"second": {
+			"entry": "forms-and-case-writes/case-preload-into-a-question-outside-any-repeat-in-a-multi-select-module",
+			"standing": "fix-in-hq",
+			"place": {
+				"kind": "question",
+				"menu": 0,
+				"form": 1,
+				"menuName": "Households",
+				"formName": "Followup Form",
+				"path": "village_seen"
+			}
+		}
 	}
 ]
