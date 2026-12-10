@@ -228,9 +228,12 @@ function projectSearchWordingKeys(
 				generatedWordingId(group.uuid, "searchGroupHeading"),
 			);
 			share(row.group.labelKey, group.label);
+			/* The heading's worker text is its wording key's entry, which a
+			 * later row with that key writes, as its grouping key's does not. */
 			consumers.push(() => {
 				const value =
-					overridesByKey.get(row.group.key) ?? textByKey.get(row.group.key);
+					overridesByKey.get(row.group.labelKey) ??
+					textByKey.get(row.group.labelKey);
 				if (value !== undefined) group.label = value;
 			});
 			const hint = units.get(searchInputGroupHintUnitId(group.uuid));
