@@ -11,11 +11,11 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { CaseType } from "@/lib/domain";
 import {
 	arith,
-	count as countOf,
-	eq,
+	double,
 	literal,
 	prop,
 	term,
+	today,
 } from "@/lib/domain/expression/builders";
 import { CASEDB_READING } from "@/lib/domain/expression/temporalType";
 import type { Expression } from "@/lib/domain/expression/types";
@@ -47,7 +47,6 @@ const schemas = new Map<string, CaseType>([
 			],
 		},
 	],
-	["patient", { name: "patient", properties: [] }],
 ]);
 
 beforeEach(async () => {
@@ -123,16 +122,10 @@ function reciprocalSort(divisor: Expression): SortKey[] {
 }
 
 const BY_SIZE = reciprocalSort(term(prop("household", "size")));
-/** Reads no row: the number of patients, of which there are none. */
-const BY_NO_ROW = reciprocalSort(
-	countOf({
-		kind: "cases",
-		source: "casedb",
-		where: [
-			eq({ kind: "case-row-type" }, { kind: "case-type", caseType: "patient" }),
-		],
-	}),
-);
+/** Reads no row: today's day number less itself, which is zero every
+ *  time it runs. `today()` is STABLE, so Postgres cannot fold the division
+ *  while it plans; it fails only where it runs. */
+const BY_NO_ROW = reciprocalSort(arith("-", double(today()), double(today())));
 
 const list = {
 	reading: CASEDB_READING,
