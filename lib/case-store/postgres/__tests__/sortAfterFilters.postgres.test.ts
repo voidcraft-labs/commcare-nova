@@ -380,6 +380,7 @@ describe("a page computes its display columns only for the rows it holds", () =>
 					pool: {
 						connect: () => (h.pool as unknown as PostgresPool).connect(),
 						end: async () => {},
+						options: (h.pool as unknown as PostgresPool).options,
 					},
 				}),
 				log: (event) => {
