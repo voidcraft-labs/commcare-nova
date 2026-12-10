@@ -26,7 +26,6 @@ import {
 import { caseChoiceRelations } from "@/lib/domain/appCaseRelations";
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
 import { casePropertyShowsOptionLabels } from "@/lib/domain/caseListOrder";
-import { NUMERIC_DATA_TYPES } from "@/lib/domain/casePropertyTypes";
 import {
 	CaseRelationCatalog,
 	relationMetadata,
@@ -102,7 +101,11 @@ import type { DraftField } from "../xform";
 import { advancedCaseReading } from "./advancedActions";
 import { basicCaseReading, boundDateTime } from "./basicActions";
 import { knownCaseTypesOf } from "./knownCaseTypes";
-import { namedCaseTypesOf, saveToCaseReading } from "./saveToCase";
+import {
+	namedCaseTypesOf,
+	type ProposedBlock,
+	saveToCaseReading,
+} from "./saveToCase";
 
 type Catalog = NonNullable<BlueprintDoc["caseTypes"]>;
 type CatalogType = Catalog[number];
@@ -358,6 +361,39 @@ function declareToldTypes(
 			});
 			if (!contradicted) property.data_type = declared;
 		}
+}
+
+/**
+ * Every type a Save to Case block's own writes may reach, as the gate's
+ * `caseTypeFormula.ts::possibleCaseOperationWriteTypes` counts them: each
+ * type a calculation of the block names, declared in the document or not.
+ * Empty where a calculation's result is open, as the gate then counts no
+ * bounded set.
+ */
+function possibleBlockWriteTypes(
+	block: ProposedBlock,
+	caseType: string | undefined,
+): readonly string[] {
+	const initial =
+		block.directTargetTypes ??
+		(block.typeExpression !== undefined
+			? namedCaseTypesOf(block.typeExpression.text)
+			: caseType
+				? block.typeChoice === undefined || block.typeChoice.reapplyPrimaryAtEnd
+					? [caseType]
+					: [caseType, block.typeChoice.otherwise]
+				: []);
+	const changed =
+		block.retypeExpression !== undefined
+			? namedCaseTypesOf(block.retypeExpression.text)
+			: block.retype !== undefined
+				? [block.retype]
+				: undefined;
+	if (changed === undefined) return initial;
+	if (block.retypeCondition === undefined) return changed;
+	return initial.length === 0 || changed.length === 0
+		? []
+		: [...new Set([...initial, ...changed])];
 }
 
 interface CalendarDayWriter {
@@ -1057,32 +1093,59 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 					noteType(caseTypes, type);
 				for (const { text } of block.guardTypeExpressions ?? [])
 					for (const type of namedCaseTypesOf(text)) noteType(caseTypes, type);
+				// The types a calculation of the block names that the document
+				// a reading is told holds: what Nova writes, Nova reads, so a
+				// type only such a calculation names keeps its place in the
+				// catalog with the writes the block gives it, as the catalog
+				// Nova derives keeps it (`catalogAsRead`). A reading of an app
+				// made in CommCare HQ declares no type a calculation alone names.
+				const told = ctx.input.held?.caseTypes;
+				const toldNamed = (text: string) =>
+					told?.hasType === undefined
+						? []
+						: namedCaseTypesOf(text).filter((type) => told.hasType?.(type));
 				const initial =
 					block.directTargetTypes ??
-					(block.typeExpression === undefined && caseType
-						? block.typeChoice === undefined ||
-							block.typeChoice.reapplyPrimaryAtEnd
-							? [caseType]
-							: [caseType, block.typeChoice.otherwise]
-						: []);
+					(block.typeExpression !== undefined
+						? toldNamed(block.typeExpression.text)
+						: caseType
+							? block.typeChoice === undefined ||
+								block.typeChoice.reapplyPrimaryAtEnd
+								? [caseType]
+								: [caseType, block.typeChoice.otherwise]
+							: []);
 				const destinations =
 					block.retypeExpression !== undefined
 						? block.retypeCondition === undefined
-							? []
-							: initial
+							? toldNamed(block.retypeExpression.text)
+							: [
+									...new Set([
+										...initial,
+										...toldNamed(block.retypeExpression.text),
+									]),
+								]
 						: block.retype === undefined
 							? initial
 							: block.retypeCondition === undefined
 								? [block.retype]
 								: [...new Set([...initial, block.retype])];
 				for (const type of destinations) noteType(caseTypes, type);
-				// The types a conditional type change of the block itself may
-				// leave its case under, which its own writes reach together.
+				// The types the block may leave its case under, by its own type
+				// change or the type its own create calculates, which its own
+				// writes reach together: every type its calculations name,
+				// declared or not, as the gate counts them
+				// (`severalTypesOfBlockWrites`). A type the document declares
+				// nowhere holds the property nowhere, which keeps a told number
+				// beside its text. A calculation whose result is open names no
+				// bounded set, and the gate holds nothing by it.
+				const possible = possibleBlockWriteTypes(block, caseType);
 				const severalTypes =
 					(block.retype !== undefined ||
-						block.retypeExpression !== undefined) &&
-					destinations.length > 1
-						? destinations
+						block.retypeExpression !== undefined ||
+						(block.action === "create" &&
+							block.typeExpression !== undefined)) &&
+					possible.length > 1
+						? possible
 						: undefined;
 				for (const write of block.writes) {
 					// A value that is one question's answer is that question's write.
@@ -1100,49 +1163,6 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 							...(write.value.kind === "answer" &&
 								write.value.calendarDay && { day: true, explicitDay: true }),
 						});
-				}
-				// A calculated type change's writes reach no type here; a text
-				// answer it writes to a property a type it names declares a
-				// number in the document a reading is told keeps that number
-				// beside its text, as the gate holds it (`caseTypeFormula.ts::
-				// textHeldBesideNumber`), so the told declaration stands.
-				const told = ctx.input.held?.caseTypes;
-				if (
-					told !== undefined &&
-					block.retypeExpression !== undefined &&
-					block.retypeCondition === undefined
-				) {
-					const named = namedCaseTypesOf(block.retypeExpression.text);
-					const several = [...new Set([...initial, ...named])];
-					for (const write of block.writes) {
-						const field =
-							write.value.kind === "text"
-								? write.value.readsField
-								: write.value.field;
-						if (
-							field === undefined ||
-							caseDataTypeForFieldKind(field.kind) !== "text" ||
-							several.length < 2 ||
-							!textHeldBesideNumber(
-								several.map((type) =>
-									told.declaredTypeOf(type, write.property),
-								),
-							)
-						)
-							continue;
-						for (const type of named) {
-							const declared = told.declaredTypeOf(type, write.property);
-							if (declared === undefined || !NUMERIC_DATA_TYPES.has(declared))
-								continue;
-							noteType(caseTypes, type);
-							writes.push({
-								caseType: type,
-								property: write.property,
-								severalTypes: several,
-								field,
-							});
-						}
-					}
 				}
 				for (const link of block.links) {
 					noteType(caseTypes, link.targetType);

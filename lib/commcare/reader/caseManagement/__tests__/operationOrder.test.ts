@@ -7,7 +7,7 @@ import { caseOperationMultiplicityScopes } from "@/lib/doc/caseOperationOrder";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc, CaseOperation, Uuid } from "@/lib/domain";
-import { formField, term } from "@/lib/domain/expression";
+import { eq, formField, literal, term } from "@/lib/domain/expression";
 import { proseText } from "@/lib/domain/prose";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
@@ -610,6 +610,147 @@ describe("a root block beside a repeat's Case Management child case and a keyed 
 			expect(scopes.indexOf(undefined)).toBe(
 				where === "group-after" ? scopes.length - 1 : 0,
 			);
+		},
+	);
+});
+
+// A form with no case effect layout (no block at a position of its own, no
+// placed operations group, no Case Management block appended after a keyed
+// create, no change per selected case): the gate ranks its changes by
+// multiplicity scope (`caseOperationOrder.ts::
+// caseOperationWireOrderViolations`), and that layout, where it exists,
+// holds every change of the form, so only such a form can break the rank.
+// The reading sorts such a form's changes into scope order
+// (`index.ts::holdWireScopeOrder`); only `saveToCase.ts::withTargetOrder`,
+// moving a repeat's block right after the root change it names ahead of a
+// later root change, can leave a lower rank after a higher one, and it keeps
+// that move only where the moved order prints the source more closely. Each
+// source here is Nova's print of a document in that moved order, whose
+// guards and types an earlier root change of the named case could alter:
+// each reads whole into scope order, so none reaches the no-order row
+// (`questions/a-keyed-savetocase-create-in-no-order-nova-holds-beside-the-form-s-other-changes`).
+describe("a repeat's block naming a root change ahead of a later root change of its case", () => {
+	const MADE = testUuid("moved-made") as Uuid;
+	const note = term(formField(NOTE));
+	const made = (keyed: boolean): CaseOperation => ({
+		uuid: MADE,
+		id: "made",
+		action: "create",
+		caseType: "patient",
+		target: keyed ? { kind: "new", idFrom: NOTE } : { kind: "new" },
+		name: note,
+	});
+	const kidUpdate = (extra: Readonly<Record<string, unknown>> = {}) =>
+		({
+			uuid: testUuid("moved-kid-update"),
+			id: "kid_score",
+			action: "update",
+			caseType: "patient",
+			target: { kind: "op", opUuid: MADE },
+			forEach: { repeat: KIDS },
+			writes: [{ property: "score", value: term(formField(KID_NAME)) }],
+			...extra,
+		}) as CaseOperation;
+	const kidCreate = {
+		uuid: testUuid("moved-kid-create"),
+		id: "kid",
+		action: "create",
+		caseType: "kid",
+		target: { kind: "new" },
+		name: term(formField(KID_NAME)),
+		forEach: { repeat: KIDS },
+		links: [
+			{
+				identifier: "parent",
+				targetType: "patient",
+				target: { kind: "op", opUuid: MADE },
+				relationship: "child",
+			},
+		],
+	} as CaseOperation;
+	const later = (extra: Readonly<Record<string, unknown>>) =>
+		({
+			uuid: testUuid("moved-later"),
+			id: "later",
+			action: "update",
+			caseType: "patient",
+			target: { kind: "op", opUuid: MADE },
+			...extra,
+		}) as CaseOperation;
+	const onMove = eq(note, literal("move"));
+
+	it.each([
+		[
+			"a conditional type change",
+			false,
+			kidUpdate(),
+			later({ retype: "photo", retypeCondition: onMove }),
+		],
+		[
+			"a conditional type change",
+			false,
+			kidCreate,
+			later({ retype: "kid", retypeCondition: onMove }),
+		],
+		["a type change", false, kidUpdate(), later({ retype: "photo" })],
+		["a type change", false, kidCreate, later({ retype: "photo" })],
+		[
+			"a conditional close",
+			false,
+			kidUpdate(),
+			{ ...later({}), action: "close", condition: onMove },
+		],
+		[
+			"a conditional close",
+			false,
+			kidCreate,
+			{ ...later({}), action: "close", condition: onMove },
+		],
+		[
+			"a conditional write",
+			false,
+			kidUpdate(),
+			later({ condition: onMove, writes: [{ property: "note", value: note }] }),
+		],
+		[
+			"a conditional type change",
+			true,
+			kidUpdate(),
+			later({ retype: "photo", retypeCondition: onMove }),
+		],
+		[
+			"a conditional type change",
+			true,
+			kidCreate,
+			later({ retype: "kid", retypeCondition: onMove }),
+		],
+		[
+			"a conditional type change",
+			false,
+			kidUpdate({
+				retype: "photo",
+				retypeCondition: eq(term(formField(KID_NAME)), literal("photo")),
+			}),
+			later({ retype: "photo", retypeCondition: onMove }),
+		],
+	] as const)(
+		"reads %s after it (keyed create: %s, repeat block %#) whole, in an order the gate admits",
+		async (_, keyed, kid, change) => {
+			const doc = visitApp([made(keyed), kid, change as CaseOperation]);
+			// The moved order is one the gate refuses by scope, except beside
+			// a keyed create, whose form the gate lays out whole.
+			expect(
+				gateCaseCodes(doc).includes("CASE_OPERATION_EXECUTION_ORDER"),
+			).toBe(!keyed);
+			const outcome = await readHqApp(await inputFor(exportedBody(doc)), {
+				claims: "full",
+			});
+			expect(outcome.defects).toEqual([]);
+			if (outcome.kind !== "read")
+				throw new Error(
+					JSON.stringify(outcome.findings.map(({ code }) => code)),
+				);
+			expect(gateCaseCodes(outcome.draft.doc)).toEqual([]);
 		},
 	);
 });

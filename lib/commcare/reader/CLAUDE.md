@@ -1141,12 +1141,14 @@ A change that holds one removes its line.
   writes unlike (text beside a number); a change the gate holds by `writesFitCaseTypes`'
   `possibleTypes` beyond the met types (after a conditional or calculated type change, or a
   menu's several types); a text write in the block of a conditional or calculated type change
-  itself, to a property a type it may give declares a number (`lib/domain/caseTypeFormula.ts::
-  textHeldBesideNumber`, which the write's own slot and the field-kind rule both read), named only
+  itself, or of a create whose own type a calculation chooses, to a property a type it may give
+  declares a number (`lib/domain/caseTypeFormula.ts::severalTypesOfBlockWrites` and
+  `textHeldBesideNumber`, which the write's own slot and the field-kind rule both read), named only
   where the write stands by that hold (`lib/domain/expression/textHeldBesideNumber.ts`). A re-read of
-  a Nova document keeps the told number beside the block's text (`catalog.ts::declareToldTypes`, a
-  calculated type change's held write attributed to the told number type, and
-  `reconcileKnownWriterTypes` leaving held writes out of its conflicts); a reading of an app made in
+  a Nova document keeps every told type a block's type calculation names, with the writes the block
+  gives it, as `catalogAsRead` does, and the told number beside the block's text
+  (`catalog.ts::declareToldTypes`, and `reconcileKnownWriterTypes` leaving held writes out of its
+  conflicts); a reading of an app made in
   CommCare HQ relearns types from writers and joins the block's text answer with any number writer
   as text, so it holds that shape as written. And Case Management's own change after
   a keyed create of another type that declares a property the own change writes as another kind.

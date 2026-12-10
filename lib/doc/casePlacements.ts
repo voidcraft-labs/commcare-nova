@@ -28,7 +28,7 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { NUMERIC_DATA_TYPES } from "@/lib/domain/casePropertyTypes";
-import { severalTypesOfRetypingBlock } from "@/lib/domain/caseTypeFormula";
+import { severalTypesOfBlockWrites } from "@/lib/domain/caseTypeFormula";
 import { textWritesHeldBesideNumber } from "@/lib/domain/expression/textHeldBesideNumber";
 import {
 	analyzeCaseOperationTargetOrder,
@@ -134,8 +134,9 @@ export interface CaseChangeOrderNote {
 	/** `after-sync` where the worker's device and CommCare HQ keep different
 	 *  results, `same-order` where both keep the later change's, and
 	 *  `another-type` where an earlier change may give the case another type
-	 *  before this change saves to it, or this change's own type change may
-	 *  leave its text in a property another type keeps as a number. */
+	 *  before this change saves to it, or this change's own type change, or
+	 *  the type its own create chooses, may leave its text in a property
+	 *  another type keeps as a number. */
 	readonly kind: "after-sync" | "same-order" | "another-type";
 	readonly text: string;
 }
@@ -201,9 +202,10 @@ function anotherTypeNote(
 	return `${earlier} may give this case the type ${typePhrase(others)} before this change saves to it, when both name the same case. The worker’s device and CommCare HQ then save this change to the case as that type, and a text answer saved to a property that type keeps as a number stays the text it is.`;
 }
 
-/** The sentence under a change whose own type change may leave its case
- *  under a type that keeps a property it writes as a number, where the
- *  change saves text there (`expression/textHeldBesideNumber.ts`). */
+/** The sentence under a change whose own type change, or whose create's
+ *  calculated type, may leave its case under a type that keeps a property it
+ *  writes as a number, where the change saves text there
+ *  (`expression/textHeldBesideNumber.ts`). */
 function textBesideNumberNote(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
@@ -214,7 +216,7 @@ function textBesideNumberNote(
 		(one) => one.uuid === operationUuid,
 	);
 	if (operation === undefined) return undefined;
-	const several = severalTypesOfRetypingBlock(
+	const several = severalTypesOfBlockWrites(
 		operation,
 		operationCaseType(doc, formUuid, operation),
 	);
@@ -235,7 +237,13 @@ function textBesideNumberNote(
 	if (numberTypes.length === 0) return undefined;
 	const what = listPhrase(named.map((one) => `“${one}”`));
 	const keeps = numberTypes.length === 1 ? "keeps" : "keep";
-	return `This change may leave the case as ${typePhrase([...several].sort())}. ${listPhrase(numberTypes.map((type) => `“${type}”`))} ${keeps} ${what} as a number, so text this change saves there stays as written on the worker’s device and in CommCare HQ, and reads as no number while the case has that type.`;
+	const may =
+		operation.action === "create" &&
+		operation.retype === undefined &&
+		operation.retypeExpression === undefined
+			? "may create the case as"
+			: "may leave the case as";
+	return `This change ${may} ${typePhrase([...several].sort())}. ${listPhrase(numberTypes.map((type) => `“${type}”`))} ${keeps} ${what} as a number, so text this change saves there stays as written on the worker’s device and in CommCare HQ, and reads as no number while the case has that type.`;
 }
 
 /**

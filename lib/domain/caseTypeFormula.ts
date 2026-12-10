@@ -104,22 +104,30 @@ function resolveCaseOperationTypes(
 }
 
 /**
- * The types a block's own writes may reach where its own type change may
- * leave its case under more than one: a type change under a condition, or
- * one a calculation chooses. `undefined` for any other block, and where the
- * types are not known or are one.
+ * The types a block's own writes may reach where the block itself may leave
+ * its case under more than one: a type change under a condition or one a
+ * calculation chooses, and a create whose own type a calculation
+ * (`typeExpression`) chooses. `undefined` for any other block, and where the
+ * types are not known or are one. A create whose own type a condition
+ * (`typeChoice`) chooses is not among them: the gate refuses its writes
+ * that its two types hold unlike (`validator/rules/caseOperations.ts::
+ * validateCreateTypeChoice`, entry `savetocase-case-type-given-as-an-xpath`).
  */
-export function severalTypesOfRetypingBlock(
+export function severalTypesOfBlockWrites(
 	operation: CaseOperation,
 	startingType: string | ReadonlySet<string> | undefined,
 ): ReadonlySet<string> | undefined {
-	if (operation.retypeCondition?.kind === "match-none") return undefined;
-	const conditional =
-		operation.retype !== undefined &&
-		operation.retypeCondition !== undefined &&
-		operation.retypeCondition.kind !== "match-all";
-	if (!conditional && operation.retypeExpression === undefined)
-		return undefined;
+	const choosesOwnType =
+		operation.action === "create" && operation.typeExpression !== undefined;
+	if (!choosesOwnType) {
+		if (operation.retypeCondition?.kind === "match-none") return undefined;
+		const conditional =
+			operation.retype !== undefined &&
+			operation.retypeCondition !== undefined &&
+			operation.retypeCondition.kind !== "match-all";
+		if (!conditional && operation.retypeExpression === undefined)
+			return undefined;
+	}
 	const types = possibleCaseOperationWriteTypes(operation, startingType);
 	return types !== undefined && types.size > 1 ? types : undefined;
 }
