@@ -1,36 +1,6 @@
 # One line of `vitest run` arguments per selection. Removed before the PR heads.
 lib/case-store/sql/__tests__/operandBinding.test.ts
-lib/collab/__tests__/ReconcilerProvider.test.ts
-lib/collab/__tests__/reconciler.test.ts
-lib/collab
-lib/doc/hooks/__tests__/useAutoSave.runtime.test.tsx
-lib/preview/app-tests/__tests__/platformSessions.postgres.test.ts
-lib/preview/app-tests
-lib/preview/engine/__tests__/searchResultReceipt.postgres.test.ts -t "keeps no Search run again"
-lib/preview/__tests__/standingSearchRunAgain.test.ts
-lib/case-store/postgres/__tests__/store.postgres.test.ts -t "restores a parked"
-lib/case-store/postgres/__tests__/store.postgres.test.ts -t "keeps the text a worker reads across every retype"
-lib/preview/hooks/__tests__/searchResultsLoadState.test.ts
-lib/session/__tests__/previewSearchState.test.ts
-lib/preview/hooks/__tests__/searchSubmissionValues.test.ts
-lib/preview/__tests__/searchStanding.test.ts
-lib/routing/__tests__/builderHistoryState.test.ts
-lib/preview/__tests__/caseListRegistration.test.ts
-lib/preview/engine/__tests__/caseDataBindingActions.test.ts
-lib/preview/engine/__tests__/caseDataBindingTelemetry.test.ts
-lib/case-store/postgres/__tests__/store.postgres.test.ts -t "retype"
-lib/case-store/sql/__tests__/viewerTimeZone.postgres.test.ts
-lib/preview/engine/__tests__/workerHistoryReplay.test.ts
-lib/commcare/__tests__/encryption.test.ts
-lib/preview/engine/__tests__/searchResultReceipt.postgres.test.ts
-lib/preview/engine/__tests__/engineControllerPublication.test.ts
+lib/case-store/postgres/__tests__/raisingFunctions.postgres.test.ts
 lib/case-store
-lib/preview
 lib/db
---project unit lib/commcare/reader/menus/__tests__/firstMenuCase.test.ts lib/commcare/validator/rules/__tests__/formsInMenuAbove.test.ts lib/commcare/__tests__/menuAboveEmission.test.ts lib/preview/__tests__/standingSearchRunAgain.test.ts lib/preview/engine/__tests__/searchPhase.test.ts lib/session/__tests__/previewSearchState.test.ts lib/preview/__tests__/entryPointLaunchAction.test.ts lib/preview/engine/__tests__/xpathInstances.test.ts lib/preview/engine/__tests__/caseDataBindingClient.test.ts lib/preview/engine/__tests__/caseDataBindingActions.test.ts
---project unit lib/commcare/reader/menus lib/commcare/reader/__tests__ lib/preview/engine/__tests__/formLinkEvaluation.test.ts lib/preview/__tests__/platformCells.test.ts
-lib/preview/engine/__tests__/searchResultReceipt.postgres.test.ts -t "Details|Android companion|run again|guarded Details column|unloaded answers"
-lib/case-store/postgres/__tests__/submissionEnvelope.postgres.test.ts -t "a date and time saved to a case|retype|type change"
-lib/case-store/sql/__tests__/readings.postgres.test.ts lib/case-store/sql/__tests__/compileTerm.harness.postgres.test.ts
-lib/case-store/postgres/__tests__/store.postgres.test.ts -t "keeps the text a worker reads across every retype|restores a parked"
-lib/preview/engine/__tests__/submissionRequest.postgres.test.ts
+lib/preview
