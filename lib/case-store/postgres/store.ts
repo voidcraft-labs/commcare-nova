@@ -2011,10 +2011,10 @@ export class PostgresCaseStore implements CaseStore {
 					rows = rows.where(
 						detailRecordsHaveValues(args.visibleWhenAny, rowContext),
 					);
-				for (const key of args.sort) {
-					for (const part of compileSortKey(key, rowContext, caseType))
-						rows = rows.orderBy(part.expression, part.direction);
-				}
+				const sorted = sortedBy(rows, args.sort, rowContext, caseType);
+				rows = sorted.query;
+				for (const part of sorted.terms)
+					rows = rows.orderBy(part.expression, part.direction);
 				const id = sql.ref(`${rowAlias}.case_id`);
 				rows =
 					rowContext.reading === "results" && resultIds
@@ -2084,10 +2084,10 @@ export class PostgresCaseStore implements CaseStore {
 					rows = rows.where(
 						detailRecordsHaveValues(args.visibleWhenAny, rowContext),
 					);
-				for (const key of args.sort) {
-					for (const part of compileSortKey(key, rowContext, selected.caseType))
-						rows = rows.orderBy(part.expression, part.direction);
-				}
+				const sorted = sortedBy(rows, args.sort, rowContext, selected.caseType);
+				rows = sorted.query;
+				for (const part of sorted.terms)
+					rows = rows.orderBy(part.expression, part.direction);
 				const page = rows
 					.orderBy(order, "asc")
 					.orderBy(id, "asc")
@@ -2207,11 +2207,18 @@ export class PostgresCaseStore implements CaseStore {
 				return this.withCaseSelect(
 					query,
 					({ qb, exprCtx, heldBy, datumPosition }, _db, search) => {
-						const authoredOrder = (query.sort ?? []).flatMap((key) =>
-							compileSortKey(key, exprCtx, query.caseType).map(
-								(part) =>
-									sql`${part.expression} ${part.direction === "asc" ? sql`ASC` : sql`DESC`}`,
-							),
+						// The authored order's values are joined only where the
+						// ordinal reads them, so no sort value is computed for a
+						// snapshot or a datum's order.
+						const sorted =
+							!snapshotOf &&
+							!(query.datumOrder && (search || datumPosition)) &&
+							query.sort !== undefined
+								? sortedBy(qb, query.sort, exprCtx, query.caseType)
+								: undefined;
+						const authoredOrder = (sorted?.terms ?? []).map(
+							(part) =>
+								sql`${part.expression} ${part.direction === "asc" ? sql`ASC` : sql`DESC`}`,
 						);
 						const order =
 							query.datumOrder && search
@@ -2223,7 +2230,7 @@ export class PostgresCaseStore implements CaseStore {
 										sql`c.opened_on ASC`,
 										sql`c.case_id ASC`,
 									];
-						const eligible = qb
+						const eligible = (sorted?.query ?? qb)
 							.clearSelect()
 							.clearOrderBy()
 							.select([
