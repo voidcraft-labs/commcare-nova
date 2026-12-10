@@ -340,6 +340,22 @@ describe("a case-change edit commits whole or is refused", () => {
 			]);
 	});
 
+	it("keeps the facts an editor cannot state when it edits the change", () => {
+		const { doc: from, formUuid } = holdFixture(undefined, guardedUpdate);
+		const held = operationOf(from, formUuid);
+		// A tool states the change from its own input, which has no guard
+		// type calculation.
+		const { guardTypeExpressions: _unstated, ...stated } = held;
+		const planned = planCaseOperationUpdate(from, formUuid, {
+			...stated,
+			condition: read("flag"),
+		} as CaseOperation);
+		if (!planned.ok) throw new Error(planned.reason);
+		const next = operationOf(replay(from, planned.mutations), formUuid);
+		expect(next.condition).toEqual(read("flag"));
+		expect(next.guardTypeExpressions).toEqual(held.guardTypeExpressions);
+	});
+
 	it("keeps a worker-record link's saved ID across a relationship change, as its planner does", () => {
 		const { doc: base, formUuid } = holdFixture();
 		const from = withUpdate(base, formUuid, (op) => {

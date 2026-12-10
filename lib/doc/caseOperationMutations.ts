@@ -5,7 +5,6 @@ import {
 	type CaseOperationWrite,
 	caseChangeGroupsAfterOperationMove,
 	caseOperationSchema,
-	caseOperationWriteSchema,
 	caseWriteKeyOf,
 	type Form,
 	linkKeepsSavedTargetId,
@@ -14,7 +13,6 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import {
-	CASE_OPERATION_SCALAR_SLOTS,
 	caseOperationArmHolds,
 	caseOperationScalarSlots,
 } from "./caseOperationArms";
@@ -57,19 +55,48 @@ type LinkPatch = Extract<
 	{ operation: "update-link" }
 >["patch"];
 
-/** The slots of one link an edit can change: all but its identifier. */
-const LINK_PATCH_SLOTS = [
+/**
+ * The slots an author edits: the ones the builder and the tools can say.
+ * An edit rebases only these from the snapshot its author saw onto the case
+ * change as it stands, so a slot no editor can state (a guard's type
+ * calculation, a create's kept name text, a link's saved-ID flag or
+ * relationship question, a write's native leaf) stays as it is held.
+ */
+const AUTHORED_OPERATION_SLOTS = [
+	"id",
+	"action",
+	"caseType",
+	"typeExpression",
+	"target",
+	"condition",
+	"closeCondition",
+	"closeAfter",
+	"modifiedAt",
+	"modifiedBy",
+	"forEach",
+	"name",
+	"nameOnlyIfChanged",
+	"owner",
+	"ownerCondition",
+	"ownerAfterCreate",
+	"ownerOnlyIfChanged",
+	"rename",
+	"renameCondition",
+	"renameOnlyIfChanged",
+	"retype",
+	"retypeExpression",
+	"retypeCondition",
+] as const satisfies readonly (keyof CaseOperation)[];
+const AUTHORED_WRITE_SLOTS = [
+	"value",
+	"condition",
+	"onlyIfChanged",
+] as const satisfies readonly (keyof CaseOperationWrite)[];
+const AUTHORED_LINK_SLOTS = [
 	"targetType",
 	"target",
 	"relationship",
-	"relationshipQuestion",
-	"keepTargetId",
 ] as const satisfies readonly (keyof CaseOperationLink)[];
-
-/** The slots of one write an edit can change: all but its key. */
-const WRITE_PATCH_SLOTS = Object.keys(caseOperationWriteSchema.shape).filter(
-	(key) => key !== "property" && key !== "via",
-) as readonly (keyof WritePatch)[];
 
 /** An operation as a payload carries it: without its held placement, which
  *  only `holdPlacements` writes. */
@@ -542,7 +569,7 @@ function rebaseCaseOperationEdit(
 	const target = rebased as unknown as Record<string, unknown>;
 	const was = base as unknown as Readonly<Record<string, unknown>>;
 	const wants = desired as unknown as Readonly<Record<string, unknown>>;
-	for (const key of ["action", ...CASE_OPERATION_SCALAR_SLOTS]) {
+	for (const key of AUTHORED_OPERATION_SLOTS) {
 		if (deepEqual(was[key], wants[key])) continue;
 		const value = wants[key];
 		if (value === undefined) delete target[key];
@@ -592,7 +619,7 @@ function rebaseCaseOperationEdit(
 			string,
 			unknown
 		>;
-		for (const key of WRITE_PATCH_SLOTS) {
+		for (const key of AUTHORED_WRITE_SLOTS) {
 			if (deepEqual(prior[key], write[key])) continue;
 			if (write[key] === undefined) delete currentWrite[key];
 			else currentWrite[key] = structuredClone(write[key]);
@@ -636,17 +663,12 @@ function rebaseCaseOperationEdit(
 		if (deepEqual(prior, link)) continue;
 		if (currentIndex < 0) return { ok: false };
 		const currentLink = rebasedLinks[currentIndex];
-		const slots = currentLink as unknown as Record<string, unknown>;
 		const was = currentLink.target;
-		for (const key of LINK_PATCH_SLOTS) {
+		for (const key of AUTHORED_LINK_SLOTS) {
 			if (deepEqual(prior[key], link[key])) continue;
-			if (link[key] === undefined) delete slots[key];
-			else slots[key] = structuredClone(link[key]);
+			currentLink[key] = structuredClone(link[key]) as never;
 		}
-		if (
-			prior.keepTargetId === link.keepTargetId &&
-			!linkKeepsSavedTargetId(was, currentLink.target)
-		)
+		if (!linkKeepsSavedTargetId(was, currentLink.target))
 			delete currentLink.keepTargetId;
 	}
 	applyDesiredOrder(

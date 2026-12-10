@@ -60,11 +60,3 @@ export function caseOperationArmHolds(action: Action, key: string): boolean {
 export function caseOperationScalarSlots(action: Action): readonly string[] {
 	return armOf(action).declared.filter((key) => !MEMBER_SLOTS.has(key));
 }
-
-/** Every scalar slot any arm declares: what an edit of one case change can
- *  carry from the snapshot an author saw onto the change as it stands. */
-export const CASE_OPERATION_SCALAR_SLOTS: readonly string[] = [
-	...new Set(
-		[...ARMS.keys()].flatMap((action) => caseOperationScalarSlots(action)),
-	),
-];
