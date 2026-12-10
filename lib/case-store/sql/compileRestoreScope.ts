@@ -59,6 +59,7 @@ import {
 	type SelectQueryBuilder,
 	sql,
 } from "kysely";
+import { readsSubmittedDeviceCases } from "../postgres/deviceCaseRead";
 import type { Database } from "./database";
 
 export interface RestoreScopeArgs {
@@ -125,14 +126,19 @@ export interface RestoreScopeQuery {
  * `case_indices` and `cases` are views, a union of the table and the device's
  * own rows. Postgres can push a lookup's key into each arm of such a view and
  * reach the table's index there, but it cannot use a join's key that way:
- * joined, the view is read whole for every row of the other side. A lateral
- * subquery carries the key inside it, and `offset 0` keeps Postgres from
- * flattening it back into a join (a lookup by `case_id` alone uses `limit 1`
- * instead, as `next_case` does). Over the plain table the same lookup is one
- * index probe per case.
+ * joined, the view is read whole for every row of the other side. There the
+ * lookup is fenced with `offset 0`, which keeps Postgres from flattening it
+ * back into a join (a lookup by `case_id` alone uses `limit 1` instead, as
+ * `next_case` does). Over the plain tables the lookup is left unfenced, so
+ * Postgres flattens it into the join it is and plans it freely: a fence there
+ * only forces one index probe per case, whose estimated cost can cross the
+ * JIT thresholds of a small read.
  */
-function edgesOf<QB extends { offset: (offset: number) => QB }>(query: QB): QB {
-	return query.offset(0);
+function edgesOf<QB extends { offset: (offset: number) => QB }>(
+	query: QB,
+	overOverlay: boolean,
+): QB {
+	return overOverlay ? query.offset(0) : query;
 }
 
 /**
@@ -218,6 +224,7 @@ function buildLiveCaseScope(
 	>,
 	seed: { column: "seed.case_id" | "seed.owner_id"; values: readonly string[] },
 ): RestoreScopeQuery {
+	const overOverlay = readsSubmittedDeviceCases(db);
 	const scoped = db
 		.withRecursive("avail(case_id, is_open)", (qb) =>
 			qb
@@ -244,9 +251,9 @@ function buildLiveCaseScope(
 				// `union`, never `unionAll`: two hosts of one extension make the
 				// graph a diamond, and only the distinct union terminates.
 				//
-				// Each hop is a lookup from the row it starts at (see `edgesOf`):
-				// over the device overlay `case_indices` and `cases` are views,
-				// and a plain join to a view cannot use the tables' indexes.
+				// Each hop is a lookup from the row it starts at, fenced over the
+				// device overlay, whose `case_indices` and `cases` are views a
+				// plain join cannot reach by index (`edgesOf`).
 				.union((eb) =>
 					eb
 						.selectFrom("avail")
@@ -259,6 +266,7 @@ function buildLiveCaseScope(
 										.whereRef("ci.case_id", "=", "avail.case_id")
 										.where("ci.depth", "=", 1)
 										.where("ci.relationship", "=", "extension"),
+									overOverlay,
 								).as("ci"),
 							(join) => join.onTrue(),
 						)
@@ -273,9 +281,10 @@ function buildLiveCaseScope(
 									.$if(withoutWorkerProfileRecords === true, (query) =>
 										query.where("host.worker_profile_origin_id", "is", null),
 									)
-									// `case_id` is the key; the limit keeps the lookup
-									// from being flattened back into a join.
-									.limit(1)
+									// `case_id` is the key; over the overlay the limit
+									// keeps the lookup from being flattened back into a
+									// join (`edgesOf`).
+									.$if(overOverlay, (query) => query.limit(1))
 									.as("host"),
 							(join) => join.onTrue(),
 						)
@@ -357,10 +366,10 @@ function buildLiveCaseScope(
 				// once in the recursive term, and this shape also lets the planner
 				// reach the edge table through a bitmap OR of its two indexes, which
 				// is what keeps the walk proportional to the live set instead of the
-				// tenant's edge count. It is a fenced lookup per live case
-				// (`edgesOf`), never a join: an OR is no hash key, so a join to
-				// the overlay's view would compare every live case with every
-				// edge.
+				// tenant's edge count. Over the device overlay it is a fenced
+				// lookup per live case (`edgesOf`): an OR is no hash key, so a
+				// join to the overlay's view would compare every live case with
+				// every edge.
 				.union((eb) =>
 					eb
 						.selectFrom("live")
@@ -388,6 +397,7 @@ function buildLiveCaseScope(
 												]),
 											]),
 										),
+									overOverlay,
 								).as("ci"),
 							(join) => join.onTrue(),
 						)

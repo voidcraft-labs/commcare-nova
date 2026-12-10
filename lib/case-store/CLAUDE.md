@@ -659,6 +659,19 @@ is the rule, carries the citations, and is pinned against all 45 graphs of HQ's
 own `case_relationship_tests.json` — the oracle is that FILE, not `livequery.py`'s
 module docstring, whose eighth example the pinned fixtures contradict.
 
+**Over the device overlay every hop is a lookup.** A device's reads after a
+submission (and a worker with no saved record) run over
+`postgres/deviceCaseRead.ts::withSubmittedDeviceCases`, which shadows `cases`
+and `case_indices` with views: the table's rows plus the device's own. Both
+views are `NOT MATERIALIZED`, so each read reaches the tables' indexes, but a
+key reaches a view's arms only from inside a lateral lookup: a plain join reads
+the view whole for each row of its other side. So over the overlay the closure
+reads a case's edges and each next case by fenced lateral lookup (`edgesOf`,
+`host`, `next_case`), and the restore's rows are read by key. Over the plain
+tables the edge lookups stay unfenced, Postgres flattens them into joins, and
+the planner keeps its own choice. `postgres/__tests__/deviceRestorePlan.postgres.test.ts`
+holds the overlay's restore plan linear in the tenant.
+
 **A claim is a row.** A search's claim is a `commcare-case-claim` case the store holds
 (`CaseStore.claimCases`): open, owned by the worker, with a `host` extension index to the chosen case, so
 the fixpoint's ordinary rules make it and its host live. `releaseClaims` closes a worker's claims, and a
