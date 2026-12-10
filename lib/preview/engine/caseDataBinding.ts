@@ -54,6 +54,7 @@ import {
 	type CaseSearchRequest,
 	CaseSearchUnavailableError,
 } from "@/lib/case-store/searchRequest";
+import { resolveViewerTimeZone } from "@/lib/case-store/sql/viewerTimeZone";
 import { adjudicateSubmissionReceipt } from "@/lib/case-store/submission";
 import { requireExpressionContext } from "@/lib/commcare/expressionContext";
 import { excludedOwnerClauseWritten } from "@/lib/commcare/suite/case-list/nodesetFilter";
@@ -1773,9 +1774,15 @@ function searchResponseRetention(
 }
 
 export async function loadCasesAction(
-	args: RunningCaseReadArgs,
+	request: RunningCaseReadArgs,
 ): Promise<LoadCasesResult> {
 	try {
+		/* The worker's zone, read once for every date the read and its
+		 * projections read. */
+		const args = {
+			...request,
+			viewerTimeZone: resolveViewerTimeZone(request.viewerTimeZone),
+		};
 		const prepared = await prepareRunningCaseRead(args);
 		const { searchSubmission: submission, appId, moduleUuid, caseType } = args;
 		if (prepared.kind === "matched-none") {
@@ -2078,8 +2085,8 @@ export async function loadCasesAction(
 		if (refusal !== undefined)
 			return { kind: "data-refused", reason: refusal.reason };
 		reportUnexpectedActionError("loadCases", err, {
-			appId: args.appId,
-			caseType: args.caseType,
+			appId: request.appId,
+			caseType: request.caseType,
 		});
 		return {
 			kind: "error",
@@ -2390,6 +2397,7 @@ export async function keepStandingSearchAction(
 ): Promise<KeepStandingSearchResult> {
 	try {
 		const { searchSubmission: submission, moduleUuid, appId, caseType } = args;
+		const viewerTimeZone = resolveViewerTimeZone(args.viewerTimeZone);
 		const changed = {
 			kind: "invalid-search",
 			message: STANDING_SEARCH_CHANGED,
@@ -2411,7 +2419,7 @@ export async function keepStandingSearchAction(
 			excludedOwnerIdsExpression: args.excludedOwnerIdsExpression,
 			parentCase: args.parentCase,
 			caseTypes: args.caseTypes,
-			viewerTimeZone: args.viewerTimeZone,
+			viewerTimeZone,
 			personaUuid: args.personaUuid,
 			device: args.device,
 			language: args.language,
@@ -2452,7 +2460,7 @@ export async function keepStandingSearchAction(
 				args.previewRun === undefined
 					? undefined
 					: searchResponseRetention(
-							{ ...args, searchSubmission: submission },
+							{ ...args, viewerTimeZone, searchSubmission: submission },
 							prepared,
 							false,
 						);
@@ -3145,6 +3153,8 @@ export async function loadCaseDataAction(
 	detailPage?: DetailRecordPageRequest,
 ): Promise<LoadCaseDataResult> {
 	try {
+		/* The worker's zone, read once for every date these Details read. */
+		const zone = resolveViewerTimeZone(viewerTimeZone);
 		const context = await resolveAuthorizedPreviewContext({
 			workerSession: true,
 			appId,
@@ -3340,7 +3350,7 @@ export async function loadCaseDataAction(
 				rules,
 				caseListConfig?.searchInputs,
 				expressionInputValues,
-				viewerTimeZone,
+				zone,
 				viewerLocation ?? null,
 				environment?.doc,
 			),
@@ -3396,7 +3406,7 @@ export async function loadCaseDataAction(
 				context,
 				deviceCasePatch,
 				locale: readOptions.locale,
-				timeZone: viewerTimeZone,
+				timeZone: zone,
 			});
 		}
 		if (detailPage === undefined) return { ...result, row };
