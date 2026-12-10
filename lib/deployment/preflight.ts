@@ -189,7 +189,11 @@ import {
 	readLookupJsonDestinationTableIds,
 	readRetainedLookupDestinationTableIds,
 } from "./lookupJsonLedger";
-import { type LookupJsonLocalRow, remoteMatchesLedger } from "./lookupJsonPlan";
+import {
+	type LookupJsonLocalRow,
+	remoteMatchesLedger,
+	retainedLookupIndexDiffers,
+} from "./lookupJsonPlan";
 import {
 	retainedLookupOwnerDigest,
 	retainedWorkbookAssignmentDigest,
@@ -1696,9 +1700,6 @@ export async function runDeploymentPreflight(
 					{ isolationLevel: "repeatable read" },
 				));
 			if (retainedPolicy) {
-				const indexes = lookupCarrierDeclarations(table).fields.flatMap(
-					(field, i) => (field.indexed ? [i] : []),
-				);
 				if (
 					!there ||
 					there.id !== ledger?.remoteTableId ||
@@ -1716,13 +1717,13 @@ export async function runDeploymentPreflight(
 					);
 					continue;
 				}
-				/* The recorded declarations are the index CommCare HQ's table has;
-				 * `indexes` is the one the author set in Nova. The JSON resources
-				 * cannot set an index (`lookupJson.ts`), so a table whose index
-				 * changed in Nova cannot go there as it is. */
+				/* The recorded fields are the index CommCare HQ's table has; the
+				 * declarations Nova marks indexed are the one the author set. */
 				if (
-					JSON.stringify(indexes) !==
-					JSON.stringify(retainedPolicy.indexedDeclarations)
+					retainedLookupIndexDiffers(
+						lookupCarrierDeclarations(table).fields,
+						retainedPolicy.indexedFieldSequence,
+					)
 				) {
 					unsupported.push(
 						`“${name}” has a different index in Nova than the table CommCare HQ holds. You can set its index back as it was in Project data.`,

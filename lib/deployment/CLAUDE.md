@@ -2865,8 +2865,9 @@ restore verification is due, so retry can settle the write and obtain new
 evidence. The native distribution write omits the field list and retains the
 index declarations, description and owner links. Because these resources
 cannot set an index, a publish stops before sending anything where the
-table's index in Nova differs from the declarations recorded for it, and
-names the table. A publish that restricts
+fields indexed in Nova differ by name from the indexed fields recorded for it,
+and names the index as the cause. A field removed or moved changes no index:
+that stop is the field list's own, named by the definition check. A publish that restricts
 access sends the distribution change before its row edits. A publish that
 expands access verifies the data edits before exposing the table to all
 workers. Each transition is journaled against the original table ID and

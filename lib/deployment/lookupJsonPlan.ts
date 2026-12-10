@@ -365,6 +365,26 @@ export function isAdditiveLookupJsonDefinition(
 /** The writes that make CommCare HQ's table the one Nova holds, or why none may be planned. */
 /** The native metadata resource can change row attributes while keeping
  * every physical field declaration, including repeated names and indexes. */
+/** Whether the fields the author indexed in Nova differ from the indexed
+ * fields recorded for a table that keeps CommCare HQ's index. The JSON
+ * resources cannot set an index, so such a table cannot go there as it is.
+ * Names decide, as a multiset: a field removed or moved shifts the position
+ * of every declaration after it without changing an index, and an indexed
+ * field Nova no longer declares is a change to the field list, which the
+ * definition check names on its own. */
+export function retainedLookupIndexDiffers(
+	declared: readonly { readonly name: string; readonly indexed?: boolean }[],
+	recordedIndexedFields: readonly string[],
+): boolean {
+	const names = new Set(declared.map((field) => field.name));
+	const inNova = declared
+		.filter((field) => field.indexed)
+		.map((field) => field.name)
+		.sort();
+	const inHq = recordedIndexedFields.filter((name) => names.has(name)).sort();
+	return JSON.stringify(inNova) !== JSON.stringify(inHq);
+}
+
 export function maintainsLookupFieldDeclarations(
 	before: HqLookupJsonDefinition,
 	after: HqLookupJsonDefinition,
