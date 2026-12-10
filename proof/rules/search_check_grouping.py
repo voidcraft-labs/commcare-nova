@@ -21,8 +21,12 @@ bracket, which ``and`` would otherwise bind first, each with the whitespace insi
 parenthesis stood between two tokens with no whitespace on either side, one space stands. A test whose top holds
 an ``or`` is read no further than its whole parentheses, and a parenthesis Core reads as a function's or a path's
 is never one the rule reads. It reads the tokens through the port of Core's lexer
-(``proof/rules/_xpath.py::spans``) and leaves a text the port does not read. It applies before
-``search-check-true-before-guard``, so a ``true()`` ahead of a grouped guard is read once the group is.
+(``proof/rules/_xpath.py::spans``) and leaves a text the port does not read: a stored test holding HQ's hashtags
+(``#user``, ``#session/``, which HQ's build replaces, ``app_manager/xpath.py::interpolate_xpath``) is one, and
+Nova's reader holds no Search check that holds a hashtag
+(``lib/commcare/reader/search/__tests__/promptRefusals.test.ts``), so no publish drops parentheses this rule
+leaves. It applies before ``search-check-true-before-guard``, so a ``true()`` ahead of a grouped guard is read once
+the group is.
 
 Its test builds both spellings in HQ and serves them to Formplayer and the Web Apps client, which check typed
 answers in each alike. CommCare Android is no reader of the rule, for the reason

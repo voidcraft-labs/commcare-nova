@@ -2110,6 +2110,38 @@ describe("a check CommCare HQ holds with no message in any language", () => {
 		},
 	);
 
+	// The lane's `search-check-grouping` reads a check through its port of Core's lexer, which
+	// reads no hashtag, so it leaves a stored check holding HQ's `#user` or `#session/` whole.
+	// The reader holds no such check, grouped or not, with a message or none, so no publish of one
+	// drops parentheses the lane would not erase.
+	it.each([
+		["(#session/context/username != 'x') and ({guard})", {}],
+		["#session/context/username != 'x' and {guard}", {}],
+		["(#user/district = 'x') and ({guard})", {}],
+		["(#session/context/username != 'x') and ({guard})", { en: "Try again" }],
+		["(#session/context/username != 'x')", { en: "Try again" }],
+	])(
+		"holds no check %s holding a hashtag with text %j",
+		async (template, text) => {
+			const baseline = await documentOf((body) => {
+				delete third(body).validations;
+			});
+			const [guard] = third(exportedBody(baseline.doc)).validations as {
+				test: string;
+			}[];
+			const body = exportedBody(PROMPTS);
+			third(body).validations = [
+				{ test: template.replace("{guard}", guard.test), text },
+			];
+			const outcome = readHqApp(await inputFor(body));
+			expect(outcome.defects).toEqual([]);
+			expect(outcome.kind).toBe("account");
+			expect(outcome.kind === "account" ? outcome.findings : []).toMatchObject([
+				{ detail: { name: expect.any(String) } },
+			]);
+		},
+	);
+
 	it("keeps the authored clauses when a saved group spans the transport guard", async () => {
 		const upper = typedRule("status", "^[A-Z].*$");
 		const length = `string-length(${answer("status")}) < 20`;

@@ -5008,7 +5008,10 @@ The rules whose readers reach past HQ's build and Core:
   Nova's reader holds Nova's own guard grouped so with no message (`(G)`,
   `(G1) and (G2)`, and after `true()`), whose publish prints it without the
   parentheses. It applies before `search-check-true-before-guard`, so
-  `true() and (G)` is read as `G`. Its test writes `case-list-local`'s Search
+  `true() and (G)` is read as `G`. A stored test the port of Core's lexer does
+  not read is left whole, among them one holding HQ's hashtags (`#user`,
+  `#session/`); Nova's reader holds no Search check that holds a hashtag, so no
+  publish drops parentheses the rule leaves. Its test writes `case-list-local`'s Search
   field `code` with Nova's quote guard alone and beside a second clause, with
   and without parentheses, holds HQ's builds and stored apps apart at the check
   alone, erased by the rule, and an `or` grouped ahead of the guard kept, and
