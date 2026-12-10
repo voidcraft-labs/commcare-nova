@@ -1,4 +1,5 @@
 # One line of `vitest run` arguments per selection. Removed before the PR heads.
+lib/preview/app-tests/__tests__/registrationReturnSearch.postgres.test.ts --reporter=verbose
 lib/case-store/sql/__tests__/operandBinding.test.ts
 lib/collab/__tests__/ReconcilerProvider.test.ts
 lib/collab/__tests__/reconciler.test.ts
