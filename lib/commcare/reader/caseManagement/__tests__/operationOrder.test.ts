@@ -24,7 +24,10 @@ import { heldAppOf } from "../../held";
 import { matchingResolver } from "../../identity";
 import { externalIdentityMap } from "../../identityMap";
 import { readMenusOf } from "../../menus/__tests__/menuReading";
-import { inWireScopeOrder } from "../operationOrder";
+import {
+	inWireScopeOrder,
+	positionedChangesBesideCaseManagement,
+} from "../operationOrder";
 import { readHqApp } from "./heldReading";
 
 const FORM = testUuid("order-form");
@@ -1219,4 +1222,59 @@ describe("the moved order across two repeats, and beside an Advanced change", ()
 			expect(gateCaseCodes(outcome.draft.doc)).toEqual([]);
 		},
 	);
+});
+
+describe("the Save to Case questions beside a form's managed changes", () => {
+	it("looks at the form's own questions, however many the app holds elsewhere", () => {
+		// The settle asks once a form; a walk of every question of the app each
+		// time grows with forms times questions.
+		const doc = buildDoc({
+			modules: [
+				{
+					name: "Visits",
+					forms: [
+						{
+							uuid: "beside-own",
+							name: "Own",
+							type: "survey",
+							fields: [f({ kind: "text", id: "own", label: proseText("Own") })],
+						},
+						{
+							name: "Elsewhere",
+							type: "survey",
+							fields: Array.from({ length: 60 }, (_, index) =>
+								f({
+									kind: "text",
+									id: `q${index}`,
+									label: proseText("Q"),
+								}),
+							),
+						},
+					],
+				},
+			],
+		});
+		const formUuid = testUuid("beside-own");
+		let reads = 0;
+		const counted: BlueprintDoc = {
+			...doc,
+			forms: {
+				...doc.forms,
+				[formUuid]: {
+					...doc.forms[formUuid],
+					caseOperations: [{ uuid: testUuid("beside-op") } as CaseOperation],
+				},
+			},
+			fields: new Proxy(doc.fields, {
+				get(target, key, receiver) {
+					if (typeof key === "string" && Object.hasOwn(target, key)) reads++;
+					return Reflect.get(target, key, receiver);
+				},
+			}),
+		};
+		expect(
+			positionedChangesBesideCaseManagement(counted, formUuid, []),
+		).toEqual(new Set());
+		expect(reads).toBeLessThanOrEqual(1);
+	});
 });
