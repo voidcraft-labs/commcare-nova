@@ -27,18 +27,29 @@ import { readForLane } from "@/proof/reader/laneReading";
 
 type Json = Record<string, unknown>;
 
-async function readWithFilter(base: string, menu: number, filter: string) {
+/** The base's reading with menu `menu`'s list and detail changed by
+ *  `change`. */
+async function readWithDetails(
+	base: string,
+	menu: number,
+	change: (details: { short: Json; long: Json }) => void,
+) {
 	const input = laneInputOf(retainedBase(base));
 	const body = input.source.body;
 	if (body === undefined) throw new Error("The base holds its app source.");
 	const app = JSON.parse(body) as { modules: Json[] };
 	const stored = app.modules[menu];
 	if (stored === undefined) throw new Error(`The base holds menu ${menu}.`);
-	const short = (stored.case_details as Json).short as Json;
-	short.filter = filter;
+	change(stored.case_details as { short: Json; long: Json });
 	return readForLane({
 		...input,
 		source: { ...input.source, body: JSON.stringify(app) },
+	});
+}
+
+function readWithFilter(base: string, menu: number, filter: string) {
+	return readWithDetails(base, menu, (details) => {
+		details.short.filter = filter;
 	});
 }
 
@@ -109,14 +120,79 @@ describe("a case list filter that orders now() against a number", () => {
 			const reading = await readWithFilter("hq-case-lists", 0, filter);
 			if (reading.kind !== "account")
 				throw new Error(`Expected findings, the reading was ${reading.kind}.`);
-			expect(reading.findings.map((one) => [one.code, one.place.kind])).toEqual(
+			// One reason for every spelling: the ordering itself, never a later
+			// check of the tree Nova would have printed in its place.
+			expect(
+				reading.findings.map((one) => [one.code, one.place.kind, one.detail]),
+			).toEqual([
 				[
-					[
-						"menus-and-case-lists/detail-filter-value-outside-predicate",
-						"case-list",
-					],
+					"menus-and-case-lists/detail-filter-value-outside-predicate",
+					"case-list",
+					{ name: "filter", reason: "moment-against-number" },
 				],
+			]);
+		},
+		180_000,
+	);
+
+	// The same ordering in the list's other record slots, under each slot's
+	// own entry: a calculated sort, and a detail tab's display condition,
+	// where the reading stopped (`unrecognized` at
+	// `schema:DetailTab.relevant`) before the ordering was placed.
+	const SLOTS = [
+		[
+			"a calculated sort",
+			"menus-and-case-lists/sort-calculation-without-a-typed-value",
+			(condition: string) => (details: { short: Json; long: Json }) => {
+				details.short.sort_elements = [
+					{
+						field: "",
+						type: "plain",
+						direction: "ascending",
+						blanks: "first",
+						display: { en: "" },
+						sort_calculation: `if(${condition}, 0, 1)`,
+						doc_type: "SortElement",
+					},
+				];
+			},
+		],
+		[
+			"a detail tab's display condition",
+			"menus-and-case-lists/tab-display-condition-outside-its-case-scope",
+			(condition: string) => (details: { short: Json; long: Json }) => {
+				details.long.tabs = [
+					{
+						doc_type: "DetailTab",
+						header: { en: "Tab" },
+						starting_index: 0,
+						has_nodeset: false,
+						nodeset: "",
+						nodeset_case_type: "",
+						nodeset_filter: "",
+						relevant: condition,
+					},
+				];
+			},
+		],
+	] as const;
+
+	it.each(SLOTS)(
+		"places now() > 20000 in %s under the slot's own entry",
+		async (_slot, entry, change) => {
+			const reading = await readWithDetails(
+				"hq-case-lists",
+				0,
+				change("now() > 20000"),
 			);
+			if (reading.kind !== "account")
+				throw new Error(`Expected findings, the reading was ${reading.kind}.`);
+			expect(
+				reading.findings.map((one) => [
+					one.code,
+					(one.detail as { reason?: string } | undefined)?.reason,
+				]),
+			).toEqual([[entry, "moment-against-number"]]);
 		},
 		180_000,
 	);
@@ -136,7 +212,9 @@ describe("a case list filter that orders now() against a number", () => {
  * evaluates the call (`XPathUuidFunc.evalBody`, which nothing caches), so
  * each case of the list is tested with its own, as `random()` draws; HQ's
  * case search registers no `uuid`, so a searching menu holds it as the
- * device runs it. The plausible failure: the filter refused as a value
+ * device runs it (the walks `proof/formplayer/test_case_list_aggregates.py::test_web_apps_tests_each_case_with_a_fresh_uuid_on_each_load`,
+ * `::test_web_apps_tests_each_case_against_its_own_uuid_on_each_load_and_choice`
+ * and `proof/android/test_case_lists.py::test_android_tests_each_case_with_a_fresh_uuid`). The plausible failure: the filter refused as a value
  * outside Nova's predicate (`call:uuid`). `sleep()` stays there: the case
  * store has no reading of a pause per case.
  */
@@ -146,6 +224,8 @@ describe("a case list filter that reads uuid()", () => {
 		["hq-case-lists", 0, "string-length(uuid(8)) = 8"],
 		["hq-search", 0, "uuid() != ''"],
 		["hq-search", 2, "uuid() != ''"],
+		// The walked test of each case's own identifier, which keeps about half.
+		["hq-case-lists", 0, "contains('0123456789ABCDEFGH', uuid(1))"],
 	] as const)(
 		"holds the filter of %s menu %i, %s, with no finding",
 		async (base, index, filter) => {

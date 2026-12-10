@@ -1385,27 +1385,36 @@ export function* readExpressionsSteps(
 				outcomes.set(index, { kind: "held", tree: judgment.candidate });
 				continue;
 			}
+			// A number ordered against a moment Core holds as a Date is Core's
+			// day count (`XPathCmpExpr.evalRaw`, `FunctionUtils.toNumeric`), and
+			// Nova's comparison of moments reads the number as microseconds: no
+			// level holds what the source means, and a tree held at any level
+			// would print another meaning, so the slot is not held yet, under
+			// its own entry, whatever else its print reaches.
+			const slotContextNow = contextOf(current, registration.ref);
+			if (
+				slotContextNow !== undefined &&
+				ordersNumberAgainstMoment(bound.candidate, slotContextNow)
+			) {
+				outcomes.set(index, {
+					kind: "refused",
+					resolution: {
+						kind: "entry",
+						entryId: slotDefault(current, registration.ref, () => M3),
+						reason: "moment-against-number",
+					},
+				});
+				continue;
+			}
 			const reached = new Set<EmissionRewriteId>();
 			const withheld = judgeSlot(current, registration, env, bound, {
 				withhold: WITHHOLD_ALL,
 				reached: (id) => reached.add(id),
 			});
-			const levelFound =
+			const found =
 				withheld.kind === "bound" && withheld.equal
 					? { level: { kind: "withheld" } as const, withheld: reached }
 					: siteLevel(current, registration, env, bound);
-			// A number ordered against a moment Core holds as a Date is Core's
-			// day count (`XPathCmpExpr.evalRaw`, `FunctionUtils.toNumeric`), and
-			// Nova's comparison of moments reads the number as microseconds: no
-			// level holds what the source means, so the slot is not held yet,
-			// under its own entry.
-			const slotContextNow = contextOf(current, registration.ref);
-			const found =
-				levelFound?.withheld.has("instant-comparison") &&
-				slotContextNow !== undefined &&
-				ordersNumberAgainstMoment(bound.candidate, slotContextNow)
-					? undefined
-					: levelFound;
 			if (found !== undefined) {
 				// The slot stores what Nova's own print reads back as, at the
 				// level found for the bound candidate (`readBack`).
@@ -2519,7 +2528,11 @@ function siteLevel(
  *  compares the two as moments (`instantOperand.ts::comparisonPlan`,
  *  `lowered`). Core orders the number against the moment's day count, as
  *  `now() > 20000` asks whether today is after day 20000; Nova's comparison
- *  of moments reads the same number as microseconds since 1970. */
+ *  of moments reads the same number as microseconds since 1970. A form's
+ *  ordering of a moment against a number is read as Core's own numeric
+ *  ordering (`expressionAst.ts`, `deviceNumeric`), which prints bare and runs
+ *  as Core runs it, so it is not one; the record rule set has no such
+ *  ordering, and there every slot is placed under its own entry. */
 function ordersNumberAgainstMoment(
 	tree: Expression,
 	context: ExpressionContext,
@@ -2531,7 +2544,10 @@ function ordersNumberAgainstMoment(
 			(node.kind !== "gt" &&
 				node.kind !== "gte" &&
 				node.kind !== "lt" &&
-				node.kind !== "lte")
+				node.kind !== "lte") ||
+			// Core's own numeric ordering prints as the bare operator and runs
+			// as `XPathCmpExpr` runs it: the day count is what it orders.
+			node.deviceNumeric
 		)
 			return;
 		const operands = comparisonOperands(node, context);
