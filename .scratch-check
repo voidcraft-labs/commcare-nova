@@ -1,2 +1,2 @@
 # One line of `vitest run` arguments per selection. Removed before the PR heads.
-lib/preview components/preview lib/commcare/suite/case-search/__tests__/searchPrompts.test.ts lib/commcare/reader/caseList/__tests__/columnTexts.languages.test.ts e2e/lib/menuHeldCaseSeed.test.ts e2e/lib/formsReadSearchSeed.test.ts
+lib/preview components/preview lib/commcare/suite/case-search/__tests__/searchPrompts.test.ts lib/commcare/reader/caseList/__tests__/columnTexts.languages.test.ts e2e/lib/menuHeldCaseSeed.test.ts e2e/lib/formsReadSearchSeed.test.ts lib/commcare/__tests__ lib/commcare/suite
