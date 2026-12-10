@@ -92,6 +92,7 @@ import {
 	type OrganizationLevel,
 	type Uuid,
 } from "@/lib/domain";
+import type { LookupTableId } from "@/lib/domain/lookupIds";
 import { log } from "@/lib/logger";
 import { applyLookupAuthoringBatchInTransaction } from "@/lib/lookup/authoringBatch";
 import {
@@ -4064,7 +4065,7 @@ describe("a lookup publish Nova stops for itself", () => {
 	}
 
 	/** Edit the table in Nova, as its Project data page does. */
-	async function editKinds(tableId: string, column?: string) {
+	async function editKinds(tableId: LookupTableId, column?: string) {
 		const table = await getLookupTable(lookup, tableId);
 		const id = (wireName: string) =>
 			table.columns.find((candidate) => candidate.wireName === wireName)?.id ??
