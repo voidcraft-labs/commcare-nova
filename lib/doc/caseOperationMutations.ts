@@ -19,6 +19,7 @@ import {
 	caseOperationWireOrderViolations,
 } from "./caseOperationOrder";
 import {
+	CREATE_TYPE_SLOTS,
 	settleCaseOperationEdit,
 	settleCaseWriteEdit,
 	valueKeepsPresentAnswer,
@@ -988,7 +989,17 @@ export function updateCaseOperationMutations(
 		(candidate) => candidate.uuid === operation.uuid,
 	);
 	if (form === undefined || existing === undefined) return [];
-	const value = operation;
+	// A create's type formulas are no slot every caller states: one left out
+	// under the same primary type stays as held, and one stated as held
+	// under a new primary type goes, as the reducer settles it.
+	const value = { ...operation };
+	if (value.action === "create" && existing.action === "create")
+		for (const key of CREATE_TYPE_SLOTS) {
+			if (existing[key] === undefined) continue;
+			if (value.caseType === existing.caseType)
+				(value as unknown as Record<string, unknown>)[key] ??= existing[key];
+			else if (deepEqual(value[key], existing[key])) delete value[key];
+		}
 	const targetTypes =
 		value.target?.kind === "op" || value.target?.kind === "session"
 			? analyzeCaseOperationTargetOrder(
