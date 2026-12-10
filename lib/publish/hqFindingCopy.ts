@@ -160,6 +160,8 @@ export const FINDING_COPY: Readonly<
 			"This advanced menu is set up in a way Nova would change when it publishes, so Nova can't hold it yet.",
 	},
 	"after-submit": {
+		"not-yet":
+			"Where this form goes after it is sent is something Nova can't hold yet.",
 		never:
 			"This uses a destination after the form is sent, which Nova doesn't bring in.",
 	},
