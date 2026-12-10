@@ -1,4 +1,2 @@
 # `full` runs the whole smoke suite in CI's lanes; otherwise one line of `npm run test:smoke` arguments per selection. Removed before the PR heads.
 e2e/tests/app/prose-references.spec.ts
-e2e/tests/app/app-settings.spec.ts e2e/tests/app/form-search-again.spec.ts e2e/tests/app/visit-report.spec.ts e2e/tests/app/localization.spec.ts e2e/tests/app/submitted-groups.spec.ts e2e/tests/app/authed.spec.ts
-e2e/tests/multiplayer/multiplayer.spec.ts --project=multiplayer
