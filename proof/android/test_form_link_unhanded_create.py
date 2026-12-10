@@ -32,7 +32,9 @@ FORM_ENTRY = "FormEntryActivity"
 CASE = "http://commcarehq.org/case/transaction/v2"
 
 
-def _navigated(document, shape, path, evidence):
+def _navigated(document, shape, path, evidence, *, command=None):
+    """The navigation of ``path`` (or the session started from ``command``, its case list answered with its
+    first case, as a path whose list comes last is not) on the released app with ``shape`` made."""
     from proof.android import observe
     from proof.android.navigation import nav
     from proof.matrix import registry  # noqa: F401  (loads the bases before the variants, as the lane does)
@@ -54,12 +56,13 @@ def _navigated(document, shape, path, evidence):
         with project.released(None, label=f"android-unhanded-{shape}") as release:
             blobs, sent = Blobs(), []
             run = nav(release, blobs, label=f"android-unhanded-{shape}",
-                      archive=observe.release_archive(release), sent=sent, paths=[path])
+                      archive=observe.release_archive(release), sent=sent,
+                      paths=[] if command else [path], commands=[command] if command else [])
             answer = blobs.get_json(run["answer"])
     sent = [one.decode() if isinstance(one, bytes) else one for one in sent]
     evidence({"answer": answer, "sent": sent})
     assert answer["install"] == "Installed", answer
-    record = answer["navs"]["path:" + "/".join(path)]
+    record = answer["navs"][f"command:{command}" if command else "path:" + "/".join(path)]
     assert "raised" not in record, record
     steps = record["steps"]
     forms = [index for index, step in enumerate(steps) if step["screen"] == FORM_ENTRY]
@@ -77,7 +80,9 @@ def _blocks(sent):
 def test_android_opens_the_destination_of_a_follow_up_s_automatic_link_on_the_household(
     android_documents, hq, android_walk_evidence
 ):
-    steps, forms, sent = _navigated(android_documents[BASE], "follow-up", ["m0", "m0-f1"], android_walk_evidence)
+    steps, forms, sent = _navigated(
+        android_documents[BASE], "follow-up", None, android_walk_evidence, command="m0-f1"
+    )
     assert len(forms) >= 2, steps
     source, destination = steps[forms[0]], steps[forms[1]]
     household = source["session"]["selectedCase"]

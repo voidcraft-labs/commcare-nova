@@ -132,6 +132,14 @@ def _walk(shape, document, runner):
                 sent = len(served.hq.submissions)
                 reply = web.submit(form["session_id"], _answers(form, shape))
                 received = [etree.fromstring(one.instance) for one in served.hq.submissions[sent:]]
+                landed = reply.get("nextScreen")
+                # The list the worker lands on, as the client asks for it again by its selections: the answer to
+                # the submission names the screen and leaves its cases to that request.
+                listed = (
+                    _landing(web.navigate([str(one) for one in landed.get("selections") or []]))
+                    if screen_kind(landed) == "entities"
+                    else None
+                )
     created = [
         block.get("case_id")
         for one in received
@@ -145,6 +153,7 @@ def _walk(shape, document, runner):
         "status": reply.get("status"),
         "notification": reply.get("notification"),
         "landed": _landing(reply.get("nextScreen")),
+        "listed": listed,
         "received": len(received),
     }
 
@@ -158,11 +167,13 @@ def test_an_automatic_link_from_a_follow_up_with_a_save_to_case_create_lands_on_
     assert ("case_id", SESSION + "case_id") in observed["frame"], observed
     assert observed["status"] == "success" and observed["received"] == 1, observed
     assert len(observed["created"]) == 1, observed
-    # Web Apps stops at the members list: the frame's household is no member, and the new member is not chosen.
-    landed = observed["landed"]
-    assert landed is not None and landed["kind"] == "entities", observed
-    assert observed["household"] not in landed["entities"], observed
-    assert observed["created"][0] in landed["entities"], observed
+    # Web Apps stops at the members list: the frame's household is no member, and the new member is not chosen
+    # but listed among the others for the worker to choose.
+    landed, listed = observed["landed"], observed["listed"]
+    assert landed is not None and landed["kind"] == "entities" and landed["title"] == "Members", observed
+    assert listed is not None and listed["kind"] == "entities", observed
+    assert observed["created"][0] in listed["entities"], observed
+    assert observed["household"] not in listed["entities"], observed
 
 
 def test_an_automatic_link_from_a_registration_with_a_save_to_case_create_fails_after_the_form_is_sent(
@@ -174,7 +185,9 @@ def test_an_automatic_link_from_a_registration_with_a_save_to_case_create_fails_
     # HQ received the registration and its member, and the link fails on the case id its session does not hold.
     assert observed["received"] == 1 and len(observed["created"]) == 1, observed
     assert observed["status"] == "error" and observed["landed"] is None, observed
-    assert "instance(commcaresession)/session/data/case_id" in observed["notification"]["message"], observed
+    assert observed["notification"]["message"] == (
+        "Logic references instance(commcaresession)/session/data/case_id which is not a valid question or value."
+    ), observed
 
 
 def test_an_automatic_link_carrying_a_several_case_form_s_subcase_lands_on_the_destination_list(
@@ -186,5 +199,6 @@ def test_an_automatic_link_carrying_a_several_case_form_s_subcase_lands_on_the_d
     assert ("case_id", SESSION + "case_id_new_member_0") in observed["frame"], observed
     assert observed["status"] == "success" and observed["received"] == 1, observed
     assert observed["created"] == [], observed
-    landed = observed["landed"]
-    assert landed is not None and landed["kind"] == "entities", observed
+    landed, listed = observed["landed"], observed["listed"]
+    assert landed is not None and landed["kind"] == "entities" and landed["title"] == "Members", observed
+    assert listed is not None and listed["kind"] == "entities" and listed["entities"], observed
