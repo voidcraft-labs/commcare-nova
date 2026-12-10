@@ -37,6 +37,8 @@ from proof.webapps import hq as webapps_hq
 
 MOMENT = "now() > '2020-01-01T00:00:00.000Z'"
 TAB = "Since 2020"
+# What HQ stores in each slot.
+SAVED = {"filter": MOMENT, "sort": f"if({MOMENT}, name, phone)", "tab": MOMENT}
 
 
 def _sorting(config):
@@ -87,7 +89,7 @@ def test_web_apps_runs_nova_s_comparison_of_moments_in_each_list_slot(
         elif slot == "sort":
             save_list(author, project.app_id, 0, columns=columns, sort_elements=[{
                 "field": "", "type": "plain", "direction": "ascending", "blanks": "first",
-                "display": "Moment order", "sort_calculation": f"if({MOMENT}, name, phone)",
+                "display": "Moment order", "sort_calculation": SAVED["sort"],
             }])
         else:
             _save_tab(author, project.app_id, 0, [column.to_json() for column in module.case_details.long.columns])
@@ -122,7 +124,7 @@ def test_web_apps_runs_nova_s_comparison_of_moments_in_each_list_slot(
                 return text, order, shown
 
         text, order, shown = observe("source")
-        assert text == MOMENT
+        assert text == SAVED[slot]
         if slot == "filter":
             assert order == []
         elif slot == "sort":
@@ -149,7 +151,7 @@ def test_web_apps_runs_nova_s_comparison_of_moments_in_each_list_slot(
 
         text, order, shown = observe("published")
         # Nova's print: the two moments in microseconds, no longer HQ's text.
-        assert text != MOMENT and "now()" in text and "substr(" in text, text
+        assert text != SAVED[slot] and "now()" in text and "substr(" in text, text
         if slot == "filter":
             assert sorted(order) == by_name, order
         elif slot == "sort":
