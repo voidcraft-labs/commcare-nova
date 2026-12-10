@@ -11,6 +11,7 @@ import { describe, expect, it } from "vitest";
 import { placementCandidates } from "@/lib/commcare/placement";
 import {
 	holdFixture,
+	OP,
 	OWN,
 	operationHold,
 	ownCloseHold,
@@ -18,6 +19,7 @@ import {
 	queryRepeatHold,
 	read,
 	saveToCase,
+	U,
 	UPDATE,
 	update,
 	VISITS,
@@ -523,5 +525,88 @@ describe("placementChangeRefusal on a menu's held kind", () => {
 		expect(judge(doc, batch, NO_RECORDED_HOLDS).refusal).toBe(
 			PLACEMENT_CHANGE_REFUSAL,
 		);
+	});
+});
+
+describe("case-change group positions follow the questions around them", () => {
+	const GROUP = "nova_operations";
+	const SECOND = OP("upd2");
+	const rowPlace = (child: string) =>
+		saveToCase(GROUP, "selected", "rows", child);
+
+	/** The form with its case-change group held before `anchor`, and the
+	 *  update and a second one held in one selected-case row. */
+	function groupedFixture(anchor: Uuid) {
+		return holdFixture(
+			(doc, formUuid) => {
+				doc.forms[formUuid].caseChangeGroups = [
+					{
+						group: GROUP,
+						defaultPosition: "first",
+						beforeDataField: anchor,
+						beforeControlField: anchor,
+						selectedRowGroups: [
+							{ group: "rows", children: ["first", "second"] },
+						],
+					},
+				];
+			},
+			() => [
+				{ uuid: OWN, id: "patient", action: "own" } as CaseOperation,
+				update({ placement: rowPlace("first") }),
+				update({ uuid: SECOND, id: "upd2", placement: rowPlace("second") }),
+			],
+		);
+	}
+
+	/** The batch changes the held positions, and the kernel and the tab
+	 *  both admit it with nothing to justify. */
+	function expectAdmittedLayoutChange(
+		doc: BlueprintDoc,
+		formUuid: Uuid,
+		batch: readonly Mutation[],
+	) {
+		const next = prepareMutationCandidate(
+			doc,
+			admitMutationBatch(structuredClone([...batch])),
+		).nextDoc;
+		expect(next.forms[formUuid].caseChangeGroups).not.toEqual(
+			doc.forms[formUuid].caseChangeGroups,
+		);
+		expect(judge(doc, batch, NO_RECORDED_HOLDS)).toEqual({
+			refusal: null,
+			toJustify: [],
+		});
+	}
+
+	it("admits reordering the question the group sits before", () => {
+		const { doc, formUuid } = groupedFixture(U("age"));
+		expectAdmittedLayoutChange(doc, formUuid, [
+			{
+				kind: "moveField",
+				uuid: U("age"),
+				toParentUuid: formUuid,
+				after: U("flag"),
+			},
+		]);
+	});
+
+	it("admits removing the questions ahead of the group", () => {
+		const { doc, formUuid } = groupedFixture(U("name"));
+		expectAdmittedLayoutChange(doc, formUuid, [
+			{ kind: "removeField", uuid: VISITS },
+		]);
+	});
+
+	it("admits reordering the case changes of one selected-case row", () => {
+		const { doc, formUuid } = groupedFixture(U("age"));
+		expectAdmittedLayoutChange(doc, formUuid, [
+			{
+				kind: "updateForm",
+				uuid: formUuid,
+				patch: {},
+				caseOperationPatch: { operation: "move", uuid: SECOND, after: OWN },
+			},
+		]);
 	});
 });

@@ -19,6 +19,10 @@
  *   (b) a restore: the later hold is exactly what the target's latest
  *       recording wrote.
  *
+ * A form's case-change group positions are layout the reducer keeps beside
+ * the questions, not a place a case change is received at, so every change
+ * to them counts as a move.
+ *
  * Pure: the recordings a decision needs are read by
  * `placementRecords.ts::readRecordedPlacementHolds` over the keys
  * `placementChangesToJustify` names, and handed in.
