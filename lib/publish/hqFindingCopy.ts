@@ -217,8 +217,6 @@ export const FINDING_COPY: Readonly<
 	},
 	"case-preloads": {},
 	"case-property-names": {
-		never:
-			"A form here saves to a case property named like one of a case's own details, such as status or date_opened, which Nova doesn't bring in.",
 		"not-yet": "A case property name here is one Nova can't hold yet.",
 	},
 	"case-sharing": {},

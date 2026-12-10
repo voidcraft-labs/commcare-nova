@@ -50,3 +50,4 @@ lib/commcare/__tests__/encryption.test.ts
 lib/preview/engine/__tests__/engineControllerPublication.test.ts
 lib/case-store
 --project unit lib/commcare/reader/caseManagement/__tests__/advancedActions.hqShapes.test.ts lib/commcare/reader/caseManagement/__tests__/advancedModuleKind.retained.test.ts lib/commcare/reader/__tests__/searchAnswersOutsideResultsDetail.retained.test.ts lib/commcare/surface/__tests__ proof/ci/__tests__ lib/publish/__tests__/hqFindingCopy.test.ts
+--project unit lib/publish/__tests__ lib/commcare/surface/__tests__
