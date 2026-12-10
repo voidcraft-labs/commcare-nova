@@ -56,10 +56,13 @@
  *   it. HQ's build writes no case block of a several-case form, so the
  *   subcase's session value names no case, and Web Apps stops at the
  *   target's case list (`proof/formplayer/test_form_link_unhanded_create.py`);
- *   the reading refuses the link under the same entry as a Save to Case
- *   create's, as the commit gate refuses it (`FORM_LINK_SELECTION_CARDINALITY`,
- *   `FORM_LINK_NEEDS_NEW_CASE_DATUM`). The same link with no carried create
- *   reads under the empty-target entry.
+ *   the reading refuses the link under
+ *   `form-link-reading-a-several-case-form-s-subcase-no-case-is-created-under`,
+ *   as the commit gate refuses it (`FORM_LINK_SELECTION_CARDINALITY`,
+ *   `FORM_LINK_NEEDS_NEW_CASE_DATUM`). The same entry takes the app HQ's
+ *   editor makes, whose subcase the reading holds no operation for, and a
+ *   carried value or a condition that reads the subcase's session value. The
+ *   same link with no subcase reads under the empty-target entry.
  *
  * None reaches the entry. The plausible failure: a trigger that does, which
  * a reading would raise with wording about a blocker the menu does not have.
@@ -92,6 +95,8 @@ const UNHANDED =
 	"forms-and-case-writes/automatic-form-link-matching-a-created-case-hq-hands-on-to-nothing";
 const EMPTY_TARGET =
 	"forms-and-case-writes/form-links-datums-that-leave-the-target-s-case-id-empty";
+const NEVER_CREATED =
+	"forms-and-case-writes/form-link-reading-a-several-case-form-s-subcase-no-case-is-created-under";
 
 type Json = Record<string, unknown>;
 
@@ -251,8 +256,24 @@ const VISIT = testUuid("ordinary-menu-visit");
 const NOTE = testUuid("ordinary-menu-note");
 
 /** Patients' Visit (a follow-up, or a survey whose session holds no case),
- *  which makes a photo case by Save to Case, and Photos' follow-up Look. */
-function photoApp(visit: "followup" | "survey" = "followup"): BlueprintDoc {
+ *  which makes a photo case by Save to Case, and Photos' follow-up Look.
+ *  With `child`, the photo is a child of the patient Visit opened with, a
+ *  create an ordinary form could hold as HQ's subcase, kept in its Save to
+ *  Case block as a form HQ's editor made holds it. */
+function photoApp(
+	visit: "followup" | "survey" = "followup",
+	child = false,
+): BlueprintDoc {
+	return photoAppWith(visit, child, false);
+}
+
+/** `photoApp`, with Notes' follow-up Read beside where `notes`: a menu of a
+ *  third case type, no case of which Visit makes. */
+function photoAppWith(
+	visit: "followup" | "survey",
+	child: boolean,
+	notes: boolean,
+): BlueprintDoc {
 	const create: CaseOperation = {
 		uuid: testUuid("ordinary-menu-photo"),
 		id: "photo",
@@ -260,6 +281,20 @@ function photoApp(visit: "followup" | "survey" = "followup"): BlueprintDoc {
 		caseType: "photo",
 		target: { kind: "new" },
 		name: term(formField(NOTE)),
+		...(child && {
+			links: [
+				{
+					identifier: "parent",
+					targetType: "patient",
+					target: { kind: "session" },
+					relationship: "child",
+				},
+			],
+			placement: {
+				kind: "save-to-case",
+				path: ["nova_operations", "new_photo"],
+			},
+		}),
 	};
 	return buildDoc(
 		{
@@ -267,6 +302,7 @@ function photoApp(visit: "followup" | "survey" = "followup"): BlueprintDoc {
 			caseTypes: [
 				{ name: "patient", properties: [] },
 				{ name: "photo", properties: [] },
+				...(notes ? [{ name: "note", properties: [] }] : []),
 			],
 			modules: [
 				{
@@ -292,6 +328,21 @@ function photoApp(visit: "followup" | "survey" = "followup"): BlueprintDoc {
 						},
 					],
 				},
+				...(notes
+					? [
+							{
+								name: "Notes",
+								caseType: "note",
+								forms: [
+									{
+										name: "Read",
+										type: "followup" as const,
+										fields: [f({ kind: "text", id: "read" })],
+									},
+								],
+							},
+						]
+					: []),
 			],
 		},
 		(built) => {
@@ -308,25 +359,53 @@ function photoApp(visit: "followup" | "survey" = "followup"): BlueprintDoc {
 async function photoFindings(
 	linked: boolean,
 	visit: "followup" | "survey" = "followup",
+	child = false,
 ) {
-	const doc = photoApp(visit);
+	return photoLinkFindings(
+		linked ? (to) => [automaticTo(to(1), "true()")] : undefined,
+		{ visit, child },
+	);
+}
+
+/** An automatic HQ link from Visit to `target` under `xpath`. */
+function automaticTo(target: Json, xpath: string): Json {
+	return {
+		xpath,
+		form_id: target.form_id,
+		form_module_id: target.form_module_id,
+		module_unique_id: null,
+		datums: [],
+		doc_type: "FormLink",
+	};
+}
+
+/** The findings of `photoAppWith`'s export, every menu ordinary, with Visit's
+ *  HQ links made by `links` from each menu's first form's ids. */
+async function photoLinkFindings(
+	links: ((to: (menuIndex: number) => Json) => Json[]) | undefined,
+	options: {
+		readonly visit?: "followup" | "survey";
+		readonly child?: boolean;
+		readonly notes?: boolean;
+	} = {},
+) {
+	const doc = photoAppWith(
+		options.visit ?? "followup",
+		options.child ?? false,
+		options.notes ?? false,
+	);
 	const body = exportedBody(doc, {
 		modules: (modules) => {
-			expect(modules.map((one) => one.doc_type)).toEqual(["Module", "Module"]);
-			if (!linked) return modules;
+			expect(new Set(modules.map((one) => one.doc_type))).toEqual(
+				new Set(["Module"]),
+			);
+			if (links === undefined) return modules;
 			const visit = form({ modules }, 0, 0);
-			const photos = menu({ modules }, 1);
 			visit.post_form_workflow = "form";
-			visit.form_links = [
-				{
-					xpath: "true()",
-					form_id: form({ modules }, 1, 0).unique_id,
-					form_module_id: photos.unique_id,
-					module_unique_id: null,
-					datums: [],
-					doc_type: "FormLink",
-				},
-			];
+			visit.form_links = links((menuIndex) => ({
+				form_id: form({ modules }, menuIndex, 0).unique_id,
+				form_module_id: menu({ modules }, menuIndex).unique_id,
+			}));
 			return modules;
 		},
 	});
@@ -472,6 +551,112 @@ describe("an ordinary menu Nova's emission would write advanced", () => {
 		// The follow-up's session holds the case_id the target's selection
 		// reads: Web Apps lists photos and Android opens Look on the patient.
 		expect(found).toEqual([[UNHANDED, "form", 0, 0]]);
+	}, 180_000);
+
+	// A Save to Case create HQ holds as the child of the form's own case is
+	// one Nova could write as HQ's subcase, but HQ's build gives the block no
+	// session value, as it gives none to any Save to Case create
+	// (`entries.py::get_new_case_id_datums_meta`), so HQ's link hands it on to
+	// nothing as it does the unlinked create's. Read as Nova's carried
+	// create, the republish would move the block to a subcase and open Look
+	// on the new photo, which no platform does today.
+	it("refuses the same link where the create is a child of the form's own case", async () => {
+		const doc = photoApp("followup", true);
+		const visitSlots = basicCaseSlots(doc, VISIT, { carried: new Set() });
+		expect(visitSlots.creates.get(testUuid("ordinary-menu-photo"))).toEqual({
+			kind: "save-to-case",
+			held: true,
+		});
+		expect(await photoFindings(false, "followup", true)).toEqual([]);
+		const found = await photoFindings(true, "followup", true);
+		expect(found.map(([code]) => code)).not.toContain(KIND);
+		expect(found).toEqual([[UNHANDED, "form", 0, 0]]);
+	}, 180_000);
+
+	// Nova's own link that carries the same child create: its emission writes
+	// the create as HQ's subcase, which HQ's entry gives a session value, so
+	// what Nova writes reads back with no finding.
+	it("reads back Nova's own link carrying the child create with no finding", async () => {
+		const doc = photoApp("followup", true);
+		const photos = doc.moduleOrder[1];
+		const look = photos === undefined ? undefined : doc.formOrder[photos]?.[0];
+		if (photos === undefined || look === undefined)
+			throw new Error("The document holds Photos' Look.");
+		const linked = {
+			...doc,
+			forms: {
+				...doc.forms,
+				[VISIT]: {
+					...doc.forms[VISIT],
+					formLinks: [
+						{
+							uuid: testUuid("ordinary-menu-photo-link"),
+							target: { type: "form", moduleUuid: photos, formUuid: look },
+						},
+					],
+				},
+			},
+		} as BlueprintDoc;
+		const body = exportedBody(linked, {
+			modules: (modules) => {
+				expect(modules.map((one) => one.doc_type)).toEqual([
+					"Module",
+					"Module",
+				]);
+				return modules;
+			},
+		});
+		const outcome = readHqApp(
+			await inputFor(body, {
+				resolver: matchingResolver(
+					"app-1",
+					externalIdentityMap(linked, DERIVED_WIRE_IDENTITY),
+				),
+				held: heldAppOf(linked),
+			}),
+		);
+		expect(outcome.kind === "read" ? [] : placed(outcome.findings)).toEqual([]);
+	}, 180_000);
+
+	it("refuses a conditional carrying link as it refuses an unconditional one", async () => {
+		expect(
+			await photoLinkFindings((to) => [
+				automaticTo(to(1), `${session("case_id")} != ''`),
+			]),
+		).toEqual([[UNHANDED, "form", 0, 0]]);
+	}, 180_000);
+
+	// The otherwise in its link shape (`lastIsOtherwise`): the first link
+	// sends Visit back to itself, and the otherwise, the negation of its
+	// condition, carries the photo to Look.
+	it("refuses a carrying otherwise link and reads the other link on", async () => {
+		const condition = `${session("case_id")} = 'x'`;
+		expect(
+			await photoLinkFindings((to) => [
+				automaticTo(to(0), condition),
+				automaticTo(to(1), `not(${condition})`),
+			]),
+		).toEqual([[UNHANDED, "form", 0, 0]]);
+	}, 180_000);
+
+	// The links beside a carrying one are read on, so a link that leaves its
+	// destination's case empty (Read's `note` matches nothing Visit's session
+	// holds) is named in the same account.
+	it("names another link's own finding beside a carrying link", async () => {
+		expect(
+			await photoLinkFindings((to) => [automaticTo(to(2), "true()")], {
+				notes: true,
+			}),
+		).toEqual([[EMPTY_TARGET, "form", 0, 0]]);
+		expect(
+			await photoLinkFindings(
+				(to) => [automaticTo(to(1), "true()"), automaticTo(to(2), "true()")],
+				{ notes: true },
+			),
+		).toEqual([
+			[UNHANDED, "form", 0, 0],
+			[EMPTY_TARGET, "form", 0, 0],
+		]);
 	}, 180_000);
 
 	it("refuses the same link from a survey, whose session holds no case_id, under the empty-target entry", async () => {
@@ -726,6 +911,49 @@ describe("a field-written child of a several-case form an automatic link carries
 		const outcome = await severalCasesReading(true, "child", readHqApp);
 		if (outcome.kind !== "account")
 			throw new Error(`Expected findings, the reading was ${outcome.kind}.`);
-		expect(placed(outcome.findings)).toEqual([[UNHANDED, "form", 0, 0]]);
+		expect(placed(outcome.findings)).toEqual([[NEVER_CREATED, "form", 0, 0]]);
 	}, 180_000);
+});
+
+/** `hq-case-management` with Households' list choosing several households
+ *  (the case list page's `multi_select`), as
+ *  `proof/matrix/variants/forms_and_case_writes.py::_linked_subcase_of_a_several_case_follow_up`
+ *  makes it, then `change`. */
+function severalHouseholds(change: (app: Json) => void) {
+	return (app: Json) => {
+		const short = (menu(app, 0).case_details as Json).short as Json;
+		short.multi_select = true;
+		change(app);
+	};
+}
+
+// The app CommCare HQ's editor makes and the walk follows: Households'
+// second follow-up keeps its Case Management member subcase, whose session
+// value HQ's link reads (`case_id_new_member_0`) and under which HQ's build
+// creates no case, so Web Apps lands on the members list
+// (`proof/formplayer/test_form_link_unhanded_create.py`, `several`). A
+// carried value or a condition that reads the same session value reads it
+// the same way, and the commit gate refuses each
+// (`FORM_LINK_NEEDS_NEW_CASE_DATUM`), so none reads to a document.
+describe("a link of a several-case form HQ made that reads its subcase", () => {
+	it("reads the base with several households and no link with no finding at the follow-up", async () => {
+		const found = await retainedFindings(severalHouseholds(() => {}));
+		expect(found.filter(([, , m, f]) => m === 0 && f === 2)).toEqual([]);
+	}, 180_000);
+
+	it.each([
+		["an automatic link", linkedToMembers(2)],
+		["a carried value", manualLink(2, "true()", "case_id_new_member_0")],
+		["a condition", manualLink(2, `${session("case_id_new_member_0")} != ''`)],
+	] as const)(
+		"refuses %s under the entry for a subcase no case is created under",
+		async (_shape, change) => {
+			const found = await retainedFindings(severalHouseholds(change));
+			expect(found.map(([code]) => code)).not.toContain(KIND);
+			expect(found.filter(([, , m, f]) => m === 0 && f === 2)).toEqual([
+				[NEVER_CREATED, "form", 0, 2],
+			]);
+		},
+		180_000,
+	);
 });
