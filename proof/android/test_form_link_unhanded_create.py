@@ -35,6 +35,7 @@ CASE = "http://commcarehq.org/case/transaction/v2"
 def _navigated(document, shape, path, evidence):
     from proof.android import observe
     from proof.android.navigation import nav
+    from proof.matrix import registry  # noqa: F401  (loads the bases before the variants, as the lane does)
     from proof.matrix.authoring import Authoring
     from proof.matrix.variants import forms_and_case_writes as variants
     from proof.observe.record import Blobs

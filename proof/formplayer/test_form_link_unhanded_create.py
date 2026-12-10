@@ -39,6 +39,7 @@ from lxml import etree
 from proof.formplayer import apps, hq as formplayer
 from proof.formplayer.walk import USE_SELECTED_VALUES, questions, screen_kind
 from proof.hq.check import hq_check
+from proof.matrix import registry  # noqa: F401  (loads the bases before the variants, as the lane does)
 from proof.matrix.authoring import Authoring
 from proof.matrix.variants import forms_and_case_writes as variants
 from proof.observe import publish
