@@ -954,9 +954,10 @@ function restoredCaseValue(
 const CHOSEN_CASE_ALIAS = "chosen_case";
 
 /** Worker-record reads use the same tenant and held-row boundary as case reads.
- * The row answers when there is one, a property it lacks reading `''`; with no
- * row, the read is the bound derived record's value (`workerRecordWithoutRow`),
- * else `''`. */
+ * The worker's record answers when it is the only one carrying the worker's
+ * id and the worker owns it, a property it lacks reading `''`; otherwise the
+ * read is the bound derived record's value (`workerRecordWithoutRow`), else
+ * `''`, as a form reads the record. */
 function compileWorkerProperty(
 	field: string,
 	ctx: TermCompileContext,
@@ -978,6 +979,28 @@ function compileWorkerProperty(
 				builder.ref("worker_case.properties", "->>").key("hq_user_id"),
 				"=",
 				userId,
+			),
+		)
+		// As a form reads it (`PostgresCaseStore.workerRecordInSnapshot`): the
+		// worker owns the record and no other record carries the worker's id.
+		.where("worker_case.owner_id", "=", userId)
+		.where(({ not, exists, selectFrom }) =>
+			not(
+				exists(
+					selectFrom("cases as worker_twin")
+						.select("worker_twin.case_id")
+						.where("worker_twin.app_id", "=", ctx.appId)
+						.where("worker_twin.project_id", "=", ctx.projectId)
+						.where("worker_twin.case_type", "=", USERCASE_CASE_TYPE)
+						.where((builder) =>
+							builder(
+								builder.ref("worker_twin.properties", "->>").key("hq_user_id"),
+								"=",
+								userId,
+							),
+						)
+						.whereRef("worker_twin.case_id", "<>", "worker_case.case_id"),
+				),
 			),
 		)
 		.where(({ not, exists, selectFrom }) =>
