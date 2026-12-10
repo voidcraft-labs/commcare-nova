@@ -1,4 +1,4 @@
 lib/commcare/reader
-lib/deployment/reading lib/deployment/hqChanges/__tests__/cap.test.ts
+lib/deployment/reading lib/deployment/hqChanges/__tests__/cap.test.ts lib/domain/expression/__tests__/formNodes.test.ts
 lib/commcare/surface/__tests__/entryCoverage.test.ts lib/publish/__tests__/hqFindingCopy.test.ts lib/commcare/reader/search/__tests__/promptRefusals.test.ts lib/commcare/reader/caseManagement/__tests__/operationOrder.test.ts
 lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts
