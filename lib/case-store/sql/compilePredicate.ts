@@ -113,6 +113,7 @@ import {
 import { CaseSearchUnavailableError } from "../searchRequest";
 import {
 	bindOnce,
+	readOnce,
 	type SharedOperandScope,
 	sharedOperandValue,
 	sharingScope,
@@ -1201,12 +1202,17 @@ function compileOrderedComparison(
 		const day = compileExpression(right, sqlCtx);
 		const nextDay = operator === ">" || operator === "<=";
 		const midnight = sql<Date>`timezone(${zone}, ((${day})::date + ${nextDay ? 1 : 0}::integer)::timestamp)`;
-		return operator === "="
-			? eb.and([
-					eb(instant, ">=", midnight),
-					eb(instant, "<", sql<Date>`${midnight} + interval '24 hours'`),
-				])
-			: eb(instant, operator, midnight);
+		if (operator !== "=") return eb(instant, operator, midnight);
+		const sameDay = (start: AliasableExpression<unknown>) =>
+			eb.and([
+				eb(instant, ">=", start),
+				eb(instant, "<", sql<Date>`${start} + interval '24 hours'`),
+			]);
+		// Both bounds read the day; the first always runs, so a computed day
+		// is read once for the two. A term stays inline, as `in` keeps it.
+		return right.kind === "term"
+			? sameDay(midnight)
+			: (readOnce("system_day", midnight, sameDay) as Expression<SqlBool>);
 	}
 	if (operator !== "=") {
 		for (const operand of [left, right])

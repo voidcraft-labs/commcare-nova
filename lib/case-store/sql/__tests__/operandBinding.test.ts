@@ -23,15 +23,19 @@ import type { CaseType } from "@/lib/domain";
 import type { Expression } from "@/lib/domain/expression";
 import {
 	between,
+	coalesce,
 	dateAdd,
 	dateCoerce,
 	datetimeCoerce,
 	eq,
 	formatDate,
+	ifExpr,
 	isIn,
 	literal,
 	now,
 	prop,
+	switchCase,
+	switchExpr,
 	term,
 	today,
 } from "@/lib/domain/expression/builders";
@@ -374,6 +378,72 @@ describe.each(["Asia/Kolkata", "America/New_York", "UTC"])(
 					embeddings(filter, compiled(compileExpression(operand, ctx))),
 					"each formatted operand embedded",
 				).toBe(1);
+		});
+
+		it.each([
+			[
+				"if",
+				ifExpr(
+					eq(read("note"), term(literal("urgent"))),
+					read("count"),
+					term(literal(0)),
+				),
+			],
+			["coalesce", coalesce(read("count"), term(literal(0)))],
+			[
+				"switch",
+				switchExpr(
+					read("note"),
+					[switchCase(literal("urgent"), read("count"))],
+					term(literal(0)),
+				),
+			],
+		])(
+			"reads a selection by %s that can give a case's number once for every item it is compared with",
+			(_, selection) => {
+				const once = compiled(
+					compilePredicate(eq(selection, term(literal(1))), ctx),
+				);
+				const keys = (query: CompiledSql) =>
+					PROPERTIES.reduce(
+						(total, property) =>
+							total + query.sql.split(`'${property}'`).length - 1,
+						0,
+					) +
+					query.parameters.filter((parameter) =>
+						(PROPERTIES as readonly unknown[]).includes(parameter),
+					).length;
+				for (const [filter, shape] of [
+					[isIn(selection, literal(1), literal(2), literal(3)), "in"],
+					[
+						between(selection, {
+							lower: term(literal(1)),
+							upper: term(literal(3)),
+						}),
+						"between",
+					],
+				] as const)
+					expect(
+						keys(compiled(compilePredicate(filter, ctx))),
+						`${shape}: property keys named`,
+					).toBe(keys(once));
+			},
+		);
+
+		it("reads a computed day once where a system date equals it", () => {
+			const search: ExpressionCompileContext = {
+				...ctx,
+				reading: "search",
+				bindings: { ...ctx.bindings, projectTimeZone: zone },
+			};
+			const day = dateAdd(today(), "days", read("count"));
+			const filter = compiled(
+				compilePredicate(eq(term(prop("patient", "date_opened")), day), search),
+			);
+			expect(
+				embeddings(filter, compiled(compileExpression(day, search))),
+				"day embedded",
+			).toBe(1);
 		});
 
 		it("reads a time-since column's property once", () => {
