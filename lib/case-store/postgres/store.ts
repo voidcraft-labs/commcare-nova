@@ -47,12 +47,14 @@ import { isDeepStrictEqual } from "node:util";
 import Ajv2020, { type ValidateFunction } from "ajv/dist/2020";
 import addFormats from "ajv-formats";
 import {
+	type AliasedExpression,
 	type Insertable,
 	type InsertObject,
 	type Kysely,
 	type RawBuilder,
 	type Selectable,
 	type SelectQueryBuilder,
+	type SelectQueryNode,
 	sql,
 	type Transaction,
 } from "kysely";
@@ -556,6 +558,23 @@ const TOTAL_ROWS_ALIAS = "__nova_total_rows";
 /** Whether the searching worker's restore holds a search population row;
  *  moved onto the row's `heldOnDevice`. */
 const HELD_ON_DEVICE_ALIAS = "__nova_held_on_device";
+/** A page of a list's rows, as its display columns read the case: under the
+ *  case's own alias. */
+const PAGE_ROWS = "c";
+
+/**
+ * `query` as a subquery of a statement that declares the same CTEs (the
+ * restore, the searching worker's hold) itself: the read without its own
+ * `WITH`, reading the statement's CTEs by name. Declared again inside, the
+ * restore's closure would be computed twice.
+ */
+function withoutCtes(query: {
+	toOperationNode(): SelectQueryNode;
+}): RawBuilder<Record<string, unknown>> {
+	const node: SelectQueryNode = { ...query.toOperationNode(), with: undefined };
+	return sql<Record<string, unknown>>`${{ toOperationNode: () => node }}`;
+}
+
 /** A list's filtered read, and the order a completed Search's datum gives
  *  its rows, which comes ahead of any sort. */
 type CaseSelect = ReturnType<PostgresCaseStore["buildCaseSelect"]> & {
@@ -1043,7 +1062,12 @@ export class PostgresCaseStore implements CaseStore {
 		// `selectAll("c")` first so every `cases` column lands; the
 		// per-calculated-column projection chains via `select(...)`
 		// under prefixed aliases.
-		let qb = (restore?.creator ?? heldBy?.creator ?? db)
+		const creator = restore?.creator ?? heldBy?.creator ?? db;
+		// What the list shows of each row, as against what chooses and orders
+		// the rows: a page computes these only for the rows it holds
+		// (`readCasePage`).
+		const display: AliasedExpression<unknown, string>[] = [];
+		let qb = creator
 			.selectFrom("cases as c")
 			.selectAll("c")
 			.where("c.app_id", "=", args.appId)
@@ -1056,7 +1080,7 @@ export class PostgresCaseStore implements CaseStore {
 			qb = qb.where("c.status", "is distinct from", "closed");
 		}
 		if (heldBy !== undefined) {
-			qb = qb.select(heldBy.holds("c").as(HELD_ON_DEVICE_ALIAS));
+			display.push(heldBy.holds("c").as(HELD_ON_DEVICE_ALIAS));
 			if (args.searchPopulation?.onlyOutsideRestore === true) {
 				const holds = heldBy.holds("c");
 				qb = qb.where(sql<boolean>`not ${holds}`);
@@ -1109,10 +1133,10 @@ export class PostgresCaseStore implements CaseStore {
 					: "kind" in column
 						? compileRecordColumnValue(column.expression, exprCtx)
 						: compileExpression(column.expression, exprCtx);
-			qb = qb.select(expr.as(aliasFor(column.uuid)));
+			display.push(expr.as(aliasFor(column.uuid)));
 		}
 		for (const [id, key] of distances) {
-			qb = qb.select(
+			display.push(
 				compileCaseDistance(
 					compileDeviceTextExpression(key.expression, exprCtx),
 					exprCtx.bindings.viewerLocation,
@@ -1132,12 +1156,13 @@ export class PostgresCaseStore implements CaseStore {
 							"display",
 						)
 					: text;
-			qb = qb.select(shown.as(aliasFor(read.uuid)));
+			display.push(shown.as(aliasFor(read.uuid)));
 		}
 
 		if (args.predicate !== undefined) {
 			qb = qb.where(compilePredicate(args.predicate, ctx));
 		}
+		if (display.length > 0) qb = qb.select(display);
 
 		// Materialize the alias allowlist once outside the row loop so
 		// the per-row partition is O(rows × calc-cols) rather than
@@ -1154,7 +1179,7 @@ export class PostgresCaseStore implements CaseStore {
 			uuid: c.uuid,
 		}));
 
-		return { qb, ctx, exprCtx, calcAliases };
+		return { qb, ctx, exprCtx, calcAliases, creator, display };
 	}
 
 	/** Every completed search reads its authorized candidates, certifies and
@@ -1550,7 +1575,14 @@ export class PostgresCaseStore implements CaseStore {
 
 	private async readCasePage(
 		args: QueryArgs,
-		{ qb: base, exprCtx, calcAliases, datumOrder }: CaseSelect,
+		{
+			qb: base,
+			exprCtx,
+			calcAliases,
+			datumOrder,
+			creator,
+			display,
+		}: CaseSelect,
 	): Promise<CaseRowWithCalculated[]> {
 		// Each sort value is a hidden column of the filtered read, so it is
 		// computed only for the rows the list holds; the query around it
@@ -1558,7 +1590,64 @@ export class PostgresCaseStore implements CaseStore {
 		const sorted = args.sort?.length
 			? sortedBy(args.sort, exprCtx, args.caseType, datumOrder)
 			: undefined;
+		/** The order with no sort: a datum's own, or the default. */
+		const unsortedOrder = (rows: string): SortTerm[] | undefined =>
+			datumOrder !== undefined
+				? [{ expression: sql`${datumOrder}`, direction: "asc" }]
+				: args.sort === undefined
+					? // The durable default ordering fact: creation time, then
+						// the id purely as a deterministic total-order key.
+						// Authored opaque ids carry no timestamp, so heap order
+						// and id order are both wrong as an "insertion order"
+						// claim.
+						[
+							{ expression: sql.ref(`${rows}.opened_on`), direction: "asc" },
+							{ expression: sql.ref(`${rows}.case_id`), direction: "asc" },
+						]
+					: undefined;
 		const read = async (): Promise<unknown[]> => {
+			if (args.limit !== undefined || args.offset !== undefined) {
+				// A page: the rows are chosen, ordered and windowed with no
+				// display column, and the query around them computes the
+				// display columns for the page's rows alone. A calculated,
+				// related-case, count or distance column then costs what the
+				// page holds, and one that fails for a row outside the page
+				// cannot fail the page.
+				const rows = base.clearSelect().selectAll("c");
+				let page: SelectQueryBuilder<
+					Database,
+					keyof Database,
+					Record<string, unknown>
+				>;
+				let outerOrder: SortTerm[];
+				if (sorted !== undefined) {
+					page = exprCtx.db
+						.selectFrom(
+							withoutCtes(rows.select(sorted.columns).offset(sql.lit(0))).as(
+								SORTED_ROWS,
+							),
+						)
+						.selectAll(SORTED_ROWS) as unknown as typeof page;
+					for (const part of sorted.terms)
+						page = page.orderBy(part.expression, part.direction);
+					outerOrder = sorted.termsOver(PAGE_ROWS);
+				} else {
+					page = rows as unknown as typeof page;
+					for (const part of unsortedOrder("c") ?? [])
+						page = page.orderBy(part.expression, part.direction);
+					// A datum's order reads the case ID, which the page keeps.
+					outerOrder = unsortedOrder(PAGE_ROWS) ?? [];
+				}
+				if (args.limit !== undefined) page = page.limit(args.limit);
+				if (args.offset !== undefined) page = page.offset(args.offset);
+				let qb = creator
+					.selectFrom(withoutCtes(page).as(PAGE_ROWS))
+					.selectAll(PAGE_ROWS);
+				if (display.length > 0) qb = qb.select(display);
+				for (const part of outerOrder)
+					qb = qb.orderBy(part.expression, part.direction);
+				return qb.execute();
+			}
 			if (sorted !== undefined) {
 				let qb = exprCtx.db
 					.selectFrom(
@@ -1572,15 +1661,8 @@ export class PostgresCaseStore implements CaseStore {
 				return qb.execute();
 			}
 			let qb = base;
-			if (datumOrder !== undefined) qb = qb.orderBy(datumOrder);
-			else if (args.sort === undefined)
-				// The durable default ordering fact: creation time, then the
-				// id purely as a deterministic total-order key. Authored
-				// opaque ids carry no timestamp, so heap order and id order
-				// are both wrong as an "insertion order" claim.
-				qb = qb.orderBy("c.opened_on", "asc").orderBy("c.case_id", "asc");
-			if (args.limit !== undefined) qb = qb.limit(args.limit);
-			if (args.offset !== undefined) qb = qb.offset(args.offset);
+			for (const part of unsortedOrder("c") ?? [])
+				qb = qb.orderBy(part.expression, part.direction);
 			return qb.execute();
 		};
 

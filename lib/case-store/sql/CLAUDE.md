@@ -321,15 +321,28 @@ once for all of them (`compilePredicate.ts::compileSharingOperands`,
 `bindOnce.ts::SharedOperandScope`): `compileExpression` hands each arm a
 reference and records what the operand compiled to, and the predicate binds it
 around the arms only where every arm compiled it to one same SQL at the same
-row; otherwise the arms compile again without it. A term is never shared: it
-reads a column, a stored property bare where its index applies, or a value
-decided before the query runs. A list's sort key's value is a hidden select-list
-column of the fully filtered read, so it is computed once for each row the list
-holds and never for a row a join or filter removes (a held case, a case the
-restore leaves out) or for a list that holds none; the read is wrapped with
+row; otherwise the arms compile again without it. An arm that reads an operand
+only under a guard (a search bound's `case when <uncertain>`) compiles it
+outside every sharing scope, so it is never bound: a binding would compute it
+where the guard skips it. A term is never shared: it reads a column, a stored
+property bare where its index applies, or a value decided before the query
+runs. A list's sort key's value is a hidden select-list column of the fully
+filtered read, so a value that reads the row, or a stable function such as
+`today()`, is computed once for each row the list holds and never for a row a
+join or filter removes (a held case, a case the restore leaves out) or for a
+list that holds none. A value Postgres folds while it plans (literals and bound
+inputs under immutable operators) is computed then, whatever the list holds,
+so one that fails fails every read of the list. The read is wrapped with
 `OFFSET 0` and the query around it orders, windows and pages by terms that read
 those columns (`postgres/sortKeys.ts::sortedBy`). A datum's own order, where a
-completed Search gives one, is the first such column.
+completed Search gives one, is the first such column. A page of a list
+(`postgres/store.ts::readCasePage` with a limit or an offset) chooses, orders
+and windows its rows with no display column, then computes the calculated,
+related-case, count, distance and held-on-device columns in a query around
+those rows alone, ordering them again there: a display column costs only what
+the page holds, and one that fails for a row outside the page cannot fail it.
+That outer query declares the restore's CTEs; the page beneath it reads them by
+name (`withoutCtes`), so the closure is computed once.
 
 `__tests__/operandBinding.test.ts` holds every date operand, in every
 `format-date` token family, in each filter shape (compared with text and with a

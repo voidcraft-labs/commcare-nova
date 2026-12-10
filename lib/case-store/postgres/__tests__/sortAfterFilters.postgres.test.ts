@@ -4,11 +4,13 @@
 // hold, the restore and the authored filter have removed theirs. A value that
 // fails for a row the list never shows (here, a division by zero) cannot fail
 // the read, whatever order the planner joins in, and a sort key that reads no
-// row is never computed for an empty list.
+// row is never computed for an empty list. A page's display columns are
+// computed only for the rows the page holds, so one that fails for a row
+// before or after the page cannot fail it.
 
 import type { Kysely } from "kysely";
 import { beforeEach, describe, expect, it } from "vitest";
-import type { CaseType } from "@/lib/domain";
+import { asUuid, type CaseType } from "@/lib/domain";
 import {
 	arith,
 	double,
@@ -122,9 +124,17 @@ function reciprocalSort(divisor: Expression): SortKey[] {
 }
 
 const BY_SIZE = reciprocalSort(term(prop("household", "size")));
-/** Reads no row: today's day number less itself, which is zero every
- *  time it runs. `today()` is STABLE, so Postgres cannot fold the division
- *  while it plans; it fails only where it runs. */
+/** Reads no row, and fails wherever Postgres computes it: the case store
+ *  computes `double()` of a date as a cast of the date's text to a number,
+ *  which raises (the record checker refuses `double` of a date, so no saved
+ *  list holds this key; it stands here only as a value that fails once
+ *  computed). `today()` is STABLE, so Postgres cannot compute it while it
+ *  plans, only where the statement runs it. Before sort values became
+ *  columns of the filtered read, the empty list below failed with that
+ *  cast's error, so the test does tell the two shapes apart. A key Postgres
+ *  can fold while it plans (literals and bound inputs under immutable
+ *  operators) is computed then, list empty or not, which no shape of the
+ *  read can prevent. */
 const BY_NO_ROW = reciprocalSort(arith("-", double(today()), double(today())));
 
 const list = {
@@ -197,6 +207,87 @@ describe("a sort value is computed only for the rows a list holds", () => {
 		await addHousehold("zero", WORKER, "0");
 		await expect(
 			store().query({ ...list, sort: BY_SIZE, limit: 10 }),
+		).rejects.toThrow(/division by zero/);
+	});
+});
+
+describe("a page computes its display columns only for the rows it holds", () => {
+	const PER_PERSON = asUuid("6d1f3c2a-8b4e-4f7a-9c1d-2e3f4a5b6c7d");
+	/** `1 div size`: a division by zero for a household of size 0. */
+	const calculated = [
+		{
+			uuid: PER_PERSON,
+			expression: arith(
+				"div",
+				term(literal(1)),
+				term(prop("household", "size")),
+			),
+		},
+	];
+	const LARGEST_FIRST: SortKey[] = [
+		{
+			kind: "expression",
+			expression: term(prop("household", "size")),
+			comparator: "integer",
+			direction: "desc",
+			blanks: "last",
+		},
+	];
+
+	beforeEach(async () => {
+		// Opened in this order, so the default order is the same as the
+		// sort's: the empty household last.
+		await addHousehold("eights", WORKER, "8");
+		await addHousehold("quarters", WORKER, "4");
+		await addHousehold("halves", WORKER, "2");
+		await addHousehold("empty", WORKER, "0");
+		await h.pool.query(
+			`UPDATE cases SET opened_on = timestamp '2026-01-01' + (
+			   CASE case_id WHEN 'eights' THEN 1 WHEN 'quarters' THEN 2 WHEN 'halves' THEN 3 ELSE 4 END
+			 ) * interval '1 day'
+			 WHERE app_id = $1`,
+			[APP_ID],
+		);
+		await crowd();
+	});
+
+	const page = async (args: { sort?: SortKey[]; offset?: number }) =>
+		(await store().query({ ...list, ...args, calculated, limit: 2 })).map(
+			(row) => ({
+				id: row.case_id,
+				perPerson: Number(row.calculated[PER_PERSON]),
+				hidden: Object.keys(row).filter((key) => key.startsWith("__nova")),
+			}),
+		);
+
+	it.each([
+		["sorted", LARGEST_FIRST],
+		["in the default order", undefined],
+	] as const)(
+		"leaves a failing column to the rows past the page, %s",
+		async (_, sort) => {
+			await expect(page({ sort: sort && [...sort] })).resolves.toEqual([
+				{ id: "eights", perPerson: 0.125, hidden: [] },
+				{ id: "quarters", perPerson: 0.25, hidden: [] },
+			]);
+			await expect(
+				page({ sort: sort && [...sort], offset: 1 }),
+			).resolves.toEqual([
+				{ id: "quarters", perPerson: 0.25, hidden: [] },
+				{ id: "halves", perPerson: 0.5, hidden: [] },
+			]);
+		},
+	);
+
+	it("still fails a page that holds the failing row", async () => {
+		await expect(
+			store().query({
+				...list,
+				sort: LARGEST_FIRST,
+				calculated,
+				limit: 2,
+				offset: 2,
+			}),
 		).rejects.toThrow(/division by zero/);
 	});
 });
