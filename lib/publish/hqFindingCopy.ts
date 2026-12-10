@@ -152,7 +152,10 @@ export const FINDING_COPY: Readonly<
 		Partial<Record<Exclude<FindingStanding, "fix-in-hq">, string>>
 	>
 > = {
-	"advanced-forms": {},
+	"advanced-forms": {
+		"not-yet":
+			"This Advanced form is set up in a way Nova can't hold yet.",
+	},
 	"advanced-menus": {
 		"not-yet":
 			"This advanced menu is set up in a way Nova would change when it publishes, so Nova can't hold it yet.",
