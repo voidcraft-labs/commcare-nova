@@ -1709,12 +1709,23 @@ export async function runDeploymentPreflight(
 						)) ||
 					(desiredGlobal !== retainedPolicy.global &&
 						!retainedPolicy.assignmentEvidence) ||
-					JSON.stringify(indexes) !==
-						JSON.stringify(retainedPolicy.indexedDeclarations) ||
 					!owners
 				) {
 					unsupported.push(
-						`“${name}” changed its native index settings, assignments or table identity. You can review its source table in Project data.`,
+						`“${name}” changed its assignments or table identity. You can review its source table in Project data.`,
+					);
+					continue;
+				}
+				/* The recorded declarations are the index CommCare HQ's table has;
+				 * `indexes` is the one the author set in Nova. The JSON resources
+				 * cannot set an index (`lookupJson.ts`), so a table whose index
+				 * changed in Nova cannot go there as it is. */
+				if (
+					JSON.stringify(indexes) !==
+					JSON.stringify(retainedPolicy.indexedDeclarations)
+				) {
+					unsupported.push(
+						`“${name}” has a different index in Nova than the table CommCare HQ holds. You can set its index back as it was in Project data.`,
 					);
 					continue;
 				}

@@ -2863,7 +2863,10 @@ restored index schema and the ordered contents visible to each connected
 worker before publishing app content. An admitted row write records that
 restore verification is due, so retry can settle the write and obtain new
 evidence. The native distribution write omits the field list and retains the
-index declarations, description and owner links. A publish that restricts
+index declarations, description and owner links. Because these resources
+cannot set an index, a publish stops before sending anything where the
+table's index in Nova differs from the declarations recorded for it, and
+names the table. A publish that restricts
 access sends the distribution change before its row edits. A publish that
 expands access verifies the data edits before exposing the table to all
 workers. Each transition is journaled against the original table ID and

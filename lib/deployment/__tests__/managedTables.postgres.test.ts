@@ -20,6 +20,7 @@ import { decrypt } from "@/lib/commcare/encryption";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import type { BlueprintDoc } from "@/lib/domain";
 import type { LookupTableId } from "@/lib/domain/lookupIds";
+import { applyLookupAuthoringBatchInTransaction } from "@/lib/lookup/authoringBatch";
 import { readHandBackInventoryStatus } from "@/lib/lookup/generations/read";
 import { cancelInventory } from "@/lib/lookup/generations/store";
 import { readManagedTableReview } from "@/lib/lookup/managed";
@@ -29,6 +30,7 @@ import {
 	updateLookupRow,
 } from "@/lib/lookup/service";
 import type { LookupScope } from "@/lib/lookup/types";
+import { authorizeLookupWriteInTransaction } from "@/lib/lookup/writerTransaction";
 import {
 	CONNECT_TO_REFRESH_TABLE,
 	cannotReadManagedTables,
@@ -639,6 +641,64 @@ describe("Manage in Nova, and the publish after it", () => {
 		expect(destination.ledger?.rows.map((row) => row.remoteId)).toEqual(
 			hqRowsOf(indexed).map((row) => row.id),
 		);
+	});
+
+	it("stops before sending anything where the index was changed in Nova on a table that keeps CommCare HQ's index", async () => {
+		/* The table goes on through CommCare HQ's JSON resources, which cannot
+		 * set an index (`lookupJson.ts`): sending its rows would leave CommCare
+		 * HQ's table indexed as it was, not as the author set it. */
+		const indexed = { ...facilities, indexedNamesInRestore: ["code"] };
+		const { doc, copy } = await seedApp(indexed);
+		await withManagedPeer(async (peer) => {
+			serveTransferEvidence(peer, DOMAIN, indexed);
+			expect(
+				await manageLookupTableInNova(
+					ADMIN_LOOKUP,
+					copy.tableId,
+					await reviewDigestOf(copy.tableId),
+				),
+			).toMatchObject({ ok: true });
+		});
+		const loaded = await getLookupTable(EDITOR_LOOKUP, copy.tableId);
+		await h
+			.db()
+			.transaction()
+			.execute(async (tx) =>
+				applyLookupAuthoringBatchInTransaction(
+					tx,
+					await authorizeLookupWriteInTransaction(tx, EDITOR_LOOKUP, "edit"),
+					{
+						updateTables: [
+							{
+								tableId: copy.tableId,
+								expectedTableRevision: loaded.tableRevision,
+								columnOperations: [
+									{
+										kind: "update",
+										columnId: copy.columns.name,
+										indexed: true,
+									},
+								],
+							},
+						],
+					},
+				),
+			);
+		await withManagedPeer(async (peer) => {
+			serveAdoptedTable(peer, DOMAIN, indexed, false);
+			expect(refusal(await publish(doc))).toMatchObject({
+				phase: "preflight",
+				failure: {
+					code: "hq_table_content_unsupported",
+					details: [
+						"“facilities” has a different index in Nova than the table CommCare HQ holds. You can set its index back as it was in Project data.",
+					],
+				},
+			});
+			expect(
+				publishRequests(peer).filter((request) => !request.startsWith("GET ")),
+			).toEqual([]);
+		});
 	});
 
 	it("pushes the table as adopted by the person who took it over, at that moment", async () => {
