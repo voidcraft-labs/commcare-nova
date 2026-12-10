@@ -134,7 +134,8 @@ def parse_shard(value: str, variable: str):
 # worker, measured at a CI shard's density (proof/timings.json), would otherwise bound the pull request lane's
 # shard that runs it. Each package's group, module and test here stays within about 240 seconds at that density
 # (proof/README.md, "Timings and what the lane is expected to take"): proof/editors took 701 seconds whole,
-# proof/lane 470, proof/checks 375 and proof/hq 260. A module whose cost is in a parameter its tests share is split
+# proof/lane 470, proof/checks 375 and proof/hq 260; on 2026-12-10 the editors outside its earlier splits took
+# 3,387 seconds on one worker (proof slice 48517013147), 611 of them in the modules still left in its group. A module whose cost is in a parameter its tests share is split
 # by that parameter instead (``SPLIT_BY_PARAMETER``).
 SPLIT: dict[str, tuple[str, ...]] = {
     "checks/test_alignment.py": (),
@@ -157,6 +158,7 @@ SPLIT: dict[str, tuple[str, ...]] = {
         "test_web_apps_keeps_the_opening_value_without_android_companion_results",
         "test_web_apps_opens_only_the_ascii_advanced_case_write",
     ),
+    "editors/test_case_management_accented_property.py": (),
     "editors/test_datetime_external_id.py": (),
     "editors/test_first_advanced_parent_write.py": (
         "test_advanced_repeat_indexes_to_an_open_id_before_its_root_create",
@@ -180,6 +182,26 @@ SPLIT: dict[str, tuple[str, ...]] = {
     "editors/test_reused_pages.py": (),
     "editors/test_save_to_case_type_expression.py": (
         "test_editor_round_trip_keeps_the_workers_open_ended_case_type",
+    ),
+    "editors/test_save_to_case_worker_condition.py": (
+        "test_a_root_case_change_reads_the_filtered_generated_case_in_a_repeat",
+        "test_a_worker_record_save_to_case_row_under_a_reserved_key_and_the_next_user_sync",
+        "test_advanced_worker_id_keeps_its_effect_when_vellum_labels_the_target_household",
+        "test_advanced_worker_selection_keeps_the_case_name_and_owner_facets",
+        "test_android_sends_the_total_each_repeat_row_saw_when_created",
+        "test_basic_worker_record_updates_follow_form_order",
+        "test_native_close_condition_on_an_existing_worker_record",
+        "test_native_receipt_keeps_nonfinite_calculations",
+        "test_nested_repeat_worker_updates_run_in_submitted_order",
+        "test_positioned_worker_record_round_trips",
+        "test_repeated_save_to_case_and_advanced_worker_load_update_one_profile",
+        "test_repeated_worker_update_keeps_the_case_id_of_a_conditional_create",
+        "test_user_properties_can_keep_a_case_name_or_owner_mapping",
+        "test_vellum_and_native_workers_apply_one_worker_update_per_repeat_row",
+        "test_vellum_and_native_workers_keep_one_conditional_worker_record_update",
+        "test_worker_case_properties_keep_native_metadata_and_profile_identity",
+        "test_worker_profile_sync_reclaims_an_owner_written_by_a_form",
+        "test_worker_record_facet_guard_runs_beside_an_unconditional_case_write",
     ),
     "editors/test_seeding.py": (),
     "editors/test_time_case_writes.py": (),
