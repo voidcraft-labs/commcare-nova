@@ -72,7 +72,7 @@ import {
 import { withCandidate } from "../candidate";
 import type { Claim } from "../claims";
 import type { DraftApp, DraftForm, DraftModule, ReadContext } from "../context";
-import { readerDefect } from "../defects";
+import { type PLACED_GATE_REFUSALS, readerDefect } from "../defects";
 import { EXPRESSION_CLAIMS } from "../expressions/findings";
 import { isJsonObject, sameJson } from "../jsonCursor";
 import {
@@ -812,8 +812,16 @@ function detail(
  *   registration, a change that writes what the own change writes, or
  *   closes the case, before the form creates the case. Of a block ahead of
  *   Case Management's Basic registration that runs, at the block, which a
- *   device refuses (`CaseXmlParser.loadCase`); of any other such change, the
- *   not-yet entry at the form (`SAVE_TO_CASE_CLAIMS.ownCaseBeforeCreate`). On a
+ *   device refuses (`CaseXmlParser.loadCase`). A reading holds no other such
+ *   change: a block names a create of its form by the create's own case id
+ *   only where the create's block comes earlier (`saveToCase.ts::readTarget`),
+ *   so it follows the create, and a block that names Case Management's Basic
+ *   or Advanced create by its session value and never runs, or names an
+ *   Advanced create at all, is no block Nova prints, since Nova keeps a
+ *   create another change reaches out of Case Management
+ *   (`case-changed-before-create`), so it reads as a block outside Nova's
+ *   shape (`__tests__/ownCaseBeside.test.ts`). Only the gate reaches the
+ *   not-yet entry for the rest, on an order authored in Nova. On a
  *   follow-up or close form every change of the loaded case is held as
  *   written beside the own change (`placement.ts::ownCaseChangesBesideOwn`):
  *   HQ's build appends Case Management's block after every authored node
@@ -1088,23 +1096,28 @@ function settleCaseChanges(
 		if (claim === SAVE_TO_CASE_CLAIMS.deviceRefuses || !atBlock.has(uuid))
 			atBlock.set(uuid, claim);
 	};
-	// A change of a registration's new case ahead of the change that creates
-	// it, which writes what the own change writes or closes the case. Where
-	// the own change is Case Management's Basic registration, HQ's build
-	// appends its create after every authored block
-	// (`app_manager/xform.py::XForm._create_casexml`) under a fresh
-	// `uuid()`, so a block that runs reaches a case the device does not
-	// hold, and Core stops the submission (`CaseXmlParser.loadCase`). Every
-	// other such change (a block that never runs, an own change that is a
-	// Save to Case block or an Advanced open action, a change no block
-	// holds) is not yet held.
+	// A block ahead of a registration's new case that writes what the own
+	// change writes or closes the case. Where the own change is Case
+	// Management's Basic registration, HQ's build appends its create after
+	// every authored block (`app_manager/xform.py::XForm._create_casexml`)
+	// under a fresh `uuid()`, so a block that runs reaches a case the device
+	// does not hold, and Core stops the submission
+	// (`CaseXmlParser.loadCase`). A reading holds no other change ahead of
+	// the create (see above), so no other is named here.
 	const own = operations.find((one) => one.action === "own");
 	const ownPlacement =
 		own === undefined
 			? undefined
 			: (own.placement ??
 				planPlacements(doc, form.uuid).placements.get(own.uuid)?.placement);
-	const ownCaseBeforeCreate = (block: CaseOperation | undefined) => {
+	// Every other such refusal names a block another finding already stands
+	// at (a block outside Nova's shape); one that names none is the reader's
+	// own defect, kept until every finding is placed.
+	const ownCaseUnplaced: { uuid: Uuid | undefined; code: string }[] = [];
+	const ownCaseBeforeCreate = (
+		block: CaseOperation | undefined,
+		code: (typeof PLACED_GATE_REFUSALS)[number],
+	) => {
 		if (
 			block !== undefined &&
 			ownPlacement?.kind === "basic" &&
@@ -1112,7 +1125,7 @@ function settleCaseChanges(
 			block.condition?.kind !== "match-none"
 		)
 			refuseBlock(block.uuid, SAVE_TO_CASE_CLAIMS.beforeManagedCreate);
-		else atForm.add(SAVE_TO_CASE_CLAIMS.ownCaseBeforeCreate);
+		else ownCaseUnplaced.push({ uuid: named, code });
 	};
 	for (const uuid of besideOwnUnwalked)
 		refuseBlock(uuid, SAVE_TO_CASE_CLAIMS.ownCaseBesideUnwalked);
@@ -1155,10 +1168,10 @@ function settleCaseChanges(
 				break;
 			case "CASE_WRITE_DUPLICATE_PROPERTY":
 				if (reason === ("own-case" satisfies CaseWriteDuplicateReason))
-					ownCaseBeforeCreate(block);
+					ownCaseBeforeCreate(block, "CASE_WRITE_DUPLICATE_PROPERTY");
 				break;
 			case "CASE_OPERATION_CLOSES_OWN_CASE":
-				ownCaseBeforeCreate(block);
+				ownCaseBeforeCreate(block, "CASE_OPERATION_CLOSES_OWN_CASE");
 				break;
 			case "CASE_OPERATION_TARGET_INVALID":
 				if (block === undefined) break;
@@ -1218,6 +1231,15 @@ function settleCaseChanges(
 		if (!ctx.accounting.hasFindingAt(place)) {
 			ctx.accounting.finding(claim, place);
 		}
+	}
+	for (const { uuid, code } of ownCaseUnplaced) {
+		const place = uuid === undefined ? form.place : placeOf(uuid);
+		if (!refusedAtBlock(uuid) && !ctx.accounting.hasFindingAt(place))
+			ctx.accounting.defect(
+				place,
+				"mug:SaveToCase",
+				readerDefect.gateRefusalUnplaced(place, code),
+			);
 	}
 }
 

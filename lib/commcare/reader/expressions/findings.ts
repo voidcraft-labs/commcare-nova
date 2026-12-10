@@ -1561,10 +1561,6 @@ export const EXPRESSION_CLAIMS = defineClaims("expressions", {
 		"questions/itemset-filter-lifting-into-predicate",
 		"xform:select1/itemset@nodeset",
 	),
-	"itemset-filter-outside-predicate": refuse(
-		"questions/itemset-filter-outside-predicate",
-		"xform:select1/itemset@nodeset",
-	),
 	"savetocase-create-case-type-literal-case-name-owner-id-uuid-case": take(
 		"questions/savetocase-create-case-type-literal-case-name-owner-id-uuid-case",
 		"mug:SaveToCase",
@@ -1924,9 +1920,13 @@ export const SLOT_ENTRIES: Readonly<Record<RegisteredSlotName, SlotRow>> = {
 		"questions/queried-worker-choice-rows",
 		"questions/itemset-over-casedb-or-another-instance-advanced-data-source",
 	),
+	// A filter the slot cannot hold never stays in it: the reading reads it
+	// again as the question's choice query (`provisional.ts::
+	// resolveFilteredChoices`), which holds it or names its own refusal, so
+	// no entry answers a refusal here.
 	lookup_options_source: fixed(
 		C["itemset-filter-lifting-into-predicate"].entry,
-		C["itemset-filter-outside-predicate"].entry,
+		"unrecognized",
 	),
 	label: PROSE,
 	hint: PROSE,
