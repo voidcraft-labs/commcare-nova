@@ -384,14 +384,6 @@ export const DETAIL_CLAIMS = defineClaims("caseList.details", {
 		`${A}plain-tab-header-starting-index`,
 		"schema:DetailTab.starting_index",
 	),
-	// HQ's Case Detail page saves `relevant: ""` for a tab with no display
-	// condition (`details/bootstrap5/column.js`), and its build writes a
-	// condition only for a text that is not blank (`details.py`,
-	// `if tab.relevant`): the tab is shown on every case.
-	tabNoCondition: take(
-		`${A}tab-relevant-lifts-into-predicate-not`,
-		"schema:DetailTab.relevant",
-	),
 	// `isTab` is the Case Detail page's state, no field of HQ's schema, so the
 	// claim stands on the tab itself.
 	tabEditorFlag: derived(`${A}a-stored-tab-without-istab`, "schema:DetailTab"),
@@ -402,14 +394,6 @@ export const DETAIL_CLAIMS = defineClaims("caseList.details", {
 	tabChildType: take(
 		`${A}data-tab-over-child-cases-has-nodeset-nodeset-case-type-nodeset`,
 		"schema:DetailTab.nodeset_case_type",
-	),
-	// HQ's Case Detail page saves `nodeset_filter: ""` for a child-record tab
-	// with no row filter (`details/bootstrap5/column.js`), and its build filters
-	// the rows only by a text that is not blank (`details.py::_get_detail_tab_nodeset`,
-	// `if tab.nodeset_filter`): the tab lists every child of its type.
-	tabChildNoFilter: take(
-		`${A}data-tab-over-child-cases-has-nodeset-nodeset-case-type-nodeset`,
-		"schema:DetailTab.nodeset_filter",
 	),
 	tabRecordsEnabled: take(
 		`${A}data-tab-over-a-custom-nodeset-xpath`,
@@ -3206,8 +3190,7 @@ export function readCaseDetails(
 					{ json: tab, key: "relevant" },
 				);
 				tabBody.displayCondition = pendingPlaceholder("condition");
-			} else if (condition === "")
-				tab.take("relevant", D.tabNoCondition, () => undefined).value;
+			}
 			const nodes = tab.peek("nodeset"),
 				child = tab.peek("nodeset_case_type"),
 				filter = tab.peek("nodeset_filter");
@@ -3281,8 +3264,7 @@ export function readCaseDetails(
 						};
 					else if (tabBody.rowSource?.kind === "children")
 						tabBody.rowSource.condition = pendingPlaceholder("condition");
-				} else if (children && filter === "")
-					tab.take("nodeset_filter", D.tabChildNoFilter, () => undefined).value;
+				}
 				const orderFields = joined.columns
 					.flatMap((c, i) =>
 						c.long !== undefined &&
