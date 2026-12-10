@@ -1150,7 +1150,22 @@ function compileOrderedComparison(
 					),
 				);
 			}
-			const bound = compileExpression(right, expressionContextFor(ctx));
+			// Under a search bound the number and date comparisons read the
+			// value only in the `else` of `case when <uncertain>`, so a row whose
+			// stored text is uncertain never computes it. An operand shared
+			// around the arms (`compileSharingOperands`) would be computed for
+			// that row as well, so there the value compiles outside every sharing
+			// scope: no arm reads it through one, and it is not bound. No
+			// predicate reaches this with a shared operand today (an `=` takes
+			// `exact-text`, and `between` shares its left side, here a property
+			// term, which is never shared); this keeps the rule true if one does.
+			const guarded = ctx.searchBound !== undefined && mode !== "exact-text";
+			const bound = compileExpression(
+				right,
+				expressionContextFor(
+					guarded ? { ...ctx, sharedOperands: undefined } : ctx,
+				),
+			);
 			if (mode === "exact-text")
 				return eb(raw, operator, sql`(${bound})::text`);
 			if (mode === "number") {

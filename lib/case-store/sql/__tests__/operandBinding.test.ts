@@ -22,6 +22,7 @@ import type { SortKey } from "@/lib/case-store/store";
 import type { CaseType } from "@/lib/domain";
 import type { Expression } from "@/lib/domain/expression";
 import {
+	arith,
 	between,
 	coalesce,
 	dateAdd,
@@ -29,6 +30,7 @@ import {
 	datetimeCoerce,
 	eq,
 	formatDate,
+	gt,
 	ifExpr,
 	isIn,
 	literal,
@@ -40,6 +42,7 @@ import {
 	today,
 } from "@/lib/domain/expression/builders";
 import { proseText } from "@/lib/domain/prose";
+import type { SharedOperandScope } from "../bindOnce";
 import {
 	compileDeviceTextExpression,
 	compileExpression,
@@ -444,6 +447,36 @@ describe.each(["Asia/Kolkata", "America/New_York", "UTC"])(
 				embeddings(filter, compiled(compileExpression(day, search))),
 				"day embedded",
 			).toBe(1);
+		});
+
+		// A value a search bound reads only where the stored text is certain
+		// is never bound around the arms: a binding would compute it for an
+		// uncertain row too. No predicate shares such a value today, so the
+		// scope is built here as `compileSharingOperands` builds it.
+		it("leaves a value a search bound may skip out of every shared binding", () => {
+			const value = arith("+", read("count"), term(literal(1)));
+			for (const searchBound of ["certain", "possible"] as const) {
+				const scope: SharedOperandScope = {
+					parent: undefined,
+					aliases: new Map([[value, "shared_operand_guard"]]),
+					row: ["c", 0, undefined],
+					elsewhere: new Set(),
+					arm: 0,
+					reads: new Map(),
+				};
+				const filter = compiled(
+					compilePredicate(gt(read("note"), value), {
+						...ctx,
+						reading: "search",
+						searchBound,
+						sharedOperands: scope,
+					}),
+				);
+				expect(scope.reads.has(value), `${searchBound}: recorded`).toBe(false);
+				expect(filter.sql, `${searchBound}: bound`).not.toContain(
+					"shared_operand_guard",
+				);
+			}
 		});
 
 		it("reads a time-since column's property once", () => {
