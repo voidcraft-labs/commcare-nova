@@ -17,7 +17,7 @@ import {
 	sql,
 } from "kysely";
 import { afterAll, describe, expect, it } from "vitest";
-import { sortedBy } from "@/lib/case-store/postgres/sortKeys";
+import { SORTED_ROWS, sortedBy } from "@/lib/case-store/postgres/sortKeys";
 import type { SortKey } from "@/lib/case-store/store";
 import type { CaseType } from "@/lib/domain";
 import type { Expression } from "@/lib/domain/expression";
@@ -285,13 +285,17 @@ function sortKeysOver(value: Expression): readonly SortKey[] {
 
 /** A list's read ordered by `key`, as the store composes it. */
 function orderedBy(key: SortKey, ctx: ExpressionCompileContext) {
-	const sorted = sortedBy(
-		db.selectFrom("cases as c").selectAll("c"),
-		[key],
-		ctx,
-		"patient",
-	);
-	let query = sorted.query;
+	const sorted = sortedBy([key], ctx, "patient");
+	let query = db
+		.selectFrom(
+			db
+				.selectFrom("cases as c")
+				.selectAll("c")
+				.select(sorted.columns)
+				.offset(sql.lit(0))
+				.as(SORTED_ROWS),
+		)
+		.selectAll(SORTED_ROWS);
 	for (const part of sorted.terms)
 		query = query.orderBy(part.expression, part.direction);
 	return query.compile();

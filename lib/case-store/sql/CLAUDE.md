@@ -323,10 +323,13 @@ reference and records what the operand compiled to, and the predicate binds it
 around the arms only where every arm compiled it to one same SQL at the same
 row; otherwise the arms compile again without it. A term is never shared: it
 reads a column, a stored property bare where its index applies, or a value
-decided before the query runs. A list's sort key projects its value once per
-row in a lateral one-row subquery the read joins
-(`postgres/sortKeys.ts::sortedBy`), and every `ORDER BY` term of the key reads
-that projection.
+decided before the query runs. A list's sort key's value is a hidden select-list
+column of the fully filtered read, so it is computed once for each row the list
+holds and never for a row a join or filter removes (a held case, a case the
+restore leaves out) or for a list that holds none; the read is wrapped with
+`OFFSET 0` and the query around it orders, windows and pages by terms that read
+those columns (`postgres/sortKeys.ts::sortedBy`). A datum's own order, where a
+completed Search gives one, is the first such column.
 
 `__tests__/operandBinding.test.ts` holds every date operand, in every
 `format-date` token family, in each filter shape (compared with text and with a
