@@ -17,8 +17,6 @@ import {
 import { NO_ENTRIES } from "@/lib/domain/records";
 import { caseListMenuItemLabelUnit } from "../../emissionPlan";
 import type { ValidationError } from "../../validator/errors";
-import { validEntryPoints } from "../../validator/rules/app";
-import type { FirstMenuCaseOnAndroid } from "../../validator/rules/firstMenuCaseOnAndroid";
 import {
 	firstMenuSharedCaseFrames,
 	linkCarriesFirstMenuCase,
@@ -41,7 +39,6 @@ import {
 	acceptAfterSubmit,
 	linkCursorOf,
 	readAfterSubmit,
-	refuseAfterSubmitOnAndroid,
 	settleAfterSubmit,
 	storedReturns,
 } from "./afterSubmit";
@@ -66,7 +63,6 @@ import {
 import { shownBlockMedia } from "./navMedia";
 import {
 	readCaseListRegistration,
-	refuseRegisterReturnsOnAndroid,
 	settleCaseListActionConditions,
 	settleRegistrations,
 } from "./registration";
@@ -364,46 +360,13 @@ export function* settleMenusSteps(
 		for (const form of module.forms) acceptAfterSubmit(ctx, form, formOf(form));
 }
 
-/** A route can open on Web Apps even when Android reuses a case from the
- * previous selection. The target command still has to accept the case it
- * receives immediately on either platform. */
-export function firstMenuFramesNeedWebApps(doc: BlueprintDoc): boolean {
-	if (!Object.values(doc.modules).some((menu) => menu.formsInMenuAbove))
-		return false;
-	const conflicts = (candidate: BlueprintDoc) =>
-		firstMenuSharedCaseFrames(candidate).length > 0 ||
-		validEntryPoints(candidate).some(
-			(error) => error.details?.reason === "first-menu-shared-case",
-		);
-	return (
-		conflicts(doc) &&
-		!conflicts({
-			...doc,
-			appSettings: { ...doc.appSettings, runsOnlyOn: "web-apps" },
-		})
-	);
-}
-
-/** Judge the first-menu routes on the platforms the source can run.
- * The declaration is decided after Search settles and before we close the
- * account. Android retains that menu's chosen case where Web Apps starts
- * with a fresh selection. For an app Nova holds on Web Apps alone, the
- * menus' settle read each Register return, after-submit word and otherwise
- * destination as Web Apps offers it (`heldPlatform.ts`); where the
- * declaration still keeps Android, each `onAndroid` names is refused here. */
-export function settleMenuFrames(
-	ctx: ReadContext,
-	doc: BlueprintDoc,
-	webAppsOnly: boolean,
-	onAndroid: FirstMenuCaseOnAndroid,
-): void {
-	if (!webAppsOnly) {
-		refuseRegisterReturnsOnAndroid(ctx, onAndroid.registerHosts);
-		refuseAfterSubmitOnAndroid(ctx, onAndroid.afterSubmit, onAndroid.otherwise);
-	}
-	const settledDoc: BlueprintDoc = webAppsOnly
-		? { ...doc, appSettings: { ...doc.appSettings, runsOnlyOn: "web-apps" } }
-		: doc;
+/** Judge the routes through the first menu's chosen case, once the declaration
+ * is decided and before the account closes. The gate judges them one way
+ * wherever the app runs (`formsInMenuAbove.ts`): a case read as another type
+ * is held on both platforms, and a count that differs is met only by a list
+ * that chooses several cases, which no Android runs. */
+export function settleMenuFrames(ctx: ReadContext, doc: BlueprintDoc): void {
+	const settledDoc = doc;
 	const app = ctx.draft;
 	for (const module of app.modules)
 		for (const form of module.forms) {
