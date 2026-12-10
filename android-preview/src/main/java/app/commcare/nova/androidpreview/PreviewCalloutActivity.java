@@ -116,8 +116,22 @@ public final class PreviewCalloutActivity extends Activity {
     protected void onActivityResult(int code, int outcome, Intent data) {
         super.onActivityResult(code, outcome, data);
         if (code == CALLOUT && reply != null) {
-            sendResult(outcome == RESULT_OK && data != null ? null : "cancelled", data);
+            sendResult(unavailableReason(request, outcome, data), data);
         }
+    }
+
+    /**
+     * Why the reply answers nothing, or null where Nova reads it. CommCare's
+     * form entry cancels a question's callout only on RESULT_CANCELED and reads
+     * the reply for every other code (FormEntryActivity.onActivityResultSessionSafe),
+     * and a reply with no Intent is one it cannot process
+     * (IntentCallout.processResponse). A case list reads a reply only on
+     * RESULT_OK (EntitySelectActivity.processCalloutResult).
+     */
+    static String unavailableReason(JSONObject launched, int outcome, Intent data) {
+        boolean form = launched != null && "form".equals(launched.optString("kind"));
+        if (form ? outcome == RESULT_CANCELED : outcome != RESULT_OK) return "cancelled";
+        return data == null ? (form ? "unreadable" : "cancelled") : null;
     }
 
     private void sendResult(String reason, Intent data) {
