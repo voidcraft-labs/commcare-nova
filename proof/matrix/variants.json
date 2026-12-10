@@ -54051,6 +54051,11 @@
 		"holds": [
 			{
 				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/searchInputs/0/validation/rule/kind",
+				"value": "match-all"
+			},
+			{
+				"key": ["module", { "$menu": 0 }],
 				"pointer": "/caseListConfig/searchInputs/0/validation/message",
 				"value": null
 			}
@@ -54126,13 +54131,19 @@
 	{
 		"id": "hq-search/quote-guard-grouped-after-true-with-no-message",
 		"base": "hq-search",
-		"entry": "case-search/a-check-with-no-message-on-a-field-nova-s-search-guards",
-		"standing": "not-yet",
-		"place": {
-			"kind": "search",
-			"menu": 0,
-			"name": "Clients"
-		},
+		"entry": "case-search/a-required-or-validation-test-with-no-message-in-any-language",
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/searchInputs/0/validation/rule/kind",
+				"value": "match-all"
+			},
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/searchInputs/0/validation/message",
+				"value": null
+			}
+		],
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/0/search_config/properties/0/validations",
@@ -54143,6 +54154,49 @@
 					"doc_type": "Assertion"
 				}
 			]
+		}
+	},
+	{
+		"id": "hq-search/quote-guard-grouped-with-no-message",
+		"base": "hq-search",
+		"entry": "case-search/a-required-or-validation-test-with-no-message-in-any-language",
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/searchInputs/0/validation/rule/kind",
+				"value": "match-all"
+			},
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/searchInputs/0/validation/message",
+				"value": null
+			}
+		],
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties/0/validations",
+			"value": [
+				{
+					"test": "(not(count(instance('search-input:results')/input/field[@name = 'client_name']) and contains(instance('search-input:results')/input/field[@name = 'client_name'], \"'\") and contains(instance('search-input:results')/input/field[@name = 'client_name'], '\"')))",
+					"text": {},
+					"doc_type": "Assertion"
+				}
+			]
+		}
+	},
+	{
+		"id": "hq-search/leave-out-code-guarded-twice-in-the-other-order-with-no-message",
+		"base": "hq-search",
+		"entry": "case-search/a-check-with-no-message-on-a-field-nova-s-search-guards",
+		"standing": "not-yet",
+		"place": {
+			"kind": "search",
+			"menu": 3,
+			"name": "Referrals"
+		},
+		"change": {
+			"op": "named",
+			"name": "leave_out_code_guarded_twice_in_the_other_order"
 		}
 	},
 	{

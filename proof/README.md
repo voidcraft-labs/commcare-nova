@@ -4997,6 +4997,31 @@ The rules whose readers reach past HQ's build and Core:
   screens alike; Android's is
   `predicates.py::test_a_form_reads_a_group_alike_with_and_without_a_repeat_row_count`.
 
+- **`search-check-grouping`** (`search_check_grouping`): a Search field's
+  check (`search_config.properties[].validations[].test` in `app.json`, the
+  prompt's `validation@test` in a suite) read without the parentheses around
+  the whole test, and without those around a conjunct of its `and` chain that
+  hold no `or` at their top, each with the whitespace inside it. Core builds a
+  parenthesized expression as the expression it holds (`Parser.parseParens`,
+  `ASTNodeAbstractExpr.build`) and evaluates an `and` chain's conjuncts in
+  order to one Boolean however they are grouped (`XPathBoolExpr.evalRaw`);
+  Nova's reader holds Nova's own guard grouped so with no message (`(G)`,
+  `(G1) and (G2)`, and after `true()`), whose publish prints it without the
+  parentheses. It applies before `search-check-true-before-guard`, so
+  `true() and (G)` is read as `G`. A stored test the port of Core's lexer does
+  not read is left whole, among them one holding HQ's hashtags (`#user`,
+  `#session/`); Nova's reader holds no Search check that holds a hashtag, so no
+  publish drops parentheses the rule leaves. Its test writes `case-list-local`'s Search
+  field `code` with Nova's quote guard alone and beside a second clause, with
+  and without parentheses, holds HQ's builds and stored apps apart at the check
+  alone, erased by the rule, and an `or` grouped ahead of the guard kept, and
+  releases `hq-search`'s Clients search with no message as Nova spells the
+  guard, grouped, grouped after `true()`, the whole check grouped after
+  `true()`, and with a clause refusing a capital first letter without and with
+  parentheses, where Formplayer and the Web Apps client accept and refuse the
+  same answers with Core's own message and run the search alike. CommCare
+  Android has no reader of the rule, for the reason the next rule gives.
+
 - **`search-check-true-before-guard`** (`search_check_true_before_guard`): a
   Search field's check (`search_config.properties[].validations[].test` in
   `app.json`, the prompt's `validation@test` in a suite) with `true()`

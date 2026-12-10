@@ -43,7 +43,11 @@ import {
 } from "../../suite/case-search/requestOrder";
 import { normalizeSpace } from "../../suite/wire";
 import { rethrowWorkStop } from "../../workMeter";
-import { type FormSyntax, formSyntaxKey } from "../../xpath/formSyntax";
+import {
+	type FormSyntax,
+	formSyntaxKey,
+	visitSyntax,
+} from "../../xpath/formSyntax";
 import { w } from "../../xpath/wire/builders";
 import { withCandidate } from "../candidate";
 import {
@@ -1892,6 +1896,9 @@ function searchDifference(
 		) {
 			const original = guardEnding(before.test, guard.test);
 			const emitted = guardEnding(after.test, guard.test);
+			// `guardEnding` reads the clauses through every group, so Nova's guard held in
+			// parentheses (`(G)`, `(G1) and (G2)`) is whole on both sides and publishes
+			// without them, the respelling the lane's `search-check-grouping` erases.
 			const alreadyGuarded =
 				(original?.whole === true && emitted?.whole === true) ||
 				(original?.rule !== undefined &&
@@ -2086,18 +2093,20 @@ function guardEnding(
 }
 
 /**
- * Whether the stored check `stored` is one or more `true()` conjuncts, each bare or in parentheses,
- * ahead of `guard`, Nova's guard written exactly as Nova's publish prints it. Core evaluates
- * `true() and G` as `G` (commcare-core `XPathBoolExpr.evalRaw`: a true left side gives the right
- * side's value, and `QueryPrompt.isInvalidInput` casts it to a Boolean; every clause of Nova's
- * guard is a `not(...)`), and Nova's publish of a check with no message whose rule is `true()`
- * prints the guard alone (`searchPrompts.ts::buildValidation`), so the check holds as written and its
- * publish drops the leading `true()` conjuncts, the respelling the lane's spelling rule
- * `search-check-true-before-guard` erases. Only that respelling: a `true()` after the guard, the
- * guard grouped or in another order, or the whole check in one group is written otherwise.
+ * Whether the stored check `stored`, without the grouping Core reads as no difference
+ * (`withoutGrouping`), is one or more `true()` conjuncts ahead of `guard`, Nova's guard written
+ * exactly as Nova's publish prints it. Core evaluates `true() and G` as `G` (commcare-core
+ * `XPathBoolExpr.evalRaw`: a true left side gives the right side's value, and
+ * `QueryPrompt.isInvalidInput` casts it to a Boolean; every clause of Nova's guard is a
+ * `not(...)`), and Nova's publish of a check with no message whose rule is `true()` prints the
+ * guard alone (`searchPrompts.ts::buildValidation`), so the check holds as written and its publish
+ * drops the grouping and the leading `true()` conjuncts, the respellings the lane's spelling rules
+ * `search-check-grouping` and `search-check-true-before-guard` erase, in that order. Only those: a
+ * `true()` after the guard, or the guard in another order, is written otherwise.
  */
 function trueAheadOfGuard(stored: string, guard: string): boolean {
-	const read = readFormSyntax(stored);
+	const ungrouped = withoutGrouping(stored);
+	const read = readFormSyntax(ungrouped);
 	if (!read.ok || !read.node) return false;
 	const conjuncts = writtenConjuncts(read.node);
 	const rest = conjuncts.findIndex((conjunct) => {
@@ -2108,8 +2117,102 @@ function trueAheadOfGuard(stored: string, guard: string): boolean {
 	return (
 		rest > 0 &&
 		last !== undefined &&
-		stored.slice(conjuncts[rest].from, last.to) === guard
+		ungrouped.slice(conjuncts[rest].from, last.to) === guard
 	);
+}
+
+/** The characters Core's lexer skips between tokens (`Lexer.lex`). */
+const CHECK_WHITESPACE: ReadonlySet<string> = new Set([
+	" ",
+	"\n",
+	"\t",
+	"\f",
+	"\r",
+]);
+
+/**
+ * `text` with the parentheses the lane's spelling rule `search-check-grouping` leaves out of a
+ * Search field's check (`proof/rules/search_check_grouping.py::without_grouping`), the same cuts
+ * over the same groups: the parentheses around the whole check, and those around a conjunct of
+ * its `and` chain, or of a conjunct opened so, while what they hold is no `or`; each with the
+ * whitespace inside it, one space standing where a cut would join two tokens. Core builds a
+ * parenthesized expression as the expression it holds (commcare-core `Parser.parseParens`,
+ * `ASTNodeAbstractExpr.build`) and evaluates an `and` chain's conjuncts in order to one Boolean
+ * however they are grouped (`XPathBoolExpr.evalRaw`), so the check means what it meant.
+ * A text holding a character outside ASCII other than inside a string literal is left as it
+ * stands, as the rule's lexer leaves one (`proof/rules/_xpath.py::spans`, which reads a string
+ * literal's characters unread and every other character as ASCII alone).
+ */
+export function withoutGrouping(text: string): string {
+	const read = readFormSyntax(text);
+	if (!read.ok || !read.node) return text;
+	const literals: [number, number][] = [];
+	visitSyntax(read.node, (node) => {
+		if (node.kind === "string") literals.push([node.from, node.to]);
+	});
+	for (let index = 0; index < text.length; index++)
+		if (
+			text.charCodeAt(index) > 0x7f &&
+			!literals.some(([from, to]) => from <= index && index < to)
+		)
+			return text;
+	const removed: {
+		readonly from: number;
+		readonly to: number;
+		readonly value: FormSyntax;
+	}[] = [];
+	const conjuncts = (node: FormSyntax): void => {
+		if (node.kind !== "binary" || node.op !== "and") return;
+		conjunct(node.left);
+		conjunct(node.right);
+	};
+	const conjunct = (node: FormSyntax): void => {
+		let at = node;
+		while (
+			at.kind === "group" &&
+			!(at.value.kind === "binary" && at.value.op === "or")
+		) {
+			removed.push(at);
+			at = at.value;
+		}
+		conjuncts(at);
+	};
+	let top = read.node;
+	while (top.kind === "group") {
+		removed.push(top);
+		top = top.value;
+	}
+	conjuncts(top);
+	if (removed.length === 0) return text;
+	const cuts = removed
+		.flatMap(
+			(group) =>
+				[
+					[group.from, group.value.from],
+					[group.value.to, group.to],
+				] as const,
+		)
+		.sort((left, right) => left[0] - right[0]);
+	const merged: [number, number][] = [];
+	for (const [from, to] of cuts) {
+		const last = merged.at(-1);
+		if (last !== undefined && from <= last[1]) last[1] = Math.max(last[1], to);
+		else merged.push([from, to]);
+	}
+	let out = "";
+	let at = 0;
+	for (const [from, to] of merged) {
+		out += text.slice(at, from);
+		if (
+			from > 0 &&
+			to < text.length &&
+			!CHECK_WHITESPACE.has(text[from - 1] ?? "") &&
+			!CHECK_WHITESPACE.has(text[to] ?? "")
+		)
+			out += " ";
+		at = to;
+	}
+	return out + text.slice(at);
 }
 
 /** The conjuncts of an `and` chain as written: a group stays one conjunct, unlike `clauses`. */

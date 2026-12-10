@@ -943,3 +943,27 @@ def search_wrapped_text_prompt_in_web_apps_results_list(authoring, app_id):
     search_text_prompt_in_web_apps_results_list(authoring, app_id)
     ops.set_json(authoring, app_id, "/modules/0/case_details/short/columns/1/field",
                  "string(instance('search-input:results')/input/field[@name = 'village'])")
+
+
+def leave_out_code_guarded_twice_in_the_other_order(authoring, app_id):
+    """Referrals' excluded field ``omit_code`` given the filter row Nova writes for a whole number of months between
+    quote marks, so Nova's search guards its answer twice (both kinds of quote mark, a whole number), and a check with
+    no message that holds those two guards in the other order."""
+    answer = _answer("omit_code")
+    quoted = f"if(contains({answer}, '\"'), concat(\"'\", {answer}, \"'\"), concat('\"', {answer}, '\"'))"
+    row = (
+        f"if(count({answer}), if(contains({answer}, \"'\") and contains({answer}, '\"') or not(number({answer}) ="
+        f" floor(number({answer}))), 'match-none()', concat(\"date_opened = date-add('2026-01-31', 'months',"
+        f" (double(\", {quoted}, ')', '', '))')), 'match-all()')"
+    )
+    quotes = f"not(count({answer}) and contains({answer}, \"'\") and contains({answer}, '\"'))"
+    whole = f"not(count({answer}) and not(number({answer}) = floor(number({answer}))))"
+    _set_each(
+        authoring,
+        app_id,
+        ("/modules/3/search_config/default_properties/6/defaultValue", row),
+        (
+            "/modules/3/search_config/properties/3/validations",
+            [{"test": f"{whole} and {quotes}", "text": {}, "doc_type": "Assertion"}],
+        ),
+    )
