@@ -2073,8 +2073,8 @@ describe("a check CommCare HQ holds with no message in any language", () => {
 	// prints it without them: the respelling the lane's `search-check-grouping` erases, ahead of
 	// `search-check-true-before-guard`.
 	it.each([
-		["({guard})", undefined],
-		["(({guard}))", undefined],
+		["({guard})", matchAll()],
+		["(({guard}))", matchAll()],
 		["true() and ({guard})", matchAll()],
 		["(true() and {guard})", matchAll()],
 		["(true()) and (({guard}))", matchAll()],
@@ -2098,7 +2098,7 @@ describe("a check CommCare HQ holds with no message in any language", () => {
 			const validation =
 				input && "validation" in input ? input.validation : undefined;
 			expect(validation).toBeDefined();
-			if (rule !== undefined) expect(validation?.rule).toEqual(rule);
+			expect(validation?.rule).toEqual(rule);
 			expect(validation && "message" in validation).toBe(false);
 			expect(withoutGrouping(stored)).not.toBe(stored);
 			const published = third(exportedBody(doc)).validations;
