@@ -1852,17 +1852,46 @@
 		],
 		"valueClass": "target-case-id-left-empty",
 		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: broken at runtime: the target form opens with no case, and its case reads and writes fail",
+		"dispositionCell": "**REFUSED**: broken at runtime: the target form opens with no case, and its case reads and writes fail; or, where the form's session holds no value of the name the link reads, the link stops on Web Apps and on Android once the form is sent (`proof/formplayer/test_form_link_unhanded_create.py`, `proof/android/test_form_link_unhanded_create.py`)",
 		"subject": "after-submit",
 		"reasons": [
 			{
 				"kind": "broken-at-runtime",
-				"named": "the target form opens with no case, and its case reads and writes fail"
+				"named": "the target form opens with no case, and its case reads and writes fail; or, where the form's session holds no value of the name the link reads, the link stops on Web Apps and on Android once the form is sent"
 			}
 		],
 		"platforms": {
 			"kind": "none",
 			"cell": "—"
+		},
+		"emission": {
+			"cell": "—",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "forms-and-case-writes/automatic-form-link-matching-a-created-case-hq-hands-on-to-nothing",
+		"area": "forms-and-case-writes",
+		"section": "Form fields",
+		"item": "an automatic `form_links` entry (no `datums`) of an ordinary form whose destination's case Nova's link would fill with a case the form creates, where HQ's build gives that case no session value (a Save to Case create) or one no case is created under (a Case Management subcase of a form whose list chooses several cases), and the form's session holds every value the frame reads",
+		"surfaceKeys": ["schema:Form.form_links"],
+		"valueClass": "automatic-link-to-a-created-case-hq-hands-on-to-nothing",
+		"disposition": "HELD-NEW",
+		"dispositionCell": "**HELD-NEW**: HQ's link hands on none of these cases. A Save to Case create has no session value (`entries.py::EntriesHelper.get_new_case_id_datums_meta`), so the destination's case matches nothing and is written as the session's value of its own name, the case the form opened on (`workflow.py::_get_datums_matched_to_source`, `WorkflowDatumMeta.to_stack_datum`); a several-case form's subcase keeps its session value, which the link matches, while HQ's build writes no case under it (`xform.py::XForm._create_casexml`). Web Apps then stops at the destination's case list for the worker to choose (`MenuSessionFactory.rebuildSessionFromFrame`, `proof/formplayer/test_form_link_unhanded_create.py`), and Android opens the destination on the form's own case (`CommCareSession.getFirstMissingDatum`, `proof/android/test_form_link_unhanded_create.py`). Nova's link carries the case the form creates, so it cannot hold either yet. Where the session lacks a value the frame reads, the link stops on both platforms: `form-links-datums-that-leave-the-target-s-case-id-empty`",
+		"subject": "after-submit",
+		"owner": "menus",
+		"platforms": {
+			"kind": "each",
+			"cell": "DIFFERENT (the destination's case list) / DIFFERENT (the destination on the form's own case)",
+			"webApps": {
+				"reading": "different",
+				"note": "the destination's case list"
+			},
+			"android": {
+				"reading": "different",
+				"note": "the destination on the form's own case"
+			}
 		},
 		"emission": {
 			"cell": "—",

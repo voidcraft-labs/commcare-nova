@@ -27,16 +27,19 @@
  *   session value carries with that value and reads with no finding; an
  *   extension subcase reads under its own entries; a Save to Case create,
  *   which HQ's ordinary form gives no session value
- *   (`entries.py::get_new_case_id_datums_meta`), does not read: both the
- *   form's actions and the block's case ID stand `unrecognized`. HQ's link
- *   matches no source to the target's selection
+ *   (`entries.py::get_new_case_id_datums_meta`), is one HQ's link hands on
+ *   to nothing: it matches no source to the target's selection
  *   (`workflow.py::_get_datums_matched_to_source`) and writes it as the
- *   session's value of the same name (`WorkflowDatumMeta.to_stack_datum`),
- *   which Core never prompts for: it raises where that value is absent and
- *   opens the target on whatever it holds, blank or the source's own case
- *   (`proof/native/core/FormLinkRuntimeTest.java::absentSourceRaisesAndEmptySourceNeverPromptsForTargetCase`).
- *   Read as HQ builds it, the link carries no create and the menu stays
- *   ordinary, so the shape cannot reach the entry either way;
+ *   session's value of the same name (`WorkflowDatumMeta.to_stack_datum`).
+ *   Walked on the released app, Web Apps then stops at the target's case
+ *   list and Android opens the target on the form's own case
+ *   (`proof/formplayer/test_form_link_unhanded_create.py`,
+ *   `proof/android/test_form_link_unhanded_create.py`); where the form's
+ *   session holds no such value, both stop once the form is sent. Neither
+ *   opens the target on the created case, so the reading refuses the link
+ *   under `automatic-form-link-matching-a-created-case-hq-hands-on-to-nothing`,
+ *   or under the empty-target entry where the value is absent, before any
+ *   stage plans the menu, which stays ordinary;
  * - a create a link's manual value or condition reads by its session value
  *   (`case_id_new_<type>_<n>`, `forms.py::session_var_for_action`): the
  *   registration's own case and a registration's or a follow-up's subcase
@@ -50,11 +53,13 @@
  *   trigger, but a several-case form needs a list that chooses several
  *   cases, which blocks the advanced kind (`advancedKindBlockers`,
  *   `several-cases`), so Nova's emission writes the menu ordinary as HQ holds
- *   it. The reading holds that link with no finding while the commit gate
- *   refuses it (`FORM_LINK_SELECTION_CARDINALITY`,
- *   `FORM_LINK_NEEDS_NEW_CASE_DATUM`): an open disagreement of the reader
- *   and the gate, not this entry's, held below as a known failing contract.
- *   The same link with no carried create reads under the empty-target entry.
+ *   it. HQ's build writes no case block of a several-case form, so the
+ *   subcase's session value names no case, and Web Apps stops at the
+ *   target's case list (`proof/formplayer/test_form_link_unhanded_create.py`);
+ *   the reading refuses the link under the same entry as a Save to Case
+ *   create's, as the commit gate refuses it (`FORM_LINK_SELECTION_CARDINALITY`,
+ *   `FORM_LINK_NEEDS_NEW_CASE_DATUM`). The same link with no carried create
+ *   reads under the empty-target entry.
  *
  * None reaches the entry. The plausible failure: a trigger that does, which
  * a reading would raise with wording about a blocker the menu does not have.
@@ -83,6 +88,10 @@ import { readHqApp } from "./heldReading";
 
 const KIND =
 	"menus-and-case-lists/advanced-module-nova-would-write-as-a-basic-one";
+const UNHANDED =
+	"forms-and-case-writes/automatic-form-link-matching-a-created-case-hq-hands-on-to-nothing";
+const EMPTY_TARGET =
+	"forms-and-case-writes/form-links-datums-that-leave-the-target-s-case-id-empty";
 
 type Json = Record<string, unknown>;
 
@@ -241,9 +250,9 @@ function twoAddressesOnTheDetail(app: Json) {
 const VISIT = testUuid("ordinary-menu-visit");
 const NOTE = testUuid("ordinary-menu-note");
 
-/** Patients' follow-up Visit, which makes a photo case by Save to Case, and
- *  Photos' follow-up Look. */
-function photoApp(): BlueprintDoc {
+/** Patients' Visit (a follow-up, or a survey whose session holds no case),
+ *  which makes a photo case by Save to Case, and Photos' follow-up Look. */
+function photoApp(visit: "followup" | "survey" = "followup"): BlueprintDoc {
 	const create: CaseOperation = {
 		uuid: testUuid("ordinary-menu-photo"),
 		id: "photo",
@@ -267,7 +276,7 @@ function photoApp(): BlueprintDoc {
 						{
 							uuid: VISIT,
 							name: "Visit",
-							type: "followup",
+							type: visit,
 							fields: [f({ kind: "text", id: "note", uuid: NOTE })],
 						},
 					],
@@ -296,8 +305,11 @@ function photoApp(): BlueprintDoc {
 
 /** The findings of `photoApp`'s export, both menus ordinary, with Visit sent
  *  on to Look by an automatic link where `linked`. */
-async function photoFindings(linked: boolean) {
-	const doc = photoApp();
+async function photoFindings(
+	linked: boolean,
+	visit: "followup" | "survey" = "followup",
+) {
+	const doc = photoApp(visit);
 	const body = exportedBody(doc, {
 		modules: (modules) => {
 			expect(modules.map((one) => one.doc_type)).toEqual(["Module", "Module"]);
@@ -453,13 +465,20 @@ describe("an ordinary menu Nova's emission would write advanced", () => {
 		180_000,
 	);
 
-	it("reads a Save to Case create an automatic link carries as unrecognized, never under the entry", async () => {
+	it("refuses an automatic link HQ's build hands a Save to Case create on to nothing, never under the entry", async () => {
 		expect(await photoFindings(false)).toEqual([]);
 		const found = await photoFindings(true);
 		expect(found.map(([code]) => code)).not.toContain(KIND);
-		expect(found).toEqual([
-			["unrecognized", "form", 0, 0],
-			["unrecognized", "question", 0, 0],
+		// The follow-up's session holds the case_id the target's selection
+		// reads: Web Apps lists photos and Android opens Look on the patient.
+		expect(found).toEqual([[UNHANDED, "form", 0, 0]]);
+	}, 180_000);
+
+	it("refuses the same link from a survey, whose session holds no case_id, under the empty-target entry", async () => {
+		expect(await photoFindings(false, "survey")).toEqual([]);
+		// Both platforms stop on the link once the survey is sent.
+		expect(await photoFindings(true, "survey")).toEqual([
+			[EMPTY_TARGET, "form", 0, 0],
 		]);
 	}, 180_000);
 });
@@ -525,13 +544,17 @@ describe("a create a link's own reading carries on an ordinary menu", () => {
 
 const SEVERAL_VISIT = testUuid("ordinary-menu-several-visit");
 const CHILD_NAME = testUuid("ordinary-menu-child-name");
+const SEVERAL_MEMBERS = testUuid("ordinary-menu-several-members");
+const SEVERAL_LOOK = testUuid("ordinary-menu-several-look");
 
 /** Households, whose list chooses several households, with Visit making a
- *  member child of the chosen household named by a question, and Members'
- *  follow-up Look. */
-/** The several-case Visit, with its field-written child (`child`) or with
- *  no case change at all (`none`). */
-function severalCasesApp(changes: "child" | "none" = "child"): BlueprintDoc {
+ *  member child of the chosen household named by a question (`child`) or
+ *  no case change at all (`none`), and Members' follow-up Look; with
+ *  `linked`, Visit is sent on to Look by an automatic link Nova authors. */
+function severalCasesApp(
+	changes: "child" | "none" = "child",
+	linked = false,
+): BlueprintDoc {
 	const child: CaseOperation = {
 		uuid: testUuid("ordinary-menu-member"),
 		id: "member",
@@ -573,10 +596,12 @@ function severalCasesApp(changes: "child" | "none" = "child"): BlueprintDoc {
 					],
 				},
 				{
+					uuid: SEVERAL_MEMBERS,
 					name: "Members",
 					caseType: "member",
 					forms: [
 						{
+							uuid: SEVERAL_LOOK,
 							name: "Look",
 							type: "followup",
 							fields: [f({ kind: "text", id: "seen" })],
@@ -589,6 +614,18 @@ function severalCasesApp(changes: "child" | "none" = "child"): BlueprintDoc {
 			built.forms[SEVERAL_VISIT] = {
 				...built.forms[SEVERAL_VISIT],
 				caseOperations: changes === "child" ? [child] : [],
+				...(linked && {
+					formLinks: [
+						{
+							uuid: testUuid("ordinary-menu-several-link"),
+							target: {
+								type: "form",
+								moduleUuid: SEVERAL_MEMBERS,
+								formUuid: SEVERAL_LOOK,
+							},
+						},
+					],
+				}),
 			} as never;
 		},
 	);
@@ -643,27 +680,15 @@ describe("a field-written child of a several-case form an automatic link carries
 	it("names a carried create on a menu the several-case blocker keeps ordinary, never the entry", async () => {
 		const unlinked = await severalCasesReading(false, "child", readHqApp);
 		expect(unlinked.kind).toBe("read");
-		// The kinds are read from the reading's document, which the commit
-		// gate refuses (the known failing contract below), so this reading is
-		// not held to the gate.
-		const outcome = await severalCasesReading(true);
-		if (outcome.kind !== "read")
-			throw new Error(
-				`Expected a reading, the reading was ${outcome.kind}: ${JSON.stringify(
-					outcome.kind === "account" ? placed(outcome.findings) : outcome,
-				)}`,
-			);
-		const doc = outcome.draft.doc;
+		// The same link authored in Nova: the inSource subcase gives no basic
+		// session value, so it is a trigger; a several-case list blocks the
+		// advanced kind, so Nova's emission writes the menu ordinary, as HQ
+		// holds it, and the module kinds never differ.
+		const doc = severalCasesApp("child", true);
 		const households = doc.moduleOrder[0];
-		const visit =
-			households === undefined ? undefined : doc.formOrder[households]?.[0];
-		if (households === undefined || visit === undefined)
-			throw new Error("The reading holds Households' Visit.");
-		// The inSource subcase gives no basic session value, so it is a
-		// trigger; a several-case list blocks the advanced kind, so Nova's
-		// emission writes the menu ordinary, as HQ holds it, and the module
-		// kinds never differ.
-		expect(carriedCreates(doc, visit).size).toBe(1);
+		if (households === undefined)
+			throw new Error("The document holds Households.");
+		expect(carriedCreates(doc, SEVERAL_VISIT).size).toBe(1);
 		expect(
 			advancedKindTriggers(doc, households).map((one) => one.kind),
 		).toEqual(["carried-create"]);
@@ -676,8 +701,7 @@ describe("a field-written child of a several-case form an automatic link carries
 	// The same link with no case change in Visit: the target's selection
 	// matches nothing the several-case form gives, and the reading names the
 	// form under the entry for a link that leaves the target's case empty, so
-	// the commit gate's selection refusal on the link is placed. Only the
-	// carried subcase reads without a finding.
+	// the commit gate's selection refusal on the link is placed.
 	it("places the same link with no carried create under the empty-target entry", async () => {
 		const outcome = await severalCasesReading(true, "none", readHqApp);
 		if (outcome.kind !== "account")
@@ -692,14 +716,16 @@ describe("a field-written child of a several-case form an automatic link carries
 		]);
 	}, 180_000);
 
-	// KNOWN FAILING CONTRACT. The reader never returns, without a finding, a
-	// document the commit gate refuses (`heldReading.ts`). Here it does: it
-	// holds the link as carrying the subcase HQ's build gives a session value
-	// (`entries.py::get_new_case_id_datums_meta`), while the gate refuses the
-	// link (`FORM_LINK_SELECTION_CARDINALITY`, `FORM_LINK_NEEDS_NEW_CASE_DATUM`).
-	// Which of the two is right waits on a native walk of the link; when the
-	// reader and the gate agree this test fails, and `it.fails` comes off.
-	it.fails("holds a carried subcase of a several-case form to the commit gate", async () => {
-		await severalCasesReading(true, "child", readHqApp);
+	// HQ's link matches the target's selection to the subcase's session value,
+	// under which HQ's build writes no case (`xform.py::XForm._create_casexml`
+	// skips the case blocks of a several-case form), so Web Apps stops at the
+	// members list (`proof/formplayer/test_form_link_unhanded_create.py`).
+	// The reading refuses the link as the commit gate does, so the reading
+	// held to the gate is an account, never a document the gate refuses.
+	it("refuses a carried subcase of a several-case form, as the commit gate does", async () => {
+		const outcome = await severalCasesReading(true, "child", readHqApp);
+		if (outcome.kind !== "account")
+			throw new Error(`Expected findings, the reading was ${outcome.kind}.`);
+		expect(placed(outcome.findings)).toEqual([[UNHANDED, "form", 0, 0]]);
 	}, 180_000);
 });

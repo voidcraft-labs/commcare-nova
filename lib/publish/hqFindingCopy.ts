@@ -642,6 +642,8 @@ export const FIX_IN_HQ_ENTRY_SENTENCES: Readonly<Record<string, string>> = {
 };
 
 const NOT_YET_ENTRY_SENTENCES: Readonly<Record<string, string>> = {
+	"forms-and-case-writes/automatic-form-link-matching-a-created-case-hq-hands-on-to-nothing":
+		"After this form is sent, it goes on to a form that opens a case of the kind this form creates. CommCare HQ's link doesn't hand the new case on, so Web Apps asks the worker to choose a case and Android opens that form on the case this form opened with. Nova can't hold this yet. In CommCare HQ, you can link to the destination's menu instead, so workers choose the case there.",
 	"expressions-and-data/session-data-fingerprintquery":
 		"This reads how many results an Android companion lookup returned in a place or a spelling Nova can't hold yet: a case list, a later selection, a display condition, an opening value in a form that keeps one named fingerprintquery, or a path written other than session/data/fingerprintquery with a position or filter only at its end. Written that way in a form or its links, the read comes in to Nova.",
 	"application-and-settings/translations-generated-key-anything-else":

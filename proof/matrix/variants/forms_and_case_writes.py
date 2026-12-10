@@ -1567,3 +1567,18 @@ def _linked_subcase_of_a_several_case_follow_up(authoring, app_id):
     subcase its session value (``get_new_case_id_datums_meta``), which the link matches by type."""
     ops.set_json(authoring, app_id, "/modules/0/case_details/short/multi_select", True)
     _linked_to_the_members_follow_up(authoring, app_id, menu=0, form=2)
+
+
+def linked_member_from_a_follow_up(authoring, app_id):
+    """hq-case-management's first "Households" follow-up creates a ``member`` by Save to Case and links
+    automatically to the "Members" follow-up: HQ's link hands the member on to nothing and reads the household the
+    form opened on in its place, so Web Apps lists the members and Android opens the follow-up on the household
+    (``proof/formplayer/test_form_link_unhanded_create.py``, ``proof/android/test_form_link_unhanded_create.py``)."""
+    _linked_save_to_case_member_from_a_follow_up(authoring, app_id)
+
+
+def linked_member_from_a_registration(authoring, app_id):
+    """hq-case-management's household registration creates a ``member`` by Save to Case in place of its Case
+    Management member and links automatically to the "Members" follow-up: HQ's link reads a ``case_id`` the
+    registration's session does not hold, and both platforms stop on it once the form is sent."""
+    _linked_save_to_case_member_from_a_registration(authoring, app_id)

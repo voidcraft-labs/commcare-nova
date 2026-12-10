@@ -27,6 +27,11 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import {
+	advancedKindTriggers,
+	carriedCreates,
+} from "@/lib/domain/advancedEntryDatums";
+import { basicCaseSlots } from "@/lib/domain/basicCaseSlots";
+import {
 	type FormLinkDatumName,
 	formLinkSelectionName,
 } from "@/lib/domain/expression/types";
@@ -246,6 +251,10 @@ const AFTER_SUBMIT = {
 		refuse,
 		"form-links-datums-that-leave-the-target-s-case-id-empty",
 		"form_links",
+	),
+	createNotHandedOn: refuse(
+		`${F}/automatic-form-link-matching-a-created-case-hq-hands-on-to-nothing`,
+		"schema:Form.form_links",
 	),
 } as const;
 
@@ -1191,6 +1200,21 @@ function readOtherwiseAndLinks(
 			...(otherwise === undefined ? {} : { otherwise }),
 		});
 	});
+	const unhanded = createHandedOnToNothing(ctx, form);
+	if (unhanded === undefined) return;
+	// Nova's link would carry the case, and every stage that plans the form
+	// would plan it so: the links are refused before any does.
+	ctx.accounting.finding(
+		unhanded === "names-another"
+			? AFTER_SUBMIT.createNotHandedOn
+			: AFTER_SUBMIT.datumsIncomplete[cls],
+		form.place,
+	);
+	reading.whole = false;
+	ctx.writeDraft(() => {
+		delete (form.form as { formLinks?: unknown }).formLinks;
+		delete (form.form as { otherwise?: unknown }).otherwise;
+	});
 }
 
 /** Each read link's own cursor, by the link's uuid: a later stage that
@@ -1438,6 +1462,83 @@ export function settleAfterSubmit(ctx: ReadContext, form: DraftForm): void {
 			delete target.formLinks;
 			delete target.otherwise;
 		});
+	}
+}
+
+/**
+ * Where HQ's build sends a case an automatic link of an ordinary form would
+ * carry in Nova, where HQ hands that case on to nothing: undefined where no
+ * link carries such a case.
+ *
+ * Nova's link carries a case the form creates into a destination that
+ * chooses one of its type (`advancedEntryDatums.ts::carriedCreates`), and a
+ * create an ordinary form gives no session value makes Nova write the menu
+ * advanced to hand it on (`advancedKindTriggers`, `carried-create`). On a
+ * form HQ holds ordinary, HQ's link hands no such case on: a Save to Case
+ * create has no session value (`entries.py::EntriesHelper.get_new_case_id_datums_meta`
+ * lists an ordinary form's `open_case` and its subcases outside a repeat),
+ * so the destination's case matches nothing and is written as the session's
+ * value of its own name (`workflow.py::_get_datums_matched_to_source`,
+ * `WorkflowDatumMeta.to_stack_datum`); a several-case form's subcase has
+ * one, which the link matches, but HQ's build writes no case under it
+ * (`xform.py::XForm._create_casexml`). `names-another` where every value the
+ * frame reads is one the form's session holds (Web Apps then stops at the
+ * destination's case list, and Android opens the destination on that value:
+ * `proof/formplayer/test_form_link_unhanded_create.py`,
+ * `proof/android/test_form_link_unhanded_create.py`), `absent` where one is
+ * not, which both stop on once the form is sent.
+ */
+function createHandedOnToNothing(
+	ctx: ReadContext,
+	form: DraftForm,
+): "names-another" | "absent" | undefined {
+	if (form.docType !== "Form") return undefined;
+	const doc = provisionalDocument(ctx);
+	if (doc.forms[form.uuid]?.formLinks === undefined) return undefined;
+	const moduleUuid = doc.moduleOrder.find((uuid) =>
+		(doc.formOrder[uuid] ?? []).includes(form.uuid),
+	);
+	if (moduleUuid === undefined) return undefined;
+	try {
+		const triggers = advancedKindTriggers(doc, moduleUuid).filter(
+			(one) => one.kind === "carried-create" && one.formUuid === form.uuid,
+		);
+		if (triggers.length === 0) return undefined;
+		const slots = basicCaseSlots(doc, form.uuid, {
+			carried: new Set(carriedCreates(doc, form.uuid).keys()),
+		});
+		const inSource = new Set(
+			slots.subcases
+				.filter((one) => one.inSource)
+				.map((one) => one.operationUuid),
+		);
+		// The several-case form's subcase keeps the session value HQ gives it.
+		const links = new Set(
+			triggers.flatMap((one) =>
+				one.kind === "carried-create" && !inSource.has(one.operationUuid)
+					? [one.linkUuid]
+					: [],
+			),
+		);
+		if (links.size === 0) return "names-another";
+		// The frame HQ builds for each such link, every menu read as the
+		// ordinary one HQ holds.
+		const basic = formLinkProjectionContext(doc, { moduleKinds: "basic" });
+		const held = new Set(
+			entryFrameDatums(doc, basic, moduleUuid, form.uuid).map((one) => one.id),
+		);
+		const projected = projectAfterSubmit(doc, basic, form.uuid);
+		return (projected?.links ?? []).some(
+			(link) =>
+				links.has(link.uuid) &&
+				link.unmatched.some((datum) => !held.has(datum.id)),
+		)
+			? "absent"
+			: "names-another";
+	} catch (error) {
+		rethrowWorkStop(error);
+		// A form the projection cannot read is the expansion's to report.
+		return undefined;
 	}
 }
 

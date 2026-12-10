@@ -199,6 +199,17 @@ worker is saved it makes them a new, empty record, while what the form saved
 stays on the old one. You can remove the `case_type` update from the question
 in CommCare HQ and bring the app in again.
 
+A form can go on, after it is sent, to a form that opens a case of the kind it
+creates, with no case named on the link. In Nova such a link hands the new case
+on. CommCare HQ's link hands on no case a Save to Case question creates, nor one
+Case Management creates in a form whose case list chooses several cases. It
+reads the case this form opened with instead: Web Apps then asks the worker to
+choose a case, and Android opens the next form on the case this form opened
+with. Nova can't hold this yet. Where the form opened with no case, such as a
+registration or a survey, the link stops on both once the form is sent, and the
+review lists it as something to change in CommCare HQ. Either way, you can link
+to the next form's menu in CommCare HQ, so workers choose the case there.
+
 Two more things are listed with where they sit, since Nova would save or find
 something different from what CommCare HQ does today:
 
