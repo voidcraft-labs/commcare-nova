@@ -1,4 +1,8 @@
+import AdmZip from "adm-zip";
 import { describe, expect, it } from "vitest";
+import { TEST_RUNTIME_TARGET } from "@/lib/commcare/__tests__/runtimeTargetFixture";
+import { compileCcz } from "@/lib/commcare/compiler";
+import { expandDoc } from "@/lib/commcare/expander";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
@@ -99,5 +103,32 @@ describe("forms-read-search smoke seed's listing menu", () => {
 			menuWithInheritedCaseSettings(doc, moduleUuid)?.caseType,
 		);
 		expect(read.doc).not.toBe(doc);
+	});
+
+	it("compiles, the added menu's entry running its Search over the Patients menu's case type", () => {
+		const verdict = mutationCommitVerdict(
+			buildFormsReadSearchBlueprint(APP_ID),
+			formsReadSearchListingEdit(),
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+		const doc = verdict.nextDoc;
+		const suite = new AdmZip(
+			compileCcz(expandDoc(doc), doc.appName, doc, {
+				runtimeTarget: TEST_RUNTIME_TARGET,
+			}),
+		).readAsText("suite.xml");
+		// Visit's entry from each menu runs that menu's Search, both over
+		// patients.
+		const entries = suite.split("<entry>").slice(1);
+		for (const command of ["m0-f0", "m1-f0"]) {
+			const entry = entries.find((text) =>
+				text.includes(`<command id="${command}">`),
+			);
+			expect(entry).toContain('storage-instance="results:inline"');
+			expect(entry).toContain(
+				`<data key="case_type" ref="&apos;${FORMS_READ_SEARCH_SEED.caseType}&apos;"/>`,
+			);
+		}
 	});
 });
