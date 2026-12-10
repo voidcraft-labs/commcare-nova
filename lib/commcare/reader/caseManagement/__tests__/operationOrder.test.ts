@@ -342,8 +342,9 @@ describe("a change of a case's type another change of the form may read as its e
 // scope sort (`operationOrder.ts`, `formHoldsCaseEffectLayout`). Beside a
 // child case Case Management opens in each row of a repeat, a root block at
 // any place in the form, or in the operations group, still reads into an
-// order the form's case blocks keep: no probed source reaches the
-// no-order row (`questions/a-keyed-savetocase-create-in-no-order-nova-holds-beside-the-form-s-other-changes`).
+// order the form's case blocks keep: no probed source ends in an order the
+// gate refuses (`CASE_OPERATION_EXECUTION_ORDER`), which `settleCaseChanges`
+// would raise as a reader defect.
 describe("a root block beside a repeat's Case Management child case", () => {
 	const visit = {
 		name: "Visit",
@@ -461,12 +462,10 @@ describe("a root block beside a repeat's Case Management child case", () => {
 // group, holds a case effect layout over every one of its changes
 // (`caseEffectLayout`), and the gate orders the changes by that layout, never
 // by multiplicity scope: each reads whole, into a document the gate admits,
-// and none reaches the no-order row.
+// and none ends in an order the gate refuses.
 describe("a root block beside a repeat's Case Management child case and a keyed create", () => {
 	const VISIT_FORM = testUuid("keyed-visit-form");
 	const NOTES = testUuid("keyed-visit-notes");
-	const NO_ORDER =
-		"questions/a-keyed-savetocase-create-in-no-order-nova-holds-beside-the-form-s-other-changes";
 	const keyedVisit: CaseOperation = {
 		uuid: testUuid("keyed-visit-create"),
 		id: "visit",
@@ -597,7 +596,6 @@ describe("a root block beside a repeat's Case Management child case and a keyed 
 				};
 			});
 			expect(reading.outcome.defects).toEqual([]);
-			expect(reading.findings.map((one) => one.code)).not.toContain(NO_ORDER);
 			if (reading.doc === undefined)
 				throw new Error(JSON.stringify(reading.findings));
 			const form = Object.values(reading.doc.forms)[0];
@@ -635,8 +633,8 @@ describe("a root block beside a repeat's Case Management child case and a keyed 
 // that move only where the moved order prints the source more closely. Each
 // source here is Nova's print of a document in that moved order, whose
 // guards and types an earlier root change of the named case could alter:
-// each reads whole into scope order, so none reaches the no-order row
-// (`questions/a-keyed-savetocase-create-in-no-order-nova-holds-beside-the-form-s-other-changes`).
+// each reads whole into scope order, so none ends in an order the gate
+// refuses.
 describe("a repeat's block naming a root change ahead of a later root change of its case", () => {
 	const MADE = testUuid("moved-made") as Uuid;
 	const note = term(formField(NOTE));

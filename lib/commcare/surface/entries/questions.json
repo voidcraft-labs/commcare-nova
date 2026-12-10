@@ -3658,33 +3658,6 @@
 		"gates": []
 	},
 	{
-		"id": "questions/a-keyed-savetocase-create-in-no-order-nova-holds-beside-the-form-s-other-changes",
-		"area": "questions",
-		"section": "Question types",
-		"item": "a form whose case changes, authored in Nova, stand in an order that runs a change of an earlier scope (the form root, or a repeat earlier in the form) after a change of a later one, which the form's case blocks cannot keep",
-		"surfaceKeys": ["mug:SaveToCase"],
-		"valueClass": "keyed-create-in-no-order-nova-holds",
-		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: an authored order whose changes cross back to an earlier scope. A form's case blocks stand in the form's scopes, root first and each repeat's in its rows, so no submission keeps that order, and the gate refuses it (`lib/doc/caseOperationOrder.ts::caseOperationWireOrderViolations`, `CASE_OPERATION_EXECUTION_ORDER` from `validator/rules/caseOperations.ts::validateCaseOperations`). A reading orders its changes by scope (`reader/caseManagement/operationOrder.ts::inWireScopeOrder`), so no app CommCare HQ holds reaches this row: only the validator does, on an order authored in Nova. A keyed create (`nova-case-v1:`) after a change of a case it may name stands in an order the form's case blocks keep, and is held under the rows that hold its blocks (`questions/savetocase-inside-a-repeat`).",
-		"subject": "form-case-management",
-		"owner": "forms-and-case-management",
-		"platforms": {
-			"kind": "each",
-			"cell": "RUNS / RUNS",
-			"webApps": {
-				"reading": "runs"
-			},
-			"android": {
-				"reading": "runs"
-			}
-		},
-		"emission": {
-			"cell": "omit",
-			"markers": ["omit"]
-		},
-		"gates": []
-	},
-	{
 		"id": "questions/a-savetocase-change-a-device-and-hq-s-server-apply-in-opposite-orders",
 		"area": "questions",
 		"section": "Question types",
