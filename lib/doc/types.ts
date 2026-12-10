@@ -84,6 +84,7 @@ import {
 	tileCellSchema,
 	translationEntrySchema,
 	translationUnitIdSchema,
+	type Uuid,
 	uniqueFormLinkDatumNames,
 	userPropertySchema,
 	userTypeSchema,
@@ -313,10 +314,25 @@ function caseOperationPatchSchemaFor(
 			error: "A case-operation write patch must change at least one slot.",
 		});
 	const linkSchema = arms.create.shape.links.unwrap().element;
-	const linkPatchSchema = linkSchema
-		.omit({ identifier: true })
-		.partial()
-		.strict()
+	const linkPatchSchema = z
+		.strictObject({
+			targetType: linkSchema.shape.targetType.optional(),
+			/** `null` is the authored unlink, never a clear of the slot. */
+			target: linkSchema.shape.target.optional(),
+			relationship: linkSchema.shape.relationship.optional(),
+			/** `null` stops a question choosing the relationship. */
+			relationshipQuestion: linkSchema.shape.relationshipQuestion
+				.unwrap()
+				.nullable()
+				.optional(),
+			/** `true` keeps or sets the saved-ID flag and `null` drops it. Left
+			 *  out, a target change keeps it only where it still describes the
+			 *  link (`linkKeepsSavedTargetId`). */
+			keepTargetId: linkSchema.shape.keepTargetId
+				.unwrap()
+				.nullable()
+				.optional(),
+		})
 		.refine((patch) => Object.keys(patch).length > 0, {
 			error: "A case-operation link patch must change at least one slot.",
 		});
@@ -1890,6 +1906,9 @@ function createMutationSchema({
 				comparator: calculatedSortSchema.shape.comparator.nullable(),
 				blanks: calculatedSortSchema.shape.blanks.nullable(),
 				label: calculatedSortSchema.shape.label.nullable(),
+				/** Left out, clearing the name keeps it as the inactive name and
+				 *  setting one drops that. A value or `null` says which it is. */
+				inactiveLabel: calculatedSortSchema.shape.inactiveLabel.nullable(),
 				savedLabelTexts: calculatedSortSchema.shape.savedLabelTexts.nullable(),
 			}),
 		}),
@@ -2093,8 +2112,18 @@ export type Mutation = z.infer<typeof mutationSchema>;
 
 // ─── MutationResult ────────────────────────────────────────────────────
 //
-// Reducers are deterministic state transitions and return no side-channel
-// metadata. `applyMany(mutations)` retains one `undefined` entry per input so
-// existing batched call sites can preserve positional accounting without
-// inventing a second result protocol.
-export type MutationResult = undefined;
+// Reducers are deterministic state transitions. A mutation they apply
+// returns `undefined`. A mutation whose result the stored shape cannot hold
+// (a case-change patch that leaves the change without a slot its action
+// needs, a question patch the question's kind cannot hold) changes nothing
+// and returns its refusal; the commit gate refuses the whole batch on it
+// (`prepareMutationCandidate`), so a batch never commits with one of its
+// edits left out. Replaying an accepted log never meets one.
+export type MutationRefusal =
+	| {
+			readonly refused: "case-operation-incomplete";
+			readonly formUuid: Uuid;
+			readonly operationUuid: Uuid;
+	  }
+	| { readonly refused: "field-patch-invalid"; readonly fieldUuid: Uuid };
+export type MutationResult = undefined | MutationRefusal;

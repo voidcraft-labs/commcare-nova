@@ -729,6 +729,27 @@ export const caseOperationLinkSchema = z.strictObject({
 });
 export type CaseOperationLink = z.infer<typeof caseOperationLinkSchema>;
 
+/**
+ * Whether a link's saved-ID flag (`keepTargetId`) still describes it after
+ * its target changes from `previous` to `next`: a target an expression
+ * names, the same session case or worker record, or the same earlier case
+ * change. Any other target is a new index the flag never described. The
+ * reducer, the link retargeting intent and the edit rebase all ask this.
+ */
+export function linkKeepsSavedTargetId(
+	previous: CaseTarget | null | undefined,
+	next: CaseTarget | null | undefined,
+): boolean {
+	if (next?.kind === "expression") return true;
+	if (next?.kind === "session" || next?.kind === "worker-record")
+		return previous?.kind === next.kind;
+	return (
+		next?.kind === "op" &&
+		previous?.kind === "op" &&
+		previous.opUuid === next.opUuid
+	);
+}
+
 /** A direct index saves the ID and type label independently. */
 export function linksCaseIdWithoutTypeAssertion(
 	link: CaseOperationLink,

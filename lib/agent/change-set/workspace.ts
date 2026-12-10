@@ -909,7 +909,9 @@ export class ChangeSetMutationWorkspace implements ToolWorkspace {
 						? "TARGET_INVALID"
 						: prepared.renamePlanIssue !== undefined
 							? "RENAME_PLAN_INVALID"
-							: undefined;
+							: prepared.refusedMutation !== undefined
+								? "REDUCER_FAILURE"
+								: undefined;
 		if (admissionCode !== undefined) {
 			const verdict = evaluatePreparedMutationCandidate(
 				prepared,

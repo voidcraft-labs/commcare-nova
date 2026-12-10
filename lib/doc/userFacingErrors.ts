@@ -1108,6 +1108,10 @@ const USER_MESSAGE_BY_CODE: Record<
 		"That change refers to something that has moved, changed type, or disappeared. Reload the app and try again.",
 	MUTATION_CASE_PROPERTY_RENAME_INVALID: () =>
 		"That field-name change conflicts with another case-property change in the same save. Reload the app and make one unambiguous change.",
+	MUTATION_CASE_OPERATION_INCOMPLETE: () =>
+		"That edit would leave a case change without something its action needs, so nothing was saved. Open the case change, check its action and target, and make the edit again.",
+	MUTATION_FIELD_PATCH_INVALID: () =>
+		"That edit gives a question a value its kind can't hold, so nothing was saved. Open the question, check the value you changed, and make the edit again.",
 	MUTATION_WIRE_CANONICALITY_INVALID: () =>
 		"That change was not represented exactly enough to save safely. Retry it so Nova can preserve every value as authored.",
 	CASE_PROPERTY_OPTION_VALUE_INVALID: (e) =>

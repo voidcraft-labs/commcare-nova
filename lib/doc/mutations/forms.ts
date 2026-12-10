@@ -1,13 +1,15 @@
 import type { Draft } from "immer";
+import { caseOperationArmHolds } from "@/lib/doc/caseOperationArms";
 import { caseWriteIdOf, caseWriteKeyId } from "@/lib/doc/caseWriteKeys";
 import { spliceAfter, spliceEntryAfter } from "@/lib/doc/mutations/sequence";
-import type { BlueprintDoc, Mutation } from "@/lib/doc/types";
+import type { BlueprintDoc, Mutation, MutationResult } from "@/lib/doc/types";
 import {
 	CASE_FACET_OF_ONLY_IF_CHANGED,
 	caseChangeGroupsAfterOperationMove,
 	caseOperationSchema,
 	caseWriteValueField,
 	type Form,
+	linkKeepsSavedTargetId,
 	type Uuid,
 } from "@/lib/domain";
 import { routeContainsForm } from "@/lib/domain/listedForms";
@@ -106,7 +108,7 @@ export function applyFormMutation(
 				| "setFormOtherwise";
 		}
 	>,
-): void {
+): MutationResult {
 	switch (mut.kind) {
 		// ── After-submit links ─────────────────────────────────────────
 		// `formLinks` IS the sequence (array position), so add and move are
@@ -394,14 +396,23 @@ export function applyFormMutation(
 								patch[flag] !== true
 							)
 								delete prospective[flag];
+						// A slot the destination action has no place for (a create's
+						// type calculation on an update, a link or a guard's type
+						// calculation on a close) goes with the action that held it.
+						for (const key of Object.keys(prospective))
+							if (!caseOperationArmHolds(semantic.targetAction, key))
+								delete prospective[key];
+						// What is left can still lack a slot the action needs (a
+						// create with no name). Nothing changes, and the refusal
+						// stops the batch at the gate rather than committing the
+						// rest of it without this edit.
 						const parsed = caseOperationSchema.safeParse(prospective);
-						if (!parsed.success) {
-							console.warn(
-								`updateForm: skipped an invalid ${semantic.targetAction} case-operation patch for ${semantic.uuid}.`,
-								{ patch: semantic.patch, issues: parsed.error.issues },
-							);
-							return;
-						}
+						if (!parsed.success)
+							return {
+								refused: "case-operation-incomplete",
+								formUuid: mut.uuid,
+								operationUuid: semantic.uuid,
+							};
 						operations[index] = parsed.data;
 						form.caseOperations = operations;
 						return;
@@ -529,27 +540,28 @@ export function applyFormMutation(
 							(candidate) => candidate.identifier === semantic.identifier,
 						);
 						if (link === undefined) return;
-						/* Every link-patch slot is required, including `target`.
+						/* The type, target and relationship are required slots, and
 						 * `target: null` is the authored unlink intent, not the
 						 * persistence representation of clearing an optional slot.
 						 * Assign these keys directly so a granular unlink remains a
 						 * complete CaseOperationLink and composes with concurrent edits
-						 * to its type or relationship. */
-						const previousOpUuid =
-							link.target?.kind === "op" ? link.target.opUuid : undefined;
-						const previousKind = link.target?.kind;
-						for (const [key, value] of Object.entries(semantic.patch)) {
+						 * to its type or relationship. The relationship question and
+						 * the saved-ID flag are optional: `null` drops them. */
+						const previous = link.target === null ? null : { ...link.target };
+						const { keepTargetId, relationshipQuestion, ...slots } =
+							semantic.patch;
+						for (const [key, value] of Object.entries(slots)) {
 							if (value !== undefined) {
 								(link as unknown as Record<string, unknown>)[key] = value;
 							}
 						}
-						if (
-							link.target?.kind !== "expression" &&
-							!(
-								link.target?.kind === "session" && previousKind === "session"
-							) &&
-							(link.target?.kind !== "op" ||
-								link.target.opUuid !== previousOpUuid)
+						if (relationshipQuestion === null) delete link.relationshipQuestion;
+						else if (relationshipQuestion !== undefined)
+							link.relationshipQuestion = relationshipQuestion;
+						if (keepTargetId === true) link.keepTargetId = true;
+						else if (
+							keepTargetId === null ||
+							!linkKeepsSavedTargetId(previous, link.target)
 						)
 							delete link.keepTargetId;
 						form.caseOperations = operations;

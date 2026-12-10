@@ -3,12 +3,29 @@ import { sequenceMovesTo } from "@/lib/doc/mutations/sequence";
 import type { Mutation } from "@/lib/doc/types";
 import type { CalculatedSort, Uuid } from "@/lib/domain";
 
-/** Preserve independent edits to the order, worker name and formula. */
+/** The inactive name the reducer leaves when a patch changes only `label`. */
+function inactiveLabelAfter(
+	old: CalculatedSort,
+	label: string | null | undefined,
+): string | undefined {
+	if (label === undefined) return old.inactiveLabel;
+	if (label === null) return old.label ?? old.inactiveLabel;
+	return undefined;
+}
+
+/**
+ * Preserve independent edits to the order, worker name and formula.
+ *
+ * `exact` says `after` is the whole stored rule, as a document diff holds
+ * it: its saved translations and its inactive name are written as they
+ * stand. An editor's `after` leaves both to the reducer, which keeps a
+ * cleared name as the inactive one.
+ */
 export function calculatedSortMutations(
 	moduleUuid: Uuid,
 	before: readonly CalculatedSort[],
 	after: readonly CalculatedSort[],
-	replaceSavedLabelTexts = false,
+	exact = false,
 ): Mutation[] {
 	const kept = new Set(after.map((rule) => rule.uuid));
 	const previous = new Map(before.map((rule) => [rule.uuid, rule]));
@@ -37,7 +54,14 @@ export function calculatedSortMutations(
 				}),
 				...(old.blanks !== rule.blanks && { blanks: rule.blanks ?? null }),
 				...(old.label !== rule.label && { label: rule.label ?? null }),
-				...(replaceSavedLabelTexts &&
+				...(exact &&
+					inactiveLabelAfter(
+						old,
+						old.label !== rule.label ? (rule.label ?? null) : undefined,
+					) !== rule.inactiveLabel && {
+						inactiveLabel: rule.inactiveLabel ?? null,
+					}),
+				...(exact &&
 					!deepEqual(old.savedLabelTexts, rule.savedLabelTexts) && {
 						savedLabelTexts: rule.savedLabelTexts ?? null,
 					}),
