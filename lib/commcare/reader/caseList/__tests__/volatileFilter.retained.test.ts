@@ -6,7 +6,7 @@
  * it (the 2026-12-08 ruling on volatile functions): both workers test each
  * case with a fresh draw as the list loads (`XPathRandomFunc.evalBody`; the
  * walks `proof/formplayer/test_case_list_aggregates.py::test_web_apps_draws_a_random_filter_for_each_case_on_each_load`
- * and `proof/android/test_case_lists.py::test_android_draws_a_random_filter_for_each_case_on_each_load`),
+ * and `proof/android/test_case_lists.py::test_android_draws_a_random_filter_for_each_case`),
  * so the reading holds the call under the held filter entry and no finding
  * stands. The plausible failure: the filter refused as a value outside
  * Nova's predicate (`detail-filter-value-outside-predicate`, `call:random`),

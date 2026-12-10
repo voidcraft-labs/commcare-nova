@@ -229,12 +229,14 @@ def test_android_applies_case_list_positions_before_its_display_order(android_do
     assert set(held["branch"]) == {"Asha", *held["second"]}, held
 
 
-def test_android_draws_a_random_filter_for_each_case_on_each_load(android_documents, hq, android_evidence):
-    """A list filter of ``random() > 0.5`` keeps the cases whose own draw passes: Core tests each case of the
-    nodeset with the filter as its predicate, and ``XPathRandomFunc`` draws a fresh value each time it is
-    evaluated (``rootExpressionTypeIsCacheable`` is false). Each install loads the list again and draws again. One
-    draw for the whole list would keep all four cases or none, which eight loads all do with chance (2/16)^8; eight
-    loads that keep the same cases have chance below 16^-7."""
+def test_android_draws_a_random_filter_for_each_case(android_documents, hq, android_evidence):
+    """A list filter of ``random() > 0.5`` keeps the cases whose own draw passes: Android loads the list
+    (``EntitySelectActivity.loadEntities``, on each ``refreshView``) by expanding the nodeset with the filter as its
+    predicate (``EntityLoaderHelper.kt::loadEntities``, ``expandReferenceList``), so Core tests each case, and
+    ``XPathRandomFunc`` draws a fresh value each time it is evaluated (``rootExpressionTypeIsCacheable`` is false).
+    One draw for the whole list keeps all four cases or none. The reader seeds Core's random source from the
+    session it starts (``Peer.java::seed``), so every install of this walk draws the same values, and the cases
+    the list keeps are the same on every run."""
     from proof.android import observe
     from proof.formplayer import hq as formplayer_hq
     from proof.rules.conftest import published
@@ -245,19 +247,14 @@ def test_android_draws_a_random_filter_for_each_case_on_each_load(android_docume
     def change(source):
         source["modules"][0]["case_details"]["short"]["filter"] = "random() > 0.5"
 
-    loads = []
     with (
         published(document, None) as app,
         formplayer_hq.serve(app.unit, document, app.app_id, database=_restored(document), change=change) as served,
     ):
-        archive = observe.release_archive(served)
-        for load in range(8):
-            listed = _list(served, archive, f"random-filter-{load}", "m0-f0", [])
-            loads.append(sorted(text for row in listed["rows"] for text in _texts(row)[:1]))
-    android_evidence("loads", loads)
-    assert all(set(kept) <= every for kept in loads), loads
-    assert any(0 < len(kept) < len(every) for kept in loads), loads
-    assert len({tuple(kept) for kept in loads}) > 1, loads
+        listed = _list(served, observe.release_archive(served), "random-filter", "m0-f0", [])
+    kept = sorted(text for row in listed["rows"] for text in _texts(row)[:1])
+    android_evidence("kept", kept)
+    assert set(kept) <= every and 0 < len(kept) < len(every), kept
 
 
 @pytest.mark.parametrize(("fix", "names"), [
