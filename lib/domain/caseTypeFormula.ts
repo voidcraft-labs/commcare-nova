@@ -106,19 +106,22 @@ function resolveCaseOperationTypes(
 /**
  * The types a block's own writes may reach where the block itself may leave
  * its case under more than one: a type change under a condition or one a
- * calculation chooses, and a create whose own type a calculation
- * (`typeExpression`) chooses. `undefined` for any other block, and where the
- * types are not known or are one. A create whose own type a condition
- * (`typeChoice`) chooses is not among them: the gate refuses its writes
- * that its two types hold unlike (`validator/rules/caseOperations.ts::
- * validateCreateTypeChoice`, entry `savetocase-case-type-given-as-an-xpath`).
+ * calculation chooses, and a create whose own type a condition
+ * (`typeChoice`) or a calculation (`typeExpression`) chooses. `undefined`
+ * for any other block, and where the types are not known or are one. A
+ * condition-chosen create's two types may declare a property it writes only
+ * as text beside a number (`validator/rules/caseOperations.ts::
+ * validateCreateTypeChoice`).
  */
 export function severalTypesOfBlockWrites(
 	operation: CaseOperation,
 	startingType: string | ReadonlySet<string> | undefined,
 ): ReadonlySet<string> | undefined {
 	const choosesOwnType =
-		operation.action === "create" && operation.typeExpression !== undefined;
+		operation.action === "create" &&
+		(operation.typeExpression !== undefined ||
+			(operation.typeChoice !== undefined &&
+				!operation.typeChoice.reapplyPrimaryAtEnd));
 	if (!choosesOwnType) {
 		if (operation.retypeCondition?.kind === "match-none") return undefined;
 		const conditional =

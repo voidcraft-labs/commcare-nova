@@ -1146,7 +1146,7 @@ A change that holds one removes its line.
   writes unlike (text beside a number); a change the gate holds by `writesFitCaseTypes`'
   `possibleTypes` beyond the met types (after a conditional or calculated type change, or a
   menu's several types); a text write in the block of a conditional or calculated type change
-  itself, or of a create whose own type a calculation chooses, to a property a type it may give
+  itself, or of a create whose own type a calculation or a condition chooses, to a property a type it may give
   declares a number (`lib/domain/caseTypeFormula.ts::severalTypesOfBlockWrites` and
   `textHeldBesideNumber`, which the write's own slot and the field-kind rule both read), named only
   where the write stands by that hold (`lib/domain/expression/textHeldBesideNumber.ts`). A re-read of

@@ -203,7 +203,7 @@ function anotherTypeNote(
 }
 
 /** The sentence under a change whose own type change, or whose create's
- *  calculated type, may leave its case under a type that keeps a property it
+ *  chosen type, may leave its case under a type that keeps a property it
  *  writes as a number, where the change saves text there
  *  (`expression/textHeldBesideNumber.ts`). */
 function textBesideNumberNote(

@@ -2551,11 +2551,16 @@ function validateCreateTypeChoice(
 						write.value.term.kind === "capture-link"
 					),
 			)
-		: writesFitCaseTypes(
+		: // Text beside a number on the two types is held as a type change's
+			// own text is (`caseTypeFormula.ts::severalTypesOfBlockWrites`); a
+			// property one of them declares nowhere stays refused.
+			writesFitCaseTypes(
 				ctx,
 				operation,
 				new Set([operation.caseType, choice.otherwise]),
 				ordinarySystemLabel ? choice.otherwise : undefined,
+				true,
+				true,
 			);
 	// The reference itself consumes the allocated ID, independent of the
 	// type that supplies the downstream write's property schema.
@@ -2802,7 +2807,9 @@ export function changesHeldAcrossUnlikeDeclarations(
  * text on a case whose type declares the property a number, which reads
  * `007` as seven and `blue` as no number, as a retype's retained text does.
  * Preview keeps that text as written; an answer it can prove is a number
- * saves as that number.
+ * saves as that number. With `everyTypeDeclares` too, a type that declares
+ * the property nowhere does not fit, as a create whose type a condition
+ * chooses asks (`validateCreateTypeChoice`).
  */
 function writesFitCaseTypes(
 	ctx: OperationRuleContext,
@@ -2810,6 +2817,7 @@ function writesFitCaseTypes(
 	caseTypes: ReadonlySet<string>,
 	ordinarySystemLabel?: string,
 	possibleTypes = false,
+	everyTypeDeclares = false,
 ): boolean {
 	return (operation.writes ?? []).every((write) => {
 		if (
@@ -2832,8 +2840,10 @@ function writesFitCaseTypes(
 					]);
 		};
 		const signatures = new Set(Array.from(caseTypes, signature));
-		// A type that declares the property nowhere takes the write's own.
-		if (possibleTypes && signatures.size > 1) signatures.delete(undefined);
+		// A type that declares the property nowhere takes the write's own,
+		// unless every type must declare it.
+		if (possibleTypes && !everyTypeDeclares && signatures.size > 1)
+			signatures.delete(undefined);
 		if (signatures.has(undefined)) return false;
 		if (signatures.size === 1) return true;
 		if (!possibleTypes) return false;

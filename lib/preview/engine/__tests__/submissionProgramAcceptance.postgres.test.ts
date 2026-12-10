@@ -6877,30 +6877,44 @@ describe("engine → builder → executor acceptance", () => {
 		},
 	);
 
-	// A text write of a create whose own type a calculation chooses, to a
-	// property the type it makes declares a number: held as written as the
-	// same block's type change holds it (`caseTypeFormula.ts::
+	// A text write of a create whose own type a calculation or a condition
+	// chooses, to a property the type it makes declares a number: held as
+	// written as the same block's type change holds it (`caseTypeFormula.ts::
 	// severalTypesOfBlockWrites`). Preview keeps the text, whether a text
 	// question gives it or a calculation.
 	it.each([
-		{ value: "answer", answer: "007", saved: "007" },
-		{ value: "answer", answer: "blue", saved: "blue" },
-		{ value: "literal", answer: "x", saved: "blue" },
-		{ value: "joined", answer: "007", saved: "007!" },
+		{ chooser: "calculated", value: "answer", answer: "007", saved: "007" },
+		{ chooser: "calculated", value: "answer", answer: "blue", saved: "blue" },
+		{ chooser: "calculated", value: "literal", answer: "x", saved: "blue" },
+		{ chooser: "calculated", value: "joined", answer: "007", saved: "007!" },
+		{ chooser: "conditional", value: "answer", answer: "007", saved: "007" },
+		{ chooser: "conditional", value: "answer", answer: "blue", saved: "blue" },
+		{ chooser: "conditional", value: "literal", answer: "x", saved: "blue" },
+		{ chooser: "conditional", value: "joined", answer: "007", saved: "007!" },
 	] as const)(
-		"saves a $value text ($saved) as written in a create whose calculated type declares the property a number",
-		async ({ value, answer, saved }) => {
+		"saves a $value text ($saved) as written in a create whose $chooser type declares the property a number",
+		async ({ chooser, value, answer, saved }) => {
 			const built = acceptanceDoc(({ note, extra }) => [
 				{
 					uuid: OP_ROOT,
 					id: "made_outreach",
 					action: "create",
-					caseType: "",
-					typeExpression: ifExpr(
-						eq(formField(extra), literal("change type")),
-						term(literal("outreach")),
-						term(literal("patient")),
-					),
+					...(chooser === "calculated"
+						? {
+								caseType: "",
+								typeExpression: ifExpr(
+									eq(formField(extra), literal("change type")),
+									term(literal("outreach")),
+									term(literal("patient")),
+								),
+							}
+						: {
+								caseType: "outreach",
+								typeChoice: {
+									condition: eq(formField(extra), literal("change type")),
+									otherwise: "patient",
+								},
+							}),
 					target: { kind: "new" },
 					name: term(literal("Created with a chosen type")),
 					writes: [

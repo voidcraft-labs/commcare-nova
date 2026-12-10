@@ -489,7 +489,8 @@ If a create brought in from CommCare HQ joins pieces of fixed text to name a cas
 type, Nova shows the resulting type and keeps the calculation when you publish.
 An imported create can choose between two named types using a condition,
 when both types accept the same saved values and the create has no case
-connections. A survey can bring in both case types when its form names them,
+connections. A property one type keeps as text and the other as a number
+counts too: text the create saves there stays as written. A survey can bring in both case types when its form names them,
 even if neither has a case list. Preview creates the case with the type selected by
 the condition. Choosing a different case type replaces an imported calculation.
 If the imported form sets the primary type again in the same submission,
@@ -710,7 +711,7 @@ it is, and only an answer that is a number saves as a number.
 
 The same holds for a change that may leave its own case as one of several
 types: a type change under a condition, a type change a calculation chooses,
-or a create whose case type a calculation chooses. Text it saves to a property
+or a create whose case type a calculation or a condition chooses. Text it saves to a property
 one of those types keeps as a number stays as written on the worker’s device
 and in CommCare HQ, and Preview saves it the same way. The change’s settings
 explain this under **Which case type it may meet**.

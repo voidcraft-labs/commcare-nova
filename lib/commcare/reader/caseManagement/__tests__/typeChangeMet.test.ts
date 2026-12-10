@@ -771,11 +771,11 @@ describe("a change of a case that may hold several types, beyond the met types",
 		expect(unlike(doc)).toEqual([]);
 	});
 
-	// A create whose own type a calculation chooses, writing text to a
-	// property one type it may make declares a number beside one that holds
-	// it as text: the same-block hold of 2026-12-10 holds it, as a device and
-	// HQ's server save a create's text whatever type it makes (Core's
-	// `CaseXmlParser.createCase` then `updateCase`, HQ's
+	// A create whose own type a calculation or a condition chooses, writing
+	// text to a property one type it may make declares a number beside one
+	// that holds it as text: the same-block hold of 2026-12-10 holds it, as a
+	// device and HQ's server save a create's text whatever type it makes
+	// (Core's `CaseXmlParser.createCase` then `updateCase`, HQ's
 	// `_apply_create_action` then `_apply_update_action`).
 	const calculating = {
 		uuid: CREATE,
@@ -791,8 +791,16 @@ describe("a change of a case that may hold several types, beyond the met types",
 		),
 		writes: [{ property: "outcome", value: answer }],
 	} as CaseOperation;
+	const choosing = {
+		...chosenCreate,
+		writes: [{ property: "outcome", value: answer }],
+	} as CaseOperation;
+	const choosers = [
+		["a calculation", calculating],
+		["a condition", choosing],
+	] as const;
 
-	it.each([["a calculation", calculating]] as const)(
+	it.each(choosers)(
 		"holds a text write of a create whose type %s chooses, where a type it may make declares the property a number, and names it not yet",
 		async (_, create) => {
 			const doc = app([own, create], { data_type: "int" });
@@ -809,7 +817,7 @@ describe("a change of a case that may hold several types, beyond the met types",
 		},
 	);
 
-	it.each([["a calculation", calculating]] as const)(
+	it.each(choosers)(
 		"names no create whose type %s chooses where its write is a number answer or the types hold the property alike",
 		(_, create) => {
 			const counted = {
@@ -826,38 +834,30 @@ describe("a change of a case that may hold several types, beyond the met types",
 		},
 	);
 
-	it.each([["a calculation", calculating]] as const)(
+	it.each([
+		["a calculation", calculating, ["CASE_OPERATION_EXPRESSION_TYPE"]],
+		["a condition", choosing, ["CASE_OPERATION_TYPE_CHOICE_INVALID"]],
+	] as const)(
 		"still refuses a text write of a create whose type %s chooses where a type it may make declares the property a date",
-		(_, create) => {
+		(_, create, codes) => {
 			expect(
 				findings(app([own, create], { data_type: "date" })).map(
 					({ code }) => code,
 				),
-			).toEqual(["CASE_OPERATION_EXPRESSION_TYPE"]);
+			).toEqual(codes);
 		},
 	);
 
-	// A create whose own type a condition chooses is not held so: the gate
-	// refuses a write its two types hold unlike, text beside a number
-	// included (`validateCreateTypeChoice`, entry
-	// `savetocase-case-type-given-as-an-xpath`), and nothing holds its text.
-	it("still refuses a text write of a create whose type a condition chooses, where its other type declares the property a number", () => {
-		const doc = app(
-			[
-				own,
-				{
-					...chosenCreate,
-					writes: [{ property: "outcome", value: answer }],
-				} as CaseOperation,
-			],
-			{ data_type: "int" },
-		);
-		expect(findings(doc).map(({ code }) => code)).toEqual([
-			"CASE_OPERATION_TYPE_CHOICE_INVALID",
-		]);
+	// Where its other type declares the property nowhere, a condition-chosen
+	// create's write declares it there as it does on its own type
+	// (`effectiveCaseTypes`), so the two hold it alike: the gate admits it and
+	// names nothing, as it did before text beside a number was held.
+	it("holds a text write of a create whose type a condition chooses, where its other type declares the property nowhere, and names nothing", () => {
+		const doc = app([own, choosing], null);
+		expect(findings(doc)).toEqual([]);
 		expect(
 			runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).map(({ code }) => code),
-		).toEqual(["CASE_OPERATION_TYPE_CHOICE_INVALID"]);
+		).toEqual([]);
 		expect(unlike(doc)).toEqual([]);
 		expect(caseChangeOrderNotes(doc, FORM).get(CREATE)).toBeUndefined();
 	});

@@ -120,7 +120,7 @@ interface Writer {
 	readonly calendarDay?: true;
 	readonly dataType?: CasePropertyDataType;
 	/** The case types the writing block may leave its case under, by its own
-	 *  type change or its create's calculated type, where there are several
+	 *  type change or its create's chosen type, where there are several
 	 *  (`severalTypesOfBlockWrites`). */
 	readonly severalTypes?: ReadonlySet<string>;
 }

@@ -1131,7 +1131,7 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 								: [...new Set([...initial, block.retype])];
 				for (const type of destinations) noteType(caseTypes, type);
 				// The types the block may leave its case under, by its own type
-				// change or the type its own create calculates, which its own
+				// change or the type its own create chooses, which its own
 				// writes reach together: every type its calculations name,
 				// declared or not, as the gate counts them
 				// (`severalTypesOfBlockWrites`). A type the document declares
@@ -1143,7 +1143,9 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 					(block.retype !== undefined ||
 						block.retypeExpression !== undefined ||
 						(block.action === "create" &&
-							block.typeExpression !== undefined)) &&
+							(block.typeExpression !== undefined ||
+								(block.typeChoice !== undefined &&
+									!block.typeChoice.reapplyPrimaryAtEnd)))) &&
 					possible.length > 1
 						? possible
 						: undefined;
