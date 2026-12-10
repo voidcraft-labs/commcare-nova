@@ -140,14 +140,19 @@ def test_web_apps_draws_a_random_filter_for_each_case_on_each_load(
     """A list filter of ``random() > 0.5``, saved by HQ's Case List tab, keeps the cases whose own draw passes:
     Formplayer builds the list on each request (``EntityScreenHelper.java::initEntities``), testing each case of the
     nodeset with the filter as its predicate, and ``XPathRandomFunc`` draws a fresh value each time it is evaluated.
-    One draw for the whole list would keep all eight cases or none, which eight requests all do with chance
-    (2/256)^8; eight requests that keep the same cases have chance below 256^-7."""
+    One draw for the whole list would keep all 24 cases or none; a fair draw per case does so in any of eight
+    requests with chance below 2^-20, and keeps the same cases in all eight with chance below 2^-160.
+
+    Choosing a listed case tests it with the filter again (``EntityScreen.java::setSelectedEntity``, through the
+    list's reference map or ``EntityDatum.java::getEntityFromID``), with a fresh draw: Formplayer answers "Could not
+    select case" for a case whose new draw fails. Choosing each of the 24 cases once is refused for some and taken
+    for others, except with chance below 2^-22."""
     from proof.matrix.bases.case_lists import save_list
 
     document = formplayer_documents["hq-case-lists"]
     database = casedata.document_case_database(document)
     sample = next(case for case in database.cases if case.case_type == "patient")
-    patients = tuple(replace(sample, case_id=f"random-patient-{i}") for i in range(8))
+    patients = tuple(replace(sample, case_id=f"random-patient-{i}") for i in range(24))
     database = replace(database, cases=patients)
     every = {case.case_id for case in patients}
     with webapps_hq.authored_project(document, "A") as project:
@@ -162,19 +167,33 @@ def test_web_apps_draws_a_random_filter_for_each_case_on_each_load(
         ) as release, release.run("random-filter"):
             assert release.doc["modules"][0]["case_details"]["short"]["filter"] == "random() > 0.5"
             web = apps.web(formplayer_runner, release)
-            loads = []
-            for _ in range(8):
+
+            def patients_list():
                 top = web.navigate()
                 titles = [command["displayText"] for command in top["commands"]]
                 response = web.navigate([str(titles.index("Patients"))])
                 if screen_kind(response) == "commands":
                     response = web.navigate([*response["selections"], str(len(response["commands"]) - 1)])
                 assert screen_kind(response) == "entities", response
-                loads.append(sorted(entity["id"] for entity in response.get("entities") or []))
-    evidence("random-filter-loads", {"every": sorted(every), "loads": loads})
+                return response
+
+            loads = []
+            for _ in range(8):
+                loads.append(sorted(entity["id"] for entity in patients_list().get("entities") or []))
+            selections = patients_list()["selections"]
+            chosen = {}
+            for case_id in sorted(every):
+                screen = web.navigate([*selections, case_id])
+                message = (screen.get("notification") or {}).get("message") or screen.get("exception") or ""
+                chosen[case_id] = (
+                    "refused" if f"Could not select case {case_id}" in message else screen_kind(screen)
+                )
+    evidence("random-filter-loads", {"every": sorted(every), "loads": loads, "chosen": chosen})
     assert all(set(kept) <= every for kept in loads), loads
-    assert any(0 < len(kept) < len(every) for kept in loads), loads
+    assert all(0 < len(kept) < len(every) for kept in loads), loads
     assert len({tuple(kept) for kept in loads}) > 1, loads
+    outcomes = set(chosen.values())
+    assert "refused" in outcomes and len(outcomes - {"refused"}) == 1, chosen
 
 
 @pytest.mark.parametrize("screen", ["short", "long"])
