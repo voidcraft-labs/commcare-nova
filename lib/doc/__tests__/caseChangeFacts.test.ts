@@ -13,6 +13,7 @@ import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import {
 	evaluatePreparedMutationCandidate,
+	mutationCommitVerdict,
 	prepareMutationCandidate,
 } from "@/lib/doc/commitVerdicts";
 import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
@@ -27,7 +28,7 @@ import type {
 	CaseOperationLink,
 	Uuid,
 } from "@/lib/domain";
-import { literal, prop, term } from "@/lib/domain/expression/builders";
+import { eq, literal, prop, term } from "@/lib/domain/expression/builders";
 import { planCaseOperationUpdate } from "../caseOperationMutations";
 import {
 	holdFixture,
@@ -235,6 +236,46 @@ describe("diffDocsToMutations reproduces every fact a case change holds", () => 
 		expectBothWays(from, to);
 	});
 
+	it("a create's type formulas when its primary type changes", () => {
+		const create = (extra: Record<string, unknown>) => () => [
+			{ uuid: OWN, id: "patient", action: "own" } as CaseOperation,
+			{
+				uuid: UPDATE,
+				id: "upd",
+				action: "create",
+				caseType: "kid",
+				target: { kind: "new" },
+				name: read("name"),
+				...extra,
+			} as CaseOperation,
+		];
+		const typeLiteral = (value: string) => ({
+			kind: "term" as const,
+			term: { kind: "literal" as const, value },
+		});
+		for (const formula of [
+			{
+				typeChoice: {
+					condition: eq(read("flag"), literal("yes")),
+					otherwise: "pet",
+				},
+			},
+			{
+				typeCalculation: {
+					kind: "concat",
+					parts: [typeLiteral("ki"), typeLiteral("d")],
+				},
+			},
+			{ typeExpression: read("name") },
+		]) {
+			const { doc: from, formUuid } = holdFixture(undefined, create(formula));
+			const retyped = withUpdate(from, formUuid, (op) => {
+				op.caseType = "household";
+			});
+			expectBothWays(from, retyped);
+		}
+	});
+
 	it("an update with guard calculations becoming a close", () => {
 		const { doc: from, formUuid } = holdFixture(undefined, guardedUpdate);
 		const closed = withUpdate(from, formUuid, (op) => {
@@ -387,5 +428,87 @@ describe("a case-change edit commits whole or is refused", () => {
 		if (!planned.ok) throw new Error(planned.reason);
 		const next = replay(from, planned.mutations);
 		expect(operationOf(next, formUuid).links).toEqual(desired.links);
+	});
+});
+
+describe("an editor's edit settles what it does not state, as the reducer does", () => {
+	/** The update saves its answer only when the status question has one. */
+	function answered() {
+		return holdFixture(undefined, () => [
+			{ uuid: OWN, id: "patient", action: "own" } as CaseOperation,
+			update({
+				writes: [
+					{
+						property: "outcome",
+						value: read("status"),
+						requiresPresentAnswer: true,
+					},
+				],
+			}),
+		]);
+	}
+
+	/** Plan the edit, run the commit gate on it, and replay it. */
+	function commitEdit(
+		doc: BlueprintDoc,
+		formUuid: Uuid,
+		desired: CaseOperation,
+		base?: CaseOperation,
+	): CaseOperation {
+		const planned = planCaseOperationUpdate(doc, formUuid, desired, base);
+		if (!planned.ok) throw new Error(planned.reason);
+		const verdict = mutationCommitVerdict(
+			doc,
+			[...planned.mutations],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		expect(verdict.ok ? [] : verdict.findings.map(({ code }) => code)).toEqual(
+			[],
+		);
+		return operationOf(replay(doc, planned.mutations), formUuid);
+	}
+
+	it("the builder gives a present-answer write a calculated value", () => {
+		const { doc, formUuid } = answered();
+		const base = operationOf(doc, formUuid);
+		const desired = {
+			...base,
+			writes: base.writes?.map((write) => ({
+				...write,
+				value: term(literal("done")),
+			})),
+		} as CaseOperation;
+		expect(commitEdit(doc, formUuid, desired, base).writes).toEqual([
+			{ property: "outcome", value: term(literal("done")) },
+		]);
+	});
+
+	it("a tool gives a present-answer write a calculated value", () => {
+		const { doc, formUuid } = answered();
+		// A tool states the write from its own input, which has no presence
+		// requirement.
+		const desired = {
+			...operationOf(doc, formUuid),
+			writes: [{ property: "outcome", value: term(literal("done")) }],
+		} as CaseOperation;
+		expect(commitEdit(doc, formUuid, desired).writes).toEqual([
+			{ property: "outcome", value: term(literal("done")) },
+		]);
+	});
+
+	it("a present-answer write moved to another question keeps its requirement", () => {
+		const { doc, formUuid } = answered();
+		const base = operationOf(doc, formUuid);
+		const desired = {
+			...base,
+			writes: base.writes?.map((write) => ({ ...write, value: read("name") })),
+		} as CaseOperation;
+		expect(commitEdit(doc, formUuid, desired, base).writes).toEqual([
+			{
+				property: "outcome",
+				value: read("name"),
+				requiresPresentAnswer: true,
+			},
+		]);
 	});
 });

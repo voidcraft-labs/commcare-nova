@@ -12,15 +12,17 @@ import {
 	orderedCaseOperations,
 	type Uuid,
 } from "@/lib/domain";
-import {
-	caseOperationArmHolds,
-	caseOperationScalarSlots,
-} from "./caseOperationArms";
+import { caseOperationScalarSlots } from "./caseOperationArms";
 import {
 	analyzeCaseOperationTargetOrder,
 	caseOperationDependencyUuids,
 	caseOperationWireOrderViolations,
 } from "./caseOperationOrder";
+import {
+	settleCaseOperationEdit,
+	settleCaseWriteEdit,
+	valueKeepsPresentAnswer,
+} from "./caseOperationSettle";
 import { formCasePlacementView } from "./casePlacements";
 import { caseWriteIdOf } from "./caseWriteKeys";
 import { mutationCommitVerdict } from "./commitVerdicts";
@@ -152,6 +154,20 @@ function scalarOperationUpdate(
 	const patch: Record<string, unknown> = {};
 	for (const key of slots)
 		if (!deepEqual(was[key], is[key])) patch[key] = clearable(is[key]);
+	// A slot the patch would settle away on its own (a create's type formula
+	// under a new primary type) but `after` still holds is named too, so the
+	// patch reproduces `after` exactly.
+	const settled: Record<string, unknown> = {
+		...structuredClone(before),
+		action: after.action,
+	};
+	for (const [key, value] of Object.entries(patch))
+		if (value === null) delete settled[key];
+		else settled[key] = value;
+	settleCaseOperationEdit(before, settled, (key) => Object.hasOwn(patch, key));
+	for (const key of slots)
+		if (is[key] !== undefined && settled[key] === undefined)
+			patch[key] = structuredClone(is[key]);
 	return {
 		operation: "update",
 		uuid: after.uuid,
@@ -334,10 +350,13 @@ export function caseOperationChangesForUpdate(
 		if (prior.untypedAnswer !== write.untypedAnswer) {
 			writePatch.untypedAnswer = write.untypedAnswer ?? null;
 		}
-		// A new value drops the requirement unless the patch names it.
+		// A new value that is no direct question read drops the requirement
+		// unless the patch names it (`settleCaseWriteEdit`).
 		if (
 			prior.requiresPresentAnswer !== write.requiresPresentAnswer ||
-			(writePatch.value !== undefined && write.requiresPresentAnswer)
+			(writePatch.value !== undefined &&
+				write.requiresPresentAnswer &&
+				!valueKeepsPresentAnswer(write.value))
 		) {
 			writePatch.requiresPresentAnswer = write.requiresPresentAnswer ?? null;
 		}
@@ -569,17 +588,19 @@ function rebaseCaseOperationEdit(
 	const target = rebased as unknown as Record<string, unknown>;
 	const was = base as unknown as Readonly<Record<string, unknown>>;
 	const wants = desired as unknown as Readonly<Record<string, unknown>>;
+	const statesSlot = (key: string) =>
+		(AUTHORED_OPERATION_SLOTS as readonly string[]).includes(key) &&
+		!deepEqual(was[key], wants[key]);
 	for (const key of AUTHORED_OPERATION_SLOTS) {
-		if (deepEqual(was[key], wants[key])) continue;
+		if (!statesSlot(key)) continue;
 		const value = wants[key];
 		if (value === undefined) delete target[key];
 		else target[key] = structuredClone(value);
 	}
-	// A slot the edited action has no place for goes with the action that
-	// held it, as the reducer drops it.
-	for (const key of Object.keys(target))
-		if (key !== "writes" && !caseOperationArmHolds(rebased.action, key))
-			delete target[key];
+	// What the edit settles without stating it (a create's type formulas
+	// under a new primary type, a slot the edited action has no place for)
+	// goes as the reducer drops it.
+	settleCaseOperationEdit(current, target, statesSlot);
 
 	const baseWrites = new Map(
 		(base.writes ?? []).map((write) => [caseWriteIdOf(write), write]),
@@ -619,11 +640,23 @@ function rebaseCaseOperationEdit(
 			string,
 			unknown
 		>;
+		const statesWriteSlot = (key: string) =>
+			(AUTHORED_WRITE_SLOTS as readonly string[]).includes(key) &&
+			!deepEqual(
+				(prior as unknown as Record<string, unknown>)[key],
+				(write as unknown as Record<string, unknown>)[key],
+			);
 		for (const key of AUTHORED_WRITE_SLOTS) {
-			if (deepEqual(prior[key], write[key])) continue;
+			if (!statesWriteSlot(key)) continue;
 			if (write[key] === undefined) delete currentWrite[key];
 			else currentWrite[key] = structuredClone(write[key]);
 		}
+		// A new value that is no direct question read cannot keep saving only
+		// when its question has an answer, as the reducer drops it.
+		settleCaseWriteEdit(
+			currentWrite as unknown as CaseOperationWrite,
+			statesWriteSlot,
+		);
 	}
 	applyDesiredOrder(rebasedWrites, base.writes, desired.writes, caseWriteIdOf);
 	if (rebasedWrites.length === 0) delete rebased.writes;
@@ -955,37 +988,7 @@ export function updateCaseOperationMutations(
 		(candidate) => candidate.uuid === operation.uuid,
 	);
 	if (form === undefined || existing === undefined) return [];
-	const value = { ...operation };
-	if (
-		value.action === "create" &&
-		existing.action === "create" &&
-		existing.typeChoice !== undefined
-	) {
-		if (value.caseType === existing.caseType)
-			value.typeChoice ??= existing.typeChoice;
-		else if (deepEqual(value.typeChoice, existing.typeChoice))
-			delete value.typeChoice;
-	}
-	if (
-		value.action === "create" &&
-		existing.action === "create" &&
-		existing.typeExpression !== undefined
-	) {
-		if (value.caseType === existing.caseType)
-			value.typeExpression ??= existing.typeExpression;
-		else if (deepEqual(value.typeExpression, existing.typeExpression))
-			delete value.typeExpression;
-	}
-	if (
-		value.action === "create" &&
-		existing.action === "create" &&
-		existing.typeCalculation !== undefined
-	) {
-		if (value.caseType === existing.caseType)
-			value.typeCalculation ??= existing.typeCalculation;
-		else if (deepEqual(value.typeCalculation, existing.typeCalculation))
-			delete value.typeCalculation;
-	}
+	const value = operation;
 	const targetTypes =
 		value.target?.kind === "op" || value.target?.kind === "session"
 			? analyzeCaseOperationTargetOrder(

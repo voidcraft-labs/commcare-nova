@@ -1,13 +1,14 @@
 import type { Draft } from "immer";
-import { caseOperationArmHolds } from "@/lib/doc/caseOperationArms";
+import {
+	settleCaseOperationEdit,
+	settleCaseWriteEdit,
+} from "@/lib/doc/caseOperationSettle";
 import { caseWriteIdOf, caseWriteKeyId } from "@/lib/doc/caseWriteKeys";
 import { spliceAfter, spliceEntryAfter } from "@/lib/doc/mutations/sequence";
 import type { BlueprintDoc, Mutation, MutationResult } from "@/lib/doc/types";
 import {
-	CASE_FACET_OF_ONLY_IF_CHANGED,
 	caseChangeGroupsAfterOperationMove,
 	caseOperationSchema,
-	caseWriteValueField,
 	type Form,
 	linkKeepsSavedTargetId,
 	type Uuid,
@@ -349,59 +350,11 @@ export function applyFormMutation(
 						} as Record<string, unknown>;
 						const patch = semantic.patch as Record<string, unknown>;
 						applyPatch(prospective, patch);
-						if (
-							prospective.action !== "create" ||
-							(prospective.caseType !== current.caseType &&
-								!Object.hasOwn(patch, "typeCalculation"))
-						)
-							delete prospective.typeCalculation;
-						if (
-							prospective.action !== "create" ||
-							(prospective.caseType !== current.caseType &&
-								!Object.hasOwn(patch, "typeChoice"))
-						)
-							delete prospective.typeChoice;
-						if (
-							prospective.action !== "create" ||
-							(prospective.caseType !== current.caseType &&
-								!Object.hasOwn(patch, "typeExpression"))
-						)
-							delete prospective.typeExpression;
-						if (prospective.action !== "create")
-							delete prospective.ownerAfterCreate;
-						if (
-							prospective.action !== "update" &&
-							prospective.action !== "create"
-						) {
-							delete prospective.retypeExpression;
-							delete prospective.retypeCondition;
-						}
-						if (
-							(prospective.action !== "update" &&
-								prospective.action !== "create") ||
-							(Object.hasOwn(patch, "rename") &&
-								!Object.hasOwn(patch, "renameCondition") &&
-								(patch.rename === null || patch.rename === undefined))
-						)
-							delete prospective.renameCondition;
-						// Saving a name or owner only when changed means nothing once
-						// the patch stops saving that name or owner. A flag the patch
-						// itself sets stays for the gate to judge.
-						for (const [flag, facet] of Object.entries(
-							CASE_FACET_OF_ONLY_IF_CHANGED,
-						))
-							if (
-								Object.hasOwn(patch, facet) &&
-								(patch[facet] === null || patch[facet] === undefined) &&
-								patch[flag] !== true
-							)
-								delete prospective[flag];
-						// A slot the destination action has no place for (a create's
-						// type calculation on an update, a link or a guard's type
-						// calculation on a close) goes with the action that held it.
-						for (const key of Object.keys(prospective))
-							if (!caseOperationArmHolds(semantic.targetAction, key))
-								delete prospective[key];
+						// The slots this patch settles without naming them, by the
+						// rules the planner and an editor's rebase share.
+						settleCaseOperationEdit(current, prospective, (key) =>
+							Object.hasOwn(patch, key),
+						);
 						// What is left can still lack a slot the action needs (a
 						// create with no name). Nothing changes, and the refusal
 						// stops the batch at the gate rather than committing the
@@ -466,13 +419,11 @@ export function applyFormMutation(
 							write as unknown as Record<string, unknown>,
 							semantic.patch as Record<string, unknown>,
 						);
-						if (
-							semantic.patch.value !== undefined &&
-							semantic.patch.requiresPresentAnswer === undefined &&
-							write.requiresPresentAnswer &&
-							caseWriteValueField(write.value)?.link !== false
-						)
-							delete write.requiresPresentAnswer;
+						settleCaseWriteEdit(
+							write,
+							(key) =>
+								(semantic.patch as Record<string, unknown>)[key] !== undefined,
+						);
 						form.caseOperations = operations;
 						return;
 					}
