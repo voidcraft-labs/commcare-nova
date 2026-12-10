@@ -19,10 +19,16 @@
  * the edited Search no longer has, a menu whose forms no longer read its
  * Search, device values worked out from Search rows, filter values or worker
  * values the edit changed (the device works them out as it sends the
- * request, so they hold only for what they were worked out from), a Search
- * the server refuses for the edited app, and a platform that
- * keeps the response its step got rather than running it again (Android,
- * which no app whose forms read the Search runs on).
+ * request, so they hold only for what they were worked out from), and a
+ * Search the server refuses for the edited app.
+ *
+ * Android keeps the response its step got and never runs it again
+ * (`formSearchRerun` is false there). A companion whose arguments read the
+ * Search's results reads that kept response (`CaseListScreen`'s
+ * `companionResults`), so after an edit it is told the Search ran on an
+ * earlier app (`SEARCH_RAN_ON_EARLIER_APP`) and offered Search again. A
+ * Details frame is never such a response: a load that kept only a frame
+ * leaves the search without `resultReceipt` (`engine/searchPhase.ts`).
  */
 
 import type { BlueprintDoc, Uuid } from "@/lib/domain";

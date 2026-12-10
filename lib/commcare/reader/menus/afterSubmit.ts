@@ -72,7 +72,6 @@ import { whereText } from "../place";
 import { readProjectionInputs } from "../projectionInputs";
 import { provisionalDocument } from "../provisional";
 import { sameSyntax } from "../syntaxCompare";
-import { firstMenuCaseView } from "./heldPlatform";
 import {
 	draftFormByReadId,
 	draftModuleById,
@@ -1086,11 +1085,9 @@ function readOtherwiseAndLinks(
 	let otherwiseLink: StoredLink | undefined;
 	if (typeof fallback === "string" && Object.hasOwn(FALLBACK_WORDS, fallback)) {
 		const destination = FALLBACK_WORDS[fallback as keyof typeof FALLBACK_WORDS];
-		// Offered as the first menu's chosen case is judged (`heldPlatform.ts`).
-		const offered = otherwiseDestinationsOffered(
-			firstMenuCaseView(ctx, snapshot),
-			form.uuid,
-		).includes(destination);
+		const offered = otherwiseDestinationsOffered(snapshot, form.uuid).includes(
+			destination,
+		);
 		if (conditional && offered) {
 			json.take(
 				"post_form_workflow_fallback",
@@ -1511,46 +1508,6 @@ export function acceptAfterSubmit(
 	compareLinks(ctx, doc, reading, emitted);
 }
 
-/**
- * The after-submit words and otherwise destinations a reading of an app Nova
- * holds on Web Apps alone admitted as Web Apps offers them
- * (`settleWord`, `readOtherwiseAndLinks`), which Android withholds, refused at
- * each where no declaration the reading offers leaves Android out.
- */
-export function refuseAfterSubmitOnAndroid(
-	ctx: ReadContext,
-	afterSubmit: readonly Uuid[],
-	otherwise: readonly Uuid[],
-): void {
-	const readingOf = (uuid: Uuid) =>
-		readingsOf(ctx).find((one) => one.form.uuid === uuid);
-	for (const uuid of afterSubmit) {
-		const reading = readingOf(uuid);
-		if (reading === undefined) continue;
-		const { form, word } = reading;
-		if (ctx.accounting.hasFindingAt(form.place)) continue;
-		ctx.accounting.findingAt(
-			AFTER_SUBMIT.wordNotOffered[form.docType],
-			form.place,
-			`${form.json.pointer}/post_form_workflow`,
-			word === undefined || word === "form"
-				? undefined
-				: { name: WORKFLOW_LABELS.get(word) ?? word },
-		);
-	}
-	for (const uuid of otherwise) {
-		const reading = readingOf(uuid);
-		if (reading === undefined) continue;
-		const { form } = reading;
-		if (ctx.accounting.hasFindingAt(form.place)) continue;
-		ctx.accounting.findingAt(
-			AFTER_SUBMIT.fallbackNotOffered[form.docType],
-			form.place,
-			`${form.json.pointer}/post_form_workflow_fallback`,
-		);
-	}
-}
-
 /** A word other than `form`: offered there, and stored only where it is not the default. */
 function settleWord(
 	ctx: ReadContext,
@@ -1563,13 +1520,7 @@ function settleWord(
 	const facts = postSubmitModuleFacts(doc, reading.module.uuid);
 	// Each refusal is a class of the stored word, so it stands at the word too.
 	const wordAt = `${form.json.pointer}/post_form_workflow`;
-	// Offered as the first menu's chosen case is judged (`heldPlatform.ts`).
-	if (
-		!postSubmitDestinationsOffered(
-			firstMenuCaseView(ctx, doc),
-			form.uuid,
-		).includes(destination)
-	) {
+	if (!postSubmitDestinationsOffered(doc, form.uuid).includes(destination)) {
 		ctx.accounting.findingAt(
 			AFTER_SUBMIT.wordNotOffered[form.docType],
 			form.place,

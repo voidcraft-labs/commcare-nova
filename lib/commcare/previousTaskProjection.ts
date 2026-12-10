@@ -228,9 +228,17 @@ function choicesWithId(
 }
 
 interface HomeSelectionConsumers {
+	/** Every menu, anywhere in the app, whose list takes the kept case under
+	 *  its datum ID with the same count: what Android carries it to across
+	 *  Back to Home. */
 	readonly modules: ReadonlySet<Uuid>;
+	/** The menus of the frame's own destination that take it. */
 	readonly destinationModules: ReadonlySet<Uuid>;
-	readonly conflict: boolean;
+	/** Whether the destination asks for that datum ID as another number of
+	 *  cases. Only a list that chooses several cases sets a count
+	 *  (`FrameDatum.maximum`), and no Android runs one (`platforms.ts`'s
+	 *  `several-cases`), so a count that differs is met on Web Apps alone,
+	 *  which rebuilds only the destination a worker chose. */
 	readonly destinationConflict: boolean;
 }
 
@@ -276,7 +284,7 @@ export function homeSelectionConsumers(
 		};
 		const reached = owners(destination);
 		consumers.set(root, {
-			...owners(choicesWithId(doc, context).get(root.id) ?? []),
+			modules: owners(choicesWithId(doc, context).get(root.id) ?? []).modules,
 			destinationModules: reached.modules,
 			destinationConflict: reached.conflict,
 		});

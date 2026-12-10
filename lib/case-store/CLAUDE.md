@@ -102,7 +102,8 @@ differs from the server restore stays visible in SQL-backed lists until
 Sync. Rows the form never changed do not replace a newer row on a later
 list. Form calculations continue to use the signed opening they received.
 Dates for a local write use the worker's zone. A fresh restore uses HQ's
-calendar day, and the storage timestamps retain their instant.
+calendar day for the opening date and the worker's day of HQ's instant for
+the last modification, and the storage timestamps retain their instant.
 
 On a form-initiated type change, the transaction preserves each untouched
 case value. Where a numeric property's declaration changes, it stores the
@@ -403,9 +404,12 @@ package-private bulk path the sample generator rides) default `opened_on` AND
 `modified_on` to the insert's server time (`postgres/store.ts::creationStamps`),
 mirroring
 CommCare's case lifecycle. An explicit caller value wins.
-Fresh restores take the opening and modification days from HQ's UTC wire dates.
-An unsynced device retains its local submitted day for a newly created case's
-opening date and for the last modification. The signed continuation retains
+A fresh restore takes the opening day from HQ's UTC wire date
+(`date_to_xml_string`) and the modification day as the worker's day of HQ's
+`date_modified` instant, which Core parses as an instant and casedb holds as
+the device's local day (`DateUtils.parseDateTime`, `CaseChildElement`'s
+`DateData`). An unsynced device retains its local submitted day for a newly
+created case's opening date and for the last modification. The signed continuation retains
 those date origins independently until a fresh restore replaces the row.
 An authored opening date in a case change overrides the creation stamp.
 HQ processes that leaf as an ISO calendar value or instant, while Core

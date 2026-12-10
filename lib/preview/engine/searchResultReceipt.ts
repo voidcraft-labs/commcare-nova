@@ -85,7 +85,13 @@ export interface SearchResultDetailCalculation {
 }
 
 export interface SearchResultDetailFrame {
+	/** The response these Details read, kept for the document its Search ran
+	 * on (`resultDocument`), which the Details read it under: an edit since
+	 * leaves the frame reading the run it was kept beside. */
 	readonly resultInstanceReceipt?: string;
+	/** `searchDocumentDigest` of the document `resultInstanceReceipt` was
+	 * kept for. */
+	readonly resultDocument?: string;
 	/** The query's submitted worker values, bound to this Details frame. */
 	readonly inputValues?: Readonly<Record<string, string>>;
 	readonly visibleCaseIds: readonly string[];
@@ -256,6 +262,9 @@ export async function keepSearchResultDetail(
 			...(frame.resultInstanceReceipt && {
 				resultInstanceReceipt: frame.resultInstanceReceipt,
 			}),
+			...(frame.resultDocument !== undefined && {
+				resultDocument: frame.resultDocument,
+			}),
 			...(resultParts.length > 0 && { resultParts }),
 		}),
 	);
@@ -373,6 +382,9 @@ export async function readKeptSearchResultDetailFrame(
 				...(frame.inputValues && { inputValues: frame.inputValues }),
 				...(frame.resultInstanceReceipt && {
 					resultInstanceReceipt: frame.resultInstanceReceipt,
+				}),
+				...(typeof frame.resultDocument === "string" && {
+					resultDocument: frame.resultDocument,
 				}),
 				...(values && {
 					calculations: [
