@@ -321,11 +321,24 @@ parameters. The Java zone helpers (`javaZone.ts`), `compilePinnedInstant`,
 `format-date`'s instant, wall clock and `%Z` offset, a stored instant's text,
 `coreSortNumber`'s trimmed text and day, a time-since column's text and elapsed
 days, text compared with a number (`compileTextAsNumberEquality`), a month or
-year quantity, and a case mapping's value each bind their operand. Bind only an
-operand the body reads on every path, so the subquery, which runs wherever the
-operand stood, evaluates nothing the inline form skipped; a value read only
-under a guard is bound inside that guard. `readOnce` skips a value that already
-is a bound reference.
+year quantity, and a case mapping's value each bind their operand, as do a
+division's divisor and dividend (`compileArith`), a similar match's query,
+stored value, tokens and term (`certifiedFuzzyMatch.ts`), a match's value and
+calculated property (`compileMatch`, in the order each mode evaluates them), a
+distance's property text, center and normalized center
+(`compileWithinDistance`, each behind the shape test that reaches it), a
+calculated selection and its text (`compileMultiSelectContains`), Search's
+number reading of a stored text (`searchIndexedNumber.ts`), Search's keyword
+text (`searchIndexedKeyword.ts`), a numeric keyword value, and a stored date,
+time, selection or Search number leaf. Bind only an operand the body reads on
+every path, so the subquery, which runs wherever the operand stood, evaluates
+nothing the inline form skipped; a value read only under a guard is bound
+inside that guard, and where two operands are read, they are bound in the
+order the inline form evaluates them. `readOnce` skips a value that already is
+a bound reference, a column or a parameter. A binding whose operand reads no
+column of the row is an uncorrelated subquery that Postgres evaluates once per
+query, so a function that draws a fresh value or waits (`random`, `uuid`,
+`sleep`), which no list slot compiles today, must never be bound.
 
 A predicate whose arms each read one operand (`in`'s equalities, `between`'s
 two bounds, the typed and both-blank arms of a two-operand `=`) compiles it
@@ -343,8 +356,16 @@ that projection.
 `__tests__/operandBinding.test.ts` holds every date operand, in every
 `format-date` token family, in each filter shape (compared with text and with a
 number, in a list, between two bounds), a column, and a list's whole order as
-the store composes it, to one property read, one embedding of the operand's
-SQL, and a size bound.
+the store composes it (text, number, mapping, all-labels mapping and distance
+keys), to one property read, one embedding of the operand's SQL, and a size
+bound. It holds a formatted date to one embedding in every other path that
+reads an operand, in the device, results and Search readings: division, a
+lookup and a lookup row count, each match mode on either side, a distance
+center, a selection test, an equality with text, a number and a case name;
+Search's ordered number tests to one read of the property per test; every
+argument of every function the case store compiles, once and nested in
+itself, to one read; and every property type's read, in each reading, to a
+fixed count of its key.
 
 Selected branch indices and preceding coalesce values use private one-row projections
 with `OFFSET 0` to prevent planner flattening. Guards refer to projected columns,

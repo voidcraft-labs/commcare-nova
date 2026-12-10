@@ -81,7 +81,7 @@ import {
 } from "@/lib/domain/standardCaseProperties";
 import { AbsentWorkerFieldError } from "../errors";
 import { readsSubmittedDeviceCases } from "../postgres/deviceCaseRead";
-import { bindOnce, type SharedOperandScope } from "./bindOnce";
+import { bindOnce, readOnce, type SharedOperandScope } from "./bindOnce";
 import { compileLiteral } from "./compileLiteral";
 import {
 	compileLookupColumnTerm,
@@ -1428,9 +1428,16 @@ function jsonbColumnRead(args: {
 	) {
 		// HQ's Search index reads each leaf as a double and ignores malformed
 		// values. A type change can leave arbitrary text in this property.
-		return sql`case when pg_input_is_valid(${jsonRead}, 'double precision') then
-			case when abs((${jsonRead})::double precision) < 'Infinity'::double precision
-				then (${jsonRead})::double precision end end`;
+		// The leaf is read once (`readOnce`).
+		return readOnce(
+			"search_number_leaf",
+			jsonRead,
+			(
+				leaf,
+			) => sql`case when pg_input_is_valid(${leaf}, 'double precision') then
+			case when abs((${leaf})::double precision) < 'Infinity'::double precision
+				then (${leaf})::double precision end end`,
+		);
 	}
 	if (dataType === "int" || dataType === "decimal") {
 		// Numeric consumers see the restored text even when the declaration
@@ -1439,13 +1446,21 @@ function jsonbColumnRead(args: {
 	}
 	if (dataType === "datetime") return compileStoredInstant(jsonRead);
 	if (dataType === "multi_select")
-		return sql`case when jsonb_typeof(${jsonRead}) = 'string'
-			then to_jsonb(string_to_array(nullif(${jsonRead} #>> '{}', ''), ' '))
-			else ${jsonRead} end`;
+		return readOnce(
+			"selection_leaf",
+			jsonRead,
+			(leaf) => sql`case when jsonb_typeof(${leaf}) = 'string'
+			then to_jsonb(string_to_array(nullif(${leaf} #>> '{}', ''), ' '))
+			else ${leaf} end`,
+		);
 	if (dataType === "date") return compileStoredDate(jsonRead);
 	if (dataType === "time")
-		return sql`case when pg_input_is_valid(${jsonRead}, 'time')
-			then (${jsonRead})::time end`;
+		return readOnce(
+			"time_leaf",
+			jsonRead,
+			(leaf) => sql`case when pg_input_is_valid(${leaf}, 'time')
+			then (${leaf})::time end`,
+		);
 	return eb.cast(jsonRead, cast);
 }
 

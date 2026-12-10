@@ -114,7 +114,12 @@ import {
 	CASE_UTF16_REWRITE_CALLS,
 } from "@/lib/domain/expressionFunctions";
 import { CaseSearchUnavailableError } from "../searchRequest";
-import { bindOnce, sharedOperandRead, sharingScope } from "./bindOnce";
+import {
+	bindOnce,
+	readOnce,
+	sharedOperandRead,
+	sharingScope,
+} from "./bindOnce";
 import { compileLookupRowCount, compileTableLookup } from "./compileLookup";
 import {
 	compileRelationPath,
@@ -2288,17 +2293,24 @@ function compileArith(
 		// zero is NaN. `quotient` prints as `left div right` where the divisor
 		// is zero (`fromExpression.ts`), so it answers the same there. Null
 		// carries unordered NaN in SQL.
-		const result = eb(
-			leftExpr,
-			opToken,
-			eb.fn("nullif", [rightExpr, eb.lit(0)]),
+		const quotient = (
+			dividend: AliasableExpression<unknown>,
+			divisor: AliasableExpression<unknown>,
+		) =>
+			sql`nullif(${eb(dividend, opToken, eb.fn("nullif", [divisor, eb.lit(0)]))}, 'NaN'::numeric)`;
+		if (op === "mod") return quotient(leftExpr, rightExpr);
+		// Every path reads the divisor, then the dividend: each is read once
+		// (`readOnce`), the divisor first as the inline form evaluates it.
+		const divided = readOnce("divisor", rightExpr, (divisor) =>
+			readOnce(
+				"dividend",
+				leftExpr,
+				(dividend) => sql`case when ${divisor} = 0 then
+			case when ${dividend} > 0 then 'Infinity'::numeric
+				when ${dividend} < 0 then '-Infinity'::numeric end
+			else ${quotient(dividend, divisor)} end`,
+			),
 		);
-		const number = sql`nullif(${result}, 'NaN'::numeric)`;
-		if (op === "mod") return number;
-		const divided = sql`case when ${rightExpr} = 0 then
-			case when ${leftExpr} > 0 then 'Infinity'::numeric
-				when ${leftExpr} < 0 then '-Infinity'::numeric end
-			else ${number} end`;
 		return op === "quotient" ? sql`trunc(${divided})` : divided;
 	}
 	const result = eb.parens(eb(leftExpr, opToken, rightExpr));

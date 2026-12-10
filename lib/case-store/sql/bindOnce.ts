@@ -12,6 +12,16 @@
 // subquery sits exactly where the operand stood, so a guard around it still
 // decides whether it runs; a helper binds only an operand its body reads on
 // every path, so binding never evaluates something the inline form skipped.
+//
+// A binding whose operand reads no column of the row is an uncorrelated
+// subquery, which Postgres evaluates once per query (an InitPlan) at its first
+// use rather than once per row. For an operand that answers the same for every
+// row that is the same value, and a failing one fails at the same first use,
+// except where the planner compares an indexed column with it: there it is
+// an index key, evaluated before the first row. It is not the same for a function that draws a fresh value or waits
+// (`FunctionEffect` "fresh" or "delay": `random`, `uuid`, `sleep`): no case
+// list slot compiles one today (none has a case-store group), and a compile
+// path that admits one must not bind it.
 
 import { type AliasableExpression, type RawBuilder, sql } from "kysely";
 
@@ -34,16 +44,18 @@ export function bindOnce<T>(
 }
 
 /**
- * `body` over `value`, binding it first unless it is already a reference: one
- * `bindOnce` handed out, or a column, which costs nothing to read again.
+ * `body` over `value`, binding it first unless it costs nothing to read
+ * again: one reference `bindOnce` handed out, a column, or a parameter.
  */
 export function readOnce<T>(
 	alias: string,
 	value: AliasableExpression<unknown>,
 	body: (bound: AliasableExpression<unknown>) => AliasableExpression<T>,
 ): AliasableExpression<T> {
+	const kind = value.toOperationNode().kind;
 	return boundReferences.has(value) ||
-		value.toOperationNode().kind === "ReferenceNode"
+		kind === "ReferenceNode" ||
+		kind === "ValueNode"
 		? body(value)
 		: bindOnce(alias, value, body);
 }

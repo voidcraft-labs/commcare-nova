@@ -136,6 +136,7 @@ import { SYSTEM_DATETIME_CASE_PROPERTIES } from "@/lib/domain/standardCaseProper
 import { CaseSearchUnavailableError } from "../searchRequest";
 import {
 	bindOnce,
+	readOnce,
 	type SharedOperandScope,
 	sharedOperandValue,
 	sharingScope,
@@ -1383,9 +1384,9 @@ function compileMetadataKeywordEquality(
 		searchValueField: property,
 	});
 	const type = scalarDataType(typeOf(right, recordQueryContextFor(ctx))?.data);
-	const text = searchKeywordValue(bound, right, type);
-	const exact =
-		property === "status"
+	const exact = (value: AliasableExpression<unknown>) => {
+		const text = searchKeywordValue(value, right, type);
+		return property === "status"
 			? eb(
 					stored,
 					"=",
@@ -1397,13 +1398,17 @@ function compileMetadataKeywordEquality(
 						.end(),
 				)
 			: eb(stored, "=", text);
-	if (type !== "int" && type !== "decimal") return exact;
-	return eb
-		.case()
-		.when(eb(bound, "=", eb.val(0)))
-		.then(blankText(stored))
-		.else(exact)
-		.end() as Expression<SqlBool>;
+	};
+	if (type !== "int" && type !== "decimal") return exact(bound);
+	// A number is read once (`readOnce`): every path tests it for zero first.
+	return readOnce("keyword_number", bound, (number) =>
+		eb
+			.case()
+			.when(eb(number, "=", eb.val(0)))
+			.then(blankText(stored))
+			.else(exact(number))
+			.end(),
+	) as Expression<SqlBool>;
 }
 
 /** The result text HQ passes to Elasticsearch from its native value function. */
@@ -1904,22 +1909,33 @@ function compileMultiSelectContains(
 			: compileValueExprOperand(pred.property, ctx);
 
 	if (ctx.reading === "casedb") {
-		const text =
-			pred.property.kind === "prop"
-				? compileStoredText(pred.property, ctx)
-				: sql`case when jsonb_typeof(${left}) = 'array' then
-					(select string_agg(token, ' ' order by position)
-					 from jsonb_array_elements_text(${left}) with ordinality as tokens(token, position))
-					else ${left} #>> '{}' end`;
 		// Core tests space-delimited substrings, including when a former Text
 		// property or a calculated selection supplied the lexical value.
-		const matches = stringValues.map(
-			(option) => sql<boolean>`strpos(
+		const matchesIn = (text: AliasableExpression<unknown>) => {
+			const matches = stringValues.map(
+				(option) => sql<boolean>`strpos(
 			' ' || coalesce(${text}, '') || ' ',
 			' ' || btrim(${option}, ${JAVA_TRIMMED_CHARACTERS}) || ' '
 		) > 0`,
-		);
-		return pred.quantifier === "all" ? eb.and(matches) : eb.or(matches);
+			);
+			return pred.quantifier === "all" ? eb.and(matches) : eb.or(matches);
+		};
+		if (pred.property.kind === "prop")
+			return matchesIn(compileStoredText(pred.property, ctx));
+		if (stringValues.length === 0) return matchesIn(left);
+		// A calculated selection, and its text, are each read once
+		// (`bindOnce`): the first option's test reads the text, and the text
+		// reads the selection's JSON type first.
+		return bindOnce("selection", left, (selection) =>
+			bindOnce(
+				"selection_text",
+				sql`case when jsonb_typeof(${selection}) = 'array' then
+					(select string_agg(token, ' ' order by position)
+					 from jsonb_array_elements_text(${selection}) with ordinality as tokens(token, position))
+					else ${selection} #>> '{}' end`,
+				matchesIn,
+			),
+		) as Expression<SqlBool>;
 	}
 
 	const operatorToken = quantifierToOperator(pred.quantifier);
@@ -2004,19 +2020,20 @@ function compileMatch(
 			throw invalidJsonArgument();
 		pred = { ...pred, value: item };
 	}
-	const readings =
-		pred.property.kind === "prop" && ctx.reading === "search"
-			? compileSearchIndexTexts(pred.property, ctx).map((value) =>
-					eb.cast<string>(value, "text"),
-				)
-			: [
-					pred.property.kind === "prop"
-						? compilePropertyAsText(pred.property, ctx)
-						: eb.cast<string>(
-								compileValueExprOperand(pred.property, ctx),
-								"text",
-							),
-				];
+	// A calculated property is one reading; a stored one is read per index
+	// text in a search.
+	const calculated =
+		pred.property.kind === "prop"
+			? undefined
+			: eb.cast<string>(compileValueExprOperand(pred.property, ctx), "text");
+	const storedReadings =
+		pred.property.kind !== "prop"
+			? undefined
+			: ctx.reading === "search"
+				? compileSearchIndexTexts(pred.property, ctx).map((value) =>
+						eb.cast<string>(value, "text"),
+					)
+				: [compilePropertyAsText(pred.property, ctx)];
 
 	// `checkMatch` admits the full DomainExpression family: authored search can
 	// normalize a prefix with `concat`, choose one with `if`, or read the
@@ -2061,7 +2078,7 @@ function compileMatch(
 		pred.value.kind === "double"
 			? compileValueExprOperand(pred.value, ctx)
 			: undefined;
-	const valueRead =
+	const valueSql =
 		nativeDouble !== undefined
 			? sql<string>`public.nova_hq_python_double((${nativeDouble})::float8)`
 			: numberText !== undefined
@@ -2077,78 +2094,118 @@ function compileMatch(
 						)
 					: eb.cast<string>(compileValueExprOperand(pred.value, ctx), "text");
 
-	const matches = (
-		propRead: AliasableExpression<string>,
+	// Every mode but a written fuzzy date reads the value in each reading's
+	// test, and a search's similar match tests it first; every mode reads a
+	// calculated property. Each is read once (`readOnce`), in the order the
+	// inline form evaluates them: a similar or fuzzy date match reads the
+	// value first, a prefix or phonetic match the property.
+	const compileWith = (
+		valueRead: AliasableExpression<string>,
+		readings: readonly AliasableExpression<string>[],
 	): Expression<SqlBool> => {
-		switch (pred.mode) {
-			case "starts-with":
-				// `starts_with(string, prefix)` returns boolean directly
-				// without LIKE-meta-character escaping concerns.
-				return ctx.reading === "search"
-					? sql<boolean>`coalesce(starts_with(${indexedSearchKeyword(propRead)}, ${valueRead}), false)`
-					: (eb.fn<boolean>("starts_with", [
-							propRead,
-							valueRead,
-						]) as unknown as Expression<SqlBool>);
-			case "fuzzy": {
-				const exactNeedle =
-					nativeDouble !== undefined
-						? sql<string>`public.nova_device_decimal_text((${nativeDouble})::float8)`
-						: keywordNumber === undefined
-							? valueRead
-							: eb.val(keywordNumber);
-				const matched = certifiedFuzzyMatch(
-					propRead,
-					valueRead,
-					ctx,
-					exactNeedle,
-				);
-				return sql<boolean>`coalesce(${matched}, ${ctx.searchBound === "possible"})`;
-			}
-			case "phonetic":
-				return sql<boolean>`${phoneticWords(propRead)} && ${phoneticWords(valueRead)}`;
-			case "fuzzy-date":
-				// Keep the literal fast path: it validates the authoring-time value and
-				// binds only the surviving permutations. Dynamic expressions use the
-				// SQL lowering below, where the same 16 candidates are constructed and
-				// calendar-validated per request.
-				if (
-					pred.value.kind === "term" &&
-					pred.value.term.kind === "literal" &&
-					typeof pred.value.term.value === "string"
-				) {
-					return compileLiteralFuzzyDate(
+		const matches = (
+			propRead: AliasableExpression<string>,
+		): Expression<SqlBool> => {
+			switch (pred.mode) {
+				case "starts-with":
+					// `starts_with(string, prefix)` returns boolean directly
+					// without LIKE-meta-character escaping concerns.
+					return ctx.reading === "search"
+						? sql<boolean>`coalesce(starts_with(${indexedSearchKeyword(propRead)}, ${valueRead}), false)`
+						: (eb.fn<boolean>("starts_with", [
+								propRead,
+								valueRead,
+							]) as unknown as Expression<SqlBool>);
+				case "fuzzy": {
+					const exactNeedle =
+						nativeDouble !== undefined
+							? sql<string>`public.nova_device_decimal_text((${nativeDouble})::float8)`
+							: keywordNumber === undefined
+								? valueRead
+								: eb.val(keywordNumber);
+					const matched = certifiedFuzzyMatch(
 						propRead,
-						pred.value.term.value,
+						valueRead,
+						ctx,
+						exactNeedle,
+					);
+					return sql<boolean>`coalesce(${matched}, ${ctx.searchBound === "possible"})`;
+				}
+				case "phonetic":
+					return sql<boolean>`${phoneticWords(propRead)} && ${phoneticWords(valueRead)}`;
+				case "fuzzy-date":
+					// Keep the literal fast path: it validates the authoring-time value and
+					// binds only the surviving permutations. Dynamic expressions use the
+					// SQL lowering below, where the same 16 candidates are constructed and
+					// calendar-validated per request.
+					if (
+						pred.value.kind === "term" &&
+						pred.value.term.kind === "literal" &&
+						typeof pred.value.term.value === "string"
+					) {
+						return compileLiteralFuzzyDate(
+							propRead,
+							pred.value.term.value,
+							ctx.reading === "search",
+							pred.property.kind === "prop"
+								? pred.property.property
+								: "Search condition",
+						);
+					}
+					return compileDynamicFuzzyDate(
+						propRead,
+						valueRead,
 						ctx.reading === "search",
-						pred.property.kind === "prop"
-							? pred.property.property
-							: "Search condition",
+					);
+				default: {
+					const _exhaustive: never = pred.mode;
+					throw new Error(
+						unhandledKindMessage({
+							where: "compilePredicate.compileMatch",
+							family: "MatchMode",
+							received: _exhaustive,
+							knownKinds: ["fuzzy", "phonetic", "fuzzy-date", "starts-with"],
+						}),
 					);
 				}
-				return compileDynamicFuzzyDate(
-					propRead,
-					valueRead,
-					ctx.reading === "search",
-				);
-			default: {
-				const _exhaustive: never = pred.mode;
-				throw new Error(
-					unhandledKindMessage({
-						where: "compilePredicate.compileMatch",
-						family: "MatchMode",
-						received: _exhaustive,
-						knownKinds: ["fuzzy", "phonetic", "fuzzy-date", "starts-with"],
-					}),
-				);
 			}
-		}
+		};
+		const hit = eb.or(readings.map(matches));
+		if (ctx.reading === "search" && pred.mode === "fuzzy")
+			return sql<boolean>`case when ${valueRead} = ''
+				then ${searchIndexedPropertyMissing(readings)} else ${hit} end`;
+		return hit;
 	};
-	const hit = eb.or(readings.map(matches));
-	if (ctx.reading === "search" && pred.mode === "fuzzy")
-		return sql<boolean>`case when ${valueRead} = ''
-			then ${searchIndexedPropertyMissing(readings)} else ${hit} end`;
-	return hit;
+	const writtenFuzzyDate =
+		pred.mode === "fuzzy-date" &&
+		pred.value.kind === "term" &&
+		pred.value.term.kind === "literal" &&
+		typeof pred.value.term.value === "string";
+	const withValue = (
+		body: (value: AliasableExpression<string>) => Expression<SqlBool>,
+	): Expression<SqlBool> =>
+		writtenFuzzyDate
+			? body(valueSql)
+			: (readOnce("match_value", valueSql, (bound) =>
+					body(bound as AliasableExpression<string>),
+				) as Expression<SqlBool>);
+	const withReadings = (
+		body: (
+			readings: readonly AliasableExpression<string>[],
+		) => Expression<SqlBool>,
+	): Expression<SqlBool> =>
+		calculated === undefined
+			? body(storedReadings ?? [])
+			: (readOnce("match_property", calculated, (bound) =>
+					body([bound as AliasableExpression<string>]),
+				) as Expression<SqlBool>);
+	return pred.mode === "fuzzy" || pred.mode === "fuzzy-date"
+		? withValue((value) =>
+				withReadings((readings) => compileWith(value, readings)),
+			)
+		: withReadings((readings) =>
+				withValue((value) => compileWith(value, readings)),
+			);
 }
 
 /**
@@ -2318,7 +2375,7 @@ function compileWithinDistance(
 	const [saved] = search
 		? compileSearchIndexTexts(pred.property, ctx)
 		: [compileTerm(pred.property, ctx)];
-	const propText = eb.cast<string>(saved, "text");
+	const savedText = eb.cast<string>(saved, "text");
 	const rawCenterText = eb.cast<string>(
 		compileValueExprOperand(pred.center, ctx),
 		"text",
@@ -2351,65 +2408,105 @@ function compileWithinDistance(
 				place, origin, (${distanceMeters})::float8,
 				public.nova_hq_lucene_distance_limit((${distanceMeters})::float8)
 			)
-			from (select public.nova_hq_geo_point(${propText}) as place,
+			from (select public.nova_hq_geo_point(${savedText}) as place,
 				public.nova_hq_geo_point(${normalized}) as origin offset 0) as coordinates
 		), false)`;
 	}
-	const propLat = splitNumericComponent(propText, 1);
-	const propLon = splitNumericComponent(propText, 2);
+	// The property's text is read once (`readOnce`): every path tests its
+	// shape first.
+	return readOnce("distance_property", savedText, (property) => {
+		const propText = property as AliasableExpression<string>;
+		const propLat = splitNumericComponent(propText, 1);
+		const propLon = splitNumericComponent(propText, 2);
+		const propShape = eb(propText, "~", eb.val(GEOPOINT_PROPERTY_PATTERN));
+		const rawCenterShape = (raw: AliasableExpression<string>) =>
+			eb(raw, "~", eb.val(GEOPOINT_RAW_CENTER_PATTERN));
 
-	const centerText = normalizeGeopointText(rawCenterText);
-	const centerLat = splitNumericComponent(centerText, 1);
-	const centerLon = splitNumericComponent(centerText, 2);
+		const within = (
+			rawCenter: AliasableExpression<string>,
+			centerText: AliasableExpression<string>,
+		) => {
+			const centerLat = splitNumericComponent(centerText, 1);
+			const centerLon = splitNumericComponent(centerText, 2);
+			const validShapes = eb.and([
+				propShape,
+				rawCenterShape(rawCenter),
+				eb(centerText, "~", eb.val(GEOPOINT_CENTER_PATTERN)),
+			]);
+			const validRanges = eb.and([
+				eb(propLat, ">=", eb.lit(-90)),
+				eb(propLat, "<=", eb.lit(90)),
+				eb(propLon, ">=", eb.lit(-180)),
+				eb(propLon, "<=", eb.lit(180)),
+				eb(centerLat, ">=", eb.lit(-90)),
+				eb(centerLat, "<=", eb.lit(90)),
+				eb(centerLon, ">=", eb.lit(-180)),
+				eb(centerLon, "<=", eb.lit(180)),
+			]);
+			const withinMeters = eb.fn<boolean>("st_dwithin", [
+				geographyPoint(propLon, propLat),
+				geographyPoint(centerLon, centerLat),
+				distanceMeters,
+				// Core and Elasticsearch use a spherical distance model. PostGIS
+				// geography defaults to the WGS-84 spheroid, so pass `false` explicitly
+				// for cross-target threshold parity.
+				eb.lit(false),
+			]);
+			// A radius that is no number above zero, or a unit CommCare does not
+			// know, is a `NULL` bound: no case is within it, as the device's NaN
+			// factor and HQ's `'match-none()'` both answer.
+			const distanceMatches =
+				typeof pred.distance === "number" && typeof pred.unit === "string"
+					? withinMeters
+					: eb.fn.coalesce(withinMeters, eb.lit(false));
 
-	const validShapes = eb.and([
-		eb(propText, "~", eb.val(GEOPOINT_PROPERTY_PATTERN)),
-		eb(rawCenterText, "~", eb.val(GEOPOINT_RAW_CENTER_PATTERN)),
-		eb(centerText, "~", eb.val(GEOPOINT_CENTER_PATTERN)),
-	]);
-	const validRanges = eb.and([
-		eb(propLat, ">=", eb.lit(-90)),
-		eb(propLat, "<=", eb.lit(90)),
-		eb(propLon, ">=", eb.lit(-180)),
-		eb(propLon, "<=", eb.lit(180)),
-		eb(centerLat, ">=", eb.lit(-90)),
-		eb(centerLat, "<=", eb.lit(90)),
-		eb(centerLon, ">=", eb.lit(-180)),
-		eb(centerLon, "<=", eb.lit(180)),
-	]);
-	const withinMeters = eb.fn<boolean>("st_dwithin", [
-		geographyPoint(propLon, propLat),
-		geographyPoint(centerLon, centerLat),
-		distanceMeters,
-		// Core and Elasticsearch use a spherical distance model. PostGIS
-		// geography defaults to the WGS-84 spheroid, so pass `false` explicitly
-		// for cross-target threshold parity.
-		eb.lit(false),
-	]);
-	// A radius that is no number above zero, or a unit CommCare does not
-	// know, is a `NULL` bound: no case is within it, as the device's NaN
-	// factor and HQ's `'match-none()'` both answer.
-	const distanceMatches =
-		typeof pred.distance === "number" && typeof pred.unit === "string"
-			? withinMeters
-			: eb.fn.coalesce(withinMeters, eb.lit(false));
-
-	// Keep casts and PostGIS parsing behind nested CASE arms. PostgreSQL may
-	// reorder boolean AND terms, so one flat `shape AND range AND distance`
-	// expression would still be allowed to evaluate `::numeric` on malformed
-	// text. CASE evaluates only the selected result arm.
-	const rangeGuarded = eb
-		.case()
-		.when(validRanges)
-		.then(distanceMatches)
-		.else(false)
-		.end();
-	return eb
-		.case()
-		.when(validShapes)
-		.then(rangeGuarded)
-		.else(false)
-		.end() as Expression<SqlBool>;
+			// Keep casts and PostGIS parsing behind nested CASE arms. PostgreSQL may
+			// reorder boolean AND terms, so one flat `shape AND range AND distance`
+			// expression would still be allowed to evaluate `::numeric` on malformed
+			// text. CASE evaluates only the selected result arm.
+			const rangeGuarded = eb
+				.case()
+				.when(validRanges)
+				.then(distanceMatches)
+				.else(false)
+				.end();
+			return eb.case().when(validShapes).then(rangeGuarded).else(false).end();
+		};
+		// The center and its normalized text are each read once (`readOnce`),
+		// where the shape test reaches them: the center unless the property's
+		// shape is false, its normalized text unless the center's shape is too.
+		return eb
+			.case()
+			.when(eb(propShape, "is", eb.lit(false)))
+			.then(false)
+			.else(
+				readOnce("distance_center", rawCenterText, (rawCenter) =>
+					eb
+						.case()
+						.when(
+							eb(
+								rawCenterShape(rawCenter as AliasableExpression<string>),
+								"is",
+								eb.lit(false),
+							),
+						)
+						.then(false)
+						.else(
+							readOnce(
+								"distance_center_text",
+								normalizeGeopointText(rawCenter as AliasableExpression<string>),
+								(centerText) =>
+									within(
+										rawCenter as AliasableExpression<string>,
+										centerText as AliasableExpression<string>,
+									),
+							),
+						)
+						.end(),
+				),
+			)
+			.end();
+	}) as Expression<SqlBool>;
 }
 
 /**
