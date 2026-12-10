@@ -148,6 +148,7 @@ def test_advanced_inline_flag_keeps_the_restored_selection_and_case_update(
         later_review()
 
 
+@pytest.mark.reader("android")
 @pytest.mark.parametrize(
     ("prompt", "automatic"),
     [("plain", True), ("date", True), ("plain", False), ("removed", False), ("removed", True)],
