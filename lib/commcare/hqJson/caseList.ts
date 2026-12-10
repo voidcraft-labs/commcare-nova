@@ -966,6 +966,10 @@ export interface CaseListRewrites {
 	readonly filter?: () => RewriteControl | undefined;
 	/** A detail tab's display condition, by the tab's UUID. */
 	readonly tab?: (uuid: Uuid) => RewriteControl | undefined;
+	/** A child-record tab's row filter, by the tab's UUID. */
+	readonly tabFilter?: (uuid: Uuid) => RewriteControl | undefined;
+	/** The case's line above its forms. */
+	readonly contextLine?: () => RewriteControl | undefined;
 }
 
 // ============================================================
@@ -1648,6 +1652,7 @@ export function projectCaseListForHq(
 			toWire(expression, {
 				target: "hq-json",
 				root: "casedb",
+				rewrites: listRewrites?.contextLine?.(),
 				types: expressions({ slot: "case_form_context_line" }),
 				bindings: {
 					...detailBindings(doc, mod),
@@ -1685,6 +1690,7 @@ export function projectCaseListForHq(
 							expressions,
 							lookupNaming,
 							detailBindings(doc, mod),
+							listRewrites?.tabFilter?.(tab.uuid),
 						),
 					),
 				}),

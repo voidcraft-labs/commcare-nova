@@ -3,6 +3,7 @@ import type {
 	BlueprintDoc,
 	Uuid,
 } from "@/lib/domain";
+import type { RewriteControl } from "../../emissionRewrites";
 import { moduleExpressionContexts } from "../../expressionContext";
 import {
 	caseListActionDatums,
@@ -29,11 +30,15 @@ export function caseListActionCondition(
 	showWhen: AlwaysOfferedRegistration["showWhen"],
 	target: "hq-json" | "suite",
 	naming?: LookupWireNaming,
+	/** The rewrites a reader's print leaves out or reports; absent, the
+	 *  emitter's own print. */
+	rewrites?: RewriteControl,
 ) {
 	if (showWhen === undefined) return undefined;
 	if (showWhen.kind === "empty-search") return NO_MATCHES_RELEVANCY;
 	return toWire(showWhen.condition, {
 		target,
+		rewrites,
 		types: moduleExpressionContexts(
 			doc,
 			moduleUuid,
