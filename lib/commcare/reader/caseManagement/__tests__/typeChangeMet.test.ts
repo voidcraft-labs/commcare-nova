@@ -61,6 +61,7 @@ import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { heldAppOf } from "../../held";
 import { matchingResolver } from "../../identity";
 import { externalIdentityMap } from "../../identityMap";
+import { catalogAsRead } from "../catalog";
 import { readHqApp } from "./heldReading";
 
 const MET =
@@ -217,6 +218,17 @@ async function notYet(doc: BlueprintDoc) {
 	if (outcome.kind === "read")
 		throw new Error("The reading held a form it names no walk for.");
 	return [...new Set(outcome.findings.map((one) => one.code))];
+}
+
+/** A catalog with each label as its JSON, to compare as plain values. */
+function plainCatalog(catalog: BlueprintDoc["caseTypes"] | null | undefined) {
+	return (catalog ?? []).map((type) => ({
+		...type,
+		properties: type.properties.map((property) => ({
+			...property,
+			label: JSON.stringify(property.label),
+		})),
+	}));
 }
 
 describe("a change of the chosen case after a create that may name it as another type", () => {
@@ -755,6 +767,110 @@ describe("a change of a case that may hold several types, beyond the met types",
 		expect(findings(doc)).toEqual([]);
 		expect(unlike(doc)).toEqual([]);
 	});
+
+	// A create whose own type a calculation chooses, writing text to a
+	// property one type it may make declares a number beside one that holds
+	// it as text: the same-block hold of 2026-12-10 holds it, as a device and
+	// HQ's server save a create's text whatever type it makes (Core's
+	// `CaseXmlParser.createCase` then `updateCase`, HQ's
+	// `_apply_create_action` then `_apply_update_action`).
+	const calculating = {
+		uuid: CREATE,
+		id: "mk",
+		action: "create",
+		caseType: "",
+		name: answer,
+		target: { kind: "new" },
+		typeExpression: ifExpr(
+			eq(answer, literal("visit")),
+			term(literal("visit")),
+			term(literal("patient")),
+		),
+		writes: [{ property: "outcome", value: answer }],
+	} as CaseOperation;
+
+	it.each([["a calculation", calculating]] as const)(
+		"holds a text write of a create whose type %s chooses, where a type it may make declares the property a number, and names it not yet",
+		async (_, create) => {
+			const doc = app([own, create], { data_type: "int" });
+			expect(findings(doc)).toEqual([]);
+			expect(
+				runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).map(({ code }) => code),
+			).toEqual([]);
+			expect(unlike(doc)).toEqual([CREATE]);
+			expect(caseChangeOrderNotes(doc, FORM).get(CREATE)).toEqual({
+				kind: "another-type",
+				text: "This change may create the case as “patient” or “visit”. “visit” keeps “outcome” as a number, so text this change saves there stays as written on the worker’s device and in CommCare HQ, and reads as no number while the case has that type.",
+			});
+			expect(await notYet(doc)).toEqual([UNLIKE]);
+		},
+	);
+
+	it.each([["a calculation", calculating]] as const)(
+		"names no create whose type %s chooses where its write is a number answer or the types hold the property alike",
+		(_, create) => {
+			const counted = {
+				...create,
+				writes: [{ property: "outcome", value: term(formField(COUNT)) }],
+			} as CaseOperation;
+			expect(findings(app([own, counted], { data_type: "int" }))).toEqual([]);
+			expect(unlike(app([own, counted], { data_type: "int" }))).toEqual([]);
+			expect(findings(app([own, create], {}))).toEqual([]);
+			expect(unlike(app([own, create], {}))).toEqual([]);
+			expect(
+				caseChangeOrderNotes(app([own, create], {}), FORM).get(CREATE),
+			).toBeUndefined();
+		},
+	);
+
+	it.each([["a calculation", calculating]] as const)(
+		"still refuses a text write of a create whose type %s chooses where a type it may make declares the property a date",
+		(_, create) => {
+			expect(
+				findings(app([own, create], { data_type: "date" })).map(
+					({ code }) => code,
+				),
+			).toEqual(["CASE_OPERATION_EXPRESSION_TYPE"]);
+		},
+	);
+
+	// A told case type only a calculation of a block names keeps its place
+	// in the catalog a re-read gives, with the declarations the block's writes
+	// give it, as the catalog Nova derives from the document keeps it
+	// (`catalogAsRead`): what Nova writes, Nova reads.
+	it.each([
+		["a calculated type change", "nowhere", chosen, null],
+		["a calculated type change", "as text", chosen, {}],
+		[
+			"a calculated type change that writes nothing",
+			"as a number",
+			later({ ...chosen, writes: [] }),
+			{ data_type: "int" },
+		],
+		[
+			"a conditional calculated type change",
+			"as text",
+			later({ ...chosen, retypeCondition: eq(answer, literal("retype")) }),
+			{},
+		],
+		["a create whose type a calculation chooses", "as text", calculating, {}],
+		["a create whose type a calculation chooses", "nowhere", calculating, null],
+	] as const)(
+		"keeps the told type only %s names, where it declares the property %s",
+		async (_, __, block, declared) => {
+			const doc = app([own, block as CaseOperation], declared);
+			expect(findings(doc)).toEqual([]);
+			const outcome = await readBack(doc);
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
+			expect(
+				(outcome.draft.doc.caseTypes ?? []).map(({ name }) => name).sort(),
+			).toEqual(["patient", "visit"]);
+			expect(plainCatalog(outcome.draft.doc.caseTypes)).toEqual(
+				plainCatalog(catalogAsRead(doc)),
+			);
+		},
+	);
 
 	it("still refuses a text write whose type change may choose a type that declares the property a date", () => {
 		const doc = app([own, chosen], { data_type: "date" });
