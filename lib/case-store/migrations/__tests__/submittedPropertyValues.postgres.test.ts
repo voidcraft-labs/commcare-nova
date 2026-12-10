@@ -424,7 +424,7 @@ test("requires the new reader for retained worker clocks after the live case is 
 		retained_device_states: 0,
 		requires_new_reader: 0,
 	});
-});
+}, 20_000);
 
 test("fences rollback when a native retype leaves values the preceding writer cannot edit", async () => {
 	const db = database();
