@@ -228,12 +228,13 @@ function projectSearchWordingKeys(
 				generatedWordingId(group.uuid, "searchGroupHeading"),
 			);
 			share(row.group.labelKey, group.label);
-			/* The heading's worker text is its wording key's entry, which a
-			 * later row with that key writes, as its grouping key's does not. */
+			/* The heading's label is written under its wording key, but the
+			 * device shows the entry of its grouping key
+			 * (`remote_requests.py::RemoteRequestFactory.build_query_prompt_groups`),
+			 * which the row named by that key writes. */
 			consumers.push(() => {
 				const value =
-					overridesByKey.get(row.group.labelKey) ??
-					textByKey.get(row.group.labelKey);
+					overridesByKey.get(row.group.key) ?? textByKey.get(row.group.key);
 				if (value !== undefined) group.label = value;
 			});
 			const hint = units.get(searchInputGroupHintUnitId(group.uuid));
