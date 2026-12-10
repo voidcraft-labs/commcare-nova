@@ -827,6 +827,54 @@ function deferJoinClaim(
 	JOINS.set(form, pending);
 }
 
+/** A question path through a date-and-time question's day saved straight to
+ *  its own case's `property`, claimed once the catalog is read: under
+ *  `a-datetime-question-saved-straight-to-a-case` where every other writer of
+ *  the property gives it a day, else under `otherwise`. */
+interface PendingStraightDay {
+	readonly cursor: JsonCursor;
+	readonly caseType: string;
+	readonly property: string;
+	readonly otherwise: Claim<"take">;
+}
+
+const STRAIGHT_DAYS = new WeakMap<DraftForm, PendingStraightDay[]>();
+
+function deferStraightDayClaim(
+	form: DraftForm,
+	cursor: JsonCursor,
+	caseType: string,
+	property: string,
+	otherwise: Claim<"take">,
+): void {
+	const pending = STRAIGHT_DAYS.get(form) ?? [];
+	pending.push({ cursor, caseType, property, otherwise });
+	STRAIGHT_DAYS.set(form, pending);
+}
+
+/** Claims each date-and-time question's day the first pass left for the
+ *  read catalog: under the held entry where `everyWriterGivesADay` says each
+ *  writer of its property gives it a day (`catalog.ts::everyWriterGivesADay`),
+ *  any other under its own row. */
+export function settleStraightDays(
+	form: DraftForm,
+	everyWriterGivesADay: (caseType: string, property: string) => boolean,
+): void {
+	const pending = STRAIGHT_DAYS.get(form);
+	if (pending === undefined) return;
+	STRAIGHT_DAYS.delete(form);
+	for (const { cursor, caseType, property, otherwise } of pending)
+		consume(
+			cursor.take(
+				"question_path",
+				everyWriterGivesADay(caseType, property)
+					? BASIC_CLAIMS.straightDay
+					: otherwise,
+				(value) => value,
+			),
+		);
+}
+
 /** `expression` with every form field read's spelling left out: the join
  *  Nova writes reads its two questions however the source spells the path. */
 function withoutSpelling(expression: unknown): unknown {
@@ -1825,26 +1873,27 @@ function refuseEntry(
  * date-and-time question's sibling, then `keyClaim` (the `name`, `owner_id`,
  * `category` and `state` keys), then `pathClaim`. A Hidden Value's
  * date-and-time sibling is `"join"`: whether its calculate is the
- * date-and-time join is known once the form is bound.
+ * date-and-time join is known once the form is bound. A date-and-time
+ * question's day saved straight is `"straight"`: whether it is the held
+ * entry's is known once the catalog is read.
  */
 function pathClaimOf(
 	read: QuestionValue & { readonly kind: "value" },
 	pathClaim: Claim<"take">,
 	keyClaim: Claim<"take"> | undefined,
-): Claim<"take"> | "join" {
+): Claim<"take"> | "join" | "straight" {
 	if (read.value.link) return BASIC_CLAIMS.captureLink;
 	if (read.value.dayAsExternalId) return BASIC_CLAIMS.externalIdDay;
 	if (read.value.dayAsName) return BASIC_CLAIMS.nameCalendarDay;
 	if (read.value.day === true && keyClaim === BASIC_CLAIMS.categoryStateKey)
 		return BASIC_CLAIMS.categorizationDay;
-	// A date and time saved straight to its own case keeps its day there, a
-	// question's as a hidden clock's (`a-datetime-question-saved-straight-to-a-case`).
-	if (
-		read.value.day === true &&
-		(read.value.field.kind === "hidden" ||
-			pathClaim === BASIC_CLAIMS.questionPath)
-	)
+	if (read.value.day === true && read.value.field.kind === "hidden")
 		return BASIC_CLAIMS.straightDay;
+	// A date and time question's day saved straight to an ordinary update is
+	// `a-datetime-question-saved-straight-to-a-case`'s only on that entry's
+	// class, settled once the catalog is read (`settleStraightDays`).
+	if (read.value.day === true && pathClaim === BASIC_CLAIMS.questionPath)
+		return "straight";
 	if (read.datetimeSibling)
 		return read.value.field.kind === "hidden"
 			? "join"
@@ -1886,6 +1935,10 @@ function readUpdate(
 		readonly externalId?: boolean;
 		readonly name?: boolean;
 		readonly owner?: boolean;
+		/** The write is a follow-up or close form's ordinary update of its own
+		 *  case, with no case between: the class of
+		 *  `a-datetime-question-saved-straight-to-a-case`. */
+		readonly ownStraight?: boolean;
 	},
 ): {
 	readonly value?: ProposedValue;
@@ -1949,7 +2002,20 @@ function readUpdate(
 				: pathClaimOf(read, pathClaim, pathRow);
 	if (claim === "join")
 		deferJoinClaim(r.form, cursor, read.value.field, pathRow ?? pathClaim);
-	else consume(cursor.take("question_path", claim, (value) => value));
+	else if (claim === "straight") {
+		if (dayWrites?.ownStraight === true)
+			deferStraightDayClaim(
+				r.form,
+				cursor,
+				r.caseType,
+				property,
+				pathRow ?? pathClaim,
+			);
+		else
+			consume(
+				cursor.take("question_path", pathRow ?? pathClaim, (value) => value),
+			);
+	} else consume(cursor.take("question_path", claim, (value) => value));
 	return {
 		value: read.value,
 		...(onlyIfChanged !== undefined && { onlyIfChanged }),
@@ -2514,6 +2580,7 @@ function readUpdateMap(
 			externalId: ordinaryOwnUpdate && property === "external_id",
 			name: ordinaryOwnUpdate && property === "name",
 			owner: ordinaryOwnUpdate && property === "owner_id",
+			ownStraight: ordinaryOwnUpdate,
 		});
 		if (!read.ok || read.value === undefined) continue;
 

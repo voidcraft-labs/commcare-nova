@@ -1161,6 +1161,14 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 		declareToldTypes(draft, ctx.input.knownCaseTypes, writes);
 		DATETIME_DECLARATIONS.set(ctx, declareHiddenDateTimes(draft, writes));
 	});
+	DAY_PROPERTIES.set(
+		ctx,
+		new Set(
+			writes
+				.filter((one) => writersOf(writes, one).every(writesDay))
+				.map((one) => JSON.stringify([one.caseType, one.property])),
+		),
+	);
 	const convertedDays = retainMixedDays(ctx, writes);
 	for (const mixed of mixedDays(writes, convertedDays)) {
 		const key = JSON.stringify([mixed.caseType, mixed.property]);
@@ -1178,6 +1186,23 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 	ctx.writeDraft(() => {
 		app.caseTypes = next.length === 0 ? null : (next as Catalog);
 	});
+}
+
+/** The properties each of whose writers gives a day (`writesDay`), by type
+ *  and property, as the reading's catalog found them. */
+const DAY_PROPERTIES = new WeakMap<ReadContext, ReadonlySet<string>>();
+
+/** Whether every writer of `caseType`'s `property` the reading's catalog
+ *  found gives it a day: a date-and-time answer saved straight, or a date
+ *  question's. False before the catalog is read. */
+export function everyWriterGivesADay(
+	ctx: ReadContext,
+	caseType: string,
+	property: string,
+): boolean {
+	return (
+		DAY_PROPERTIES.get(ctx)?.has(JSON.stringify([caseType, property])) === true
+	);
 }
 
 /** The properties whose writers a reading already found agree on no type. */
