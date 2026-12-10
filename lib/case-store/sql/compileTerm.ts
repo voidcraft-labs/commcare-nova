@@ -81,6 +81,7 @@ import {
 } from "@/lib/domain/standardCaseProperties";
 import { AbsentWorkerFieldError } from "../errors";
 import { readsSubmittedDeviceCases } from "../postgres/deviceCaseRead";
+import { bindOnce, readOnce, type SharedOperandScope } from "./bindOnce";
 import { compileLiteral } from "./compileLiteral";
 import {
 	compileLookupColumnTerm,
@@ -369,7 +370,24 @@ export interface TermCompileContext {
 	lookupRowScope?: LookupRowScope;
 	/** Fixture place bound inside a record tab, separate from its open case. */
 	locationRowAlias?: string;
+	/** Operands an enclosing predicate compiles once for all its arms
+	 *  (`bindOnce.ts::SharedOperandScope`). */
+	sharedOperands?: SharedOperandScope;
 	bindings: TermBindings;
+}
+
+/** The row an operand compiled under `ctx` reads: the aliases its SQL names
+ *  and the relation and lookup rows it stands on. A shared operand is bound
+ *  only where every arm compiled it at the predicate's own row, so the
+ *  binding names nothing out of its scope (`bindOnce.ts::SharedOperandScope`). */
+export function operandRow(ctx: TermCompileContext): readonly unknown[] {
+	return [
+		ctx.anchorAlias,
+		ctx.relationPathDepth ?? 0,
+		ctx.lookupRowScope,
+		ctx.locationRowAlias,
+		ctx.listedCaseAlias,
+	];
 }
 
 /** SQL has typed runtime bindings and row schemas, without an authored slot. */
@@ -1100,8 +1118,15 @@ function compilePropertyRef(
  * The reading's class for a system date, applied outside the scalar subquery
  * so parent reads take it too:
  *
- * - `casedb`: a calendar day as HQ restores it. The signed submission
- *   projection supplies the device's date when that case was edited locally.
+ * - `casedb`: the UTC calendar day of each instant, as a device reads a
+ *   fresh restore in any zone. HQ restores `date_opened` as the UTC date and
+ *   `date_modified` as UTC text with `Z`; Core's `DateUtils.parseDateTime`
+ *   keeps the text's date fields and moves only the clock into the device's
+ *   zone (`parseTimeAndStore`), so `CaseChildElement`'s `DateData` rounds
+ *   both to the UTC day on Android and in Formplayer's browser zone alike
+ *   (`proof/native/core/RestoredCaseDayRuntimeTest.java`). The signed
+ *   submission projection supplies the device's date when that case was
+ *   edited locally.
  * - `results`: `date_opened` is the UTC calendar date of `opened_on`, the
  *   text HQ's results instance carries (`json_format_date`); `last_modified`
  *   stays its instant.
@@ -1114,7 +1139,7 @@ function compileReadingDate(
 	ctx: TermCompileContext,
 ): AliasableExpression<unknown> {
 	if (!isCalendarPropertyUnder(ctx.reading, property)) return value;
-	// Both dates in a fresh device snapshot derive from HQ's UTC restore.
+	// Both dates in a fresh device snapshot read as the day of HQ's UTC text.
 	return eb.cast(eb.fn<Date>("timezone", [eb.val("UTC"), value]), "date");
 }
 
@@ -1410,9 +1435,16 @@ function jsonbColumnRead(args: {
 	) {
 		// HQ's Search index reads each leaf as a double and ignores malformed
 		// values. A type change can leave arbitrary text in this property.
-		return sql`case when pg_input_is_valid(${jsonRead}, 'double precision') then
-			case when abs((${jsonRead})::double precision) < 'Infinity'::double precision
-				then (${jsonRead})::double precision end end`;
+		// The leaf is read once (`readOnce`).
+		return readOnce(
+			"search_number_leaf",
+			jsonRead,
+			(
+				leaf,
+			) => sql`case when pg_input_is_valid(${leaf}, 'double precision') then
+			case when abs((${leaf})::double precision) < 'Infinity'::double precision
+				then (${leaf})::double precision end end`,
+		);
 	}
 	if (dataType === "int" || dataType === "decimal") {
 		// Numeric consumers see the restored text even when the declaration
@@ -1421,13 +1453,21 @@ function jsonbColumnRead(args: {
 	}
 	if (dataType === "datetime") return compileStoredInstant(jsonRead);
 	if (dataType === "multi_select")
-		return sql`case when jsonb_typeof(${jsonRead}) = 'string'
-			then to_jsonb(string_to_array(nullif(${jsonRead} #>> '{}', ''), ' '))
-			else ${jsonRead} end`;
+		return readOnce(
+			"selection_leaf",
+			jsonRead,
+			(leaf) => sql`case when jsonb_typeof(${leaf}) = 'string'
+			then to_jsonb(string_to_array(nullif(${leaf} #>> '{}', ''), ' '))
+			else ${leaf} end`,
+		);
 	if (dataType === "date") return compileStoredDate(jsonRead);
 	if (dataType === "time")
-		return sql`case when pg_input_is_valid(${jsonRead}, 'time')
-			then (${jsonRead})::time end`;
+		return readOnce(
+			"time_leaf",
+			jsonRead,
+			(leaf) => sql`case when pg_input_is_valid(${leaf}, 'time')
+			then (${leaf})::time end`,
+		);
 	return eb.cast(jsonRead, cast);
 }
 
@@ -1457,22 +1497,26 @@ function compileDeviceCaseNumber(
 function compileStoredInstant(
 	text: AliasableExpression<unknown>,
 ): AliasableExpression<unknown> {
-	const readable = eb.and([
-		eb(text, "~", eb.val(STORED_INSTANT_TEXT_PATTERN)),
-		eb.fn<boolean>("pg_input_is_valid", [text, eb.val("timestamptz")]),
-	]);
-	const instant = eb
-		.case()
-		.when(eb(text, "~", eb.val(NAIVE_TEMPORAL_TEXT_PATTERN)))
-		.then(eb.fn<Date>("timezone", [eb.val("UTC"), eb.cast(text, "timestamp")]))
-		.else(eb.cast(text, "timestamptz"))
-		.end();
-	return eb
-		.case()
-		.when(readable)
-		.then(instant)
-		.else(eb.cast(eb.val(null), "timestamptz"))
-		.end();
+	return bindOnce("stored_instant_text", text, (stored) => {
+		const readable = eb.and([
+			eb(stored, "~", eb.val(STORED_INSTANT_TEXT_PATTERN)),
+			eb.fn<boolean>("pg_input_is_valid", [stored, eb.val("timestamptz")]),
+		]);
+		const instant = eb
+			.case()
+			.when(eb(stored, "~", eb.val(NAIVE_TEMPORAL_TEXT_PATTERN)))
+			.then(
+				eb.fn<Date>("timezone", [eb.val("UTC"), eb.cast(stored, "timestamp")]),
+			)
+			.else(eb.cast(stored, "timestamptz"))
+			.end();
+		return eb
+			.case()
+			.when(readable)
+			.then(instant)
+			.else(eb.cast(eb.val(null), "timestamptz"))
+			.end();
+	});
 }
 
 /**

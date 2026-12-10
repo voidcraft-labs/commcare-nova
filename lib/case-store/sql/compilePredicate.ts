@@ -135,6 +135,13 @@ import { walkExpression, walkPropertyRefs } from "@/lib/domain/expression/walk";
 import { SYSTEM_DATETIME_CASE_PROPERTIES } from "@/lib/domain/standardCaseProperties";
 import { CaseSearchUnavailableError } from "../searchRequest";
 import {
+	bindOnce,
+	readOnce,
+	type SharedOperandScope,
+	sharedOperandValue,
+	sharingScope,
+} from "./bindOnce";
+import {
 	certifiedFuzzyMatch,
 	indexTokens,
 	searchIndexLowercase,
@@ -159,6 +166,7 @@ import {
 	compileTerm,
 	type FormFieldBindingValue,
 	isBlankComparand,
+	operandRow,
 	recordQueryContextFor,
 	reservedColumnFor,
 	type TermCompileContext,
@@ -725,7 +733,8 @@ function compileComparison(
  *   when both are blank, as `'' = ''` is on a device, where SQL's `NULL = NULL`
  *   is unknown. Numbers and temporal values are not: a device compares a
  *   blank number as `NaN`, and the instant lowering reads a blank as no
- *   instant, neither of which equals itself;
+ *   instant, neither of which equals itself. Each operand is compiled and
+ *   evaluated once for both;
  * - otherwise the typed comparison, bare, so its expression index applies.
  */
 function compileEquality(
@@ -825,18 +834,85 @@ function compileEquality(
 			return sql<SqlBool>`abs((${x})::float8 - (${y})::float8) < 1e-12`;
 		}
 	}
-	const typed = compileOrderedComparison(left, "=", right, ctx);
 	if (
 		leftConstant !== undefined ||
 		rightConstant !== undefined ||
 		!readsAsDeviceText(left, ctx) ||
 		!readsAsDeviceText(right, ctx)
 	)
-		return typed;
-	return eb.or([
-		typed,
-		eb.and([compileAbsenceCheck(left, ctx), compileAbsenceCheck(right, ctx)]),
-	]);
+		return compileOrderedComparison(left, "=", right, ctx);
+	return compileSharingOperands(
+		[left, right],
+		[
+			(armCtx) => compileOrderedComparison(left, "=", right, armCtx),
+			(armCtx) =>
+				eb.and([
+					compileAbsenceCheck(left, armCtx),
+					compileAbsenceCheck(right, armCtx),
+				]),
+		],
+		(arms) => eb.or(arms),
+		ctx,
+	);
+}
+
+/**
+ * `combine` over `arms`, each operand they all read compiled and evaluated
+ * once (`bindOnce.ts::SharedOperandScope`). A term is not shared: it reads a
+ * column, a stored property bare where its expression index applies, or a
+ * value decided before the query runs.
+ */
+function compileSharingOperands(
+	operands: readonly DomainExpression[],
+	arms: readonly ((ctx: PredicateCompileContext) => Expression<SqlBool>)[],
+	combine: (arms: Expression<SqlBool>[]) => Expression<SqlBool>,
+	ctx: PredicateCompileContext,
+): Expression<SqlBool> {
+	const plain = () => combine(arms.map((arm) => arm(ctx)));
+	let shared = [...new Set(operands)].filter(
+		(operand) =>
+			operand.kind !== "term" &&
+			sharingScope(ctx.sharedOperands, operand) === undefined,
+	);
+	if (shared.length === 0 || arms.length < 2) return plain();
+	let depth = 0;
+	for (let at = ctx.sharedOperands; at !== undefined; at = at.parent)
+		depth += 1;
+	for (let pass = 0; pass < 2 && shared.length > 0; pass++) {
+		const scope: SharedOperandScope = {
+			parent: ctx.sharedOperands,
+			aliases: new Map(
+				shared.map((operand, index) => [
+					operand,
+					`shared_operand_${depth}_${index}`,
+				]),
+			),
+			row: operandRow(ctx),
+			elsewhere: new Set(),
+			arm: 0,
+			reads: new Map(),
+		};
+		const armCtx = { ...ctx, sharedOperands: scope };
+		const compiled = arms.map((arm, index) => {
+			scope.arm = index;
+			return arm(armCtx);
+		});
+		const values = shared.map((operand) =>
+			sharedOperandValue(scope, operand, arms.length),
+		);
+		if (values.every((value) => value !== undefined))
+			return shared.reduceRight<Expression<SqlBool>>(
+				(body, operand, index) =>
+					bindOnce(
+						scope.aliases.get(operand) as string,
+						values[index] as AliasableExpression<unknown>,
+						() => sql<SqlBool>`${body}`,
+					),
+				combine(compiled),
+			);
+		shared = shared.filter((_, index) => values[index] !== undefined);
+	}
+	return plain();
 }
 
 /** Excludes values the wire lowers to a day or an instant. */
@@ -950,6 +1026,8 @@ function compileTextAsNumberEquality(
 	number: number,
 	ctx: PredicateCompileContext,
 ): Expression<SqlBool> {
+	// The text and, where it spells a decimal, its number are each read once
+	// (`bindOnce`): the number only behind the shape that makes it one.
 	const trimmed = eb.fn<string>("btrim", [
 		eb.cast<string>(
 			compileDeviceTextExpression(text, expressionContextFor(ctx)),
@@ -957,40 +1035,47 @@ function compileTextAsNumberEquality(
 		),
 		eb.val(JAVA_TRIMMED_CHARACTERS),
 	]);
-	const read = eb.cast<string>(trimmed, "numeric");
-	const parsed = eb
-		.case()
-		.when(eb(eb.fn("abs", [read]), ">=", eb.val(1e308)))
-		.then(eb.cast(eb.val(null), "float8"))
-		.when(eb(eb.fn("abs", [read]), "<", eb.val(1e-300)))
-		.then(eb.cast(eb.val(0), "float8"))
-		.else(eb.cast(read, "float8"))
-		.end();
-	const numeric = eb(
-		eb.fn("abs", [eb(parsed, "-", eb.cast(eb.val(number), "float8"))]),
-		"<",
-		eb.val(1e-12),
-	);
-	const asDay =
+	const numeric = (read: AliasableExpression<unknown>) =>
+		eb(
+			eb.fn("abs", [
+				eb(
+					eb
+						.case()
+						.when(eb(eb.fn("abs", [read]), ">=", eb.val(1e308)))
+						.then(eb.cast(eb.val(null), "float8"))
+						.when(eb(eb.fn("abs", [read]), "<", eb.val(1e-300)))
+						.then(eb.cast(eb.val(0), "float8"))
+						.else(eb.cast(read, "float8"))
+						.end(),
+					"-",
+					eb.cast(eb.val(number), "float8"),
+				),
+			]),
+			"<",
+			eb.val(1e-12),
+		);
+	const day =
 		Number.isInteger(number) && number >= -2147483648 && number <= 2147483647
-			? dayTextEquals(trimmed, number, ctx)
+			? number
 			: undefined;
-	let comparison = eb
-		.case()
-		.when(eb(trimmed, "~", eb.val(PLAIN_DECIMAL_PATTERN)))
-		.then(numeric);
-	if (asDay !== undefined)
-		comparison = comparison
-			.when(eb(trimmed, "~", eb.val(DAY_TEXT_PATTERN)))
-			.then(asDay);
-	return comparison.else(eb.lit(false)).end() as Expression<SqlBool>;
+	return bindOnce("number_text", trimmed, (text) => {
+		let comparison = eb
+			.case()
+			.when(eb(text, "~", eb.val(PLAIN_DECIMAL_PATTERN)))
+			.then(bindOnce("number_read", eb.cast(text, "numeric"), numeric));
+		if (day !== undefined)
+			comparison = comparison
+				.when(eb(text, "~", eb.val(DAY_TEXT_PATTERN)))
+				.then(dayTextEquals(text, day, ctx));
+		return comparison.else(eb.lit(false)).end();
+	}) as Expression<SqlBool>;
 }
 
 /** Whether `year-month-day` text names the day whose number is `day`: each
  *  piece a Java `int`, and the three the fields of the date `date(day)`
  *  gives under the reading. */
 function dayTextEquals(
-	text: AliasableExpression<string>,
+	text: AliasableExpression<unknown>,
 	day: number,
 	ctx: PredicateCompileContext,
 ): Expression<SqlBool> {
@@ -1299,9 +1384,9 @@ function compileMetadataKeywordEquality(
 		searchValueField: property,
 	});
 	const type = scalarDataType(typeOf(right, recordQueryContextFor(ctx))?.data);
-	const text = searchKeywordValue(bound, right, type);
-	const exact =
-		property === "status"
+	const exact = (value: AliasableExpression<unknown>) => {
+		const text = searchKeywordValue(value, right, type);
+		return property === "status"
 			? eb(
 					stored,
 					"=",
@@ -1313,13 +1398,17 @@ function compileMetadataKeywordEquality(
 						.end(),
 				)
 			: eb(stored, "=", text);
-	if (type !== "int" && type !== "decimal") return exact;
-	return eb
-		.case()
-		.when(eb(bound, "=", eb.val(0)))
-		.then(blankText(stored))
-		.else(exact)
-		.end() as Expression<SqlBool>;
+	};
+	if (type !== "int" && type !== "decimal") return exact(bound);
+	// A number is read once (`readOnce`): every path tests it for zero first.
+	return readOnce("keyword_number", bound, (number) =>
+		eb
+			.case()
+			.when(eb(number, "=", eb.val(0)))
+			.then(blankText(stored))
+			.else(exact(number))
+			.end(),
+	) as Expression<SqlBool>;
 }
 
 /** The result text HQ passes to Elasticsearch from its native value function. */
@@ -1362,15 +1451,25 @@ function compileOrderedComparison(
 			operator === "<" ||
 			operator === "<=")
 	) {
-		const threshold = compileValueExprOperand(right, ctx);
 		const count = compileValueExprOperand(left, ctx);
 		// HQ normalizes to a strict greater-than bucket and its complement.
 		// That bucket is built only from parents present in the matching children.
 		const minimum = operator === ">=" || operator === "<" ? 1 : 0;
-		return sql<SqlBool>`${count} ${sql.raw(operator)} case
+		const compare = (threshold: AliasableExpression<unknown>) =>
+			sql<SqlBool>`${count} ${sql.raw(operator)} case
 			when ${threshold} is null then null
 			else greatest(${threshold}, ${sql.lit(minimum)})
 			end`;
+		// The comparison always reads the threshold: a computed one is read
+		// once for its null test and its bucket. A term stays inline.
+		const threshold = compileValueExprOperand(right, ctx);
+		return right.kind === "term"
+			? compare(threshold)
+			: (readOnce(
+					"count_threshold",
+					threshold,
+					compare,
+				) as Expression<SqlBool>);
 	}
 	if (
 		ctx.reading === "search" &&
@@ -1487,42 +1586,54 @@ function compileOrderedComparison(
 				typeof concrete === "string"
 					? searchIndexedTemporalValue(concrete)
 					: undefined;
-			const value =
+			const instant =
 				mode === "date"
 					? temporal?.kind === "date"
 						? sql<Date>`timezone('UTC', (${temporal.value})::date::timestamp)`
 						: sql<Date>`timezone('UTC', (${bound})::date::timestamp)`
 					: sql<Date>`(${bound})::timestamptz`;
-			const millis =
-				temporal?.kind === "datetime"
-					? eb.val(
-							temporal.epochSecond * 1000 +
-								Math.floor(temporal.microsecond / 1000),
-						)
-					: sql<number>`extract(epoch from date_trunc('milliseconds', ${value})) * 1000`;
-			// Elasticsearch fills missing time parts for > and <=.
-			const upper =
-				mode === "date"
-					? sql<number>`${millis} + 86399999`
-					: temporal?.kind === "datetime"
-						? sql<number>`${millis} + ${temporal.fillsSecond ? 999 : 0}::bigint`
-						: sql<number>`case when ${value} = date_trunc('second', ${value})
-							then ${millis} + 999 else ${millis} end`;
-			// Nova emits a closed range for native instant equality.
-			const matchesDate = (indexed: AliasableExpression<unknown>) =>
-				operator === "="
-					? eb.and([eb(indexed, ">=", millis), eb(indexed, "<=", upper)])
-					: eb(
-							indexed,
-							operator,
-							operator === ">" || operator === "<=" ? upper : millis,
-						);
-			return nested === undefined
-				? matchesDate(indexedSearchDate(raw))
-				: eb.or([
-						matchesDate(indexedSearchDate(raw)),
-						matchesDate(indexedSearchDate(nested)),
-					]);
+			const compareTo = (value: AliasableExpression<unknown>) => {
+				const millis =
+					temporal?.kind === "datetime"
+						? eb.val(
+								temporal.epochSecond * 1000 +
+									Math.floor(temporal.microsecond / 1000),
+							)
+						: sql<number>`extract(epoch from date_trunc('milliseconds', ${value})) * 1000`;
+				// Elasticsearch fills missing time parts for > and <=.
+				const upper =
+					mode === "date"
+						? sql<number>`${millis} + 86399999`
+						: temporal?.kind === "datetime"
+							? sql<number>`${millis} + ${temporal.fillsSecond ? 999 : 0}::bigint`
+							: sql<number>`case when ${value} = date_trunc('second', ${value})
+								then ${millis} + 999 else ${millis} end`;
+				// Nova emits a closed range for native instant equality.
+				const matchesDate = (indexed: AliasableExpression<unknown>) =>
+					operator === "="
+						? eb.and([eb(indexed, ">=", millis), eb(indexed, "<=", upper)])
+						: eb(
+								indexed,
+								operator,
+								operator === ">" || operator === "<=" ? upper : millis,
+							);
+				return nested === undefined
+					? matchesDate(indexedSearchDate(raw))
+					: eb.or([
+							matchesDate(indexedSearchDate(raw)),
+							matchesDate(indexedSearchDate(nested)),
+						]);
+			};
+			// Every test reads the instant, through its first millisecond or
+			// its last: a computed one is read once for all of them. A value
+			// decided before the query runs stays inline.
+			return temporal === undefined && right.kind !== "term"
+				? (readOnce(
+						"search_instant",
+						instant,
+						compareTo,
+					) as Expression<SqlBool>)
+				: compareTo(instant);
 		}
 	}
 	if (
@@ -1587,11 +1698,17 @@ function compileOrderedComparison(
 					: compileExpression(right, sqlCtx);
 			const nextDay = operator === ">" || operator === "<=";
 			const midnight = sql<Date>`timezone(${zone}, ((${day})::date + ${nextDay ? 1 : 0}::integer)::timestamp)`;
+			const sameDay = (start: AliasableExpression<unknown>) =>
+				eb.and([
+					eb(instant, ">=", sql<Date>`${start}`),
+					eb(instant, "<", sql<Date>`${start} + interval '24 hours'`),
+				]);
+			// Both bounds read the day; the first always runs, so a computed
+			// day is read once for the two. A term stays inline.
 			return operator === "="
-				? eb.and([
-						eb(instant, ">=", midnight),
-						eb(instant, "<", sql<Date>`${midnight} + interval '24 hours'`),
-					])
+				? parsed?.kind === "date" || right.kind === "term"
+					? sameDay(midnight)
+					: (readOnce("system_day", midnight, sameDay) as Expression<SqlBool>)
 				: eb(
 						instant,
 						operator,
@@ -1667,18 +1784,23 @@ function readsAsDeviceText(
 }
 
 /**
- * `in` compiles as an OR of scalar equalities. A relation-valued left side has
- * already become `exists(via, where: in(prop(self), ...))`, so every equality
- * here evaluates against one related row at a time.
+ * `in` compiles as an OR of scalar equalities, the left side compiled and
+ * evaluated once for all of them. A relation-valued left side has already
+ * become `exists(via, where: in(prop(self), ...))`, so every equality here
+ * evaluates against one related row at a time.
  */
 function compileIn(
 	pred: Extract<DomainExpression, { kind: "in" }>,
 	ctx: PredicateCompileContext,
 ): Expression<SqlBool> {
-	return eb.or(
-		pred.values.map((value) =>
-			compileEquality(pred.left, { kind: "term", term: value }, ctx),
+	return compileSharingOperands(
+		[pred.left],
+		pred.values.map(
+			(value) => (armCtx: PredicateCompileContext) =>
+				compileEquality(pred.left, { kind: "term", term: value }, armCtx),
 		),
+		(arms) => eb.or(arms),
+		ctx,
 	);
 }
 
@@ -1698,10 +1820,16 @@ function compileBetween(
 	if (pred.lower !== undefined && pred.upper !== undefined) {
 		// Relation normalization deliberately splits related two-bound ranges into
 		// two independently quantified comparisons before this scalar helper runs.
-		return eb.and([
-			compileOrderedComparison(pred.left, lowerOp, pred.lower, ctx),
-			compileOrderedComparison(pred.left, upperOp, pred.upper, ctx),
-		]);
+		const { lower, upper } = pred;
+		return compileSharingOperands(
+			[pred.left],
+			[
+				(armCtx) => compileOrderedComparison(pred.left, lowerOp, lower, armCtx),
+				(armCtx) => compileOrderedComparison(pred.left, upperOp, upper, armCtx),
+			],
+			(arms) => eb.and(arms),
+			ctx,
+		);
 	}
 	if (pred.lower !== undefined) {
 		return compileOrderedComparison(pred.left, lowerOp, pred.lower, ctx);
@@ -1809,22 +1937,33 @@ function compileMultiSelectContains(
 			: compileValueExprOperand(pred.property, ctx);
 
 	if (ctx.reading === "casedb") {
-		const text =
-			pred.property.kind === "prop"
-				? compileStoredText(pred.property, ctx)
-				: sql`case when jsonb_typeof(${left}) = 'array' then
-					(select string_agg(token, ' ' order by position)
-					 from jsonb_array_elements_text(${left}) with ordinality as tokens(token, position))
-					else ${left} #>> '{}' end`;
 		// Core tests space-delimited substrings, including when a former Text
 		// property or a calculated selection supplied the lexical value.
-		const matches = stringValues.map(
-			(option) => sql<boolean>`strpos(
+		const matchesIn = (text: AliasableExpression<unknown>) => {
+			const matches = stringValues.map(
+				(option) => sql<boolean>`strpos(
 			' ' || coalesce(${text}, '') || ' ',
 			' ' || btrim(${option}, ${JAVA_TRIMMED_CHARACTERS}) || ' '
 		) > 0`,
-		);
-		return pred.quantifier === "all" ? eb.and(matches) : eb.or(matches);
+			);
+			return pred.quantifier === "all" ? eb.and(matches) : eb.or(matches);
+		};
+		if (pred.property.kind === "prop")
+			return matchesIn(compileStoredText(pred.property, ctx));
+		if (stringValues.length === 0) return matchesIn(left);
+		// A calculated selection, and its text, are each read once
+		// (`bindOnce`): the first option's test reads the text, and the text
+		// reads the selection's JSON type first.
+		return bindOnce("selection", left, (selection) =>
+			bindOnce(
+				"selection_text",
+				sql`case when jsonb_typeof(${selection}) = 'array' then
+					(select string_agg(token, ' ' order by position)
+					 from jsonb_array_elements_text(${selection}) with ordinality as tokens(token, position))
+					else ${selection} #>> '{}' end`,
+				matchesIn,
+			),
+		) as Expression<SqlBool>;
 	}
 
 	const operatorToken = quantifierToOperator(pred.quantifier);
@@ -1909,19 +2048,20 @@ function compileMatch(
 			throw invalidJsonArgument();
 		pred = { ...pred, value: item };
 	}
-	const readings =
-		pred.property.kind === "prop" && ctx.reading === "search"
-			? compileSearchIndexTexts(pred.property, ctx).map((value) =>
-					eb.cast<string>(value, "text"),
-				)
-			: [
-					pred.property.kind === "prop"
-						? compilePropertyAsText(pred.property, ctx)
-						: eb.cast<string>(
-								compileValueExprOperand(pred.property, ctx),
-								"text",
-							),
-				];
+	// A calculated property is one reading; a stored one is read per index
+	// text in a search.
+	const calculated =
+		pred.property.kind === "prop"
+			? undefined
+			: eb.cast<string>(compileValueExprOperand(pred.property, ctx), "text");
+	const storedReadings =
+		pred.property.kind !== "prop"
+			? undefined
+			: ctx.reading === "search"
+				? compileSearchIndexTexts(pred.property, ctx).map((value) =>
+						eb.cast<string>(value, "text"),
+					)
+				: [compilePropertyAsText(pred.property, ctx)];
 
 	// `checkMatch` admits the full DomainExpression family: authored search can
 	// normalize a prefix with `concat`, choose one with `if`, or read the
@@ -1960,100 +2100,173 @@ function compileMatch(
 		(fixed?.searchJsonNumber && keywordNumber === undefined)
 	)
 		throw invalidJsonArgument();
-	const nativeDouble =
+	const doubleOperand =
 		pred.mode === "fuzzy" &&
 		ctx.reading === "search" &&
 		pred.value.kind === "double"
 			? compileValueExprOperand(pred.value, ctx)
 			: undefined;
-	const valueRead =
-		nativeDouble !== undefined
-			? sql<string>`public.nova_hq_python_double((${nativeDouble})::float8)`
-			: numberText !== undefined
-				? eb.val(numberText)
-				: ctx.reading === "search" &&
-						(pred.mode === "fuzzy" || pred.mode === "fuzzy-date")
-					? searchKeywordValue(
-							compileValueExprOperand(pred.value, ctx),
-							pred.value,
-							scalarDataType(
-								typeOf(pred.value, recordQueryContextFor(ctx))?.data,
-							),
-						)
-					: eb.cast<string>(compileValueExprOperand(pred.value, ctx), "text");
-
-	const matches = (
-		propRead: AliasableExpression<string>,
+	// A fuzzy match of a number reads it in the value and in each reading's
+	// exact test, and the value is always read first: it is read once. The
+	// count of the Project's terms within reach reads the value as written,
+	// so that for a value that reads no row it runs once per query.
+	const writtenValue =
+		doubleOperand === undefined
+			? undefined
+			: sql<string>`public.nova_hq_python_double((${doubleOperand})::float8)`;
+	const compileOver = (
+		nativeDouble: AliasableExpression<unknown> | undefined,
 	): Expression<SqlBool> => {
-		switch (pred.mode) {
-			case "starts-with":
-				// `starts_with(string, prefix)` returns boolean directly
-				// without LIKE-meta-character escaping concerns.
-				return ctx.reading === "search"
-					? sql<boolean>`coalesce(starts_with(${indexedSearchKeyword(propRead)}, ${valueRead}), false)`
-					: (eb.fn<boolean>("starts_with", [
+		const valueSql =
+			nativeDouble !== undefined
+				? sql<string>`public.nova_hq_python_double((${nativeDouble})::float8)`
+				: numberText !== undefined
+					? eb.val(numberText)
+					: ctx.reading === "search" &&
+							(pred.mode === "fuzzy" || pred.mode === "fuzzy-date")
+						? searchKeywordValue(
+								compileValueExprOperand(pred.value, ctx),
+								pred.value,
+								scalarDataType(
+									typeOf(pred.value, recordQueryContextFor(ctx))?.data,
+								),
+							)
+						: eb.cast<string>(compileValueExprOperand(pred.value, ctx), "text");
+
+		// A prefix, similar or computed fuzzy date match reads the value in each
+		// reading's test, and a search's similar match tests it first; every mode
+		// reads a calculated property. Each is read once (`readOnce`), in the
+		// order the inline form evaluates them: a similar or fuzzy date match
+		// reads the value first, a prefix or phonetic match the property.
+		const compileWith = (
+			valueRead: AliasableExpression<string>,
+			readings: readonly AliasableExpression<string>[],
+			asked: Expression<unknown> = askedWords,
+		): Expression<SqlBool> => {
+			const matches = (
+				propRead: AliasableExpression<string>,
+			): Expression<SqlBool> => {
+				switch (pred.mode) {
+					case "starts-with":
+						// `starts_with(string, prefix)` returns boolean directly
+						// without LIKE-meta-character escaping concerns.
+						return ctx.reading === "search"
+							? sql<boolean>`coalesce(starts_with(${indexedSearchKeyword(propRead)}, ${valueRead}), false)`
+							: (eb.fn<boolean>("starts_with", [
+									propRead,
+									valueRead,
+								]) as unknown as Expression<SqlBool>);
+					case "fuzzy": {
+						const exactNeedle =
+							nativeDouble !== undefined
+								? sql<string>`public.nova_device_decimal_text((${nativeDouble})::float8)`
+								: keywordNumber === undefined
+									? valueRead
+									: eb.val(keywordNumber);
+						const matched = certifiedFuzzyMatch(
 							propRead,
 							valueRead,
-						]) as unknown as Expression<SqlBool>);
-			case "fuzzy": {
-				const exactNeedle =
-					nativeDouble !== undefined
-						? sql<string>`public.nova_device_decimal_text((${nativeDouble})::float8)`
-						: keywordNumber === undefined
-							? valueRead
-							: eb.val(keywordNumber);
-				const matched = certifiedFuzzyMatch(
-					propRead,
-					valueRead,
-					ctx,
-					exactNeedle,
-				);
-				return sql<boolean>`coalesce(${matched}, ${ctx.searchBound === "possible"})`;
-			}
-			case "phonetic":
-				return sql<boolean>`${phoneticWords(propRead)} && ${phoneticWords(valueRead)}`;
-			case "fuzzy-date":
-				// Keep the literal fast path: it validates the authoring-time value and
-				// binds only the surviving permutations. Dynamic expressions use the
-				// SQL lowering below, where the same 16 candidates are constructed and
-				// calendar-validated per request.
-				if (
-					pred.value.kind === "term" &&
-					pred.value.term.kind === "literal" &&
-					typeof pred.value.term.value === "string"
-				) {
-					return compileLiteralFuzzyDate(
-						propRead,
-						pred.value.term.value,
-						ctx.reading === "search",
-						pred.property.kind === "prop"
-							? pred.property.property
-							: "Search condition",
-					);
+							ctx,
+							exactNeedle,
+							writtenValue ?? valueSql,
+						);
+						return sql<boolean>`coalesce(${matched}, ${ctx.searchBound === "possible"})`;
+					}
+					case "phonetic":
+						return sql<boolean>`${phoneticWords(propRead)} && ${asked}`;
+					case "fuzzy-date":
+						// Keep the literal fast path: it validates the authoring-time value and
+						// binds only the surviving permutations. Dynamic expressions use the
+						// SQL lowering below, where the same 16 candidates are constructed and
+						// calendar-validated per request.
+						if (
+							pred.value.kind === "term" &&
+							pred.value.term.kind === "literal" &&
+							typeof pred.value.term.value === "string"
+						) {
+							return compileLiteralFuzzyDate(
+								propRead,
+								pred.value.term.value,
+								ctx.reading === "search",
+								pred.property.kind === "prop"
+									? pred.property.property
+									: "Search condition",
+							);
+						}
+						return compileDynamicFuzzyDate(
+							propRead,
+							valueRead,
+							ctx.reading === "search",
+						);
+					default: {
+						const _exhaustive: never = pred.mode;
+						throw new Error(
+							unhandledKindMessage({
+								where: "compilePredicate.compileMatch",
+								family: "MatchMode",
+								received: _exhaustive,
+								knownKinds: ["fuzzy", "phonetic", "fuzzy-date", "starts-with"],
+							}),
+						);
+					}
 				}
-				return compileDynamicFuzzyDate(
-					propRead,
-					valueRead,
-					ctx.reading === "search",
+			};
+			const hit = eb.or(readings.map(matches));
+			if (ctx.reading === "search" && pred.mode === "fuzzy")
+				return sql<boolean>`case when ${valueRead} = ''
+					then ${searchIndexedPropertyMissing(readings)} else ${hit} end`;
+			return hit;
+		};
+		// A phonetic match reads the value only through its words. Every
+		// reading's test reads them, the first always: words of a value read
+		// from the row are computed once for all of the readings, and the words
+		// of a value decided before the query runs once per query.
+		const askedWords = phoneticWords(valueSql);
+		const unboundValue =
+			pred.mode === "phonetic" ||
+			(pred.mode === "fuzzy-date" &&
+				pred.value.kind === "term" &&
+				pred.value.term.kind === "literal" &&
+				typeof pred.value.term.value === "string");
+		const withValue = (
+			body: (value: AliasableExpression<string>) => Expression<SqlBool>,
+		): Expression<SqlBool> =>
+			unboundValue
+				? body(valueSql)
+				: readOnce("match_value", valueSql, (bound) =>
+						body(bound as AliasableExpression<string>),
+					);
+		const withReadings = (
+			body: (
+				readings: readonly AliasableExpression<string>[],
+			) => Expression<SqlBool>,
+		): Expression<SqlBool> =>
+			calculated === undefined
+				? body(storedReadings ?? [])
+				: readOnce("match_property", calculated, (bound) =>
+						body([bound as AliasableExpression<string>]),
+					);
+		return pred.mode === "fuzzy" || pred.mode === "fuzzy-date"
+			? withValue((value) =>
+					withReadings((readings) => compileWith(value, readings)),
+				)
+			: withReadings((readings) =>
+					pred.mode === "phonetic" &&
+					readings.length > 1 &&
+					pred.value.kind !== "term"
+						? readOnce("asked_words", askedWords, (asked) =>
+								compileWith(valueSql, readings, asked),
+							)
+						: withValue((value) => compileWith(value, readings)),
 				);
-			default: {
-				const _exhaustive: never = pred.mode;
-				throw new Error(
-					unhandledKindMessage({
-						where: "compilePredicate.compileMatch",
-						family: "MatchMode",
-						received: _exhaustive,
-						knownKinds: ["fuzzy", "phonetic", "fuzzy-date", "starts-with"],
-					}),
-				);
-			}
-		}
 	};
-	const hit = eb.or(readings.map(matches));
-	if (ctx.reading === "search" && pred.mode === "fuzzy")
-		return sql<boolean>`case when ${valueRead} = ''
-			then ${searchIndexedPropertyMissing(readings)} else ${hit} end`;
-	return hit;
+	return doubleOperand === undefined
+		? compileOver(undefined)
+		: (readOnce(
+				"match_double",
+				doubleOperand,
+				compileOver,
+			) as Expression<SqlBool>);
 }
 
 /**
@@ -2223,7 +2436,7 @@ function compileWithinDistance(
 	const [saved] = search
 		? compileSearchIndexTexts(pred.property, ctx)
 		: [compileTerm(pred.property, ctx)];
-	const propText = eb.cast<string>(saved, "text");
+	const savedText = eb.cast<string>(saved, "text");
 	const rawCenterText = eb.cast<string>(
 		compileValueExprOperand(pred.center, ctx),
 		"text",
@@ -2256,65 +2469,105 @@ function compileWithinDistance(
 				place, origin, (${distanceMeters})::float8,
 				public.nova_hq_lucene_distance_limit((${distanceMeters})::float8)
 			)
-			from (select public.nova_hq_geo_point(${propText}) as place,
+			from (select public.nova_hq_geo_point(${savedText}) as place,
 				public.nova_hq_geo_point(${normalized}) as origin offset 0) as coordinates
 		), false)`;
 	}
-	const propLat = splitNumericComponent(propText, 1);
-	const propLon = splitNumericComponent(propText, 2);
+	// The property's text is read once (`readOnce`): every path tests its
+	// shape first.
+	return readOnce("distance_property", savedText, (property) => {
+		const propText = property as AliasableExpression<string>;
+		const propLat = splitNumericComponent(propText, 1);
+		const propLon = splitNumericComponent(propText, 2);
+		const propShape = eb(propText, "~", eb.val(GEOPOINT_PROPERTY_PATTERN));
+		const rawCenterShape = (raw: AliasableExpression<string>) =>
+			eb(raw, "~", eb.val(GEOPOINT_RAW_CENTER_PATTERN));
 
-	const centerText = normalizeGeopointText(rawCenterText);
-	const centerLat = splitNumericComponent(centerText, 1);
-	const centerLon = splitNumericComponent(centerText, 2);
+		const within = (
+			rawCenter: AliasableExpression<string>,
+			centerText: AliasableExpression<string>,
+		) => {
+			const centerLat = splitNumericComponent(centerText, 1);
+			const centerLon = splitNumericComponent(centerText, 2);
+			const validShapes = eb.and([
+				propShape,
+				rawCenterShape(rawCenter),
+				eb(centerText, "~", eb.val(GEOPOINT_CENTER_PATTERN)),
+			]);
+			const validRanges = eb.and([
+				eb(propLat, ">=", eb.lit(-90)),
+				eb(propLat, "<=", eb.lit(90)),
+				eb(propLon, ">=", eb.lit(-180)),
+				eb(propLon, "<=", eb.lit(180)),
+				eb(centerLat, ">=", eb.lit(-90)),
+				eb(centerLat, "<=", eb.lit(90)),
+				eb(centerLon, ">=", eb.lit(-180)),
+				eb(centerLon, "<=", eb.lit(180)),
+			]);
+			const withinMeters = eb.fn<boolean>("st_dwithin", [
+				geographyPoint(propLon, propLat),
+				geographyPoint(centerLon, centerLat),
+				distanceMeters,
+				// Core and Elasticsearch use a spherical distance model. PostGIS
+				// geography defaults to the WGS-84 spheroid, so pass `false` explicitly
+				// for cross-target threshold parity.
+				eb.lit(false),
+			]);
+			// A radius that is no number above zero, or a unit CommCare does not
+			// know, is a `NULL` bound: no case is within it, as the device's NaN
+			// factor and HQ's `'match-none()'` both answer.
+			const distanceMatches =
+				typeof pred.distance === "number" && typeof pred.unit === "string"
+					? withinMeters
+					: eb.fn.coalesce(withinMeters, eb.lit(false));
 
-	const validShapes = eb.and([
-		eb(propText, "~", eb.val(GEOPOINT_PROPERTY_PATTERN)),
-		eb(rawCenterText, "~", eb.val(GEOPOINT_RAW_CENTER_PATTERN)),
-		eb(centerText, "~", eb.val(GEOPOINT_CENTER_PATTERN)),
-	]);
-	const validRanges = eb.and([
-		eb(propLat, ">=", eb.lit(-90)),
-		eb(propLat, "<=", eb.lit(90)),
-		eb(propLon, ">=", eb.lit(-180)),
-		eb(propLon, "<=", eb.lit(180)),
-		eb(centerLat, ">=", eb.lit(-90)),
-		eb(centerLat, "<=", eb.lit(90)),
-		eb(centerLon, ">=", eb.lit(-180)),
-		eb(centerLon, "<=", eb.lit(180)),
-	]);
-	const withinMeters = eb.fn<boolean>("st_dwithin", [
-		geographyPoint(propLon, propLat),
-		geographyPoint(centerLon, centerLat),
-		distanceMeters,
-		// Core and Elasticsearch use a spherical distance model. PostGIS
-		// geography defaults to the WGS-84 spheroid, so pass `false` explicitly
-		// for cross-target threshold parity.
-		eb.lit(false),
-	]);
-	// A radius that is no number above zero, or a unit CommCare does not
-	// know, is a `NULL` bound: no case is within it, as the device's NaN
-	// factor and HQ's `'match-none()'` both answer.
-	const distanceMatches =
-		typeof pred.distance === "number" && typeof pred.unit === "string"
-			? withinMeters
-			: eb.fn.coalesce(withinMeters, eb.lit(false));
-
-	// Keep casts and PostGIS parsing behind nested CASE arms. PostgreSQL may
-	// reorder boolean AND terms, so one flat `shape AND range AND distance`
-	// expression would still be allowed to evaluate `::numeric` on malformed
-	// text. CASE evaluates only the selected result arm.
-	const rangeGuarded = eb
-		.case()
-		.when(validRanges)
-		.then(distanceMatches)
-		.else(false)
-		.end();
-	return eb
-		.case()
-		.when(validShapes)
-		.then(rangeGuarded)
-		.else(false)
-		.end() as Expression<SqlBool>;
+			// Keep casts and PostGIS parsing behind nested CASE arms. PostgreSQL may
+			// reorder boolean AND terms, so one flat `shape AND range AND distance`
+			// expression would still be allowed to evaluate `::numeric` on malformed
+			// text. CASE evaluates only the selected result arm.
+			const rangeGuarded = eb
+				.case()
+				.when(validRanges)
+				.then(distanceMatches)
+				.else(false)
+				.end();
+			return eb.case().when(validShapes).then(rangeGuarded).else(false).end();
+		};
+		// The center and its normalized text are each read once (`readOnce`),
+		// where the shape test reaches them: the center unless the property's
+		// shape is false, its normalized text unless the center's shape is too.
+		return eb
+			.case()
+			.when(eb(propShape, "is", eb.lit(false)))
+			.then(false)
+			.else(
+				readOnce("distance_center", rawCenterText, (rawCenter) =>
+					eb
+						.case()
+						.when(
+							eb(
+								rawCenterShape(rawCenter as AliasableExpression<string>),
+								"is",
+								eb.lit(false),
+							),
+						)
+						.then(false)
+						.else(
+							readOnce(
+								"distance_center_text",
+								normalizeGeopointText(rawCenter as AliasableExpression<string>),
+								(centerText) =>
+									within(
+										rawCenter as AliasableExpression<string>,
+										centerText as AliasableExpression<string>,
+									),
+							),
+						)
+						.end(),
+				),
+			)
+			.end();
+	}) as Expression<SqlBool>;
 }
 
 /**

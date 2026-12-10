@@ -494,6 +494,149 @@ describe("a case list holding a call that fails for every case", () => {
 	}
 });
 
+describe("a list's sort value, computed only for the cases the list holds", () => {
+	const WORKER = "actor";
+	const list = {
+		appId: APP,
+		caseType: "household",
+		reading: CASEDB_READING,
+		caseTypeSchemas: SCHEMAS,
+		restoreScope: { ownerIds: [WORKER] },
+	};
+	/** A checksum of the code: fails for a code that is not digits. */
+	const byChecksum = (input: Expression): SortKey[] => [
+		{
+			kind: "expression",
+			expression: call("checksum", text("verhoeff"), input),
+			comparator: "text",
+			direction: "asc",
+			blanks: "last",
+		},
+	];
+	const byName: SortKey[] = [
+		{
+			kind: "expression",
+			expression: term(prop("household", "case_name")),
+			comparator: "text",
+			direction: "asc",
+			blanks: "last",
+		},
+	];
+
+	async function household(id: string, owner: string, code: string) {
+		await database.pool.query(
+			`INSERT INTO cases (case_id, app_id, project_id, owner_id, case_type, case_name, properties)
+			VALUES ($1, $2, $3, $4, 'household', $1, jsonb_build_object('code', $5::text))`,
+			[id, APP, PROJECT, owner, code],
+		);
+	}
+	async function hold(id: string) {
+		await database.pool.query(
+			`INSERT INTO parked_case_values
+			(app_id, case_id, case_type, property, original_value, reason, from_type, to_type)
+			VALUES ($1, $2, 'household', 'code', '"abc"', 'retype', 'text', 'integer')`,
+			[APP, id],
+		);
+	}
+
+	/** The page, the page of named cases, the grouped page and a detail's
+	 *  case rows of one list, each as the cases it shows or how it failed.
+	 *  A Preview selection of the same list is held in
+	 *  `previewSelectionSort.postgres.test.ts`, beside the worker's session. */
+	async function reads(store: PostgresCaseStore, sort: SortKey[]) {
+		const shown = async (read: Promise<readonly { case_id: string }[]>) => {
+			try {
+				return (await read).map((row) => row.case_id).sort();
+			} catch (error) {
+				return error instanceof Error ? error.message : String(error);
+			}
+		};
+		return {
+			page: await shown(store.query({ ...list, sort, limit: 50 })),
+			named: await shown(
+				store.query({
+					...list,
+					sort,
+					caseIds: ["shown-1", "shown-2", "held", "elsewhere"],
+				}),
+			),
+			grouped: await shown(
+				store
+					.queryGrouped({
+						...list,
+						sort,
+						indexIdentifier: "parent",
+						groupOffset: 0,
+						groupLimit: 10,
+					})
+					.then((page) => page.groups.flatMap((group) => group.rows)),
+			),
+			detail: await shown(
+				store.readDetailCaseRows({
+					selected: list,
+					caseId: "shown-1",
+					caseType: "household",
+					source: {
+						kind: "cases",
+						source: "casedb",
+						where: [eq({ kind: "case-row-type" }, literal("household"))],
+					},
+					calculated: [],
+					related: [],
+					sort,
+					offset: 0,
+					limit: 50,
+				}),
+			),
+		};
+	}
+
+	beforeEach(async () => {
+		// Another tenant's households fill the table, analysed, so the planner
+		// expects many rows where the list holds none.
+		await sql`INSERT INTO cases (case_id, app_id, project_id, owner_id, case_type, case_name, properties)
+			SELECT 'other-' || n, ${OTHER_APP}, ${OTHER_PROJECT}, 'actor', 'household', 'Other',
+				jsonb_build_object('code', 'abc')
+			FROM generate_series(1, 2000) AS n`.execute(kysely());
+	});
+
+	it("shows a list beside a held case and a case the restore leaves out whose values fail", async () => {
+		const store = storeOver();
+		await applySchemas(store);
+		await household("shown-1", WORKER, "123");
+		await household("shown-2", WORKER, "456");
+		await household("held", WORKER, "abc");
+		await hold("held");
+		await household("elsewhere", "someone-else", "abc");
+		await sql`ANALYZE cases`.execute(kysely());
+		const expected = await reads(store, byName);
+		expect(expected).toEqual({
+			page: ["shown-1", "shown-2"],
+			named: ["shown-1", "shown-2"],
+			grouped: ["shown-1", "shown-2"],
+			detail: ["shown-1", "shown-2"],
+		});
+		await expect(
+			reads(store, byChecksum(term(prop("household", "code")))),
+		).resolves.toEqual(expected);
+	});
+
+	it("answers an empty list sorted by a value that reads no case and fails", async () => {
+		const store = storeOver();
+		await applySchemas(store);
+		await household("shown-1", WORKER, "123");
+		await hold("shown-1");
+		await household("elsewhere", "someone-else", "123");
+		await sql`ANALYZE cases`.execute(kysely());
+		await expect(reads(store, byChecksum(text("abc")))).resolves.toEqual({
+			page: [],
+			named: [],
+			grouped: [],
+			detail: [],
+		});
+	});
+});
+
 describe("the device functions a value can make fail", () => {
 	async function functionOids(): Promise<Map<string, string>> {
 		const { rows } = await database.pool.query<{

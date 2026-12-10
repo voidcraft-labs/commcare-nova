@@ -926,6 +926,22 @@ test("each reading gives the system dates the class its runtime holds them in, a
 		openedType: "date",
 		modifiedType: "date",
 	});
+	// The restored last change reads as the day HQ's `date_modified` text
+	// carries, 2 January, though its instant is 22:00 on 1 January in New
+	// York: Core's `DateUtils.parseDateTime` keeps the text's date fields and
+	// moves only the clock into the device's zone, so casedb's `DateData`
+	// rounds to the UTC day (native: `RestoredCaseDayRuntimeTest`).
+	const casedbModified = compileExpression(
+		modified,
+		context(db, "America/New_York", "casedb"),
+	);
+	expect(
+		await db
+			.selectFrom("cases as c")
+			.where("c.case_id", "=", caseId)
+			.select(sql<string>`${casedbModified}::text`.as("modified"))
+			.executeTakeFirstOrThrow(),
+	).toEqual({ modified: "2026-01-02" });
 	// HQ's results instance writes `date_opened` as the UTC day and
 	// `last_modified` as its instant text.
 	expect(await read("results")).toEqual({

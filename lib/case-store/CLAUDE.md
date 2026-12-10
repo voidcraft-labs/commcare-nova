@@ -403,7 +403,11 @@ package-private bulk path the sample generator rides) default `opened_on` AND
 `modified_on` to the insert's server time (`postgres/store.ts::creationStamps`),
 mirroring
 CommCare's case lifecycle. An explicit caller value wins.
-Fresh restores take the opening and modification days from HQ's UTC wire dates.
+Fresh restores take the opening and modification days from HQ's UTC wire
+dates in every zone, on both platforms: Core's `DateUtils.parseDateTime` keeps
+the date fields of HQ's `date_modified` text and moves only its clock, so
+casedb's `DateData` holds the UTC day
+(`proof/native/core/RestoredCaseDayRuntimeTest.java`).
 An unsynced device retains its local submitted day for a newly created case's
 opening date and for the last modification. The signed continuation retains
 those date origins independently until a fresh restore replaces the row.
@@ -572,11 +576,18 @@ When Core’s `date()` reads a restored case leaf, its text uses JavaRosa’s
 calendar syntax. For instance, a saved `2024-01-02T01:00:00Z` yields
 January 2 at the case date boundary. The offset moves its clock. PostgreSQL’s
 own date parser accepts terms such as `tomorrow` that Core refuses, so the case
-SQL compiler reads the selected text through `public.nova_device_date_parts`.
-An actual number still takes the device’s epoch-day path. The date helper and
-decimal printer are installed before the application rolls out and leave case
-rows unchanged. An application rollback can retain both routines and the
-modifier column.
+SQL compiler parses the selected text with `public.nova_device_date_parts`
+(`sql/compileExpression.ts::compileCaseCopiedClock`). It returns the written
+calendar date, the clock and any offset as Core’s `DateUtils.parseDateTime`
+reads them, and fails text Core cannot convert with SQLSTATE `22007`. The
+compiler moves an offset-bearing clock into the viewer’s time zone and copies
+it onto the written calendar date. `public.nova_device_date_text` returns only
+that function’s calendar date; no compiled read calls it, and the case-store
+tests hold Core’s refusals through it. An actual number still takes the
+device’s epoch-day path. Migration `20261210005200_device_date_text` installs
+both date routines, and `20261210005100_device_decimal_text` the decimal
+printer, before the application rolls out; neither changes case rows. An
+application rollback can retain all three routines and the modifier column.
 
 ### Device functions that fail run per row
 

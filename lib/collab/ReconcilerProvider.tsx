@@ -67,6 +67,7 @@ import {
 	type ReconcilerDeps,
 	type ReconcilerObservedFailure,
 	ReconcilerReloadError,
+	type TransportFailure,
 } from "@/lib/collab/reconciler";
 import { parseReloadFrame, reloadNotice } from "@/lib/collab/reloadFrame";
 import { parseRevocationFrame } from "@/lib/collab/revocationFrame";
@@ -106,6 +107,17 @@ let nextProjectScopeId = 0;
 /** Backoff for the network/5xx retry loop: 1s, 2s, 4s, … capped at 30s. */
 function retryDelayMs(attempt: number): number {
 	return Math.min(30_000, 1_000 * 2 ** attempt);
+}
+
+/** The response text as a JSON object, or an empty object when it is not
+ *  one: every typed field a branch reads is then simply absent. */
+function jsonObjectOf(text: string): object {
+	try {
+		const parsed: unknown = JSON.parse(text);
+		return typeof parsed === "object" && parsed !== null ? parsed : {};
+	} catch {
+		return {};
+	}
 }
 
 /** After this many consecutive failed stream reopens, probe the app GET to
@@ -166,6 +178,14 @@ export interface ReconcilerRuntime {
 	 *  StrictMode's replay re-runs `start` on it; a one-way dispose would leave
 	 *  every dev session ignoring frames + discarding PUT outcomes forever. */
 	suspend: () => void;
+	/** Native `pagehide`: the page is departing (a document navigation, a tab
+	 *  close, or entry into the back/forward cache). Marks the departure, then
+	 *  suspends. A transport failure from here on is `interrupted`, and a held
+	 *  outage report is dropped, because no departing page proves an outage. */
+	pageHidden: () => void;
+	/** Native `pageshow` restoring the page from the back/forward cache: the
+	 *  departure is over. Requests a fresh authorization snapshot, then starts. */
+	pageShown: () => void;
 	readonly presenceSubs: Set<(roster: PresenceFrame) => void>;
 	readonly organizationSubs: Set<() => void>;
 	/** Subscribe to server-resolved preview-project-space announcements. The
@@ -371,6 +391,18 @@ export function createReconcilerRuntime(
 	 * untear-downable EventSource or schedule an orphan timer — while staying
 	 * RE-ARMABLE for StrictMode's setup→cleanup→setup replay. */
 	let active = false;
+	/* True from `pagehide` until a `pageshow` restores the page. A transport
+	 * failure judged while it is set was cut off by the page's own departure.
+	 * An unmount (in-app exit, React's effect replay) is not a departure. */
+	let departing = false;
+	/* Outage reports for transport failures, held until the page proves it is
+	 * still alive: the next recovery tick of an active runtime, or, for an
+	 * inactive runtime, a delay a departing document does not survive to run.
+	 * Either way the departure flag is read again first. A browser that cancels
+	 * a document's requests before dispatching `pagehide` therefore reports
+	 * nothing: the report is still held when `pagehide` drops it. */
+	const heldTransportReports: ReconcilerObservedFailure[] = [];
+	let heldReportTimer: ReturnType<typeof setTimeout> | undefined;
 	let reloadController: AbortController | undefined;
 	/* Backoff attempt counter for the stream REOPEN path below — reset by a
 	 * successful `open`, so an isolated failure retries at 1s while a sustained
@@ -958,13 +990,51 @@ export function createReconcilerRuntime(
 			mutations,
 			batchId,
 		});
-		const res = await fetch(`/api/apps/${id}`, {
-			method: "PUT",
-			headers: { "Content-Type": "application/json" },
-			body: requestBody.json,
-		});
+		/* The request itself is never cancelled: an in-app departure keeps this
+		 * script alive, and the save still commits. A transport failure judged
+		 * while the page is departing is `interrupted`; any other is `network`,
+		 * whose outage report `onSaveError` holds until the page proves it stayed.
+		 * The batch stays unacknowledged either way; a re-send carries the same
+		 * batch id, and the server's batch latch answers with the seq it already
+		 * committed. */
+		const transportFailure = (
+			transport: TransportFailure,
+			detail: string,
+			error: unknown,
+		): PutOutcome =>
+			departing
+				? { ok: false, kind: "interrupted" }
+				: { ok: false, kind: "network", detail, error, transport };
+		let res: Response;
+		try {
+			res = await fetch(`/api/apps/${id}`, {
+				method: "PUT",
+				headers: { "Content-Type": "application/json" },
+				body: requestBody.json,
+			});
+		} catch (error) {
+			return transportFailure(
+				"request",
+				error instanceof Error ? error.message : String(error),
+				error,
+			);
+		}
+		/* Every status's body is read here, once: a body cut off by the page's
+		 * departure is the same transport failure whatever the status, never an
+		 * empty body that reads as a typed answer. */
+		let text: string;
+		try {
+			text = await res.text();
+		} catch (error) {
+			return transportFailure(
+				"body",
+				`HTTP ${res.status} response whose body could not be read`,
+				error,
+			);
+		}
+		const responseBody = jsonObjectOf(text);
 		if (res.ok) {
-			const body = (await res.json().catch(() => ({}))) as {
+			const body = responseBody as {
 				seq?: number;
 				migration?: {
 					parked?: number;
@@ -1061,7 +1131,7 @@ export function createReconcilerRuntime(
 			return { ok: true, seq: body.seq };
 		}
 		if (res.status === 409) {
-			const body = (await res.json().catch(() => ({}))) as {
+			const body = responseBody as {
 				type?: unknown;
 				reason?: unknown;
 			};
@@ -1080,7 +1150,7 @@ export function createReconcilerRuntime(
 		if (res.status === 403) return { ok: false, kind: "reauth" };
 		if (res.status === 404) return { ok: false, kind: "notFound" };
 		if (res.status === 400) {
-			const body = (await res.json().catch(() => ({}))) as {
+			const body = responseBody as {
 				type?: unknown;
 				details?: unknown;
 			};
@@ -1152,6 +1222,7 @@ export function createReconcilerRuntime(
 			throw new ReconcilerReloadError("network", {
 				message: "reconciler reload network request failed",
 				originalError: error,
+				transport: "request",
 			});
 		}
 		if (res.status === 404) {
@@ -1164,9 +1235,19 @@ export function createReconcilerRuntime(
 				httpStatus: res.status,
 			});
 		}
+		let text: string;
+		try {
+			text = await res.text();
+		} catch (error) {
+			throw new ReconcilerReloadError("network", {
+				message: "reconciler reload response body could not be read",
+				originalError: error,
+				transport: "body",
+			});
+		}
 		let body: unknown;
 		try {
-			body = await res.json();
+			body = JSON.parse(text);
 		} catch {
 			throw new ReconcilerReloadError("invalid-json", {
 				message: "reconciler reload response was not JSON",
@@ -1221,12 +1302,17 @@ export function createReconcilerRuntime(
 		if (!active) return () => {};
 		const timer = setTimeout(() => {
 			retryTimers.delete(timer);
+			// The tick runs on a page that stayed: a failure held since the last
+			// tick was an outage, reported before the work is tried again.
+			releaseHeldTransportReports();
 			run();
 		}, retryDelayMs(attempt));
 		retryTimers.add(timer);
 		return () => {
 			clearTimeout(timer);
 			retryTimers.delete(timer);
+			// A report held for this tick waits on the delay instead.
+			armHeldReportDelay();
 		};
 	};
 
@@ -1262,36 +1348,75 @@ export function createReconcilerRuntime(
 		scheduleRetry,
 		onPlacementConflict: (replay) => placementConflictHandler?.(replay),
 		onSaveError: (failure) => {
-			// Stable categories group across apps/releases. Entity and sequence
-			// identity stays in structured context, never in the issue message.
-			const recovery =
-				failure.operation === "reload-get" ? pendingReloadRecovery : undefined;
-			reportClientError(
-				{
-					message: observedFailureMessage(failure),
-					stack:
-						failure.error instanceof Error ? failure.error.stack : undefined,
-					source: "manual",
-					url: effects.pageUrl(),
-					diagnostics: {
-						component: "reconciler",
-						operation: failure.operation,
-						failureKind: failure.failureKind,
-						appId: appIdBox.current,
-						baseSeq: reconciler.getSnapshot().baseSeq,
-						httpStatus: failure.httpStatus,
-						mutationIndex: failure.mutationIndex,
-						pointer: failure.pointer,
-						reason: failure.reason ?? failure.detail,
-						issues: failure.issues,
-						recoveryTrigger: recovery?.trigger,
-						eventId: recovery?.eventId,
-					},
-				},
-				failure.error,
-			);
+			if (failure.transport === undefined) {
+				reportObservedFailure(failure);
+				return;
+			}
+			if (departing) return;
+			heldTransportReports.push(failure);
+			if (!active) armHeldReportDelay();
 		},
 	};
+
+	function reportObservedFailure(failure: ReconcilerObservedFailure): void {
+		// Stable categories group across apps/releases. Entity and sequence
+		// identity stays in structured context, never in the issue message.
+		const recovery =
+			failure.operation === "reload-get" ? pendingReloadRecovery : undefined;
+		reportClientError(
+			{
+				message: observedFailureMessage(failure),
+				stack: failure.error instanceof Error ? failure.error.stack : undefined,
+				source: "manual",
+				url: effects.pageUrl(),
+				diagnostics: {
+					component: "reconciler",
+					operation: failure.operation,
+					failureKind: failure.failureKind,
+					appId: appIdBox.current,
+					baseSeq: reconciler.getSnapshot().baseSeq,
+					httpStatus: failure.httpStatus,
+					mutationIndex: failure.mutationIndex,
+					pointer: failure.pointer,
+					reason: failure.reason ?? failure.detail,
+					issues: failure.issues,
+					recoveryTrigger: recovery?.trigger,
+					eventId: recovery?.eventId,
+				},
+			},
+			// A save whose body could not be read groups with every other
+			// autosave transport failure under the stable explicit fingerprint
+			// a report with no thrown value gets; the read error's stack still
+			// travels in the payload. Browsers word that error differently, so
+			// grouping on it would split one failure class by browser.
+			failure.operation === "autosave-put" && failure.transport === "body"
+				? undefined
+				: failure.error,
+		);
+	}
+
+	function releaseHeldTransportReports(): void {
+		if (heldReportTimer !== undefined) {
+			clearTimeout(heldReportTimer);
+			heldReportTimer = undefined;
+		}
+		const held = heldTransportReports.splice(0);
+		if (departing) return;
+		for (const failure of held) reportObservedFailure(failure);
+	}
+
+	/** Without a recovery tick to wait for (an inactive runtime, or a tick
+	 *  cancelled before it ran), a held report waits for a delay a departing
+	 *  document does not survive to run. */
+	function armHeldReportDelay(): void {
+		if (heldReportTimer !== undefined || heldTransportReports.length === 0) {
+			return;
+		}
+		heldReportTimer = setTimeout(() => {
+			heldReportTimer = undefined;
+			releaseHeldTransportReports();
+		}, retryDelayMs(0));
+	}
 
 	reconciler = createReconciler(
 		docStore,
@@ -1364,6 +1489,23 @@ export function createReconcilerRuntime(
 		// wedging `scheduleRetryLoop`'s "already scheduled" early-return forever
 		// after a StrictMode-replay `start`. Drop the latch with the timers.
 		reconciler.suspendRecovery();
+		// The recovery tick a held report waited for is gone with the timers.
+		// A departing page drops it; an unmounted one still reports it.
+		if (departing) releaseHeldTransportReports();
+		else armHeldReportDelay();
+	}
+
+	function pageHidden(): void {
+		departing = true;
+		suspend();
+	}
+
+	function pageShown(): void {
+		departing = false;
+		// Permissions and Project ownership may have changed while cached.
+		// Pause authoring synchronously before restoring network activity.
+		reconciler.onReloadEvent();
+		start();
 	}
 
 	return {
@@ -1373,6 +1515,8 @@ export function createReconcilerRuntime(
 		start,
 		activate,
 		suspend,
+		pageHidden,
+		pageShown,
 		presenceSubs,
 		organizationSubs,
 		subscribePreviewProjectSpace,
@@ -1433,13 +1577,9 @@ export function ReconcilerProvider({
 		);
 		// A full document navigation does not run React effect cleanup. Cancel
 		// reads before Chromium aborts them, and retain resumable state for BFCache.
-		const onPageHide = () => runtime.suspend();
+		const onPageHide = () => runtime.pageHidden();
 		const onPageShow = (event: PageTransitionEvent) => {
-			if (!event.persisted) return;
-			// Permissions and Project ownership may have changed while cached.
-			// Pause authoring synchronously before restoring network activity.
-			runtime.reconciler.onReloadEvent();
-			runtime.start();
+			if (event.persisted) runtime.pageShown();
 		};
 		window.addEventListener("pagehide", onPageHide);
 		window.addEventListener("pageshow", onPageShow);

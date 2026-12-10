@@ -15,7 +15,6 @@ import type {
 	LookupColumnId,
 	LookupTableId,
 	MediaKind,
-	Platform,
 	TranslationUnitId,
 	Uuid,
 	WireStringSource,
@@ -188,12 +187,6 @@ export interface ReaderHeldApp {
 	 *  that language whatever the app names it, since the code is the language's identity on
 	 *  CommCare HQ; any other code is read by `languageIdentityForHqCode`. */
 	readonly languageCodes: ReaderKnownLanguageCodes;
-	/** Where the app runs, from the held document's `appSettings.runsOnlyOn`, which no export
-	 *  carries: HQ's Web Apps setting is on for an app on Web Apps alone and for one on both
-	 *  platforms alike. Where it is `web-apps`, the reading judges what each platform does with
-	 *  the first menu's chosen case as Web Apps does, and offers Web Apps alone where Android
-	 *  would refuse it (`firstMenuCaseOnAndroid.ts`). Undefined for an app held for both. */
-	readonly runsOnlyOn: Platform | undefined;
 }
 
 /** The Search result mode of the document Nova last published to an app, where that publish

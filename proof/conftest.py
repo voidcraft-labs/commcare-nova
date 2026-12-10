@@ -189,10 +189,14 @@ def network():
 def pytest_collection_modifyitems(config, items):
     """Each group's items together, groups in the order they first appear (``proof.checks.sharding``), the
     ``under_determinism`` tests skipped where HQ's determinism is off or the corpus was emitted unseeded, and the
-    tests that start a served reader marked ``reader`` and, in a run without the readers, deselected."""
+    tests that start a served reader marked ``reader`` and, in a run without the readers, deselected. First, every
+    item is held to asking only for fixtures pytest can find where it stands (``proof.lane.static_reads``), the
+    deselected ones too, whose setup no run without the readers would reach."""
     from proof.checks.sharding import order_by_group
     from proof.hq import determinism
-    from proof.lane import readers
+    from proof.lane import readers, static_reads
+
+    static_reads.refuse_unresolved_fixtures(items)
 
     if not determinism.ENABLED or _emitted_unseeded():
         unseeded = pytest.mark.skip(

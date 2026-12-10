@@ -312,6 +312,73 @@ null condition as the else/fallback branch. Executing arithmetic on invalid
 numeric text still fails, as does division by zero; this is not a general
 null-on-error rule.
 
+A helper that reads its operand more than once binds it first (`bindOnce.ts`):
+the operand is projected once in a private one-row subquery with `OFFSET 0`, and
+the body reads the projection. Compiled operands are SQL text, so a helper that
+names its operand twice doubles it, and nested helpers multiply: before the
+binding, `format-date` over a stored date and time compiled to 350 KB and 4,194
+parameters. The Java zone helpers (`javaZone.ts`), `compilePinnedInstant`,
+`format-date`'s instant, wall clock and `%Z` offset, a stored instant's text,
+`coreSortNumber`'s trimmed text and day, a time-since column's text and elapsed
+days, text compared with a number (`compileTextAsNumberEquality`), a month or
+year quantity, and a case mapping's value each bind their operand, as do a
+division's divisor and dividend (`compileArith`), a similar match's query,
+stored value, tokens and term (`certifiedFuzzyMatch.ts`; its count of the
+Project's terms within reach reads the query as written, so a query that reads
+no row is counted once per query, not per row), a prefix, similar or computed
+fuzzy date match's value and a calculated property (`compileMatch`, in the
+order each mode evaluates them; a phonetic match computes its value's words
+once, unbound, for the same reason), a
+distance's property text, center and normalized center
+(`compileWithinDistance`, each behind the shape test that reaches it), a
+calculated selection and its text (`compileMultiSelectContains`), Search's
+number reading of a stored text (`searchIndexedNumber.ts`), Search's keyword
+text (`searchIndexedKeyword.ts`), a numeric keyword value, and a stored date,
+time, selection or Search number leaf. Bind only an operand the body reads on
+every path, so the subquery, which runs wherever the operand stood, evaluates
+nothing the inline form skipped; a value read only under a guard is bound
+inside that guard, and where two operands are read, they are bound in the
+order the inline form evaluates them. `readOnce` skips a value that already is
+a bound reference, a column or a parameter. A binding whose operand reads no
+column of the row is an uncorrelated subquery that Postgres evaluates once per
+query, so a function that draws a fresh value or waits (`random`, `uuid`,
+`sleep`), which no list slot compiles today, must never be bound. The converse
+holds too: a subquery that reads no row is evaluated once per query, and
+moving it inside a binding the row's test reads makes it run for every row.
+
+A predicate whose arms each read one operand (`in`'s equalities, `between`'s
+two bounds, the typed and both-blank arms of a two-operand `=`) compiles it
+once for all of them (`compilePredicate.ts::compileSharingOperands`,
+`bindOnce.ts::SharedOperandScope`): `compileExpression` hands each arm a
+reference and records what the operand compiled to, and the predicate binds it
+around the arms only where every arm compiled it to one same SQL at the same
+row; otherwise the arms compile again without it. A term is never shared: it
+reads a column, a stored property bare where its index applies, or a value
+decided before the query runs. A list's sort key's value is a hidden select-list
+column of the fully filtered read, so it is computed once for each row the list
+holds and never for a row a join or filter removes (a held case, a case the
+restore leaves out) or for a list that holds none; the read is wrapped with
+`OFFSET 0` and the query around it orders, windows and pages by terms that read
+those columns (`postgres/sortKeys.ts::sortedBy`). An order that comes ahead of
+the sort (a completed Search's datum order, a callout's) and a read's
+tie-breaks after it (a detail's creation time and ID, a lookup row's order) are
+columns of the same read. The page, grouped, detail case and detail fixture
+reads and a Preview selection all order this way.
+
+`__tests__/operandBinding.test.ts` holds every date operand, in every
+`format-date` token family, in each filter shape (compared with text and with a
+number, in a list, between two bounds), a column, and a list's whole order as
+the store composes it (text, number, mapping, all-labels mapping and distance
+keys), to one property read, one embedding of the operand's SQL, and a size
+bound. It holds a formatted date to one embedding in every other path that
+reads an operand, in the device, results and Search readings: division, a
+lookup and a lookup row count, each match mode on either side, a distance
+center, a selection test, an equality with text, a number and a case name;
+Search's ordered number tests to one read of the property per test; every
+argument of every function the case store compiles, once and nested in
+itself, to one read; and every property type's read, in each reading, to a
+fixed count of its key.
+
 Selected branch indices and preceding coalesce values use private one-row projections
 with `OFFSET 0` to prevent planner flattening. Guards refer to projected columns,
 so numeric fallback chains do not recursively duplicate parameters and a switch
@@ -427,8 +494,9 @@ Execute value semantics against Postgres: assert returned values and rows, and u
 `pg_typeof` when the SQL type is itself the contract. Parameter counts and SQL
 fragments cannot prove tenant filtering, relation direction, casts, or correlation.
 Keep compile-only tests for preconditions and parameter binding; the large restore
-plan test intentionally inspects the planner because it protects a measured query
-cost regression.
+plan test intentionally inspects the planner, and `operandBinding.test.ts` counts
+the property reads and bytes of compiled date operands, because each protects a
+measured query cost regression.
 
 Adversarial tenant fixtures may explicitly defer only `cases_project_app_tenant_fk`
 inside the rollback harness to test compiler filtering independently of storage

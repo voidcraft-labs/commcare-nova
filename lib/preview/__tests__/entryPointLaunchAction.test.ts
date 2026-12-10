@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
+import { unreadableViewerTimeZoneMessage } from "@/lib/domain/deviceTimeZone";
 import { webAppsDevice } from "../engine/__tests__/fixtures/previewDevices";
 import { assertAdmittedPreviewDoc } from "./fixtures/admittedDoc";
 
@@ -173,6 +174,27 @@ describe("entry point launch server boundary", () => {
 		});
 		expect(authorize).not.toHaveBeenCalled();
 		expect(readDevice).not.toHaveBeenCalled();
+	});
+
+	/* The launch reads its dates in the worker's zone. A zone the server
+	 * cannot read refuses the launch with the zone and what to change, as
+	 * every Preview read does, never reading in UTC or reporting a fault. */
+	it("refuses a launch in a time zone the server cannot read, with that zone, unreported", async () => {
+		expect(
+			await launchEntryPointAction({
+				...request,
+				viewerTimeZone: "Nowhere/Land",
+			}),
+		).toEqual({
+			kind: "refused",
+			message: unreadableViewerTimeZoneMessage("Nowhere/Land"),
+		});
+		expect(telemetry).not.toHaveBeenCalled();
+		expect(readDevice).not.toHaveBeenCalled();
+		// A zone the server reads launches as before.
+		expect(
+			await launchEntryPointAction({ ...request, viewerTimeZone: "+05:30" }),
+		).toMatchObject({ kind: "ready" });
 	});
 
 	it("contains an unexpected read failure without exposing private details", async () => {

@@ -1,0 +1,251 @@
+// lib/case-store/postgres/sortKeys.ts
+//
+// A case list's sort keys as `ORDER BY` terms. Each key's value is a hidden
+// column of the fully filtered read, computed once per row the list holds;
+// a query around that read orders and pages by terms that read the columns.
+
+import {
+	type AliasableExpression,
+	type AliasedRawBuilder,
+	type RawBuilder,
+	sql,
+} from "kysely";
+import { compilerBugMessage } from "@/lib/domain/expression/errors";
+import type { ExpressionCompileContext } from "../sql";
+import {
+	compileDeviceTextExpression,
+	compileIntervalText,
+	compilePredicate,
+} from "../sql";
+import { bindOnce } from "../sql/bindOnce";
+import { compileCaseDistance } from "../sql/compileCaseDistance";
+import { coreSortNumber } from "../sql/coreSortNumber";
+import type { SortKey } from "../store";
+
+/**
+ * The index of the first of `values` that `deviceText` holds as a token, as
+ * text, `''` when none: Core's `selected(s1, s2)` is
+ * `(" " + s1 + " ").contains(" " + s2.trim() + " ")`
+ * (commcare-core `xpath/expr/XPathSelectedFunc`), a blank value reading as
+ * `""`. `strpos` compares exactly, with no pattern characters to escape.
+ */
+function compileCaseMapping(
+	key: Extract<SortKey, { kind: "case-mapping" }>,
+	ctx: ExpressionCompileContext,
+): RawBuilder<unknown> {
+	const deviceText = compileDeviceTextExpression(
+		key.expression,
+		key.showOwner ? { ...ctx, showColumnOwnerName: true } : ctx,
+	);
+	// The value is read once, from the first row that compares it on.
+	const firstRead = key.rows.findIndex((row) => row.match !== "condition");
+	const chain = (
+		rows: readonly (typeof key.rows)[number][],
+		otherwise: RawBuilder<unknown>,
+		value?: AliasableExpression<unknown>,
+	) =>
+		rows.reduceRight<RawBuilder<unknown>>((rest, row) => {
+			const matches =
+				row.match === "condition"
+					? compilePredicate(row.when, ctx)
+					: value === undefined
+						? undefined
+						: row.match === "exact"
+							? sql<boolean>`${value} = ${row.value}::text`
+							: sql<boolean>`strpos(' ' || ${value} || ' ', ${` ${row.value} `}::text) > 0`;
+			if (matches === undefined)
+				throw new Error(
+					compilerBugMessage({
+						where: "case-store.compileCaseMapping",
+						invariant: "a value row compiled without the value it compares",
+					}),
+				);
+			return sql<unknown>`(case when ${matches} then ${row.result}::text else ${rest} end)`;
+		}, otherwise);
+	const fallback = sql<unknown>`''::text`;
+	if (key.allLabels && key.rows.length > 0) {
+		// Every row is tested: the value, where any row compares it, is read
+		// once for all of them.
+		const labels = (value?: AliasableExpression<unknown>) =>
+			sql<unknown>`regexp_replace(concat_ws(' ', ${sql.join(
+				key.rows.map((row) => chain([row], fallback, value)),
+			)}), '[[:space:]]+', ' ', 'g')`;
+		return firstRead === -1
+			? labels()
+			: bindOnce(
+					"mapped_value",
+					sql<string>`coalesce((${deviceText})::text,'')`,
+					labels,
+				);
+	}
+	if (firstRead === -1) return chain(key.rows, fallback);
+	return chain(
+		key.rows.slice(0, firstRead),
+		bindOnce(
+			"mapped_value",
+			sql<string>`coalesce((${deviceText})::text,'')`,
+			(value) => chain(key.rows.slice(firstRead), fallback, value),
+		),
+	);
+}
+
+/**
+ * One sort key as `ORDER BY` terms, in order, each with its direction. The
+ * value is the text a device reads (`compileDeviceTextExpression`: a multi
+ * select's tokens joined by one space):
+ *
+ *   1. the blanks term, `nullif((<value>)::text, '') is null`, which
+ *      puts a blank or missing value first or last as the key says, whatever
+ *      the direction (Core places a blank by `blanks` alone,
+ *      `cases/entity/EntitySorter.getCmp`);
+ *   2. for `text`, the value lowercased with Unicode case mapping and then
+ *      compared by code point, a missing value as `""` (Core compares
+ *      `toLowerCase()` strings), so `"10"` sorts before `"2"` as on a
+ *      device; `pg_c_utf8` is Postgres's built-in Unicode collation, which
+ *      needs no ICU;
+ *   3. for `integer` and `decimal`, whether the trimmed text is no number,
+ *      then the number, truncated toward zero for `integer`, and under
+ *      `integer` whether the untruncated number is at least zero, which puts
+ *      `-0.5` before `0` ascending as Core's negative zero sorts.
+ *
+ * Every term but the blanks term takes the key's direction. The value is
+ * the hidden column `alias` of the filtered read (`sortedBy`), so each row
+ * the list holds computes it once for all of the terms, which read it from
+ * the query around that read.
+ */
+function compileSortKey(
+	key: SortKey,
+	exprCtx: ExpressionCompileContext,
+	caseType: string,
+	alias: string,
+): {
+	/** The value, as a column of the filtered read. */
+	readonly column: AliasedRawBuilder<unknown, string>;
+	readonly terms: SortTerm[];
+} {
+	const context = key.showOwner
+		? { ...exprCtx, showColumnOwnerName: true }
+		: exprCtx;
+	const rawValue =
+		key.kind === "case-mapping"
+			? compileCaseMapping(key, exprCtx)
+			: key.kind === "interval-text"
+				? compileIntervalText(
+						{
+							caseType,
+							readFrom: key.readFrom,
+							...(key.relation !== undefined && { via: key.relation.via }),
+							property: key.property,
+							display: key.display,
+							thresholdDays: key.thresholdDays,
+							divisorDays: key.divisorDays,
+							text: key.text,
+						},
+						context,
+					)
+				: compileDeviceTextExpression(key.expression, context);
+	const computed =
+		key.kind === "distance"
+			? compileCaseDistance(rawValue, exprCtx.bindings.viewerLocation, key.mode)
+			: rawValue;
+	const column = sql<unknown>`(${computed})`.as(alias);
+	const value = sortedColumn(alias);
+	const blanks = {
+		expression: sql<unknown>`(nullif((${value})::text, '') is null)`,
+		direction: key.blanks === "first" ? ("desc" as const) : ("asc" as const),
+	};
+	const comparator =
+		key.kind === "expression" || key.kind === "distance"
+			? key.comparator
+			: "text";
+	if (comparator === "text") {
+		return {
+			column,
+			terms: [
+				blanks,
+				{
+					expression: sql<unknown>`lower(coalesce((${value})::text, '') collate "pg_c_utf8") collate "C"`,
+					direction: key.direction,
+				},
+			],
+		};
+	}
+	return {
+		column,
+		terms: [
+			blanks,
+			...coreSortNumber(value, comparator, exprCtx.bindings.viewerTimeZone).map(
+				(expression) => ({ expression, direction: key.direction }),
+			),
+		],
+	};
+}
+
+/** One `ORDER BY` term over the sorted rows, with its direction. */
+export interface SortTerm {
+	readonly expression: RawBuilder<unknown>;
+	readonly direction: "asc" | "desc";
+}
+
+/**
+ * A list's order, in two halves. `columns` are hidden columns the caller
+ * selects on its fully filtered read: each sort key's value, with `leading`
+ * values ahead of the sort (a datum's own order) and `trailing` ones after it
+ * (a read's tie-breaks), each ascending. Postgres computes a select-list
+ * column only for a row every join and filter kept, so a value is never
+ * computed for a held case, a case the restore leaves out, or a list that
+ * holds no case. The caller selects from that read under `SORTED_ROWS` with
+ * `OFFSET 0` on it, which keeps Postgres from merging the two levels, and
+ * orders by `terms`, which read the columns there; each value is computed
+ * once for all of its key's terms. `aliases` names the columns, for the
+ * caller to strip from each row.
+ */
+export function sortedBy(
+	sort: readonly SortKey[],
+	exprCtx: ExpressionCompileContext,
+	caseType: string,
+	order: {
+		readonly leading?: readonly AliasableExpression<unknown>[];
+		readonly trailing?: readonly AliasableExpression<unknown>[];
+	} = {},
+): {
+	readonly columns: AliasedRawBuilder<unknown, string>[];
+	readonly terms: SortTerm[];
+	readonly aliases: string[];
+} {
+	const columns: AliasedRawBuilder<unknown, string>[] = [];
+	const terms: SortTerm[] = [];
+	const aliases: string[] = [];
+	const ascending = (
+		values: readonly AliasableExpression<unknown>[] | undefined,
+		position: string,
+	) =>
+		values?.forEach((value, index) => {
+			const alias = `${ORDER_VALUE_ALIAS}_${position}_${index}`;
+			columns.push(sql<unknown>`(${value})`.as(alias));
+			aliases.push(alias);
+			terms.push({ expression: sortedColumn(alias), direction: "asc" });
+		});
+	ascending(order.leading, "leading");
+	sort.forEach((key, index) => {
+		const alias = `${SORT_VALUE_ALIAS}_${index}`;
+		const compiled = compileSortKey(key, exprCtx, caseType, alias);
+		columns.push(compiled.column);
+		aliases.push(alias);
+		terms.push(...compiled.terms);
+	});
+	ascending(order.trailing, "trailing");
+	return { columns, terms, aliases };
+}
+
+/** The filtered read, as the query that orders it selects from it. */
+export const SORTED_ROWS = "__nova_sorted_rows";
+
+function sortedColumn(alias: string): RawBuilder<unknown> {
+	return sql.ref(`${SORTED_ROWS}.${alias}`);
+}
+
+/** A sort key's value column: private to the read, like the window columns. */
+const SORT_VALUE_ALIAS = "__nova_sort_value";
+/** An order value ahead of the sort or after it. */
+const ORDER_VALUE_ALIAS = "__nova_order_value";

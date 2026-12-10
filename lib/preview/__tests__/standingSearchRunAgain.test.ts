@@ -30,6 +30,9 @@ import {
 } from "../engine/formOpeningMessages";
 import type { PreviewSearchSessionValues } from "../engine/identity";
 import { searchDeviceValuesSource } from "../engine/searchCsqlRuntime";
+import { searchOutcomeFromLoad } from "../engine/searchPhase";
+import { pinnedTileSearchReading } from "../pinnedCaseTile";
+import { previewPlatformRules } from "../platform";
 import {
 	standingSearchesToRunAgain,
 	standingSearchResponseStatus,
@@ -114,6 +117,78 @@ describe("a Search keeps the document its response ran on", () => {
 			previousResultDocument: "doc-before",
 			listed: { answers: { patient_name: "Maya" } },
 		});
+	});
+});
+
+/* Android keeps the response its step got and never runs it again
+ * (`platform.ts::formSearchRerun`): a companion whose arguments read the
+ * Search's results (`CaseListScreen`'s `companionResults`, through
+ * `useSearchResultsSnapshot`) reads the response kept for the app it ran on,
+ * and after an edit is told the Search ran on an earlier app. A load that
+ * kept only a Details frame keeps no response, so it is never read as one. */
+describe("an Android companion reads the response its Search kept", () => {
+	const runsAgain = previewPlatformRules("android").formSearchRerun;
+	const settled = (load: Parameters<typeof searchOutcomeFromLoad>[0]) => {
+		const outcome = searchOutcomeFromLoad(load);
+		if (outcome === undefined) throw new Error("A settled load.");
+		return asCompleted(
+			settleSearch(
+				beginSearch(undefined, { patient_name: "Maya" }, "maya"),
+				1,
+				outcome,
+			),
+		);
+	};
+	const rows = {
+		kind: "rows" as const,
+		rows: [],
+		totalCount: 1,
+		constraintSource: "worker-search" as const,
+	};
+
+	it("reads it on the app it ran on, and refuses it after an edit", () => {
+		expect(runsAgain).toBe(false);
+		const kept = settled({
+			...rows,
+			resultReceipt: "response",
+			resultDetailReceipt: "details",
+			resultDocument: "doc-before",
+		});
+		expect(kept).toMatchObject({
+			resultReceipt: "response",
+			resultDetailReceipt: "details",
+			resultDocument: "doc-before",
+		});
+		expect(standingSearchResponseStatus(kept, "doc-before", runsAgain)).toEqual(
+			{ kind: "current" },
+		);
+		expect(standingSearchResponseStatus(kept, "doc-after", runsAgain)).toEqual({
+			kind: "refused",
+			message: SEARCH_RAN_ON_EARLIER_APP,
+		});
+	});
+
+	it("never takes a Details frame for a response", () => {
+		const detailOnly = settled({
+			...rows,
+			resultReceipt: "details",
+			resultDetailReceipt: "details",
+		});
+		expect(detailOnly).not.toHaveProperty("resultReceipt");
+		expect(detailOnly).not.toHaveProperty("resultDocument");
+		expect(detailOnly.resultDetailReceipt).toBe("details");
+		for (const document of ["doc-before", "doc-after"])
+			expect(
+				standingSearchResponseStatus(detailOnly, document, runsAgain),
+			).toEqual({ kind: "current" });
+		expect(
+			standingSearchesToRunAgain(
+				before,
+				{ [HOST_MODULE]: detailOnly },
+				"doc-after",
+				worker,
+			),
+		).toEqual({ run: [], changed: [] });
 	});
 });
 
@@ -481,6 +556,56 @@ describe("after an edit, the standing Search runs again", () => {
 		expect(standingSearchResponseStatus(kept, "doc-after", true)).toEqual({
 			kind: "current",
 		});
+	});
+
+	/* The Details frame names the response its Details read and the document
+	 * that response ran on. A run again for the edited app keeps a frame
+	 * beside its own response, and the pinned tile reads that one; a run
+	 * that keeps none leaves none, never the frame of the run before. */
+	it("keeps the Details frame again with the run, so a pinned tile reads what it found", () => {
+		const run = {
+			submission: "maya",
+			response: "results" as const,
+			answers: { patient_name: "Maya" },
+		};
+		const listed: Completed = {
+			...empty,
+			matchCount: 1,
+			resultDetailReceipt: "detail-before",
+		};
+		const menu = before.modules[HOST_MODULE];
+		expect(pinnedTileSearchReading(menu, listed)?.detailOpening).toEqual({
+			receipt: "detail-before",
+			submission: "maya",
+		});
+		const kept = asCompleted(
+			searchRanAgain(listed, run, {
+				document: "doc-after",
+				resultReceipt: "after",
+				matchCount: 1,
+				resultDetailReceipt: "detail-after",
+			}),
+		);
+		expect(kept).toMatchObject({
+			resultReceipt: "after",
+			resultDocument: "doc-after",
+			resultDetailReceipt: "detail-after",
+		});
+		expect(pinnedTileSearchReading(menu, kept)?.detailOpening).toEqual({
+			receipt: "detail-after",
+			submission: "maya",
+		});
+		const keptNone = asCompleted(
+			searchRanAgain(listed, run, {
+				document: "doc-after",
+				resultReceipt: "after",
+				matchCount: 0,
+			}),
+		);
+		expect(keptNone).not.toHaveProperty("resultDetailReceipt");
+		expect(
+			pinnedTileSearchReading(menu, keptNone)?.detailOpening,
+		).toBeUndefined();
 	});
 
 	it("drops a run that settles after the search moved on", () => {

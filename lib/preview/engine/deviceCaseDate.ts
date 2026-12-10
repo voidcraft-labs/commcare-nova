@@ -1,7 +1,11 @@
 import { XPathDate } from "../xpath/types";
 
-/** The restore carries HQ's calendar day; the device retains its own
- * transaction day until a fresh restore supplies a date. */
+/** A case date as casedb holds it (`CaseChildElement`'s `DateData`). A
+ * restored date is the day of HQ's UTC text in every device zone: Core's
+ * `DateUtils.parseDateTime` keeps the text's date fields and moves only the
+ * clock (`parseTimeAndStore`). A local transaction is stamped with the
+ * device's own offset, so it holds the device's day until a fresh restore
+ * supplies HQ's. */
 export function deviceCaseDate(
 	value: Date | string | null,
 	isLocalTransaction?: true,

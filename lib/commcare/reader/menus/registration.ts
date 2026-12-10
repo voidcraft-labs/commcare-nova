@@ -63,7 +63,6 @@ import {
 import { pendingPlaceholder } from "../pendingExpressions";
 import { keptMediaPaths } from "../projectionInputs";
 import { sameXPathText } from "../syntaxCompare";
-import { firstMenuCaseView } from "./heldPlatform";
 import {
 	appLanguageCodes,
 	caseListPlaceOf,
@@ -1156,9 +1155,9 @@ type HqModuleJson = HqApplication["modules"][number];
 
 /** The gate's two registration rules over the document, each finding at a host this reading
  *  read a block for: the shared first-menu case is its entries', by whether the registration's
- *  session holds anything for it, any other `unrecognized`. `doc` is the document as the first
- *  menu's chosen case is judged (`heldPlatform.ts`): on Web Apps alone, a Register return
- *  Android alone refuses keeps the reading there (`menus/index.ts::settleMenuFrames`). */
+ *  session holds anything for it, any other `unrecognized`. The gate judges a Register return
+ *  through the first menu one way wherever the app runs
+ *  (`formsInMenuAbove.ts::caseListReturnFirstMenuCase`), so the reading does too. */
 function gateFindings(
 	ctx: ReadContext,
 	doc: BlueprintDoc,
@@ -1213,22 +1212,6 @@ function gateFindings(
 	return refused;
 }
 
-/** Each host whose Register return a reading of an app Nova holds on Web Apps alone admitted
- *  and Android refuses, refused at its list where no declaration the reading offers leaves
- *  Android out. */
-export function refuseRegisterReturnsOnAndroid(
-	ctx: ReadContext,
-	hosts: readonly Uuid[],
-): void {
-	for (const uuid of hosts) {
-		const host = ctx.draft.modules.find((module) => module.uuid === uuid);
-		if (host === undefined) continue;
-		const place = caseListPlaceOf(host);
-		if (ctx.accounting.hasFindingAt(place)) continue;
-		ctx.accounting.finding(REGISTRATION.sharesFirstMenuCase, place);
-	}
-}
-
 /** Whether two stored values are one: XPath text as trees, every other value as JSON. */
 function sameValue(a: unknown, b: unknown): boolean {
 	if (typeof a === "string" && typeof b === "string")
@@ -1249,8 +1232,7 @@ export function settleRegistrations(
 	const doc = ctx.doc;
 	const blocks = READINGS.get(ctx) ?? [];
 	if (doc === undefined || blocks.length === 0) return;
-	const judged = firstMenuCaseView(ctx, doc);
-	const refused = gateFindings(ctx, judged, blocks);
+	const refused = gateFindings(ctx, doc, blocks);
 	const langs = appLanguageCodes(ctx);
 	const stored = rawModules(ctx);
 	for (const block of blocks) {
@@ -1342,9 +1324,7 @@ export function settleRegistrations(
 				continue;
 			}
 		}
-		if (
-			caseListReturnFirstMenuCase(judged, block.host.uuid)?.conflict === false
-		) {
+		if (caseListReturnFirstMenuCase(doc, block.host.uuid)?.conflict === false) {
 			const claim = REGISTRATION.sharedFirstMenuCase;
 			ctx.accounting.claimEntryClass(
 				{ json: block.host.json, key: "case_list_form" },

@@ -35,7 +35,10 @@ import {
 	term,
 	whenInput,
 } from "@/lib/domain/expression";
-import { searchOwnerOverride } from "@/lib/domain/modules";
+import {
+	moduleFormsReadSearch,
+	searchOwnerOverride,
+} from "@/lib/domain/modules";
 import { createManagedLookupTablesInTransaction } from "@/lib/lookup/managed";
 import { createLookupTable, replaceLookupRows } from "@/lib/lookup/service";
 import { authorizeLookupWriteInTransaction } from "@/lib/lookup/writerTransaction";
@@ -3149,6 +3152,215 @@ it.each([
 	25_000,
 );
 
+/* A standing Search run again for an edited app keeps its Details frame
+ * again beside the new response (`keepStandingSearchAction`), so Details and
+ * a pinned tile read the cases that run found. The frame kept before the
+ * edit names only the cases its own run offered. */
+it("keeps the Details of an inline Search again when the Search runs again after an edit", async () => {
+	vi.stubEnv("BETTER_AUTH_SECRET", "standing search details run again");
+	try {
+		await h.seedProjectMember(ACTOR, PROJECT, "owner");
+		await sql`INSERT INTO auth_session (id, token, "userId", "expiresAt", "createdAt", "updatedAt")
+			VALUES (${auth.sessionId}, ${auth.sessionId}, ${ACTOR}, now()+interval '1 hour', now(), now())`.execute(
+			h.db(),
+		);
+		const namePrompt = testUuid("details-run-again-name");
+		const searched = testUuid("details-run-again-column");
+		const list = caseListConfig([{ field: "case_name", header: "Name" }]);
+		const doc = buildDoc({
+			appId: APP,
+			caseTypes: [{ name: "patient", properties: [] }],
+			modules: [
+				{
+					name: "Patients",
+					caseType: "patient",
+					caseListMenuItem: {},
+					caseSearchConfig: { formsReadSearch: true },
+					caseListConfig: {
+						...list,
+						columns: [
+							...list.columns,
+							{
+								...calculatedColumn(
+									searched,
+									"Searched",
+									term(literal("Local")),
+									{ notOnList: true, visibleInList: false },
+								),
+								searchResultCalculation: {
+									expression: concat(
+										term(literal("[")),
+										term(searchInput(namePrompt)),
+										term(literal("]")),
+									),
+								},
+							},
+						],
+						listColumnOrder: [...list.listColumnOrder, searched],
+						detailColumnOrder: [...list.detailColumnOrder, searched],
+						searchInputs: [
+							simpleSearchInputDef(
+								namePrompt,
+								"name",
+								"Name",
+								"text",
+								"case_name",
+							),
+						],
+					},
+					forms: [
+						{
+							name: "Visit",
+							type: "followup",
+							fields: [
+								f({ id: "note", kind: "text" }),
+								f({
+									id: "search_name",
+									kind: "hidden",
+									calculate: term(searchInput(namePrompt)),
+								}),
+							],
+						},
+					],
+				},
+			],
+		});
+		const moduleUuid = doc.moduleOrder[0];
+		await h.seedAppWithBlueprint(doc, {
+			id: APP,
+			owner: ACTOR,
+			projectId: PROJECT,
+		});
+		const store = await withProjectContext(PROJECT, ACTOR, ACTOR);
+		await store.applySchemaChange({
+			appId: APP,
+			caseType: "patient",
+			caseTypeSchemas: buildCaseTypeMap(doc),
+		});
+		const insert = (caseId: string) =>
+			store.insert({
+				appId: APP,
+				row: {
+					case_id: caseId,
+					case_type: "patient",
+					case_name: "Esi",
+					properties: {},
+				},
+			});
+		await insert("first-esi");
+		const saved = await setPreviewSearchSettings(
+			{ appId: APP, projectId: PROJECT },
+			ACTOR,
+			LOCAL,
+			"0",
+			{
+				maximum: 500,
+				propertyMatchers: { ignoredText: [], fuzzyProperties: [] },
+			},
+		);
+		if (saved.kind !== "saved")
+			throw new Error(`Search settings refused: ${saved.kind}`);
+		const device = {
+			...webAppsDevice(),
+			searchConfiguration: {
+				target: LOCAL,
+				revision: resolvePreviewSearchFacts(saved.catalog, LOCAL).revision,
+			},
+		};
+		const previewRun = crypto.randomUUID();
+		const submission = crypto.randomUUID();
+		const listed = await loadCasesAction({
+			appId: APP,
+			caseType: "patient",
+			moduleUuid,
+			blueprint: toRscSerializableDoc(doc),
+			caseListConfig: doc.modules[moduleUuid].caseListConfig,
+			device,
+			inputValues: { name: "Esi" },
+			search: true,
+			searchSubmission: submission,
+			previewRun,
+			page: { offset: 0, limit: 10 },
+		});
+		if (listed.kind !== "rows" || !listed.resultDetailReceipt)
+			throw new Error(
+				`The inline Search did not keep its Details: ${JSON.stringify(listed)}`,
+			);
+		const details = (
+			blueprint: BlueprintDoc,
+			caseId: string,
+			receipt: string,
+		) =>
+			loadCaseDataAction(
+				APP,
+				"patient",
+				caseId,
+				0,
+				blueprint.modules[moduleUuid].caseListConfig,
+				undefined,
+				undefined,
+				undefined,
+				undefined,
+				true,
+				undefined,
+				toRscSerializableDoc(blueprint),
+				moduleUuid,
+				true,
+				undefined,
+				device,
+				{},
+				undefined,
+				undefined,
+				{ previewRun, submission, receipt },
+			);
+		expect(
+			await details(doc, "first-esi", listed.resultDetailReceipt),
+		).toMatchObject({
+			kind: "row",
+			row: { calculated: { [searched]: "[Esi]" } },
+		});
+		// A second Esi registers, and the builder edits the app.
+		await insert("second-esi");
+		const edited = createBlueprintDocStore();
+		edited.getState().load(doc);
+		edited.getState().applyMany([{ kind: "setAppName", name: "Home visits" }]);
+		const after = pickBlueprintDoc(edited.getState());
+		const again = await keepStandingSearchAction({
+			appId: APP,
+			caseType: "patient",
+			moduleUuid,
+			blueprint: toRscSerializableDoc(after),
+			caseListConfig: after.modules[moduleUuid].caseListConfig,
+			device,
+			inputValues: { name: "Esi" },
+			searchSubmission: submission,
+			previewRun,
+		});
+		if (again.kind !== "kept") throw new Error(JSON.stringify(again));
+		expect(again.matchCount).toBe(2);
+		if (again.resultDetailReceipt === undefined)
+			throw new Error("The run again kept no Details frame.");
+		expect(again.resultDetailReceipt).not.toBe(listed.resultDetailReceipt);
+		for (const caseId of ["first-esi", "second-esi"])
+			expect(
+				await details(after, caseId, again.resultDetailReceipt),
+			).toMatchObject({
+				kind: "row",
+				row: { calculated: { [searched]: "[Esi]" } },
+			});
+		// The frame kept before the edit offers only what its run found.
+		expect(
+			await details(after, "second-esi", listed.resultDetailReceipt),
+		).toEqual({
+			kind: "error",
+			message:
+				"This Search result is no longer available. You can run Search again.",
+		});
+	} finally {
+		vi.unstubAllEnvs();
+	}
+}, 25_000);
+
 it("keeps HQ-authored case column calculations in the signed list and Details after an edit", async () => {
 	const source = JSON.parse(
 		readFileSync(
@@ -3628,6 +3840,45 @@ it.each([
 				},
 			);
 			expect(detail).toMatchObject({
+				kind: "row",
+				row: { calculated: { [column.uuid]: "Picked Beta clinic" } },
+			});
+			/* An edit after the Search: the Details frame names the document
+			 * its response was kept for, and reads that response under it, so
+			 * the same Details still show what the Search returned. */
+			const later = mutationCommitVerdict(
+				doc,
+				[{ kind: "renameForm", uuid: form, newId: "Record the later visit" }],
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			if (!later.ok) throw new Error(JSON.stringify(later.findings));
+			const afterEdit = await loadCaseDataAction(
+				app,
+				"client",
+				"roster-beta",
+				0,
+				later.nextDoc.modules[module].caseListConfig,
+				undefined,
+				undefined,
+				undefined,
+				undefined,
+				true,
+				undefined,
+				toRscSerializableDoc(later.nextDoc),
+				module,
+				true,
+				undefined,
+				device,
+				{},
+				undefined,
+				undefined,
+				{
+					previewRun: run,
+					submission: request.searchSubmission,
+					receipt: list.resultDetailReceipt,
+				},
+			);
+			expect(afterEdit).toMatchObject({
 				kind: "row",
 				row: { calculated: { [column.uuid]: "Picked Beta clinic" } },
 			});
@@ -6243,6 +6494,160 @@ it("opens a form on the Search run again for the saved edit", async () => {
 				},
 			),
 		).not.toMatchObject({ kind: "kept" });
+	} finally {
+		vi.unstubAllEnvs();
+	}
+});
+
+/* Android keeps the response its step got (`platform.ts::formSearchRerun`
+ * is false there). A companion whose arguments read the Search's results
+ * reads that response, so the list keeps it for the document it ran on even
+ * where no form reads the Search; after an edit it reads nothing, and the
+ * worker is asked to search again. */
+it("keeps the Search response an Android companion's arguments read, for the app it ran on", async () => {
+	vi.stubEnv("BETTER_AUTH_SECRET", "android companion search results");
+	try {
+		await h.seedProjectMember(ACTOR, PROJECT, "owner");
+		await sql`INSERT INTO auth_session (id, token, "userId", "expiresAt", "createdAt", "updatedAt")
+			VALUES (${auth.sessionId}, ${auth.sessionId}, ${ACTOR}, now()+interval '1 hour', now(), now())`.execute(
+			h.db(),
+		);
+		const namePrompt = testUuid("companion-results-name");
+		const doc = buildDoc({
+			appId: APP,
+			caseTypes: [{ name: "patient", properties: [] }],
+			modules: [
+				{
+					name: "Patients",
+					caseType: "patient",
+					caseListMenuItem: {},
+					caseListConfig: {
+						...caseListConfig([{ field: "case_name", header: "Name" }]),
+						searchInputs: [
+							simpleSearchInputDef(
+								namePrompt,
+								"name",
+								"Name",
+								"text",
+								"case_name",
+							),
+						],
+						deviceLookup: {
+							action: "org.example.MATCH",
+							label: "Match",
+							responses: ["match"],
+							extras: [
+								{
+									name: "found",
+									uuid: testUuid("companion-results-found"),
+									formula: {
+										kind: "project",
+										of: {
+											kind: "cases",
+											source: "search-results",
+											where: [],
+										},
+										value: prop("patient", "case_name"),
+									},
+								},
+							],
+						},
+					},
+					forms: [
+						{
+							name: "Visit",
+							type: "followup",
+							fields: [f({ id: "note", kind: "text" })],
+						},
+					],
+				},
+			],
+		});
+		const moduleUuid = doc.moduleOrder[0];
+		expect(moduleFormsReadSearch(doc.modules[moduleUuid])).toBe(false);
+		await h.seedAppWithBlueprint(doc, {
+			id: APP,
+			owner: ACTOR,
+			projectId: PROJECT,
+		});
+		const store = await withProjectContext(PROJECT, ACTOR, ACTOR);
+		await store.applySchemaChange({
+			appId: APP,
+			caseType: "patient",
+			caseTypeSchemas: buildCaseTypeMap(doc),
+		});
+		await store.insert({
+			appId: APP,
+			row: {
+				case_id: "matched",
+				case_type: "patient",
+				case_name: "Esi",
+				properties: {},
+			},
+		});
+		const saved = await setPreviewSearchSettings(
+			{ appId: APP, projectId: PROJECT },
+			ACTOR,
+			LOCAL,
+			"0",
+			{
+				maximum: 500,
+				propertyMatchers: { ignoredText: [], fuzzyProperties: [] },
+			},
+		);
+		if (saved.kind !== "saved")
+			throw new Error(`Search settings refused: ${saved.kind}`);
+		const device = {
+			...androidDevice(),
+			searchConfiguration: {
+				target: LOCAL,
+				revision: resolvePreviewSearchFacts(saved.catalog, LOCAL).revision,
+			},
+		};
+		const submission = crypto.randomUUID();
+		const list = await loadCasesAction({
+			appId: APP,
+			caseType: "patient",
+			moduleUuid,
+			blueprint: toRscSerializableDoc(doc),
+			caseListConfig: doc.modules[moduleUuid].caseListConfig,
+			device,
+			inputValues: { name: "Esi" },
+			search: true,
+			searchSubmission: submission,
+			previewRun: crypto.randomUUID(),
+			page: { offset: 0, limit: 10 },
+		});
+		if (list.kind !== "rows") throw new Error(JSON.stringify(list));
+		expect(list.resultReceipt).toBeDefined();
+		expect(list.resultReceipt).not.toBe(list.resultDetailReceipt);
+		expect(list.resultDocument).toBe(await blueprintRevisionDigest(doc));
+		const companion = (blueprint: BlueprintDoc) =>
+			loadSearchResultsSnapshotAction({
+				appId: APP,
+				caseType: "patient",
+				moduleUuid,
+				blueprint: toRscSerializableDoc(blueprint),
+				caseListConfig: blueprint.modules[moduleUuid].caseListConfig,
+				device,
+				inputValues: { name: "Esi" },
+				searchSubmission: submission,
+				resultReceipt: list.resultReceipt,
+			});
+		const before = await companion(doc);
+		if (before.kind !== "data") throw new Error(JSON.stringify(before));
+		expect(before.snapshot.rows.map(({ case_id }) => case_id)).toEqual([
+			"matched",
+		]);
+		const edit = mutationCommitVerdict(
+			doc,
+			[{ kind: "setAppName", name: "Home visits" }],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (!edit.ok) throw new Error(JSON.stringify(edit.findings));
+		expect(await companion(edit.nextDoc)).toMatchObject({
+			kind: "invalid-search",
+		});
 	} finally {
 		vi.unstubAllEnvs();
 	}
