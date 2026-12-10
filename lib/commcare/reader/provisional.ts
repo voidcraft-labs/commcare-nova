@@ -43,7 +43,7 @@ import { rootInstance } from "../xpath/formSyntax";
 import type { ClaimSite } from "./accounting";
 import { withCandidate } from "./candidate";
 import type { ReadContext } from "./context";
-import { readerDefect } from "./defects";
+import { type ReaderDefectWhy, readerDefect } from "./defects";
 import {
 	type ExpressionClaim,
 	type ExpressionReading,
@@ -940,19 +940,20 @@ function formTextRefusal(
 }
 
 /** One `unrecognized` row of an expression reading: the finding, the defect that says the reader
- *  could not write the slot back, and, where the row's registration was read from a node `at`,
- *  that node covered by the finding. */
+ *  could not write the slot back (or `why`, where the caller knows the defect better), and,
+ *  where the row's registration was read from a node `at`, that node covered by the finding. */
 export function applyExpressionCircumstance(
 	ctx: ReadContext,
 	row: ExpressionReading["circumstances"][number],
 	at: ClaimSite | undefined,
+	why?: ReaderDefectWhy,
 ): void {
 	const detail = { name: row.detail.name };
 	ctx.accounting.circumstance("unrecognized", row.place, detail);
 	ctx.accounting.defect(
 		row.place,
 		row.detail.name,
-		readerDefect.expressionNotWrittenBack(row.place, row.detail.reason),
+		why ?? readerDefect.expressionNotWrittenBack(row.place, row.detail.reason),
 	);
 	if (row.detail.reason === "no-case-datum")
 		ctx.accounting.defect(
@@ -1111,14 +1112,40 @@ export function applyExpressionReading(
 		}
 	}
 	claimDeclarations(ctx, reading);
+	// A question's choice filter still in its lookup slot is one the first try
+	// held there (`resolveFilteredChoices`): each filter the try could not hold
+	// was read again as the question's choice query. A refusal of one here is
+	// the reader's own, whatever entry the refusal names.
+	const lookupFilter = (source: number) => {
+		const ref = source >= 0 ? pending[source]?.ref : undefined;
+		return ref?.entity === "field" && ref.slot === "lookup_options_source";
+	};
 	for (const row of reading.circumstances)
 		apply(row.source, () =>
 			applyExpressionCircumstance(
 				ctx,
 				row,
 				row.source >= 0 ? ctx.pending.site(row.source).at : undefined,
+				lookupFilter(row.source)
+					? readerDefect.lookupFilterUnbound(row.place)
+					: undefined,
 			),
 		);
+	const unrecognizedAt = new Set(
+		reading.circumstances.map((row) => row.source),
+	);
+	pending.forEach((registration, index) => {
+		if (
+			lookupFilter(index) &&
+			reading.bound[index] === undefined &&
+			!unrecognizedAt.has(index)
+		)
+			ctx.accounting.defect(
+				registration.place,
+				registration.key,
+				readerDefect.lookupFilterUnbound(registration.place),
+			);
+	});
 	for (const [source, finding] of covered)
 		ctx.accounting.cover(ctx.pending.site(source).at, finding);
 	// A tree a registrar's own read claims holds its slot only once the stage binds it: one the

@@ -41,6 +41,8 @@ export const READER_DEFECT_CODES = [
 	"emission-threw",
 	"key-not-named",
 	"generated-string-unworded",
+	"lookup-filter-unbound",
+	"gate-refusal-unplaced",
 ] as const;
 export type ReaderDefectCode = (typeof READER_DEFECT_CODES)[number];
 
@@ -84,6 +86,15 @@ function oneOf<T extends string>(
 function positionSlot(n: number): string {
 	return Number.isSafeInteger(n) && n >= 0 ? String(n) : "unknown-position";
 }
+
+/** The commit gate's case change refusals the case management stage names an
+ *  entry for by the operation the gate names
+ *  (`caseManagement/index.ts::settleCaseChanges`), the only codes a
+ *  `gateRefusalUnplaced` line writes. */
+export const PLACED_GATE_REFUSALS = [
+	"CASE_WRITE_DUPLICATE_PROPERTY",
+	"CASE_OPERATION_CLOSES_OWN_CASE",
+] as const;
 
 /** The emitters a reader stage runs over what it read, by name. */
 export const EMITTERS = [
@@ -301,6 +312,23 @@ export const readerDefect = {
 			`Nova couldn't find the session value that holds the case this form opens with, at ${placeKey(place)}, so it can't read the form's display condition as CommCare HQ builds it. CommCare HQ treats the form as one that opens on a case and Nova's reading of its menu and case operations does not; check what the case management reader made of this form.`,
 		);
 	},
+	/** A question's choice filter the expression stage's first try held in the lookup
+	 *  slot (`provisional.ts::resolveFilteredChoices`), which the reading of every
+	 *  expression then refused. A filter the try cannot hold is read again as the
+	 *  question's choice query, so the slot itself names no entry for a refusal. */
+	lookupFilterUnbound(place: HqPlace): ReaderDefectWhy {
+		return why(
+			`Nova held a question's choice filter as a filter of its lookup table when it first read it, and could not hold the same filter when it read the app's expressions again, at ${placeKey(place)}. A filter the first reading cannot hold is read as the question's choice query instead (\`provisional.ts::resolveFilteredChoices\`); check what the second reading knows of this form that the first did not.`,
+		);
+	},
+	/** A refusal of the commit gate's, `code` one of `PLACED_GATE_REFUSALS`, that the
+	 *  case management stage gave no entry: the reading would hold a document the gate
+	 *  refuses with nothing said. */
+	gateRefusalUnplaced(place: HqPlace, code: string): ReaderDefectWhy {
+		return why(
+			`Nova's commit gate refuses a case change Nova read from CommCare HQ under ${oneOf(code, PLACED_GATE_REFUSALS, "another-code")}, at ${placeKey(place)}, and the reading names no entry for it. Check the case the reading reached in \`caseManagement/index.ts::settleCaseChanges\`, which names each such refusal's entry by the change the gate names.`,
+		);
+	},
 } as const;
 
 /** The code each constructor of `readerDefect` makes, in `READER_DEFECT_CODES` order. */
@@ -319,4 +347,6 @@ export const READER_DEFECT_CONSTRUCTORS = {
 	"emission-threw": "emissionThrew",
 	"key-not-named": "keyNotNamed",
 	"generated-string-unworded": "generatedStringUnworded",
+	"lookup-filter-unbound": "lookupFilterUnbound",
+	"gate-refusal-unplaced": "gateRefusalUnplaced",
 } as const satisfies Record<ReaderDefectCode, keyof typeof readerDefect>;

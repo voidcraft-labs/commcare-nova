@@ -545,6 +545,85 @@ describe("applying the expression stage's answer", () => {
 		}
 	});
 
+	// A question's choice filter still in its lookup slot when every
+	// expression is read is one the first try held there
+	// (`provisional.ts::resolveFilteredChoices`), which reads each filter it
+	// cannot hold again as the question's choice query. That reading refusing
+	// one, as a slot it gives no entry or under an expression's own entry, is
+	// the reader's own defect, never a refusal of the app's.
+	it.each([
+		["with no entry", "circumstance"],
+		["under an expression's own entry", "claim"],
+	] as const)(
+		"logs a lookup filter the first try held and the reading refused %s as the reader's own",
+		async (_name, refusal) => {
+			const ctx = await readUpToBinding(survey());
+			const relevant = ctx.pending
+				.list()
+				.findIndex((one) => one.ref.slot === "relevant");
+			const registration = ctx.pending.list()[relevant];
+			if (registration === undefined || registration.ref.entity !== "field")
+				throw new Error("No display condition");
+			const at = ctx.pending.register(
+				{
+					...registration,
+					ref: { ...registration.ref, slot: "lookup_options_source" },
+					key: "xform:select1/itemset@nodeset",
+				},
+				ctx.pending.site(relevant).at,
+			);
+			const place = registration.place;
+			const name = "xform:select1/itemset@nodeset";
+			applyExpressionReading(ctx, {
+				doc: provisionalDocument(ctx),
+				bound: ctx.pending
+					.list()
+					.map((_, index) =>
+						index === relevant ? pendingPlaceholder("condition") : undefined,
+					),
+				claims:
+					refusal === "claim"
+						? [
+								{
+									source: at,
+									entryId: "expressions-and-data/var-in-a-form-expression",
+									place,
+									key: name,
+									detail: { name },
+								},
+							]
+						: [],
+				circumstances:
+					refusal === "circumstance"
+						? [
+								{
+									source: at,
+									code: "unrecognized",
+									place,
+									detail: { name, reason: "unknown-reason" },
+								},
+							]
+						: [],
+				rewrites: [],
+				levels: new Map(),
+				declaredProperties: [],
+				worldReads: {
+					userFields: [],
+					sessionUserFields: [],
+					locationDataSlugs: [],
+				},
+				unreadTables: [],
+				declaredTables: [],
+				ownerless: [],
+				rounds: 1,
+			});
+			const { defects } = ctx.close();
+			expect(defects.map((defect) => defect.why)).toEqual([
+				readerDefect.lookupFilterUnbound(place),
+			]);
+		},
+	);
+
 	it("raises a finding for a tree a reader claims that the stage held nothing of, and none where it held one", async () => {
 		for (const held of [false, true]) {
 			const ctx = await readUpToBinding(survey());
