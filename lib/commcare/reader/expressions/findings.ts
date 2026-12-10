@@ -1922,10 +1922,11 @@ export const SLOT_ENTRIES: Readonly<Record<RegisteredSlotName, SlotRow>> = {
 	),
 	// A filter the slot cannot hold never stays in it: the reading reads it
 	// again as the question's choice query (`provisional.ts::
-	// resolveFilteredChoices`), whose refusal is `choice_rows`'s.
+	// resolveFilteredChoices`), which holds it or names its own refusal, so
+	// no entry answers a refusal here.
 	lookup_options_source: fixed(
 		C["itemset-filter-lifting-into-predicate"].entry,
-		"questions/itemset-over-casedb-or-another-instance-advanced-data-source",
+		"unrecognized",
 	),
 	label: PROSE,
 	hint: PROSE,
