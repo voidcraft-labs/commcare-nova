@@ -37,10 +37,11 @@ LOOKUP = {
 def _lookup_case_list(
     state, editor_driver, *, name=LOOKUP["lookup_name"], icon=None, extras=None,
     result_heading=LOOKUP["lookup_field_header"], result_template=LOOKUP["lookup_field_template"], responses=None,
+    action=ACTION,
 ):
     app_id = _case_list_app(state, editor_driver)
     module = operations.held_app(state, app_id).modules[0]
-    lookup = {**LOOKUP, "lookup_name": name, "lookup_field_template": result_template}
+    lookup = {**LOOKUP, "lookup_name": name, "lookup_action": action, "lookup_field_template": result_template}
     if result_heading is None:
         del lookup["lookup_field_header"]
     else:
@@ -65,7 +66,7 @@ def _lookup_case_list(
         ],
     )
     held = operations.held_app(state, app_id).modules[0].case_details.short
-    assert held.lookup_enabled and held.lookup_action == ACTION
+    assert held.lookup_enabled and held.lookup_action == action and held.lookup_name == name
     assert held.lookup_extras == lookup["lookup_extras"]
     assert held.lookup_responses == lookup["lookup_responses"]
     assert held.lookup_field_header == ({} if result_heading is None else {"en": result_heading})

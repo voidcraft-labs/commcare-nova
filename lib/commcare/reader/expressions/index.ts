@@ -478,6 +478,39 @@ function sitesOf(
 	});
 }
 
+/** Whether `registration` is a Hidden Value's own value in `doc`: its
+ *  calculation or its default, which type the Hidden Value
+ *  (`inference.ts::hiddenSite`). */
+function hiddenValueSlot(
+	doc: BlueprintDoc,
+	registration: PendingExpression | undefined,
+): boolean {
+	const ref = registration?.ref;
+	return (
+		ref !== undefined &&
+		ref.entity === "field" &&
+		(ref.slot === "calculate" || ref.slot === "default_value") &&
+		doc.fields[ref.uuid]?.kind === "hidden"
+	);
+}
+
+/** Whether `tree` names any of `uuids` anywhere in it. */
+function namesAny(
+	tree: Expression | undefined,
+	uuids: ReadonlySet<string>,
+): boolean {
+	if (uuids.size === 0) return false;
+	const visit = (value: unknown): boolean =>
+		typeof value === "string"
+			? uuids.has(value)
+			: Array.isArray(value)
+				? value.some(visit)
+				: typeof value === "object" && value !== null
+					? Object.values(value).some(visit)
+					: false;
+	return visit(tree);
+}
+
 /** A fresh document with each given tree written at its site. */
 function written(
 	doc: BlueprintDoc,
@@ -1121,13 +1154,25 @@ export function* readExpressionsSteps(
 	const refusedTrees = new WeakSet<Expression>();
 	const treesOf = (): Map<number, Expression> =>
 		new Map([...boundTrees()].filter(([, tree]) => !refusedTrees.has(tree)));
-	/** The document holding every tree the checker admits over it: each
+	/** `over` holding every tree of `of` the checker admits over it: each
 	 *  tree is checked over the document written so far, and a refused one
-	 *  is left out, until none more is. */
-	const writtenAdmitted = (): BlueprintDoc => {
+	 *  is left out of it and recorded in `left`, until none more is. Only a
+	 *  check over the document holding every tree records in `refusedTrees`:
+	 *  a document holding some of them (the Hidden Values' staging) records
+	 *  in a set of its own, so a refusal over it never leaves a tree out of
+	 *  the full document. */
+	const writtenAdmitted = (
+		over: BlueprintDoc = base,
+		of: () => Map<number, Expression> = treesOf,
+		left: WeakSet<Expression> = refusedTrees,
+	): BlueprintDoc => {
 		for (;;) {
-			const trees = treesOf();
-			const doc = written(base, pending, sites, trees);
+			const trees = new Map(
+				[...of()].filter(
+					([, tree]) => !refusedTrees.has(tree) && !left.has(tree),
+				),
+			);
+			const doc = written(over, pending, sites, trees);
 			let more = false;
 			for (const [index, tree] of trees) {
 				const context = contextOf(
@@ -1135,7 +1180,7 @@ export function* readExpressionsSteps(
 					(pending[index] as PendingExpression).ref,
 				);
 				if (context !== undefined && refusals(doc, tree, context).length > 0) {
-					refusedTrees.add(tree);
+					left.add(tree);
 					more = true;
 				}
 			}
@@ -1188,11 +1233,87 @@ export function* readExpressionsSteps(
 		);
 		const scoped =
 			supplied.size === 0 ? start : written(start, pending, sites, supplied);
-		for (const index of bindable) {
-			if (supplies(index)) continue;
+		// Then each Hidden Value's own value: a slot that reads a Hidden Value
+		// is typed by the tree its value holds (a date and time Core holds as
+		// a Date orders by its day), so the rest bind over a document that
+		// holds those trees, as they are judged and checked. A Hidden Value
+		// that reads another is bound again until the trees it reads settle.
+		const hiddenValues = bindable.filter(
+			(index) => !supplies(index) && hiddenValueSlot(scoped, pending[index]),
+		);
+		// A Hidden Value held at the second level is written as its settled
+		// tree, as `boundTrees` writes it everywhere else.
+		const hiddenTrees = () =>
+			new Map(
+				hiddenValues.flatMap((index) => {
+					const tree = settled.get(index) ?? bindings.get(index)?.candidate;
+					return tree === undefined ? [] : [[index, tree] as const];
+				}),
+			);
+		const staged = new WeakSet<Expression>();
+		let typed = scoped;
+		let rebinding = hiddenValues;
+		let before = new Map<number, Expression>();
+		for (
+			let pass = 0;
+			rebinding.length > 0 && pass < EXPRESSION_ROUND_LIMIT;
+			pass++
+		) {
+			for (const index of rebinding) {
+				if (bound > 0 && bound % SLOTS_PER_STEP === 0) yield;
+				bound += 1;
+				bindAt(typed, index);
+			}
+			typed = writtenAdmitted(scoped, hiddenTrees, staged);
+			const changed = new Set(
+				hiddenValues.flatMap((index) =>
+					sameJson(bindings.get(index)?.candidate, before.get(index))
+						? []
+						: [(pending[index] as PendingExpression).ref.uuid],
+				),
+			);
+			before = hiddenTrees();
+			rebinding = hiddenValues.filter((index) =>
+				namesAny(bindings.get(index)?.candidate, changed),
+			);
+		}
+		// A collection that reads a Hidden Value binds again over the
+		// document holding the Hidden Values' trees (a choice query ordering
+		// a split date and time against a date orders by its day), and the
+		// rest bind over the document holding the collection's new tree.
+		const hiddenUuids = new Set(
+			hiddenValues.map(
+				(index) => (pending[index] as PendingExpression).ref.uuid,
+			),
+		);
+		const reading = bindable.filter(
+			(index) =>
+				supplies(index) &&
+				namesAny(bindings.get(index)?.candidate, hiddenUuids),
+		);
+		for (const index of reading) {
 			if (bound > 0 && bound % SLOTS_PER_STEP === 0) yield;
 			bound += 1;
-			bindAt(scoped, index);
+			bindAt(typed, index);
+		}
+		if (reading.length > 0)
+			typed = written(
+				typed,
+				pending,
+				sites,
+				new Map(
+					reading.flatMap((index) => {
+						const tree = bindings.get(index)?.candidate;
+						return tree === undefined ? [] : [[index, tree] as const];
+					}),
+				),
+			);
+		const boundFirst = new Set(hiddenValues);
+		for (const index of bindable) {
+			if (supplies(index) || boundFirst.has(index)) continue;
+			if (bound > 0 && bound % SLOTS_PER_STEP === 0) yield;
+			bound += 1;
+			bindAt(typed, index);
 		}
 		yield;
 		current = writtenAdmitted();

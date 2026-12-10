@@ -9308,12 +9308,28 @@ def _lookup_name(value):
     return isinstance(value, str) and value != "" and value.strip() == value
 
 
+# The characters JavaScript's ``String.prototype.trim`` removes, which Nova's lookup schema blanks
+# (``lib/domain/modules.ts::deviceLookupName``): Python's ``str.strip()`` removes others.
+_JS_TRIMMED = (
+    "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
+    "\u2028\u2029\u202f\u205f\u3000\ufeff"
+)
+
+
+def _lookup_text(value):
+    """A lookup's action or name Nova holds: one non-blank text, kept as stored. Android reads both attributes
+    untrimmed (``CalloutParser.parse``), draws no name on a case list's lookup
+    (``EntitySelectSearchUI.setupActionImage`` draws only its image) and starts an Intent with the action as
+    written (``EntitySelectCalloutSetup.buildCalloutIntent``), so a stray space runs as stored."""
+    return isinstance(value, str) and value.strip(_JS_TRIMMED) != ""
+
+
 def _lookup_has_other_unsupported_setting(use, manifest, detail):
     return (
         lookup_with_result_column(use, manifest)
         or (detail.get("lookup_image") is not None and not isinstance(detail["lookup_image"], str))
-        or not _lookup_name(detail.get("lookup_action"))
-        or not _lookup_name(detail.get("lookup_name"))
+        or not _lookup_text(detail.get("lookup_action"))
+        or not _lookup_text(detail.get("lookup_name"))
         or not _lookup_rows(detail["lookup_responses"], {"key"})
         or any(not row["key"] for row in detail["lookup_responses"])
         or not _lookup_rows(detail["lookup_extras"], {"key", "value"})

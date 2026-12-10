@@ -26,6 +26,29 @@ export interface FormNodeGraph {
 
 const graphs = new WeakMap<FormStructure, FormNodeGraph>();
 
+/** `node` as the graph stores it: the keys that name it (`formNodeKey`) and
+ *  no other. A caller may pass a field or row read as a node, whose spelling
+ *  and filters name nothing, and a path the graph keeps answers every later
+ *  caller that names the same node. */
+function identityOf(node: FormNodeRef): FormNodeRef {
+	switch (node.kind) {
+		case "field":
+			return {
+				kind: "field",
+				uuid: node.uuid,
+				...(node.role === undefined ? {} : { role: node.role }),
+			};
+		case "repeat-row":
+			return {
+				kind: "repeat-row",
+				repeat: node.repeat,
+				attribute: node.attribute,
+			};
+		default:
+			return node;
+	}
+}
+
 /** The finite instance shape an expression can name. A generated node's
  * owner and role are its identity; names and query-row spelling are projections. */
 export function formNodeGraph(form: FormStructure): FormNodeGraph {
@@ -165,7 +188,7 @@ export function formNodeGraph(form: FormStructure): FormNodeGraph {
 		if (paths.has(key)) return paths.get(key);
 		const result: FormNodeRef[] = [];
 		const seen = new Set<string>();
-		let current: FormNodeRef | undefined = node;
+		let current: FormNodeRef | undefined = identityOf(node);
 		while (current !== undefined && declared(current)) {
 			const currentKey = formNodeKey(current);
 			if (seen.has(currentKey)) break;

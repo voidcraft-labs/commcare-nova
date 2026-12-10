@@ -631,6 +631,21 @@ def text_ordered_comparison(authoring, app_id):
     _language(authoring, app_id, "if(/data/code < 'm', 'early', 'late')", "text-ordered-comparison")
 
 
+def date_and_time_ordered_against_today(authoring, app_id):
+    """A calculation ordering the date-and-time answer ``started_at`` against ``today()``, which Core orders by each
+    side's day (``XPathCmpExpr.evalRaw`` through ``FunctionUtils.toNumeric``); acceptance reads it again after the
+    split that joins the question from a date and a time (``fixed-point/split``)."""
+    _language(authoring, app_id, "if(/data/started_at > today(), 'later', 'not later')",
+              "date-and-time-ordered-against-today")
+
+
+def day_of_a_date_and_time_equal_to_today(authoring, app_id):
+    """A calculation comparing ``date(/data/started_at)`` with ``today()``, which Core compares by each side's ISO day
+    (``XPathEqExpr.testEquality`` through ``FunctionUtils.toString``); acceptance reads it again after the split."""
+    _language(authoring, app_id, "if(date(/data/started_at) = today(), 'today', 'another day')",
+              "day-of-a-date-and-time-equal-to-today")
+
+
 def assembled_text_ordered_against_a_literal(authoring, app_id):
     """A root text answer plus literal suffix retains Core's numeric ordering."""
     _language(authoring, app_id, "if(concat(/data/code, 'x') < 'm', 'early', 'late')", "assembled-text-ordered-as-a-number")

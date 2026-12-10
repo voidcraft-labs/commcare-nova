@@ -812,6 +812,129 @@ describe("a date-and-time question saved straight to a case", () => {
 		expect(entries).not.toContain(STRAIGHT_DAY);
 	});
 
+	/** A typed hidden clock calculated by `now()`, saved to `seen_on`. */
+	const hiddenClock = f({
+		kind: "hidden",
+		id: "seen",
+		answerType: "datetime",
+		calculate: { kind: "now" },
+		caseWrite: { caseType: "patient", property: "seen_on" },
+	});
+
+	it("claims a hidden clock's day saved straight to its follow-up's own case under the held entry", async () => {
+		const body = hiddenClockBody("now()");
+		expect(update(body.modules).seen_on?.question_path).toBe("/data/seen");
+		const entries = questionPathEntries(
+			readHqApp(await inputFor(body), { claims: "full" }),
+			"seen_on",
+		);
+		expect(entries).toContain(STRAIGHT_DAY);
+		expect(entries).not.toContain(ORDINARY_QUESTION);
+	});
+
+	it("leaves a registration's hidden clock saved straight to its new case under the ordinary update", async () => {
+		const doc = buildDoc({
+			caseTypes: [
+				{
+					name: "patient",
+					properties: [
+						{ name: "case_name", label: proseText("Name") },
+						{ name: "seen_on", label: proseText("Seen"), data_type: "date" },
+					],
+				},
+			],
+			modules: [
+				{
+					name: "Patients",
+					caseType: "patient",
+					forms: [
+						{
+							name: "Register",
+							type: "registration",
+							fields: [
+								f({
+									kind: "text",
+									id: "name",
+									label: "Name",
+									caseWrite: { caseType: "patient", property: "case_name" },
+								}),
+								hiddenClock,
+							],
+						},
+					],
+				},
+			],
+		});
+		const body = exportedBody(doc);
+		expect(update(body.modules, 0).seen_on?.question_path).toBe("/data/seen");
+		const entries = questionPathEntries(
+			readHqApp(await inputFor(body), { claims: "full" }),
+			"seen_on",
+		);
+		expect(entries).toContain(ORDINARY_QUESTION);
+		expect(entries).not.toContain(STRAIGHT_DAY);
+	});
+
+	it("leaves a follow-up's hidden clock beside a whole number writer under the ordinary update", async () => {
+		// The held entry is a property every other writer of which gives a day:
+		// here a later follow-up's number question writes `seen_on` too.
+		const doc = buildDoc({
+			caseTypes: [
+				{
+					name: "patient",
+					properties: [
+						{ name: "case_name", label: proseText("Name") },
+						{ name: "seen_on", label: proseText("Seen"), data_type: "date" },
+						{ name: "visits", label: proseText("Visits"), data_type: "int" },
+					],
+				},
+			],
+			modules: [
+				{
+					name: "Patients",
+					caseType: "patient",
+					forms: [
+						{
+							name: "Visit",
+							type: "followup",
+							fields: [hiddenClock],
+						},
+						{
+							name: "Count",
+							type: "followup",
+							fields: [
+								f({
+									kind: "int",
+									id: "visits",
+									label: "Visits",
+									caseWrite: { caseType: "patient", property: "visits" },
+								}),
+							],
+						},
+					],
+				},
+			],
+		});
+		const body = exportedBody(doc, {
+			modules: (modules) =>
+				produce(modules as unknown as Modules, (draft) => {
+					const counted = draft[0].forms[1].actions.update_case.update;
+					counted.seen_on = counted.visits;
+					delete counted.visits;
+				}) as unknown as Record<string, unknown>[],
+		});
+		expect(update(body.modules, 0).seen_on?.question_path).toBe("/data/seen");
+		expect(update(body.modules, 1).seen_on?.question_path).toBe("/data/visits");
+		const entries = questionPathEntries(
+			readHqApp(await inputFor(body, { saveOnlyEditedApplied: true }), {
+				claims: "full",
+			}),
+			"seen_on",
+		);
+		expect(entries).toContain(ORDINARY_QUESTION);
+		expect(entries).not.toContain(STRAIGHT_DAY);
+	});
+
 	it.each([
 		{ calculation: "'not applicable'", type: "text", keepsCount: true },
 		{ calculation: "7.5", type: "decimal", keepsCount: true },

@@ -11437,6 +11437,48 @@
 		]
 	},
 	{
+		"id": "hq-case-lists/fixed-text-callout-spaced-name",
+		"base": "hq-case-lists",
+		"entry": "menus-and-case-lists/lookup-name",
+		"change": {
+			"op": "named",
+			"name": "fixed_text_callout_with_stray_spaces"
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/deviceLookup/label",
+				"value": " Scan a card"
+			}
+		]
+	},
+	{
+		"id": "hq-case-lists/fixed-text-callout-spaced-action",
+		"base": "hq-case-lists",
+		"entry": "menus-and-case-lists/lookup-with-text-extras",
+		"change": {
+			"op": "named",
+			"name": "fixed_text_callout_with_stray_spaces"
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/deviceLookup/action",
+				"value": "org.example.SCAN "
+			}
+		]
+	},
+	{
 		"id": "hq-case-lists/callout-with-worker-name",
 		"base": "hq-case-lists",
 		"entry": "menus-and-case-lists/lookup-extra-reads-unloaded-session",
@@ -28030,6 +28072,65 @@
 				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
 				"pointer": "/calculate/cond/right/term/value",
 				"value": "m"
+			}
+		]
+	},
+	{
+		"id": "hq-expressions/date-and-time-ordered-against-today",
+		"base": "hq-expressions",
+		"entry": "questions/bind-calculate-on-a-hidden-value",
+		"change": { "op": "named", "name": "date_and_time_ordered_against_today" },
+		"holds": [
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
+				"pointer": "/calculate/cond/kind",
+				"value": "gt"
+			},
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
+				"pointer": "/calculate/cond/deviceNumeric",
+				"value": true
+			},
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
+				"pointer": "/calculate/cond/left/term/kind",
+				"value": "field"
+			},
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
+				"pointer": "/calculate/cond/right/kind",
+				"value": "today"
+			}
+		]
+	},
+	{
+		"id": "hq-expressions/day-of-a-date-and-time-equal-to-today",
+		"base": "hq-expressions",
+		"entry": "questions/bind-calculate-on-a-hidden-value",
+		"change": {
+			"op": "named",
+			"name": "day_of_a_date_and_time_equal_to_today"
+		},
+		"holds": [
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
+				"pointer": "/calculate/cond/kind",
+				"value": "eq"
+			},
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
+				"pointer": "/calculate/cond/left/kind",
+				"value": "date-coerce"
+			},
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
+				"pointer": "/calculate/cond/left/value/term/kind",
+				"value": "field"
+			},
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
+				"pointer": "/calculate/cond/right/kind",
+				"value": "today"
 			}
 		]
 	},

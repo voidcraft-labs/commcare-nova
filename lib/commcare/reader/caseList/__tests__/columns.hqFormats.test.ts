@@ -1308,6 +1308,40 @@ describe("a detail's callout and tabs", () => {
 		]);
 	});
 
+	// Android reads the lookup's name and action as stored (`CalloutParser`
+	// reads both attributes untrimmed), draws no name on a case list's lookup
+	// (`EntitySelectSearchUI.setupActionImage` draws only its image) and
+	// starts an Intent with the action as written
+	// (`EntitySelectCalloutSetup.buildCalloutIntent`): a stray space runs
+	// as stored, so Nova keeps it as stored.
+	it("keeps a lookup name and action with stray spaces as stored", async () => {
+		const read = await readDetails((short) => {
+			Object.assign(short, {
+				lookup_enabled: true,
+				lookup_action: "org.nova.proof.CASE_LOOKUP ",
+				lookup_name: " Find a visit",
+				lookup_extras: [{ key: "mode", value: "'scan'" }],
+				lookup_responses: [{ key: "first" }],
+			});
+		}, false);
+		expect(closedCodes(read)).toEqual([]);
+		expect(listOf(read).deviceLookup).toMatchObject({
+			action: "org.nova.proof.CASE_LOOKUP ",
+			label: " Find a visit",
+		});
+		const counts = read.ctx.close().claims.counts;
+		expect(counts[`${M}lookup-name`]).toBeGreaterThan(0);
+		expect(counts[`${M}lookup-with-text-extras`]).toBeGreaterThan(0);
+		expect(counts[`${M}lookup-enabled-lookup-action`] ?? 0).toBe(0);
+		const doc = read.ctx.doc;
+		if (!doc) throw new Error("The lookup did not settle.");
+		const detail = (await emittedApp(doc)).modules[0].case_details.short;
+		expect([detail.lookup_action, detail.lookup_name]).toEqual([
+			"org.nova.proof.CASE_LOOKUP ",
+			" Find a visit",
+		]);
+	});
+
 	it.each(["available", "missing", "legacy text"] as const)(
 		"reads a saved worker-name callout with the native session %s",
 		async (mode) => {

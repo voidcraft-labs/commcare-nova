@@ -827,8 +827,9 @@ function deferJoinClaim(
 	JOINS.set(form, pending);
 }
 
-/** A question path through a date-and-time question's day saved straight to
- *  its own case's `property`, claimed once the catalog is read: under
+/** A question path through a date-and-time question's or an explicitly
+ *  typed hidden clock's day saved straight to its own case's `property`,
+ *  claimed once the catalog is read: under
  *  `a-datetime-question-saved-straight-to-a-case` where every other writer of
  *  the property gives it a day, else under `otherwise`. */
 interface PendingStraightDay {
@@ -852,7 +853,8 @@ function deferStraightDayClaim(
 	STRAIGHT_DAYS.set(form, pending);
 }
 
-/** Claims each date-and-time question's day the first pass left for the
+/** Claims each date-and-time question's day, or an explicitly typed hidden
+ *  clock's, the first pass left for the
  *  read catalog: under the held entry where `everyWriterGivesADay` says each
  *  writer of its property gives it a day (`catalog.ts::everyWriterGivesADay`),
  *  any other under its own row. */
@@ -1874,8 +1876,9 @@ function refuseEntry(
  * `category` and `state` keys), then `pathClaim`. A Hidden Value's
  * date-and-time sibling is `"join"`: whether its calculate is the
  * date-and-time join is known once the form is bound. A date-and-time
- * question's day saved straight is `"straight"`: whether it is the held
- * entry's is known once the catalog is read.
+ * question's day saved straight, or an explicitly typed hidden clock's, is
+ * `"straight"`: whether it is the held entry's is known once the catalog is
+ * read.
  */
 function pathClaimOf(
 	read: QuestionValue & { readonly kind: "value" },
@@ -1887,12 +1890,17 @@ function pathClaimOf(
 	if (read.value.dayAsName) return BASIC_CLAIMS.nameCalendarDay;
 	if (read.value.day === true && keyClaim === BASIC_CLAIMS.categoryStateKey)
 		return BASIC_CLAIMS.categorizationDay;
-	if (read.value.day === true && read.value.field.kind === "hidden")
-		return BASIC_CLAIMS.straightDay;
-	// A date and time question's day saved straight to an ordinary update is
-	// `a-datetime-question-saved-straight-to-a-case`'s only on that entry's
-	// class, settled once the catalog is read (`settleStraightDays`).
-	if (read.value.day === true && pathClaim === BASIC_CLAIMS.questionPath)
+	// A date and time question's day, or an explicitly typed hidden clock's,
+	// saved straight is `a-datetime-question-saved-straight-to-a-case`'s only
+	// on that entry's class: a follow-up or close form's ordinary update of
+	// its own case, settled once the catalog is read (`settleStraightDays`).
+	// Anywhere else, a registration's or a child case's among them, it stays
+	// the ordinary update's.
+	if (
+		read.value.day === true &&
+		(read.value.field.kind === "hidden" ||
+			pathClaim === BASIC_CLAIMS.questionPath)
+	)
 		return "straight";
 	if (read.datetimeSibling)
 		return read.value.field.kind === "hidden"
