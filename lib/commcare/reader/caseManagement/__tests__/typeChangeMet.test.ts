@@ -837,6 +837,31 @@ describe("a change of a case that may hold several types, beyond the met types",
 		},
 	);
 
+	// A create whose own type a condition chooses is not held so: the gate
+	// refuses a write its two types hold unlike, text beside a number
+	// included (`validateCreateTypeChoice`, entry
+	// `savetocase-case-type-given-as-an-xpath`), and nothing holds its text.
+	it("still refuses a text write of a create whose type a condition chooses, where its other type declares the property a number", () => {
+		const doc = app(
+			[
+				own,
+				{
+					...chosenCreate,
+					writes: [{ property: "outcome", value: answer }],
+				} as CaseOperation,
+			],
+			{ data_type: "int" },
+		);
+		expect(findings(doc).map(({ code }) => code)).toEqual([
+			"CASE_OPERATION_TYPE_CHOICE_INVALID",
+		]);
+		expect(
+			runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).map(({ code }) => code),
+		).toEqual(["CASE_OPERATION_TYPE_CHOICE_INVALID"]);
+		expect(unlike(doc)).toEqual([]);
+		expect(caseChangeOrderNotes(doc, FORM).get(CREATE)).toBeUndefined();
+	});
+
 	// A told case type only a calculation of a block names keeps its place
 	// in the catalog a re-read gives, with the declarations the block's writes
 	// give it, as the catalog Nova derives from the document keeps it

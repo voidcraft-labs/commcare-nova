@@ -17,9 +17,10 @@ import { assignmentHeldAsTextBesideNumber } from "./typeChecker";
  * The direct writes of a form that stand only by the text-beside-a-number
  * hold of their own block (decided 2026-12-10): a block that may leave its
  * case under a type that declares the property a number beside one that
- * holds it as text, by its own type change or by the type its own create
- * chooses (`caseTypeFormula.ts::severalTypesOfBlockWrites`) (`caseTypeFormula.ts::textHeldBesideNumber`),
- * writing a value whose check lets text through only by that hold
+ * holds it as text, by its own type change or by the type a calculation of
+ * its own create chooses (`caseTypeFormula.ts::severalTypesOfBlockWrites`,
+ * `caseTypeFormula.ts::textHeldBesideNumber`), writing a value whose check
+ * lets text through only by that hold
  * (`typeChecker.ts::assignmentHeldAsTextBesideNumber`). Keyed by the block's
  * uuid, each with the properties it writes so.
  */

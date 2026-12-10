@@ -1423,7 +1423,7 @@ export function slotContext(
 						destinations.add("text");
 				}
 			}
-			// A block whose own type change, or whose create's chosen type, may
+			// A block whose own type change, or whose create's calculated type, may
 			// leave its case under a type that declares the property a number
 			// beside one that holds it as text: its text keeps its text on each.
 			const severalTypes =

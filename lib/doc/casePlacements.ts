@@ -203,7 +203,7 @@ function anotherTypeNote(
 }
 
 /** The sentence under a change whose own type change, or whose create's
- *  chosen type, may leave its case under a type that keeps a property it
+ *  calculated type, may leave its case under a type that keeps a property it
  *  writes as a number, where the change saves text there
  *  (`expression/textHeldBesideNumber.ts`). */
 function textBesideNumberNote(
@@ -238,7 +238,9 @@ function textBesideNumberNote(
 	const what = listPhrase(named.map((one) => `“${one}”`));
 	const keeps = numberTypes.length === 1 ? "keeps" : "keep";
 	const may =
-		operation.action === "create"
+		operation.action === "create" &&
+		operation.retype === undefined &&
+		operation.retypeExpression === undefined
 			? "may create the case as"
 			: "may leave the case as";
 	return `This change ${may} ${typePhrase([...several].sort())}. ${listPhrase(numberTypes.map((type) => `“${type}”`))} ${keeps} ${what} as a number, so text this change saves there stays as written on the worker’s device and in CommCare HQ, and reads as no number while the case has that type.`;
