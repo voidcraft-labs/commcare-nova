@@ -82,9 +82,15 @@ export async function withSubmittedDeviceCases(
 			},
 		]),
 	);
+	// Both views are inlined into each read of them, so every read keeps the
+	// physical tables' indexes: a materialized view is one unindexed copy of
+	// the tenant, and a restore's read of each case by id would scan it once
+	// per restored case. `withRecursive` only so the restore closure's own
+	// recursive views compile under the same `WITH RECURSIVE`; neither view
+	// refers to itself.
 	const scoped = db
 		.withRecursive(
-			"cases",
+			(cte) => cte("cases").notMaterialized(),
 			() => sql<Selectable<CasesTable>>`(
 			SELECT base.*, null::jsonb AS __nova_device_case_metadata FROM ${physical} AS base
 			WHERE base.app_id = ${appId} AND base.project_id = ${projectId}
@@ -102,7 +108,7 @@ export async function withSubmittedDeviceCases(
 		)`,
 		)
 		.with(
-			"case_indices",
+			(cte) => cte("case_indices").notMaterialized(),
 			() => sql<Selectable<CaseIndicesTable>>`(
 			SELECT base.* FROM ${indices} AS base
 			JOIN cases AS source ON source.case_id = base.case_id

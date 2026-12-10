@@ -7,7 +7,8 @@
 // and after a submission. The plausible failure: Postgres materializes the
 // shadowing CTE, and the restore's per-row read of each case scans the whole
 // materialized tenant again, so a form opening costs restore size times tenant
-// size. The plan of the statement the store really runs is measured here.
+// size; the same holds for the shadowing view of the case index rows. The
+// plan of the statement the store really runs is measured here.
 
 import {
 	type CompiledQuery,
@@ -92,7 +93,18 @@ it("reads a worker's restore over the device overlay in time that grows with the
 		FROM generate_series(1, $5::integer) AS n`,
 		[APP, PROJECT, WORKER, OWNED, OTHERS],
 	);
+	// Each even-numbered case of the worker's is a child of the one before it,
+	// and each other worker's case a child of another worker's, so the restore
+	// closure's walks read real index rows.
+	await database.pool.query(
+		`INSERT INTO case_indices (case_id, ancestor_id, target_case_type, identifier, relationship, depth)
+		SELECT prefix || n, prefix || (n - 1), 'household', 'parent', 'child', 1
+		FROM unnest(ARRAY['owned-', 'other-']) AS prefix,
+			generate_series(2, $1::integer, 2) AS n`,
+		[Math.min(OWNED, OTHERS)],
+	);
 	await database.pool.query("ANALYZE cases");
+	await database.pool.query("ANALYZE case_indices");
 	const store = new PostgresCaseStore({
 		db,
 		projectId: PROJECT,
