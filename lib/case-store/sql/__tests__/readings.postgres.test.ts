@@ -472,11 +472,9 @@ test("a case selected by ID exposes literal children and metadata attributes on 
 		["external_id", false, "external-7"],
 		["category", true, "current-category"],
 		["state", true, "legacy-state"],
-		// The opening is the UTC day HQ restores, including through a
-		// calculated case ID; the last change is the device's own day of the
-		// instant HQ restores, 23:57 on 29 September in Los Angeles.
+		// These are restored UTC days, including through a calculated case ID.
 		["date_opened", false, "2026-09-30"],
-		["last_modified", false, "2026-09-29"],
+		["last_modified", false, "2026-09-30"],
 		["score", false, "007"],
 	];
 	const result = await db
@@ -928,9 +926,11 @@ test("each reading gives the system dates the class its runtime holds them in, a
 		openedType: "date",
 		modifiedType: "date",
 	});
-	// HQ restores the last change as an instant (`date_modified`), which the
-	// device's casedb holds as its own day of that instant: 22:00 on
-	// 1 January in New York (`CaseChildElement`'s `DateData`).
+	// The restored last change reads as the day HQ's `date_modified` text
+	// carries, 2 January, though its instant is 22:00 on 1 January in New
+	// York: Core's `DateUtils.parseDateTime` keeps the text's date fields and
+	// moves only the clock into the device's zone, so casedb's `DateData`
+	// rounds to the UTC day (native: `RestoredCaseDayRuntimeTest`).
 	const casedbModified = compileExpression(
 		modified,
 		context(db, "America/New_York", "casedb"),
@@ -941,7 +941,7 @@ test("each reading gives the system dates the class its runtime holds them in, a
 			.where("c.case_id", "=", caseId)
 			.select(sql<string>`${casedbModified}::text`.as("modified"))
 			.executeTakeFirstOrThrow(),
-	).toEqual({ modified: "2026-01-01" });
+	).toEqual({ modified: "2026-01-02" });
 	// HQ's results instance writes `date_opened` as the UTC day and
 	// `last_modified` as its instant text.
 	expect(await read("results")).toEqual({
@@ -1004,10 +1004,9 @@ test("casedb calculations read calendar metadata through self, parent and nested
 	await seed(db);
 	// SQL session timezone must never decide the worker's calendar date.
 	await pgClient.query("SET LOCAL TIME ZONE 'Asia/Kolkata'");
-	// The parent's last change is the device's own day of HQ's instant.
-	for (const [zone, rawClock, modifiedDay] of [
-		["America/Los_Angeles", "2026-09-29 23:57", "2026-09-29"],
-		["UTC", "2026-09-30 06:57", "2026-09-30"],
+	for (const [zone, rawClock] of [
+		["America/Los_Angeles", "2026-09-29 23:57"],
+		["UTC", "2026-09-30 06:57"],
 	]) {
 		const ctx = context(db, zone);
 		const opened = term(prop("visit", "date_opened"));
@@ -1054,8 +1053,8 @@ test("casedb calculations read calendar metadata through self, parent and nested
 			])
 			.executeTakeFirstOrThrow();
 		expect(row.opened).toBe("2026-09-30 00:00");
-		expect(row.parent).toBe(`${modifiedDay} 00:00`);
-		expect(row.branch).toBe(modifiedDay);
+		expect(row.parent).toBe("2026-09-30 00:00");
+		expect(row.branch).toBe("2026-09-30");
 		expect(Number(row.count)).toBe(2);
 		expect(row.tomorrow).toBe("2026-10-01 00:00");
 		expect(row.custom).toBe(rawClock);
@@ -1530,10 +1529,9 @@ test("one store read gives its filter and its columns their own readings, in ord
 		"2026-09-30",
 		"2026-09-30",
 	]);
-	// The last change is the worker's own day of HQ's instant.
 	expect(browse.map((row) => row.calculated[clock.uuid])).toEqual([
-		"2026-09-29 00:00",
-		"2026-09-29 00:00",
+		"2026-09-30 00:00",
+		"2026-09-30 00:00",
 	]);
 	// The stored row keeps its instant.
 	expect(browse[0].opened_on).toEqual(INSTANT);

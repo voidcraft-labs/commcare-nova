@@ -619,9 +619,7 @@ function caseElement(
 			},
 			{
 				name: "last_modified",
-				// The device's own day of the case's last change, restored or
-				// local alike (`deviceCaseDate.ts`).
-				value: deviceCaseDate(row.modified_on, true) ?? "",
+				value: deviceCaseDate(row.modified_on, row.deviceLocalModifiedOn) ?? "",
 			},
 			...(!hasStoredUserId && restoreOwner != null
 				? [{ name: "userid", value: deviceOwner }]

@@ -45,8 +45,7 @@ function row(overrides: Partial<CaseRow> = {}): CaseRow {
 		owner_id: "worker-1",
 		status: "open",
 		opened_on: new Date("2026-08-01T00:00:00.000Z"),
-		// Midday, so the device's own day of it is 2 August in every zone.
-		modified_on: new Date("2026-08-02T12:00:00.000Z"),
+		modified_on: new Date("2026-08-02T00:00:00.000Z"),
 		closed_on: null,
 		case_name: "Ada",
 		external_id: null,
@@ -170,9 +169,7 @@ it("reads restored case dates and an unsynced device's transaction dates", () =>
 		}),
 	];
 	for (const [caseId, opened, modified] of [
-		// HQ's restore writes the opening's UTC day, and the last change as an
-		// instant the device reads in its own zone (`deviceCaseDate.ts`).
-		["restored", "2026-01-02", "2026-01-01"],
+		["restored", "2026-01-02", "2026-01-02"],
 		["local", "2026-01-01", "2026-01-01"],
 		["local-update", "2026-01-02", "2026-01-01"],
 	]) {

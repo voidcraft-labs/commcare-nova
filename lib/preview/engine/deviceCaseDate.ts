@@ -1,20 +1,20 @@
 import { XPathDate } from "../xpath/types";
 
-/** A case date as the device's casedb holds it (`CaseChildElement`'s
- * `DateData`). `date_opened` is the calendar day HQ's restore writes, the
- * UTC date of the case's opening, until the device opens the case itself
- * (`isLocalDay`). `last_modified` is always the device's own day of its
- * instant: the restore writes it as a date and time, which Core parses as an
- * instant (`DateUtils.parseDateTime`) and reads in the device's zone. */
+/** A case date as casedb holds it (`CaseChildElement`'s `DateData`). A
+ * restored date is the day of HQ's UTC text in every device zone: Core's
+ * `DateUtils.parseDateTime` keeps the text's date fields and moves only the
+ * clock (`parseTimeAndStore`). A local transaction is stamped with the
+ * device's own offset, so it holds the device's day until a fresh restore
+ * supplies HQ's. */
 export function deviceCaseDate(
 	value: Date | string | null,
-	isLocalDay?: true,
+	isLocalTransaction?: true,
 ): XPathDate | null {
 	if (value === null) return null;
 	const instant = value instanceof Date ? value : new Date(value);
 	const milliseconds = instant.getTime();
 	if (!Number.isFinite(milliseconds)) return null;
-	return isLocalDay
+	return isLocalTransaction
 		? XPathDate.localDateOf(milliseconds)
 		: XPathDate.parse(instant.toISOString().slice(0, 10));
 }

@@ -103,7 +103,6 @@ import {
 	type ReservedScalarColumn,
 	STORED_INSTANT_TEXT_PATTERN,
 } from "./dataTypeTokens";
-import { javaLocalTimestamp } from "./javaZone";
 import {
 	caseStatusAt,
 	caseTypeAt,
@@ -1119,16 +1118,15 @@ function compilePropertyRef(
  * The reading's class for a system date, applied outside the scalar subquery
  * so parent reads take it too:
  *
- * - `casedb`: `date_opened` is the calendar day HQ's restore writes, the
- *   UTC date of `opened_on` (`casexml/apps/case/xml/generator.py`'s
- *   `date_to_xml_string`), which Core parses as a date
- *   (`CaseXmlParser.updateCase`). `last_modified` is the viewer's calendar
- *   day of the case's instant: the restore writes `date_modified` as a
- *   date and time in UTC (`datetime_to_xml_string`), Core parses it as an
- *   instant (`CaseXmlParser`'s `DateUtils.parseDateTime`) and casedb holds
- *   it as `DateData`, the device's local day of that instant
- *   (`CaseChildElement`, `DateUtils.roundDate`), read as `java.util.TimeZone`
- *   reads the zone (`javaLocalTimestamp`).
+ * - `casedb`: the UTC calendar day of each instant, as a device reads a
+ *   fresh restore in any zone. HQ restores `date_opened` as the UTC date and
+ *   `date_modified` as UTC text with `Z`; Core's `DateUtils.parseDateTime`
+ *   keeps the text's date fields and moves only the clock into the device's
+ *   zone (`parseTimeAndStore`), so `CaseChildElement`'s `DateData` rounds
+ *   both to the UTC day on Android and in Formplayer's browser zone alike
+ *   (`proof/native/core/RestoredCaseDayRuntimeTest.java`). The signed
+ *   submission projection supplies the device's date when that case was
+ *   edited locally.
  * - `results`: `date_opened` is the UTC calendar date of `opened_on`, the
  *   text HQ's results instance carries (`json_format_date`); `last_modified`
  *   stays its instant.
@@ -1141,11 +1139,7 @@ function compileReadingDate(
 	ctx: TermCompileContext,
 ): AliasableExpression<unknown> {
 	if (!isCalendarPropertyUnder(ctx.reading, property)) return value;
-	if (ctx.reading === "casedb" && property === "last_modified")
-		return eb.cast(
-			javaLocalTimestamp(sqlViewerTimeZone(ctx.bindings.viewerTimeZone), value),
-			"date",
-		);
+	// Both dates in a fresh device snapshot read as the day of HQ's UTC text.
 	return eb.cast(eb.fn<Date>("timezone", [eb.val("UTC"), value]), "date");
 }
 
