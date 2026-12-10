@@ -16,6 +16,7 @@ import {
 import type { Element } from "domhandler";
 import { isTag } from "domhandler";
 import type { Expression } from "@/lib/domain/expression/types";
+import { functionRow } from "@/lib/domain/expression/vocabulary/functions";
 import {
 	type AvailableCasesOptionsSource,
 	availableCasePropertyMatchSchema,
@@ -288,9 +289,24 @@ function constantLookupPosition(syntax: FormSyntax): number | undefined {
 	}
 }
 
-/** Keep the compact lookup filter for comparisons and for the established
- * fixture ordinal spelling. A calculated predicate runs in the full form
- * context: Core decides between an ordinal and a boolean on each row. */
+/** A predicate whose value is a yes or no on every row: a comparison, `and`,
+ * `or`, or a call of a Core function that returns a boolean (`not`,
+ * `selected`, `starts-with`, `regex`, ...). Core reads any other value it
+ * may return as a row position when it is a number
+ * (`EvaluationContext.java::expandReferenceAccumulator`). */
+function alwaysBooleanPredicate(predicate: FormSyntax): boolean {
+	const node = ungroupSyntax(predicate);
+	if (node.kind === "binary")
+		return ["=", "!=", "<", "<=", ">", ">=", "and", "or"].includes(node.op);
+	if (node.kind !== "call") return false;
+	const row = functionRow(node.name);
+	return row?.surface.kind === "core" && row.returnType === "boolean";
+}
+
+/** Keep the compact lookup filter for a predicate that is always a yes or
+ * no and for the established fixture ordinal spelling. Any other predicate
+ * runs in the full form context: Core decides between an ordinal and a
+ * boolean on each row, which only the choice query holds. */
 function lookupPredicateText(
 	nodeset: string,
 	predicate: FormSyntax,
@@ -300,14 +316,9 @@ function lookupPredicateText(
 	if (declared && value !== undefined && Number.isFinite(value) && value >= 0) {
 		return `position() = ${Math.min(Math.trunc(value), 2_147_483_647)}`;
 	}
-	const node = ungroupSyntax(predicate);
-	if (
-		node.kind === "binary" &&
-		["=", "!=", "<", "<=", ">", ">=", "and", "or"].includes(node.op)
-	) {
-		return nodeset.slice(predicate.from, predicate.to);
-	}
-	return undefined;
+	return alwaysBooleanPredicate(predicate)
+		? nodeset.slice(predicate.from, predicate.to)
+		: undefined;
 }
 
 /** A compact projection names one case leaf. Core skips self node steps. */

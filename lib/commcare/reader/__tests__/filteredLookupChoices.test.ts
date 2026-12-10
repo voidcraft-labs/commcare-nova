@@ -137,6 +137,7 @@ describe("a lookup question's filter", () => {
 		"random() &gt; 0.5",
 		"uuid() = code",
 		"selected(/data/district, code)",
+		"regex(code, &apos;^n&apos;)",
 	])(
 		"reads %s, which the lookup slot cannot hold, as the question's choice query",
 		async (filter) => {
