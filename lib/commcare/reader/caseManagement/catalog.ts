@@ -101,7 +101,11 @@ import type { DraftField } from "../xform";
 import { advancedCaseReading } from "./advancedActions";
 import { basicCaseReading, boundDateTime } from "./basicActions";
 import { knownCaseTypesOf } from "./knownCaseTypes";
-import { namedCaseTypesOf, saveToCaseReading } from "./saveToCase";
+import {
+	namedCaseTypesOf,
+	type ProposedBlock,
+	saveToCaseReading,
+} from "./saveToCase";
 
 type Catalog = NonNullable<BlueprintDoc["caseTypes"]>;
 type CatalogType = Catalog[number];
@@ -357,6 +361,39 @@ function declareToldTypes(
 			});
 			if (!contradicted) property.data_type = declared;
 		}
+}
+
+/**
+ * Every type a Save to Case block's own writes may reach, as the gate's
+ * `caseTypeFormula.ts::possibleCaseOperationWriteTypes` counts them: each
+ * type a calculation of the block names, declared in the document or not.
+ * Empty where a calculation's result is open, as the gate then counts no
+ * bounded set.
+ */
+function possibleBlockWriteTypes(
+	block: ProposedBlock,
+	caseType: string | undefined,
+): readonly string[] {
+	const initial =
+		block.directTargetTypes ??
+		(block.typeExpression !== undefined
+			? namedCaseTypesOf(block.typeExpression.text)
+			: caseType
+				? block.typeChoice === undefined || block.typeChoice.reapplyPrimaryAtEnd
+					? [caseType]
+					: [caseType, block.typeChoice.otherwise]
+				: []);
+	const changed =
+		block.retypeExpression !== undefined
+			? namedCaseTypesOf(block.retypeExpression.text)
+			: block.retype !== undefined
+				? [block.retype]
+				: undefined;
+	if (changed === undefined) return initial;
+	if (block.retypeCondition === undefined) return changed;
+	return initial.length === 0 || changed.length === 0
+		? []
+		: [...new Set([...initial, ...changed])];
 }
 
 interface CalendarDayWriter {
@@ -1095,7 +1132,13 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 				for (const type of destinations) noteType(caseTypes, type);
 				// The types the block may leave its case under, by its own type
 				// change or the type its own create chooses, which its own
-				// writes reach together (`severalTypesOfBlockWrites`).
+				// writes reach together: every type its calculations name,
+				// declared or not, as the gate counts them
+				// (`severalTypesOfBlockWrites`). A type the document declares
+				// nowhere holds the property nowhere, which keeps a told number
+				// beside its text. A calculation whose result is open names no
+				// bounded set, and the gate holds nothing by it.
+				const possible = possibleBlockWriteTypes(block, caseType);
 				const severalTypes =
 					(block.retype !== undefined ||
 						block.retypeExpression !== undefined ||
@@ -1103,8 +1146,8 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 							(block.typeExpression !== undefined ||
 								(block.typeChoice !== undefined &&
 									!block.typeChoice.reapplyPrimaryAtEnd)))) &&
-					destinations.length > 1
-						? destinations
+					possible.length > 1
+						? possible
 						: undefined;
 				for (const write of block.writes) {
 					// A value that is one question's answer is that question's write.

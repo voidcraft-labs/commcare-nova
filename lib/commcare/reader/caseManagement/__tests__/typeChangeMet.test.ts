@@ -88,6 +88,7 @@ function app(
 		readonly data_type?: CasePropertyDataType;
 		readonly options?: readonly { value: string; label: string }[];
 	} | null = {},
+	patientOutcome: { readonly data_type?: CasePropertyDataType } = {},
 ): BlueprintDoc {
 	return buildDoc(
 		{
@@ -95,7 +96,9 @@ function app(
 			caseTypes: [
 				{
 					name: "patient",
-					properties: [{ name: "outcome", label: "Outcome" }],
+					properties: [
+						{ name: "outcome", label: "Outcome", ...patientOutcome } as never,
+					],
 				},
 				{
 					name: "visit",
@@ -869,6 +872,54 @@ describe("a change of a case that may hold several types, beyond the met types",
 			expect(plainCatalog(outcome.draft.doc.caseTypes)).toEqual(
 				plainCatalog(catalogAsRead(doc)),
 			);
+		},
+	);
+
+	// A calculation that also names a type the document declares nowhere: the
+	// gate counts that type among the block's several (it holds the property
+	// nowhere), so a text write beside a told number is held, and the re-read
+	// keeps the told number and names the block not yet, as the gate does.
+	const ghostly = ifExpr(
+		eq(answer, literal("visit")),
+		term(literal("visit")),
+		term(literal("ghost")),
+	);
+	it.each([
+		[
+			"a calculated type change",
+			[own, later({ retypeExpression: ghostly })],
+			LATER,
+			{},
+		],
+		[
+			"a conditional calculated type change from a type that declares it a number",
+			[
+				{ ...own, writes: [] },
+				later({
+					retypeExpression: ghostly,
+					retypeCondition: eq(answer, literal("retype")),
+				}),
+			],
+			LATER,
+			{ data_type: "int" },
+		],
+		[
+			"a create whose type a calculation chooses",
+			[own, { ...calculating, typeExpression: ghostly }],
+			CREATE,
+			{},
+		],
+	] as const)(
+		"keeps the told number beside a text write of %s that may also make a type the document declares nowhere",
+		async (_, operations, held, patientOutcome) => {
+			const doc = app(
+				operations as unknown as CaseOperation[],
+				{ data_type: "int" },
+				patientOutcome,
+			);
+			expect(findings(doc)).toEqual([]);
+			expect(unlike(doc)).toEqual([held]);
+			expect(await notYet(doc)).toEqual([UNLIKE]);
 		},
 	);
 
