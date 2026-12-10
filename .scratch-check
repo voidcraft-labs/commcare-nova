@@ -1,4 +1,6 @@
-lib/commcare/reader/__tests__/rewrites.test.ts lib/commcare/reader/caseList/__tests__/order.hqShapes.test.ts lib/commcare/reader/__tests__/searchAnswersOutsideResultsDetail.retained.test.ts lib/commcare/reader/caseManagement/__tests__/basicMenuWrittenAdvanced.retained.test.ts lib/commcare/reader/caseManagement/__tests__/advancedModuleKind.retained.test.ts
+lib/commcare/reader/__tests__/rewrites.test.ts lib/commcare/reader/caseList/__tests__/order.hqShapes.test.ts lib/commcare/reader/__tests__/searchAnswersOutsideResultsDetail.retained.test.ts lib/commcare/reader/caseManagement/__tests__/basicMenuWrittenAdvanced.retained.test.ts lib/commcare/reader/caseManagement/__tests__/advancedModuleKind.retained.test.ts lib/commcare/reader/caseList/__tests__/volatileFilter.retained.test.ts
 lib/deployment/reading/__tests__/firstPublishChanges.test.ts -t "sort|list setting|lists the ids"
+lib/domain/expression/vocabulary/__tests__ lib/domain/expression/__tests__ lib/agent/authoring/__tests__/queryExpressions.test.ts
+lib/case-store/postgres/__tests__/volatileListFilter.postgres.test.ts lib/case-store/postgres/__tests__/raisingFunctions.postgres.test.ts lib/case-store/sql/__tests__/compileExpression.test.ts lib/case-store/sql/__tests__/compilePredicate.test.ts
 lib/commcare/reader/expressions/__tests__ lib/commcare/reader/search/__tests__ lib/commcare/reader/caseList/__tests__
 lib/commcare/reader/__tests__

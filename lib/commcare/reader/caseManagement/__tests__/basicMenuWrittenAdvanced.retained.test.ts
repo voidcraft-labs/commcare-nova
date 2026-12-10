@@ -223,10 +223,7 @@ async function photoFindings(linked: boolean) {
 			held: heldAppOf(doc),
 		}),
 	);
-	if (outcome.kind === "read") return [];
-	if (outcome.kind !== "account")
-		throw new Error(`Expected a reading, the reading was ${outcome.kind}.`);
-	return placed(outcome.findings);
+	return outcome.kind === "read" ? [] : placed(outcome.findings);
 }
 
 describe("an ordinary menu Nova's emission would write advanced", () => {
