@@ -813,7 +813,11 @@ describe("a page's display columns, computed only for the cases the page holds",
 		const sent: string[] = [];
 		const db = new Kysely<Database>({
 			dialect: new PostgresDialect({
-				pool: database.pool as unknown as PostgresPool,
+				// The harness owns the pool; this handle only borrows it.
+				pool: {
+					connect: () => (database.pool as unknown as PostgresPool).connect(),
+					end: async () => {},
+				},
 			}),
 			log: (event) => {
 				if (event.level === "query") sent.push(event.query.sql);
