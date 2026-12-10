@@ -69,7 +69,7 @@ let seeded = 0;
 async function openChosen(
 	filter: Expression,
 	device: ReturnType<typeof webAppsDevice>,
-	bound = "first",
+	bound: "person" | "visitor" = "person",
 ) {
 	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic chosen case filter secret");
 	seeded += 1;
@@ -127,9 +127,9 @@ async function openChosen(
 	);
 	await pool.query(
 		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
-		VALUES ($1,$2,'first','person','First record','open',$3,'{}'),
-		       ($1,$2,'visiting','visitor','Visitor','open',$3,'{}')`,
-		[app, project, member.id],
+		VALUES ($1,$2,$4,'person','First record','open',$3,'{}'),
+		       ($1,$2,$5,'visitor','Visitor','open',$3,'{}')`,
+		[app, project, member.id, `first-${seeded}`, `visiting-${seeded}`],
 	);
 	const module = doc.moduleOrder[0];
 	return readFormOpeningAction(
@@ -140,7 +140,7 @@ async function openChosen(
 			entry: testUuid(`chosen-case-filter-entry-${seeded}`),
 			run: testUuid(`chosen-case-filter-run-${seeded}`),
 			blueprintDigest: await blueprintRevisionDigest(doc),
-			bound: [bound],
+			bound: [bound === "person" ? `first-${seeded}` : `visiting-${seeded}`],
 		},
 		device,
 	);
@@ -177,7 +177,7 @@ it.each([
 
 it("answers a chosen case the worker's device does not hold as unavailable on both platforms", async () => {
 	for (const device of [webAppsDevice(), androidDevice()])
-		expect(await openChosen(draw(2), device, "visiting")).toEqual({
+		expect(await openChosen(draw(2), device, "visitor")).toEqual({
 			kind: "record-unavailable",
 		});
 }, 120_000);
