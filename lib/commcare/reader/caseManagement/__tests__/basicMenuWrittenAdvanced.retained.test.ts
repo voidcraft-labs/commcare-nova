@@ -26,9 +26,17 @@
  * - a create an automatic link carries: a subcase HQ's ordinary form gives a
  *   session value carries with that value and reads with no finding; an
  *   extension subcase reads under its own entries; a Save to Case create,
- *   which HQ's ordinary form gives no session value, so HQ's link leaves the
- *   worker to choose, does not read: both the form's actions and the block's
- *   case ID stand `unrecognized`;
+ *   which HQ's ordinary form gives no session value
+ *   (`entries.py::get_new_case_id_datums_meta`), does not read: both the
+ *   form's actions and the block's case ID stand `unrecognized`. HQ's link
+ *   matches no source to the target's selection
+ *   (`workflow.py::_get_datums_matched_to_source`) and writes it as the
+ *   session's value of the same name (`WorkflowDatumMeta.to_stack_datum`),
+ *   which Core never prompts for: it raises where that value is absent and
+ *   opens the target on whatever it holds, blank or the source's own case
+ *   (`proof/native/core/FormLinkRuntimeTest.java::absentSourceRaisesAndEmptySourceNeverPromptsForTargetCase`).
+ *   Read as HQ builds it, the link carries no create and the menu stays
+ *   ordinary, so the shape cannot reach the entry either way;
  * - a create a link's manual value or condition reads by its session value
  *   (`case_id_new_<type>_<n>`, `forms.py::session_var_for_action`): the
  *   registration's own case and a registration's or a follow-up's subcase
@@ -36,9 +44,16 @@
  *   ordinary; a subcase in a repeat, which HQ's build gives no session value,
  *   reads under its own entries.
  *
- * Not set here: a field-written child of a several-case form kept as HQ's
- * subcase beside a Save to Case block (`basicCaseSlots.ts`, `inSource`),
- * which needs a form of several cases this base does not hold.
+ * - a field-written child of a several-case form kept as HQ's subcase
+ *   (`basicCaseSlots.ts`, `inSource`), built from Nova's own export: it gives
+ *   no basic session value, so an automatic link that carries it is a
+ *   trigger, but a several-case form needs a list that chooses several
+ *   cases, which blocks the advanced kind (`advancedKindBlockers`,
+ *   `several-cases`), so Nova's emission writes the menu ordinary as HQ holds
+ *   it. The reading holds that link with no finding while the commit gate
+ *   refuses it (`FORM_LINK_SELECTION_CARDINALITY`,
+ *   `FORM_LINK_NEEDS_NEW_CASE_DATUM`), which the test holds as found: an
+ *   open disagreement of the reader and the gate, not this entry's.
  *
  * None reaches the entry. The plausible failure: a trigger that does, which
  * a reading would raise with wording about a blocker the menu does not have.
@@ -46,12 +61,15 @@
 import { describe, expect, it } from "vitest";
 import { laneInputOf, retainedBase } from "@/__tests__/helpers/retainedHqApps";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import type { BlueprintDoc, CaseOperation } from "@/lib/domain";
 import {
 	advancedKindTriggers,
 	carriedCreates,
+	menuEmittedAdvanced,
 } from "@/lib/domain/advancedEntryDatums";
+import { advancedKindBlockers } from "@/lib/domain/advancedModule";
+import { basicCaseSlots } from "@/lib/domain/basicCaseSlots";
 import { formField, term } from "@/lib/domain/expression";
 import { readForLane } from "@/proof/reader/laneReading";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
@@ -59,7 +77,8 @@ import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { heldAppOf } from "../../held";
 import { matchingResolver } from "../../identity";
 import { externalIdentityMap } from "../../identityMap";
-import { readHqApp } from "./heldReading";
+import { readHqApp as readHqAppUnheld } from "../../index";
+import { gateRefusal, readHqApp } from "./heldReading";
 
 const KIND =
 	"menus-and-case-lists/advanced-module-nova-would-write-as-a-basic-one";
@@ -501,4 +520,153 @@ describe("a create a link's own reading carries on an ordinary menu", () => {
 		},
 		180_000,
 	);
+});
+
+const SEVERAL_VISIT = testUuid("ordinary-menu-several-visit");
+const CHILD_NAME = testUuid("ordinary-menu-child-name");
+
+/** Households, whose list chooses several households, with Visit making a
+ *  member child of the chosen household named by a question, and Members'
+ *  follow-up Look. */
+function severalCasesApp(): BlueprintDoc {
+	const child: CaseOperation = {
+		uuid: testUuid("ordinary-menu-member"),
+		id: "member",
+		action: "create",
+		caseType: "member",
+		target: { kind: "new" },
+		name: term(formField(CHILD_NAME)),
+		links: [
+			{
+				identifier: "parent",
+				targetType: "household",
+				target: { kind: "session" },
+				relationship: "child",
+			},
+		],
+	};
+	return buildDoc(
+		{
+			appId: "app-1",
+			caseTypes: [
+				{ name: "household", properties: [] },
+				{ name: "member", properties: [] },
+			],
+			modules: [
+				{
+					name: "Households",
+					caseType: "household",
+					caseListConfig: {
+						...caseListConfig([{ field: "case_name", header: "Name" }]),
+						selection: { kind: "multiple", maximum: 10 },
+					},
+					forms: [
+						{
+							uuid: SEVERAL_VISIT,
+							name: "Visit",
+							type: "followup",
+							fields: [f({ kind: "text", id: "child_name", uuid: CHILD_NAME })],
+						},
+					],
+				},
+				{
+					name: "Members",
+					caseType: "member",
+					forms: [
+						{
+							name: "Look",
+							type: "followup",
+							fields: [f({ kind: "text", id: "seen" })],
+						},
+					],
+				},
+			],
+		},
+		(built) => {
+			built.forms[SEVERAL_VISIT] = {
+				...built.forms[SEVERAL_VISIT],
+				caseOperations: [child],
+			} as never;
+		},
+	);
+}
+
+/** The reading of `severalCasesApp`'s export, both menus ordinary, with
+ *  Visit sent on to Look by an automatic link where `linked`. */
+async function severalCasesReading(linked: boolean) {
+	const doc = severalCasesApp();
+	const body = exportedBody(doc, {
+		modules: (modules) => {
+			expect(modules.map((one) => one.doc_type)).toEqual(["Module", "Module"]);
+			if (!linked) return modules;
+			const visit = form({ modules }, 0, 0);
+			visit.post_form_workflow = "form";
+			visit.form_links = [
+				{
+					xpath: "true()",
+					form_id: form({ modules }, 1, 0).unique_id,
+					form_module_id: menu({ modules }, 1).unique_id,
+					module_unique_id: null,
+					datums: [],
+					doc_type: "FormLink",
+				},
+			];
+			return modules;
+		},
+	});
+	return readHqAppUnheld(
+		await inputFor(body, {
+			resolver: matchingResolver(
+				"app-1",
+				externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
+			),
+			held: heldAppOf(doc),
+		}),
+	);
+}
+
+describe("a field-written child of a several-case form an automatic link carries", () => {
+	it("keeps its HQ subcase in the source, as the slot the reach needs", () => {
+		const slots = basicCaseSlots(severalCasesApp(), SEVERAL_VISIT, {
+			carried: new Set(),
+		});
+		expect(slots.subcases.map((one) => one.inSource)).toEqual([true]);
+	});
+
+	it("names a carried create on a menu the several-case blocker keeps ordinary, never the entry", async () => {
+		const unlinked = await severalCasesReading(false);
+		expect(unlinked.kind).toBe("read");
+		expect(gateRefusal(unlinked)).toEqual([]);
+		const outcome = await severalCasesReading(true);
+		if (outcome.kind !== "read")
+			throw new Error(
+				`Expected a reading, the reading was ${outcome.kind}: ${JSON.stringify(
+					outcome.kind === "account" ? placed(outcome.findings) : outcome,
+				)}`,
+			);
+		const doc = outcome.draft.doc;
+		const households = doc.moduleOrder[0];
+		const visit =
+			households === undefined ? undefined : doc.formOrder[households]?.[0];
+		if (households === undefined || visit === undefined)
+			throw new Error("The reading holds Households' Visit.");
+		// The inSource subcase gives no basic session value, so it is a
+		// trigger; a several-case list blocks the advanced kind, so Nova's
+		// emission writes the menu ordinary, as HQ holds it, and the module
+		// kinds never differ.
+		expect(carriedCreates(doc, visit).size).toBe(1);
+		expect(
+			advancedKindTriggers(doc, households).map((one) => one.kind),
+		).toEqual(["carried-create"]);
+		expect(advancedKindBlockers(doc, households)).toEqual([
+			{ kind: "several-cases" },
+		]);
+		expect(menuEmittedAdvanced(doc, households)).toBe(false);
+		// Open, and not this entry's: the reading holds the link with no
+		// finding while the commit gate refuses it.
+		expect(gateRefusal(outcome).map((one) => one.split(":")[0])).toEqual([
+			"FORM_LINK_SELECTION_CARDINALITY",
+			"FORM_LINK_NEEDS_NEW_CASE_DATUM",
+		]);
+	}, 180_000);
 });
