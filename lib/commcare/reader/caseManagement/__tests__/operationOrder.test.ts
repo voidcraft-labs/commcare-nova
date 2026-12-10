@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { caseOperationMultiplicityScopes } from "@/lib/doc/caseOperationOrder";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc, CaseOperation, Uuid } from "@/lib/domain";
@@ -435,6 +436,179 @@ describe("a root block beside a repeat's Case Management child case", () => {
 			);
 			expect(verdict.ok ? [] : verdict.findings.map((one) => one.code)).toEqual(
 				[],
+			);
+		},
+	);
+});
+
+// The same forms beside a create keyed by an answer, which HQ's form builder
+// keeps in a one-row repeat of its own inside the root operations group (Nova
+// prints it so, `xform/caseOps.ts`): a root block at a position of its own
+// after the repeat or before it, or in the operations group where that group
+// stands ahead of the repeat or is moved after it. The last is where the
+// gate's multiplicity scopes rank the root after the repeat
+// (`caseOperationOrder.ts::caseOperationMultiplicityScopes`) while the
+// reading's scope order ranks the root first (`index.ts::holdWireScopeOrder`).
+// A form that holds a block at a position of its own, or a placed operations
+// group, holds a case effect layout over every one of its changes
+// (`caseEffectLayout`), and the gate orders the changes by that layout, never
+// by multiplicity scope: each reads whole, into a document the gate admits,
+// and none reaches the no-order row.
+describe("a root block beside a repeat's Case Management child case and a keyed create", () => {
+	const VISIT_FORM = testUuid("keyed-visit-form");
+	const NOTES = testUuid("keyed-visit-notes");
+	const NO_ORDER =
+		"questions/a-keyed-savetocase-create-in-no-order-nova-holds-beside-the-form-s-other-changes";
+	const keyedVisit: CaseOperation = {
+		uuid: testUuid("keyed-visit-create"),
+		id: "visit",
+		action: "create",
+		caseType: "patient",
+		target: { kind: "new", idFrom: NOTES },
+		name: term(formField(NOTES)),
+	};
+	it.each([
+		["after the repeat", "after"],
+		["before the repeat", "before"],
+		["in the operations group, ahead of the repeat", "group"],
+		["in the operations group, moved after the repeat", "group-after"],
+	] as const)(
+		"reads one %s in an order the gate admits",
+		async (_name, where) => {
+			const group = where.startsWith("group")
+				? "/data/nova_operations"
+				: "/data";
+			const doc = buildDoc(
+				{
+					caseTypes: [
+						{
+							name: "patient",
+							properties: [{ name: "seen", label: proseText("Seen") }],
+						},
+					],
+					modules: [
+						{
+							name: "Patients",
+							caseType: "patient",
+							forms: [
+								{
+									uuid: "keyed-visit-form",
+									name: "Visit",
+									type: "followup",
+									fields: [
+										f({ kind: "text", id: "notes", uuid: NOTES }),
+										f({
+											kind: "repeat",
+											id: "kids",
+											children: [f({ kind: "text", id: "kid" })],
+										}),
+										f({ kind: "text", id: "other" }),
+									],
+								},
+							],
+						},
+					],
+				},
+				(built) => {
+					built.forms[VISIT_FORM] = {
+						...built.forms[VISIT_FORM],
+						caseOperations: [keyedVisit],
+					} as never;
+				},
+			);
+			expect(gateCaseCodes(doc)).toEqual([]);
+			const reading = await readMenusOf(doc, (json) => {
+				const form = (
+					json.modules as unknown as {
+						forms: { actions: Record<string, unknown> }[];
+					}[]
+				)[0].forms[0];
+				form.actions.subcases = [
+					{
+						doc_type: "OpenSubCaseAction",
+						case_type: "patient",
+						name_update: { question_path: "/data/kids/kid" },
+						case_properties: {},
+						condition: { type: "always", doc_type: "FormActionCondition" },
+						close_condition: { type: "never", doc_type: "FormActionCondition" },
+						relationship: "child",
+						repeat_context: "/data/kids",
+						reference_id: "parent",
+					},
+				];
+				const attachments = json._attachments as unknown as Record<
+					string,
+					string
+				>;
+				const [name] = Object.keys(attachments).filter((key) =>
+					attachments[key].includes("<kids"),
+				);
+				if (name === undefined) throw new Error("No form holds the repeat.");
+				const block = `<again vellum:role="SaveToCase" vellum:case_type="patient"><case case_id="" date_modified="" user_id="" xmlns="http://commcarehq.org/case/transaction/v2"><update><seen/></update></case></again>`;
+				const at = `${group}/again/case`;
+				const xml = attachments[name];
+				const from = xml.indexOf("<nova_operations>");
+				const to =
+					xml.indexOf("</nova_operations>") + "</nova_operations>".length;
+				if (from < 0 || to < from)
+					throw new Error("The export holds no operations group.");
+				const operations = xml.slice(from, to);
+				const withBlock = operations.replace(
+					"</nova_operations>",
+					`${block}</nova_operations>`,
+				);
+				const data =
+					where === "after"
+						? xml.replace("<other/>", `${block}<other/>`)
+						: where === "before"
+							? xml.replace("<kids", `${block}<kids`)
+							: where === "group"
+								? xml.replace(operations, withBlock)
+								: xml
+										.replace(operations, "")
+										.replace("<other/>", `${withBlock}<other/>`);
+				attachments[name] = data
+					.replace(
+						"<itext>",
+						`<bind nodeset="${at}/update/seen" calculate="/data/other"/><bind type="xsd:dateTime" nodeset="${at}/@date_modified" calculate="/data/meta/timeEnd"/><bind nodeset="${at}/@user_id" calculate="/data/meta/userID"/><bind nodeset="${at}/@case_id" calculate="instance(&apos;commcaresession&apos;)/session/data/case_id"/><itext>`,
+					)
+					.replace(
+						"</instance>",
+						data.includes('id="commcaresession"')
+							? "</instance>"
+							: '</instance><instance id="commcaresession" src="jr://instance/session"/>',
+					);
+				const references = (form as Record<string, unknown>)
+					.case_references_data as { save: Record<string, unknown> };
+				references.save[`${group}/again`] = {
+					doc_type: "CaseSaveReference",
+					case_type: "patient",
+					properties: ["seen"],
+					create: false,
+					close: false,
+				};
+			});
+			expect(reading.outcome.defects).toEqual([]);
+			expect(reading.findings.map((one) => one.code)).not.toContain(NO_ORDER);
+			if (reading.doc === undefined)
+				throw new Error(JSON.stringify(reading.findings));
+			const form = Object.values(reading.doc.forms)[0];
+			expect(changes(form?.caseOperations)).toEqual(
+				expect.arrayContaining([
+					"create patient",
+					"update patient",
+					"create patient keyed",
+				]),
+			);
+			expect(gateCaseCodes(reading.doc)).toEqual([]);
+			// Moved after the repeat, the group stands where the gate's
+			// multiplicity scopes rank the form's root after the repeat's rows.
+			const scopes = caseOperationMultiplicityScopes(
+				reading.doc,
+				form?.uuid as Uuid,
+			);
+			expect(scopes.indexOf(undefined)).toBe(
+				where === "group-after" ? scopes.length - 1 : 0,
 			);
 		},
 	);
