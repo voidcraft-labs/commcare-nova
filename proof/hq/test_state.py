@@ -171,7 +171,7 @@ def test_a_missing_table_fails_loudly_inside_the_data_dictionary_task(hq, core_r
         if isinstance(error, ProgrammingError)
         and 'relation "data_dictionary_caseproperty" does not exist' in str(error)
     ]
-    assert len(missing) == 1, _chain(raised.value)
+    assert len(missing) == 1, "".join(traceback.format_exception(raised.value))
     # The query ran in the refresh task Application.save starts, and still
     # reached the caller.
     frames = [frame.name for frame in traceback.extract_tb(missing[0].__traceback__)]
