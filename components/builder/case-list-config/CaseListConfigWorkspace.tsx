@@ -1399,26 +1399,40 @@ function useController(target: CaseListWorkspaceTarget | null) {
 		setSel({ type: "column", uuid: column.uuid });
 	};
 
-	const replaceInput = (uuid: string, next: SearchInputDef) => {
-		// Carry the existing identity; array position already owns display order.
-		const current = config.searchInputs.find((input) => input.uuid === uuid);
-		if (current === undefined) return;
-		// Hiding the last visible field opens the menu on its results.
-		const { group: _group, ...replacement } = withPreservedIdentity(
-			current,
-			next,
+	/** Saves `next` in place of the field `uuid`, and each of `alsoChanged` in
+	 *  place of the field with its id, in one edit. */
+	const replaceInput = (
+		uuid: string,
+		next: SearchInputDef,
+		alsoChanged: readonly SearchInputDef[] = [],
+	) => {
+		const updates = [
+			{ uuid, next },
+			...alsoChanged.map((other) => ({ uuid: other.uuid, next: other })),
+		].map(({ uuid: id, next: changed }) => {
+			// Carry the existing identity; array position already owns display order.
+			const current = config.searchInputs.find((input) => input.uuid === id);
+			if (current === undefined) return undefined;
+			const { group: _group, ...replacement } = withPreservedIdentity(
+				current,
+				changed,
+			);
+			return searchInputUpdateMutation(
+				requireRetainedModuleUuid(moduleUuid),
+				current,
+				{
+					...replacement,
+					...(current.group !== undefined && { group: current.group }),
+				},
+			);
+		});
+		const mutations = updates.filter(
+			(update): update is NonNullable<typeof update> => update !== undefined,
 		);
+		if (mutations.length !== updates.length) return;
+		// Hiding the last visible field opens the menu on its results.
 		return commitMany(
-			withWorkflowAfterInputChange(docApi.getState(), [
-				searchInputUpdateMutation(
-					requireRetainedModuleUuid(moduleUuid),
-					current,
-					{
-						...replacement,
-						...(current.group !== undefined && { group: current.group }),
-					},
-				),
-			]),
+			withWorkflowAfterInputChange(docApi.getState(), mutations),
 		);
 	};
 	const removeInput = (uuid: SearchInputDef["uuid"]) => {
@@ -2975,6 +2989,7 @@ interface ResolveInspectorArgs {
 	readonly replaceInput: (
 		uuid: string,
 		next: SearchInputDef,
+		alsoChanged?: readonly SearchInputDef[],
 	) => CommitOutcome | undefined;
 	readonly onEditInputCondition: (
 		uuid: SearchInputDef["uuid"],
@@ -3112,7 +3127,9 @@ function resolveInspector(args: ResolveInspectorArgs): {
 						caseTypes={args.caseTypes}
 						userProperties={args.userProperties}
 						currentCaseType={args.caseType}
-						onChange={(next) => args.replaceInput(input.uuid, next)}
+						onChange={(next, alsoChanged) =>
+							args.replaceInput(input.uuid, next, alsoChanged)
+						}
 						onEditCondition={(slot) =>
 							args.onEditInputCondition(input.uuid, slot)
 						}
@@ -3425,7 +3442,7 @@ function SearchInputInspectorBody({
 	readonly caseTypes: ReturnType<typeof useEffectiveCaseTypes>;
 	readonly userProperties: ReturnType<typeof useUserProperties>;
 	readonly currentCaseType: string;
-	readonly onChange: (next: SearchInputDef) => CommitOutcome | undefined;
+	readonly onChange: SearchInputEditorProps["onChange"];
 	readonly onEditCondition: (slot: SearchConditionSlot) => void;
 	readonly searchScreenSettingsRemoved: readonly string[];
 	readonly searchActionSettingsPreserved: readonly string[];

@@ -3,9 +3,11 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
 import { assertAdmittedDoc } from "@/lib/doc/__tests__/admittedDoc";
 import {
+	type AddressSearchInput,
 	advancedSearchInputDef,
 	type CaseType,
 	type SearchAddressReceiver,
+	type SearchInputDef,
 	type SimpleSearchInputDef,
 	searchForBlankRefusal,
 	simpleSearchInputDef,
@@ -30,10 +32,12 @@ import {
 	resolveDestinationCaseType,
 	resolveProperty,
 	resolveRows,
+	searchFieldBlankRefusal,
 	searchFieldCandidateRefusal,
 	searchInputDecls,
 	seedCustomCondition,
 	typeCandidate,
+	withAddressPickerChange,
 	withAddressReceiver,
 	withSearchForBlankItCanCarry,
 } from "../searchInputResolution";
@@ -563,6 +567,145 @@ describe("filling a hidden field from an address picker", () => {
 		);
 		expect(searchForBlankRemoved).toBe(false);
 		expect(next).toEqual({ ...row, addressReceiver: receiver });
+	});
+});
+
+// Showing an address picker, or its blank checkbox, lets the box tick each
+// hidden choice field that receives its address. A field whose search can't
+// carry a blank then loses Also find blank in the same edit, which the
+// confirmation names, so the picker's own toggles never make the gate refuse
+// another field; every other field keeps it.
+describe("showing an address picker's blank checkbox", () => {
+	const picker: AddressSearchInput = {
+		kind: "address",
+		type: "address",
+		uuid: testUuid("show-home"),
+		name: "home",
+		label: "Home",
+	};
+	const receiver: SearchAddressReceiver = {
+		kind: "address",
+		source: picker.uuid,
+		parts: ["region"],
+	};
+	const hiddenOwner = (type: "text" | "select") =>
+		type === "text"
+			? simpleSearchInputDef(
+					testUuid("show-owner-text"),
+					"owner_id",
+					"Owner",
+					"text",
+					"owner_id",
+					{
+						allowBlank: true,
+						hidden: true,
+						matching: "project-space",
+						addressReceiver: receiver,
+					},
+				)
+			: simpleSearchInputDef(
+					testUuid("show-owner"),
+					"owner_id",
+					"Owner",
+					"select",
+					"owner_id",
+					{
+						options: OWNER_CHOICES,
+						allowBlank: true,
+						hidden: true,
+						matching: "project-space",
+						addressReceiver: receiver,
+					},
+				);
+	const projectOwner = {
+		kind: "parameter",
+		uuid: testUuid("show-project-owner"),
+		name: "owner_id",
+		label: "Project owner",
+		type: "select",
+		options: OWNER_CHOICES,
+		sendAnswer: true,
+		allowBlank: true,
+		hidden: true,
+		addressReceiver: receiver,
+	} as const satisfies SearchInputDef;
+	const refusedAfter = (
+		inputs: readonly SearchInputDef[],
+		change: ReturnType<typeof withAddressPickerChange>,
+	) => {
+		const replaced = new Map<string, SearchInputDef>(
+			[change.picker, ...change.turnedOff.map(({ row }) => row)].map((row) => [
+				row.uuid,
+				row,
+			]),
+		);
+		const after = inputs.map((input) => replaced.get(input.uuid) ?? input);
+		return after.flatMap((input) =>
+			(input.kind === "simple" || input.kind === "parameter") &&
+			input.allowBlank === true &&
+			searchFieldBlankRefusal(input, after) !== undefined
+				? [input.name]
+				: [],
+		);
+	};
+
+	it.each([
+		[
+			"shows its blank checkbox",
+			{ ...picker, allowBlank: true as const },
+			picker,
+		],
+		[
+			"shows a picker that has the box",
+			{ ...picker, allowBlank: true as const },
+			{ ...picker, allowBlank: true as const, hidden: true as const },
+		],
+	])(
+		"turns Also find blank off on a hidden choice owner when it %s",
+		(_, next, before) => {
+			const owner = hiddenOwner("select");
+			const inputs = [before, owner, projectOwner];
+			expect(refusedAfter(inputs, { picker: before, turnedOff: [] })).toEqual(
+				[],
+			);
+			// Without the turned-off fields, the gate would refuse them.
+			expect(refusedAfter(inputs, { picker: next, turnedOff: [] })).toEqual([
+				"owner_id",
+				"owner_id",
+			]);
+			const change = withAddressPickerChange(next, inputs);
+			expect(change.picker).toEqual(next);
+			const { allowBlank: _owner, ...ownerOff } = owner;
+			const { allowBlank: _project, ...projectOff } = projectOwner;
+			expect(change.turnedOff).toEqual([
+				{ row: ownerOff, reason: searchForBlankRefusal(owner, [next, owner]) },
+				{
+					row: projectOff,
+					reason: searchFieldBlankRefusal(projectOwner, [next, projectOwner]),
+				},
+			]);
+			expect(refusedAfter(inputs, change)).toEqual([]);
+		},
+	);
+
+	it("leaves a hidden text owner, whose box never shows the tick, as it is", () => {
+		const owner = hiddenOwner("text");
+		const next = { ...picker, allowBlank: true as const };
+		expect(withAddressPickerChange(next, [picker, owner])).toEqual({
+			picker: next,
+			turnedOff: [],
+		});
+	});
+
+	it("leaves every field as it is when the picker hides or drops its box", () => {
+		const shown = { ...picker, allowBlank: true as const };
+		const { allowBlank: _box, ...boxless } = shown;
+		const owner = { ...hiddenOwner("select") };
+		const { allowBlank: _owner, ...unticked } = owner;
+		for (const next of [{ ...shown, hidden: true as const }, boxless])
+			expect(
+				withAddressPickerChange(next, [shown, unticked]).turnedOff,
+			).toEqual([]);
 	});
 });
 

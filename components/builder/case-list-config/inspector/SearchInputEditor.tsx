@@ -124,6 +124,7 @@ import {
 	useParseFormExpression,
 } from "@/lib/doc/hooks/useXPathSlots";
 import {
+	type AddressSearchInput,
 	advancedSearchInputDef,
 	applicableSearchModes,
 	type CaseProperty,
@@ -226,11 +227,13 @@ import {
 	SEARCH_INPUT_TYPE_LABELS,
 	SEARCH_MODE_DESCRIPTIONS,
 	SEARCH_MODE_LABELS,
+	searchFieldBlankRefusal,
 	searchFieldCandidateRefusal,
 	searchInputDecls,
 	seedCustomCondition,
 	seedDefaultExpression,
 	typeCandidate,
+	withAddressPickerChange,
 	withAddressReceiver,
 	withSearchForBlankItCanCarry,
 } from "../searchInputResolution";
@@ -264,7 +267,12 @@ export interface SearchInputEditorProps {
 	readonly caseTypes: readonly CaseType[];
 	readonly currentCaseType: string;
 	readonly userProperties?: readonly UserProperty[];
-	readonly onChange: (next: SearchInputDef) => CommitOutcome | undefined;
+	/** Saves `next` in place of this field, and each of `alsoChanged` in place
+	 *  of the sibling with its id, in one edit. */
+	readonly onChange: (
+		next: SearchInputDef,
+		alsoChanged?: readonly SearchInputDef[],
+	) => CommitOutcome | undefined;
 	/** Opens one of this field's conditions in the center-canvas workbench:
 	 *  the custom match, the required condition, or the check rule. */
 	readonly onEditCondition: (slot: SearchConditionSlot) => void;
@@ -405,75 +413,158 @@ export function SearchInputEditor(props: SearchInputEditorProps) {
 			</div>
 		);
 	}
-	if (props.value.kind === "address") {
-		const input = props.value;
-		return (
-			<div className="space-y-5">
-				{props.moduleUuid && <ControlWording owner={input.uuid} />}
-				<FieldRow label="Label">
-					<BlurCommitTextInput
-						value={input.label}
-						onCommit={(label) => props.onChange({ ...input, label })}
-						ariaLabel="Address search label"
-					/>
-				</FieldRow>
-				<FieldRow label="Hint">
-					<BlurCommitTextInput
-						value={input.hint ?? ""}
-						onCommit={(hint) =>
-							props.onChange({ ...input, hint: hint.trim() || undefined })
-						}
-						ariaLabel="Address search hint"
-					/>
-				</FieldRow>
-				<ToggleRow
-					label="Hide the address picker"
-					description="Web Apps keeps the picker’s settings and hides it from workers."
-					checked={input.hidden === true}
-					onChange={(hidden) =>
-						props.onChange({ ...input, hidden: hidden ? true : undefined })
-					}
-				/>
-
-				<ToggleRow
-					label="Show the blank checkbox"
-					description="The picker’s box can also mark connected fields to include blank answers when Web Apps refreshes them."
-					checked={input.allowBlank === true}
-					onChange={(enabled) =>
-						props.onChange({ ...input, allowBlank: enabled ? true : undefined })
-					}
-				/>
-				<DefaultValueSlot
-					slot={
-						props.moduleUuid
-							? {
-									entity: "module",
-									uuid: props.moduleUuid,
-									slot: "search_input_default",
-									member: { searchInputUuid: input.uuid },
-								}
-							: undefined
-					}
-					candidate={input}
-					value={searchInputDefault(input)}
-					inputType="text"
-					caseTypes={props.caseTypes}
-					currentCaseType={props.currentCaseType}
-					userProperties={props.userProperties ?? []}
-					rowIndex={props.index}
-					onChange={(next) => {
-						const { savedDefault: _saved, ...rest } = input;
-						props.onChange({ ...rest, default: next });
-					}}
-				/>
-				<SearchInputPlatformNotes
-					moduleUuid={props.moduleUuid}
-					inputUuid={input.uuid}
-				/>
-			</div>
-		);
-	}
+	if (props.value.kind === "address")
+		return <AddressPickerEditor {...props} value={props.value} />;
 	return <VisibleSearchInputEditor {...props} value={props.value} />;
+}
+
+/**
+ * Inspector body for an address picker. Showing the picker or its blank
+ * checkbox makes the box tick each hidden choice field that receives its
+ * address, so where such a field can't search for blank
+ * (`withAddressPickerChange`), the change names those fields and turns their
+ * Also find blank off in the same edit, as the receiver's own side does.
+ */
+function AddressPickerEditor(
+	props: Omit<SearchInputEditorProps, "value"> & {
+		readonly value: AddressSearchInput;
+	},
+) {
+	const input = props.value;
+	const [pending, setPending] = useState<{
+		readonly source: AddressSearchInput;
+		readonly change: ReturnType<typeof withAddressPickerChange>;
+		readonly title: string;
+	} | null>(null);
+	const change = (next: AddressSearchInput, title: string) => {
+		const result = withAddressPickerChange(next, props.siblings);
+		if (result.turnedOff.length === 0) {
+			props.onChange(next);
+			return;
+		}
+		setPending({ source: input, change: result, title });
+	};
+	const turnedOff = pending?.change.turnedOff ?? [];
+	const names = new Intl.ListFormat("en", {
+		style: "long",
+		type: "conjunction",
+	}).format(turnedOff.map(({ row }) => `“${row.label || row.name}”`));
+	const description =
+		turnedOff.length === 0
+			? ""
+			: [
+					`Also find blank will be turned off on ${names}. In Web Apps, this picker’s blank checkbox ticks ${turnedOff.length === 1 ? "that hidden field once its" : "those hidden fields once their"} choices refresh.`,
+					...new Set(turnedOff.map(({ reason }) => reason)),
+					"You can undo this change.",
+				].join(" ");
+	return (
+		<div className="space-y-5">
+			{props.moduleUuid && <ControlWording owner={input.uuid} />}
+			<FieldRow label="Label">
+				<BlurCommitTextInput
+					value={input.label}
+					onCommit={(label) => props.onChange({ ...input, label })}
+					ariaLabel="Address search label"
+				/>
+			</FieldRow>
+			<FieldRow label="Hint">
+				<BlurCommitTextInput
+					value={input.hint ?? ""}
+					onCommit={(hint) =>
+						props.onChange({ ...input, hint: hint.trim() || undefined })
+					}
+					ariaLabel="Address search hint"
+				/>
+			</FieldRow>
+			<ToggleRow
+				label="Hide the address picker"
+				description="Web Apps keeps the picker’s settings and hides it from workers."
+				checked={input.hidden === true}
+				onChange={(hidden) => {
+					const { hidden: _hidden, ...shown } = input;
+					change(
+						hidden ? { ...shown, hidden: true } : shown,
+						"Show the address picker?",
+					);
+				}}
+			/>
+
+			<ToggleRow
+				label="Show the blank checkbox"
+				description="The picker’s box can also mark connected fields to include blank answers when Web Apps refreshes them."
+				checked={input.allowBlank === true}
+				onChange={(enabled) => {
+					const { allowBlank: _blank, ...rest } = input;
+					change(
+						enabled ? { ...rest, allowBlank: true } : rest,
+						"Show the blank checkbox?",
+					);
+				}}
+			/>
+			<DefaultValueSlot
+				slot={
+					props.moduleUuid
+						? {
+								entity: "module",
+								uuid: props.moduleUuid,
+								slot: "search_input_default",
+								member: { searchInputUuid: input.uuid },
+							}
+						: undefined
+				}
+				candidate={input}
+				value={searchInputDefault(input)}
+				inputType="text"
+				caseTypes={props.caseTypes}
+				currentCaseType={props.currentCaseType}
+				userProperties={props.userProperties ?? []}
+				rowIndex={props.index}
+				onChange={(next) => {
+					const { savedDefault: _saved, ...rest } = input;
+					props.onChange({ ...rest, default: next });
+				}}
+			/>
+			<SearchInputPlatformNotes
+				moduleUuid={props.moduleUuid}
+				inputUuid={input.uuid}
+			/>
+			<AlertDialog
+				open={pending !== null}
+				onOpenChange={(open) => {
+					if (!open) setPending(null);
+				}}
+			>
+				<AlertDialogContent className="text-left">
+					<AlertDialogHeader>
+						<AlertDialogTitle>{pending?.title}</AlertDialogTitle>
+						<AlertDialogDescription className="text-left">
+							{description}
+						</AlertDialogDescription>
+					</AlertDialogHeader>
+					<AlertDialogFooter>
+						<AlertDialogCancel>Cancel</AlertDialogCancel>
+						<AlertDialogAction
+							variant="destructive"
+							onClick={() => {
+								const confirmed = pending;
+								setPending(null);
+								if (
+									confirmed !== null &&
+									searchInputsMatch(confirmed.source, input)
+								)
+									props.onChange(
+										confirmed.change.picker,
+										confirmed.change.turnedOff.map(({ row }) => row),
+									);
+							}}
+						>
+							Change
+						</AlertDialogAction>
+					</AlertDialogFooter>
+				</AlertDialogContent>
+			</AlertDialog>
+		</div>
+	);
 }
 
 interface VisibleSearchInputEditorProps
@@ -1525,8 +1616,8 @@ function VisibleSearchInputEditor({
 							// blank (`hiddenSearchFieldSendsBlank`), which this field's
 							// search can't carry: name the change first.
 							const reason =
-								value.kind === "simple"
-									? searchForBlankRefusal(
+								value.kind === "simple" || value.kind === "parameter"
+									? searchFieldBlankRefusal(
 											{ ...value, addressReceiver },
 											siblings,
 										)

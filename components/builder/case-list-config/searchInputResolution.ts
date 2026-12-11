@@ -25,6 +25,7 @@ import tablerSearch from "@iconify-icons/tabler/search";
 import tablerSquareCheck from "@iconify-icons/tabler/square-check";
 import type { ProseProjector } from "@/lib/doc/hooks/useProseProjection";
 import {
+	type AddressSearchInput,
 	applicableSearchModes,
 	type CaseProperty,
 	type CasePropertyDataType,
@@ -36,8 +37,10 @@ import {
 	fuzzyDateMode,
 	fuzzyMode,
 	hiddenSearchFieldRefusal,
+	type ProjectParameterSearchInput,
 	parentPathSearchRequestKey,
 	phoneticMode,
+	projectParameterBlankRefusal,
 	projectSpaceMatchingFits,
 	rangeMode,
 	SEARCH_INPUT_TYPE_PROPERTY_TYPES,
@@ -755,7 +758,7 @@ export function withSearchForBlankItCanCarry(
  * `row` filled by `receiver`, the address parts a picker of the menu writes
  * into it, or by none. On a hidden choice field the picker's own box ticks the
  * field's search for blank (`hiddenSearchFieldSendsBlank`), so where the
- * field's search can't carry a blank (`searchForBlankRefusal`), Also find
+ * field's search can't carry a blank (`searchFieldBlankRefusal`), Also find
  * blank turns off in the same edit and `searchForBlankRemoved` says so for the
  * confirmation.
  */
@@ -772,8 +775,65 @@ export function withAddressReceiver(
 		...rest,
 		...(receiver !== undefined && { addressReceiver: receiver }),
 	} as VisibleSearchInputDef;
-	if (next.kind !== "simple")
+	if (next.kind === "advanced")
 		return { row: next, searchForBlankRemoved: false };
-	const carried = withSearchForBlankItCanCarry(next, inputs);
-	return { row: carried.row, searchForBlankRemoved: carried.removed };
+	const removed =
+		next.allowBlank === true &&
+		searchFieldBlankRefusal(next, inputs) !== undefined;
+	if (!removed) return { row: next, searchForBlankRemoved: false };
+	const { allowBlank: _blank, ...kept } = next;
+	return { row: kept, searchForBlankRemoved: true };
+}
+
+/**
+ * Why a Search field that searches its own key can't search for blank, or
+ * `undefined` where it can: `searchForBlankRefusal` for the menu's own search
+ * and `projectParameterBlankRefusal` for a project search's field. The gate
+ * runs the same two.
+ */
+export function searchFieldBlankRefusal(
+	row: SimpleSearchInputDef | ProjectParameterSearchInput,
+	inputs: readonly SearchInputDef[],
+): string | undefined {
+	return row.kind === "simple"
+		? searchForBlankRefusal(row, inputs)
+		: projectParameterBlankRefusal(row, inputs);
+}
+
+/**
+ * The menu's Search fields once address picker `picker` becomes `next`.
+ * Showing a picker or its blank checkbox makes that box tick each hidden
+ * choice field that receives its address (`hiddenSearchFieldBlankPickers`),
+ * so a field whose search can't carry a blank (`searchFieldBlankRefusal`)
+ * gets Also find blank turned off in the same edit, as the receiver's own
+ * side does (`withAddressReceiver`). `turnedOff` lists those fields as they
+ * become, each with the reason, for the confirmation; empty where the edit
+ * leaves every field as it was.
+ */
+export function withAddressPickerChange(
+	next: AddressSearchInput,
+	inputs: readonly SearchInputDef[],
+): {
+	readonly picker: AddressSearchInput;
+	readonly turnedOff: readonly {
+		readonly row: SimpleSearchInputDef | ProjectParameterSearchInput;
+		readonly reason: string;
+	}[];
+} {
+	const after = inputs.map((input) =>
+		input.uuid === next.uuid ? next : input,
+	);
+	const turnedOff = inputs.flatMap((input) => {
+		if (
+			(input.kind !== "simple" && input.kind !== "parameter") ||
+			input.allowBlank !== true ||
+			searchFieldBlankRefusal(input, inputs) !== undefined
+		)
+			return [];
+		const reason = searchFieldBlankRefusal(input, after);
+		if (reason === undefined) return [];
+		const { allowBlank: _blank, ...row } = input;
+		return [{ row, reason }];
+	});
+	return { picker: next, turnedOff };
 }
