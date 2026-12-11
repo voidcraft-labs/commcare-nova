@@ -29,6 +29,7 @@ import {
 	caseListDeviceLookup,
 	caseListDeviceLookupCount,
 	caseListDeviceLookupProperty,
+	caseListDeviceLookupSessionColumn,
 	caseListDeviceLookupSum,
 	caseListDeviceLookupWording,
 } from "./documents/caseListDeviceLookup";
@@ -244,6 +245,7 @@ export const TARGETED_DOCUMENTS: readonly (() => CorpusDocument)[] = [
 	caseListDeviceLookup,
 	caseListDeviceLookupCount,
 	caseListDeviceLookupProperty,
+	caseListDeviceLookupSessionColumn,
 	caseListDeviceLookupSum,
 	caseListDeviceLookupWording,
 	caseListIconAction,

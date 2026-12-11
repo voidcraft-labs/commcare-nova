@@ -1167,14 +1167,19 @@ def test_lookup_worker_argument_uses_the_opening_command_instances(hq, editor_dr
     assert sent == {"worker": database.username}
 
 
-@pytest.mark.parametrize("heading", ["ordinary", "generated"])
+@pytest.mark.parametrize("heading", ["ordinary", "generated", "session-column"])
 def test_nova_archive_and_hq_release_send_extras_and_search_text(hq, android_documents, heading):
+    """Both archives open the list, send the worker's values and search by the typed text. On
+    ``session-column`` a registration is the menu's first form, so only the hidden column Nova writes loads
+    the worker's session on the follow-up's route; its blank field matches no search text."""
     from proof.android.test_form_reads import _served
     from proof.observe.served import local_archive
 
     case = "targeted-case-list-device-lookup"
-    document = android_documents[case if heading == "ordinary" else f"{case}-wording"]
-    expected_heading = "Confidence" if heading == "ordinary" else "Match score"
+    document = android_documents[{
+        "ordinary": case, "generated": f"{case}-wording", "session-column": f"{case}-session-column",
+    }[heading]]
+    expected_heading = "Match score" if heading == "generated" else "Confidence"
     database = casedata.CaseDatabase(
         user_id=casedata.USER_ID,
         username=casedata.USERNAME,
@@ -1192,6 +1197,19 @@ def test_nova_archive_and_hq_release_send_extras_and_search_text(hq, android_doc
         assert document.local_ccz is not None
         local = local_archive(document.local_ccz, served.app_id)
         for label, archive in (("hq", released), ("local", local)):
+            with ZipFile(BytesIO(archive)) as build:
+                suite = etree.fromstring(build.read("suite.xml"))
+            [detail] = suite.xpath(".//detail[lookup/extra[@key='worker_name']]")
+            generated = detail.xpath("./field/template/text/xpath/variable/xpath/@function")
+            declarations = suite.xpath(
+                ".//entry[session/datum/@detail-select=$detail]/instance[@id='commcaresession']/@src",
+                detail=detail.get("id"),
+            )
+            write_evidence(f"nova-case-list-lookup-{heading}-{label}-session", {
+                "fields": generated, "session": declarations,
+            })
+            assert (NOVA_SESSION_COLUMN in generated) == (heading == "session-column"), (label, generated)
+            assert declarations and set(declarations) == {"jr://instance/session"}, (label, declarations)
             answer = observe.app(served, blobs, label=label, archive=archive, case_lookup_returns=commands)
             installed = blobs.get_json(answer["answer"])
             write_evidence(f"nova-case-list-lookup-{label}-walk", installed)

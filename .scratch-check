@@ -7,3 +7,9 @@ lib/commcare/reader/caseList lib/commcare/reader/search
 lib/commcare/suite
 lib/commcare/hqJson lib/commcare/validator
 lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts
+lib/commcare/__tests__ --shard=1/2
+lib/commcare/__tests__ --shard=2/2
+lib/deployment/reading lib/deployment/hqChanges
+proof/corpus/__tests__ proof/reader/__tests__ proof/targeted/__tests__
+lib/doc --shard=1/2
+lib/doc --shard=2/2
