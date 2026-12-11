@@ -1827,6 +1827,13 @@ function searchDifference(
 	const uuidAt = new Map(
 		prompts.map((prompt) => [prompt.cursor.pointer, prompt.uuid]),
 	);
+	const toldKeys = new Map(
+		prompts.flatMap(({ cursor, toldGuard, validationRule }) =>
+			toldGuard === undefined || validationRule === undefined
+				? []
+				: [[cursor.pointer, toldGuard.key] as const],
+		),
+	);
 	const savedReceivers = new Map(
 		prompts.flatMap(({ cursor, canonicalReceiver }) =>
 			canonicalReceiver === undefined
@@ -1882,12 +1889,21 @@ function searchDifference(
 		const guard = runtimeGuards.get(prompt.pointer);
 		const before = stored[0];
 		const after = ours[0];
+		// A message told apart from this guard's sentence over a test with none of the guard's
+		// clauses in place prints with the sentence joined after it, as stored, and the guard
+		// joined to the test (`index.ts::settleToldChecks`); the text's comparison checks it.
+		const toldApart =
+			guard !== undefined &&
+			toldKeys.get(prompt.pointer) === guard.message.key &&
+			typeof before?.test === "string" &&
+			guardEnding(before.test, guard.test) === undefined;
 		if (
 			field &&
 			field.kind !== "hidden" &&
 			field.validation !== undefined &&
 			(field.validation.message === undefined ||
-				field.validation.keepMessage === true) &&
+				field.validation.keepMessage === true ||
+				toldApart) &&
 			guard !== undefined &&
 			stored.length === 1 &&
 			ours.length === 1 &&
@@ -1989,7 +2005,7 @@ interface RuntimeGuardAssertion {
 }
 
 /** Ask the production projection for just the generated check on each field. */
-function projectedRuntimeGuards(
+export function projectedRuntimeGuards(
 	ctx: ReadContext,
 	doc: BlueprintDoc,
 	mod: Module,
@@ -2047,8 +2063,22 @@ function projectedRuntimeGuards(
 	return guards;
 }
 
+/** Whether every top-level condition of `stored` is one of `guard`'s and `guard` has more: a
+ *  field holding part of Nova's guard, whose first publish adds the rest (`searchDifference`). */
+export function partOfGuard(stored: string, guard: string): boolean {
+	const held = readFormSyntax(stored);
+	const generated = readFormSyntax(guard);
+	if (!held.ok || !held.node || !generated.ok || !generated.node) return false;
+	const old = clauses(held.node, "and");
+	const runtime = clauses(generated.node, "and");
+	return (
+		old.length < runtime.length &&
+		old.every((clause) => runtime.some((one) => sameSyntax(clause, one)))
+	);
+}
+
 /** Match each transport clause against a distinct top-level condition. */
-function guardEnding(
+export function guardEnding(
 	stored: string,
 	guard: string,
 ): GuardedValidation | undefined {
@@ -2352,7 +2382,11 @@ export function settleSearchSettings(
 			const guard = runtimeGuards.get(prompt.cursor.pointer);
 			const validations = prompt.cursor.peek("validations");
 			const first = Array.isArray(validations) ? validations[0] : undefined;
+			// A message told apart from this guard's sentence is the field's own before it, which
+			// the publish joins the sentence to (`index.ts::settleToldChecks`).
+			const toldApart = prompt.toldGuard?.key === guard?.message.key;
 			return guard !== undefined &&
+				!toldApart &&
 				isJsonObject(first) &&
 				typeof first.test === "string" &&
 				guardEnding(first.test, guard.test) === undefined

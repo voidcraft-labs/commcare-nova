@@ -165,6 +165,25 @@ function candidateDocuments(
 	return documents;
 }
 
+/** Each declaration candidate `draft` offers (`planDeclarationChoices`: both
+ * platforms, Android only, Web Apps only, and the date-and-time split of both
+ * and of Web Apps where the document holds one), with the table findings its
+ * own document carries, judged with that candidate's platforms' storage and
+ * iteration order. */
+export async function candidateChoiceFindings(
+	data: ReadingProjectData,
+	snapshot: ReturnType<typeof readingLookupSnapshot>,
+	draft: ReadDraft,
+): Promise<ReadonlyMap<DeclarationChoice, readonly Finding[]>> {
+	const findings = new Map<DeclarationChoice, readonly Finding[]>();
+	for (const [choice, doc] of candidateDocuments(draft)) {
+		for (const fixture of data.sourceWorkerFixtures?.values() ?? [])
+			await fixture.verify(doc, snapshot);
+		findings.set(choice, readingChoiceFindings(data, doc, snapshot));
+	}
+	return findings;
+}
+
 /** Lookups run with the selected platform's storage and iteration order. Judge
  * the candidate before pruning equivalent date-and-time or media declarations. */
 export async function readingLookupDeclarations(
@@ -178,10 +197,11 @@ export async function readingLookupDeclarations(
 	const searchFindings = new Map<Platform, Finding[]>();
 	const permissionTables = new Map<Platform, Set<string>>();
 	if (snapshot.definitions.length) {
-		for (const [choice, doc] of candidateDocuments(draft)) {
-			for (const fixture of data.sourceWorkerFixtures?.values() ?? [])
-				await fixture.verify(doc, snapshot);
-			const issues = readingChoiceFindings(data, doc, snapshot);
+		for (const [choice, issues] of await candidateChoiceFindings(
+			data,
+			snapshot,
+			draft,
+		)) {
 			byChoice.set(candidateKey(choice), issues);
 			if (choice.runsOnlyOn && issues.length) {
 				const tables = excludedTables.get(choice.runsOnlyOn) ?? [];
