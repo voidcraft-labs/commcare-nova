@@ -7,6 +7,7 @@
 
 import { openJdk17DoubleToString } from "@/lib/domain/expression/openJdk17DoubleString";
 import { parseJavaDouble } from "./javaDouble";
+import { javaBmpDecimalDigit } from "./javaInteger";
 import { javaTrim } from "./javaString";
 
 const SIMPLE_VALUE_DELIMITERS = new Set(`,:]}/\\"[{;=#`.split(""));
@@ -70,33 +71,30 @@ class JavaJsonReader {
 
 	private parseArray(): JavaJsonValue[] {
 		const result: JavaJsonValue[] = [];
-		let first = this.nextClean();
-		if (first === "]") {
-			return result;
-		}
+		let first = true;
 		while (true) {
-			if (first === ",") {
-				// Default JSONArray treats an initial missing element as JSONObject.NULL.
-				// A second comma terminates its nested parse early and leaves invalid outer
-				// input, so reject it directly while preserving `[,]` and `[, value]`.
-				result.push(JSON_NULL);
-				first = this.nextClean();
-				if (first === "]") return result;
-				if (first === ",") throw new Error("Missing array value");
-				this.index -= 1;
-			} else {
-				this.index -= 1;
+			const next = this.peekClean();
+			if (next === "]") {
+				this.nextClean();
+				return result;
 			}
+			if (next === ",") {
+				this.nextClean();
+				// Default JSONArray treats an initial missing element as
+				// JSONObject.NULL. A comma right after a separating comma ends
+				// the array there, consumed (its non-strict syntax check):
+				// `[1,,}` is the array [1], and the object around it then reads
+				// the `}`.
+				if (!first) return result;
+				first = false;
+				result.push(JSON_NULL);
+				continue;
+			}
+			first = false;
 			result.push(this.parseValue());
 			const end = this.nextClean();
 			if (end === "]") return result;
 			if (end !== ",") throw new Error("Expected separator");
-			if (this.peekClean() === "]") {
-				this.nextClean();
-				return result;
-			}
-			if (this.peekClean() === ",") throw new Error("Missing array value");
-			first = this.nextClean();
 		}
 	}
 
@@ -162,9 +160,9 @@ class JavaJsonReader {
 			else if (escaped === "r") result += "\r";
 			else if (escaped === "t") result += "\t";
 			else if (escaped === "u") {
-				const hex = this.input.slice(this.index, this.index + 4);
-				if (!/^[0-9a-fA-F]{4}$/.test(hex)) throw new Error("Bad escape");
-				result += String.fromCharCode(Number.parseInt(hex, 16));
+				const code = javaHexUnit(this.input.slice(this.index, this.index + 4));
+				if (code === undefined) throw new Error("Bad escape");
+				result += String.fromCharCode(code);
 				this.index += 4;
 			} else throw new Error("Bad escape");
 		}
@@ -211,16 +209,22 @@ function javaJsonKeyText(value: JavaJsonValue): string {
 function orgJsonNumber(token: string): JavaJsonNumber | undefined {
 	if (!/^[0-9-]/.test(token)) return undefined;
 	if (token === "-0") return { kind: "number", keyText: "-0.0" };
+	// BigInteger(String) and BigDecimal(String) read each char through
+	// Character.digit(c, 10), which takes every BMP decimal digit Java 17
+	// knows (`1\u0662` is 12). JSONObject's own first-character and
+	// leading-zero tests, and its Double.valueOf fallback, read ASCII only.
+	const ascii = asciiJavaDigits(token);
 	const decimalNotation = token.includes(".") || /[eE]/.test(token);
 	if (!decimalNotation) {
-		if (!/^-?(?:0|[1-9]\d*)$/.test(token)) return undefined;
-		return { kind: "number", keyText: BigInt(token).toString() };
+		if (/^-?0[0-9]/.test(token) || !/^-?[0-9]+$/.test(ascii)) return undefined;
+		return { kind: "number", keyText: BigInt(ascii).toString() };
 	}
 
-	const bigDecimal = bigDecimalKeyText(token);
+	const bigDecimal = bigDecimalKeyText(ascii);
 	if (bigDecimal !== undefined) {
 		return { kind: "number", keyText: bigDecimal };
 	}
+	if (ascii !== token) return undefined;
 
 	// BigDecimal(String), followed by Double.valueOf(String) on failure. The
 	// latter adds Java float/double suffixes and hexadecimal floating-point
@@ -275,4 +279,47 @@ function bigDecimalKeyText(token: string): string | undefined {
 			? `+${adjustedExponent.toString()}`
 			: adjustedExponent.toString();
 	return `${sign}${coefficient}E${exponentText}`;
+}
+
+/** `token` with each BMP decimal digit Java 17 reads written as its ASCII
+ *  digit. */
+function asciiJavaDigits(token: string): string {
+	let ascii = "";
+	for (const unit of token.split("")) {
+		const digit = javaBmpDecimalDigit(unit);
+		ascii += digit === undefined ? unit : String(digit);
+	}
+	return ascii;
+}
+
+/**
+ * JSONTokener's `\u` escape: `Integer.parseInt(next(4), 16)` cast to a
+ * char. The four units may open with a sign, and every other unit is one
+ * `Character.digit(c, 16)` reads: a BMP decimal digit, or a to f in ASCII or
+ * full width. `undefined` where Java throws.
+ */
+function javaHexUnit(units: string): number | undefined {
+	if (units.length !== 4) return undefined;
+	let code = 0;
+	let negative = false;
+	for (const [index, unit] of units.split("").entries()) {
+		if (index === 0 && (unit === "+" || unit === "-")) {
+			negative = unit === "-";
+			continue;
+		}
+		const value = unit.charCodeAt(0);
+		const digit =
+			value >= 0x41 && value <= 0x46
+				? value - 0x37
+				: value >= 0x61 && value <= 0x66
+					? value - 0x57
+					: value >= 0xff21 && value <= 0xff26
+						? value - 0xff17
+						: value >= 0xff41 && value <= 0xff46
+							? value - 0xff37
+							: javaBmpDecimalDigit(unit);
+		if (digit === undefined) return undefined;
+		code = code * 16 + digit;
+	}
+	return negative ? (0x10000 - code) % 0x10000 : code;
 }

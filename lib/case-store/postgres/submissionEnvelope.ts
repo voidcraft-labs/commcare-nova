@@ -1582,12 +1582,30 @@ function writeDataType(
 }
 
 /** Coerce an evaluated scalar to the text the wire's calculate would
- * produce — the shape names, owners, keys, and target ids ride. */
+ * produce — the shape names, owners, keys, and target ids ride. A value
+ * requested with `keepsCaseLeaf` that copies a case value comes back as
+ * `{ caseLeaf }` (`compileExpression.ts::compileCaseCopyWrite`); its text is
+ * the leaf's. */
 function evaluatedText(value: unknown): string {
 	if (value === null || value === undefined) return "";
 	if (value instanceof Date) return value.toISOString();
 	if (Array.isArray(value)) return value.map(String).join(" ");
+	const leaf = copiedCaseLeaf(value);
+	if (leaf !== undefined) return leaf ?? "";
 	return String(value);
+}
+
+/** The text of a copied case value (`{ caseLeaf }`), `null` for a copied
+ *  absent value, or `undefined` for any other evaluated value. */
+function copiedCaseLeaf(value: unknown): string | null | undefined {
+	if (
+		typeof value === "object" &&
+		value !== null &&
+		"caseLeaf" in value &&
+		(typeof value.caseLeaf === "string" || value.caseLeaf === null)
+	)
+		return value.caseLeaf;
+	return undefined;
 }
 
 /** A calculated case ID is the submitted text of the bound case attribute. */
@@ -4181,11 +4199,9 @@ async function resolveOperationProgram(
 			});
 		}
 		for (const [writeIndex, write] of (operation.writes ?? []).entries()) {
-			if (
-				skippedWrites.get(index)?.has(writeIndex) &&
-				!(instance.envelope.blankSavesNothing && write.via === undefined)
-			)
-				continue;
+			// A write its condition or its absent answer skipped is never
+			// evaluated: a device does not compute a value it does not save.
+			if (skippedWrites.get(index)?.has(writeIndex)) continue;
 			const captureLink = instance.envelope.captureLinkWrites?.get(writeIndex);
 			request(
 				index,
@@ -5633,12 +5649,8 @@ async function resolveOperationProgram(
 			// question as a number before comparing it with the case's text or
 			// printing its value into the untyped update leaf.
 			const result = bag?.writes.get(writeIndex);
-			const copiedCaseLeaf =
-				typeof result === "object" &&
-				result !== null &&
-				"caseLeaf" in result &&
-				(typeof result.caseLeaf === "string" || result.caseLeaf === null);
-			const evaluated = copiedCaseLeaf ? result.caseLeaf : result;
+			const leaf = copiedCaseLeaf(result);
+			const evaluated = leaf === undefined ? result : leaf;
 			const answerField = caseWriteValueField(write.value);
 			const calculatedAnswer =
 				answerField?.link === false &&
@@ -5681,7 +5693,7 @@ async function resolveOperationProgram(
 				evaluated.trim() !== ""
 					? Number(evaluated)
 					: evaluated;
-			let preserveCaseLeaf = copiedCaseLeaf;
+			let preserveCaseLeaf = leaf !== undefined;
 			let value: JsonValue | undefined;
 			let deviceOpenedDate: string | null | undefined;
 			if (write.property === CASE_OPENED_DAY_PROPERTY) {
@@ -5726,7 +5738,7 @@ async function resolveOperationProgram(
 				// The name or owner of the case above, prepared as the
 				// operation's own rename and owner are: CommCare HQ writes the
 				// key into that case's block as its `case_name` or `owner_id`.
-				const raw = evaluatedText(bag?.writes.get(writeIndex));
+				const raw = evaluatedText(evaluated);
 				value = prepareText(
 					write.property === "case_name" ? "rename" : "owner",
 					raw,
@@ -5735,13 +5747,12 @@ async function resolveOperationProgram(
 						: "reject",
 				);
 			} else if (isTextScalarColumnWrite(write.property)) {
-				const stored = bag?.writes.get(writeIndex);
 				const text =
 					instance.envelope.basicExternalIdDay === true &&
 					write.property === "external_id" &&
-					stored instanceof Date
-						? localDayText(stored)
-						: evaluatedText(stored);
+					evaluated instanceof Date
+						? localDayText(evaluated)
+						: evaluatedText(evaluated);
 				const prepared = prepareFixedColumn(write, text);
 				if (!prepared.ok) {
 					throw new SubmissionRejectedError({
@@ -5802,7 +5813,8 @@ async function resolveOperationProgram(
 						evaluated !== "";
 					if (keepsHeldText) preserveCaseLeaf = true;
 					value =
-						(copiedCaseLeaf || keepsHeldText) && typeof evaluated === "string"
+						(leaf !== undefined || keepsHeldText) &&
+						typeof evaluated === "string"
 							? evaluated
 							: storageValueFromEvaluation(
 									numericAnswer,
@@ -5985,13 +5997,14 @@ async function resolveOperationProgram(
 					bag?.owner,
 				) ||
 				(operation.writes ?? []).some(
-					(write, index) =>
+					(write, writeIndex) =>
 						write.via === undefined &&
+						!skippedWrites.get(index)?.has(writeIndex) &&
 						sharedAnswerPresent(
 							instance.envelope,
 							write.property,
 							write.value,
-							bag?.writes.get(index),
+							bag?.writes.get(writeIndex),
 						),
 				)
 			: instance.envelope.declaresOwnUpdate === true ||

@@ -173,7 +173,7 @@ advances the reached record's timestamp and preserves its properties. A
 present blank removes the written property. Current link edits do not choose a
 different record for the opened form.
 
-Arithmetic operands are explicitly cast to `numeric`, including bound form answers, so PostgreSQL cannot select a text operator such as pg_trgm `%`. Declared integer division uses `trunc` to preserve the domain's truncation toward zero without imposing an int4/int8 limit on intermediate expressions. The committed form supplies `formFieldTypes` with its operation program; expressions retain the current case scope and lookup-column definitions. Native numeric precision and zero-division errors remain PostgreSQL behavior, independently of Core's floating-point runtime.
+A case change's values compile under the `casedb` reading, so their arithmetic is a device's (`sql/CLAUDE.md`, "Every device reading"): `arith`, `negate` and `double` compute on binary64 through `nova_device_float_math` over each operand's Core number, as Core does. `total * 0.07` with `total = 3` saves `0.21000000000000002`; division by zero saves an infinity for a nonzero dividend and a blank (Core's NaN) otherwise; a stored text that is no number reads as NaN, so arithmetic over it saves a blank. Declared integer division (`quotient`) truncates the binary64 quotient toward zero (`trunc`). A bound form answer is read as its declared type first, so an answer that is no number fails its cast (`22P02`) and rolls the submission back (`postgres/__tests__/conditionalWrite.postgres.test.ts`). The committed form supplies `formFieldTypes` with its operation program; expressions retain the current case scope and lookup-column definitions.
 
 Every `applySubmission` transaction first claims the
 `(app, Project, actor, entry_key)` idempotency row under the entry advisory
@@ -312,8 +312,10 @@ condition is checked before its value is evaluated. A false condition skips the
 value entirely, including arithmetic on unanswered form fields; it preserves
 the existing property rather than making a blank overwrite. All guards and
 values keep their physical instance's bindings and run before effects under
-the same app/Project advisory lock. Executing expressions retain their normal
-numeric errors, which roll back the whole submission. Operations compile
+the same app/Project advisory lock. An expression that fails as it executes
+(a bound answer that is no number, a function Core fails) rolls back the whole
+submission; device arithmetic raises no error of its own, since division by
+zero answers as Core's binary64 division does. Operations compile
 under the `casedb` reading, and a condition over a property the case lacks is
 two-valued (`sql/CLAUDE.md`, "Two-valued predicates"): a negated or `!=`
 condition holds for it, as the form's own evaluation on a device does. The focused real-Postgres
@@ -609,6 +611,15 @@ length the compiler never passes, or, for `nova_device_utf16_text`, a U+0000,
 which only `json-property` produces (from a `\u0000` escape). Postgres text
 cannot hold it, so there a list with a case fails where Core answers; a list
 with none is empty, as `json-property` is `VOLATILE`.
+`json-property` reads org.json 20251224's permissive grammar, the version
+commcare-core pins (`20261211026000_case_json_property.ts`, mirrored by
+Preview's `lib/preview/xpath/javaRosaJson.ts`): a `\u` escape's four units read
+as `Integer.parseInt(s, 16)` reads them (a sign, any BMP decimal digit, full-width
+letters), a number's digits as `BigDecimal` reads them (any BMP decimal digit),
+and a comma right after a separating comma ends an array. Containers nest on an
+explicit stack, so no depth costs Postgres stack. Both readers answer
+`lib/preview/xpath/__tests__/orgJsonPropertyVectors.ts`, whose answers are the
+pinned jar's.
 A list filter condition that reads nothing of the listed case runs once
 before the first row whatever its functions' volatility, so the list and count
 reads compile the filter through `sql/compilePredicate.ts::compileListFilter`,
@@ -683,6 +694,15 @@ reads the plain tables, never the overlay (a device patch with a Search
 population is refused). `postgres/__tests__/deviceRestorePlan.postgres.test.ts`
 holds a restore, a list over a device holding 300 unsynced rows, and a parent
 column over it, each linear in the tenant and the patch.
+
+A walk from a Search result's Details reads the cases that Search delivered
+(`postgres/store.ts::withDetailPopulation`: `detail_result_cases`,
+`detail_result_indices`). Postgres holds no statistics or index for them, so
+each hop reads by key there too, from the one-row `detail_result_keys`
+(`compileRelationPath.ts::SEALED_RESULT_KEYS`), and keeps a row only if the
+Search delivered it (`store.ts::onlyDeliveredCases`, a set the plan hashes
+once). `postgres/__tests__/searchDetailPlan.postgres.test.ts` holds a count over
+3,000 delivered children linear in the delivered cases.
 
 **The closure is gathered once per statement.** The outer scan of a read keeps
 `RestoreScopeQuery.restrict`, a membership Postgres may turn into a join so a

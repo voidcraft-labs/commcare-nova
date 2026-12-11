@@ -51,6 +51,7 @@
 
 import {
 	type AliasedExpression,
+	type Expression,
 	type Kysely,
 	type RawBuilder,
 	type Selectable,
@@ -66,7 +67,7 @@ import {
 	deviceCaseKeys,
 	readsSubmittedDeviceCases,
 } from "../postgres/deviceCaseRead";
-import type { Database } from "./database";
+import type { CaseIndicesTable, CasesTable, Database } from "./database";
 import {
 	caseTypeAt,
 	type RestoredPropertyTypes,
@@ -350,19 +351,54 @@ export function caseIndicesTable<A extends string>(
 }
 
 /**
- * Over the submitted-device overlay (`postgres/deviceCaseRead.ts`) every hop
- * of a walk reads its rows by key: `cases` and `case_indices` are views there,
- * and a join to one by the hop's key reads the whole patch, or with a poor
- * estimate the whole tenant, once per row the walk starts from. Each keyed hop
- * names its key, so the walk starts from the anchor itself (`anchorKey`): every
- * caller correlates the leaf on `<anchorAlias>.case_id`, as a correlated
- * subquery or a lateral join. A walk over the sealed Search results reads its
- * own tables and is never keyed.
+ * The sealed Search results (`store.ts::withDetailPopulation`) by key: the
+ * delivered cases by ID and their edges by each end, from the one-row
+ * `detail_result_keys` the statement holds beside `detail_result_cases` and
+ * `detail_result_indices`. Each relation holds exactly the rows of those two
+ * that carry the key.
+ */
+const SEALED_RESULT_KEYS: DeviceCaseKeys = (() => {
+	const underKey = (grouped: string, key: Expression<string>) =>
+		sql`coalesce((select ${sql.ref(`detail_result_keys.${grouped}`)} from detail_result_keys) -> ${key}, '[]'::jsonb)`;
+	const sealedCases = (key: Expression<string>) =>
+		sql<Selectable<CasesTable>>`(
+			select sealed_case.*
+			from jsonb_populate_recordset(null::cases, ${underKey("rows_by_id", key)}) as sealed_case
+		)`;
+	const sealedEdges = (grouped: string, key: Expression<string>) =>
+		sql<Selectable<CaseIndicesTable>>`(
+			select sealed_edge.*
+			from jsonb_populate_recordset(null::case_indices, ${underKey(grouped, key)}) as sealed_edge
+		)`;
+	return {
+		caseWithId: sealedCases,
+		edgesFrom: (key) => sealedEdges("edges_from", key),
+		edgesTo: (key) => sealedEdges("edges_to", key),
+		edgesTouching: (key) =>
+			sql<Selectable<CaseIndicesTable>>`(
+				${sealedEdges("edges_from", key)}
+				union all
+				${sealedEdges("edges_to", key)}
+			)`,
+	};
+})();
+
+/**
+ * Every hop of a walk over the submitted-device overlay
+ * (`postgres/deviceCaseRead.ts`) or over the sealed Search results reads its
+ * rows by key. Over the overlay `cases` and `case_indices` are views, and a
+ * join to one by the hop's key reads the whole patch, or with a poor estimate
+ * the whole tenant, once per row the walk starts from. The sealed results are
+ * relations Postgres holds no statistics or index for, so a join to them by
+ * the hop's key reads every delivered case once per row the walk reaches. Each
+ * keyed hop names its key, so the walk starts from the anchor itself
+ * (`anchorKey`): every caller correlates the leaf on `<anchorAlias>.case_id`,
+ * as a correlated subquery or a lateral join.
  */
 function keyedHops(
 	ctx: RelationPathCompileContext,
 ): DeviceCaseKeys | undefined {
-	return readsSealedResults(ctx) ? undefined : deviceCaseKeys(ctx.db);
+	return readsSealedResults(ctx) ? SEALED_RESULT_KEYS : deviceCaseKeys(ctx.db);
 }
 
 function anchorKey(ctx: RelationPathCompileContext) {

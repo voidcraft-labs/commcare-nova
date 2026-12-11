@@ -23,6 +23,7 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import type { Expression } from "@/lib/domain/expression/types";
+import { PREVIEW_UUID_LENGTH_LIMIT } from "@/lib/domain/expression/vocabulary/uuidLength";
 import { walkExpressionTerms } from "@/lib/domain/expression/walk";
 import type { FormSelectionSource } from "@/lib/domain/formEntryCases";
 import type { LookupTableId } from "@/lib/domain/lookupIds";
@@ -50,6 +51,9 @@ type HiddenCalculationRefusal = {
 
 export type PreviewDataRefusalReason =
 	| { readonly kind: "invalid-case-location" }
+	/** A `uuid(n)` longer than Preview makes
+	 * (`vocabulary/uuidLength.ts::PREVIEW_UUID_LENGTH_LIMIT`). */
+	| { readonly kind: "uuid-length-over-limit" }
 	| { readonly kind: "invalid-case-opened-date" }
 	| {
 			readonly kind: "entry-record";
@@ -144,7 +148,9 @@ export class PreviewDataRefusal extends Error {
 															? `CommCare cannot show choices for “${reason.input}” because one choice calculation reads several values.`
 															: reason.kind === "search-answers-not-loaded"
 																? "The entry did not load its Search answers."
-																: "CommCare refuses this choice list: its table has no rows.",
+																: reason.kind === "uuid-length-over-limit"
+																	? `Preview makes uuid() identifiers of at most ${PREVIEW_UUID_LENGTH_LIMIT} characters.`
+																	: "CommCare refuses this choice list: its table has no rows.",
 		);
 		this.name = "PreviewDataRefusal";
 		this.reason = reason;
@@ -220,6 +226,7 @@ export function workerFailureError(failure: XPathRuntimeFailure): Error {
 /** What a refusal is about, named from the document and the lookup data. */
 export type PreviewDataRefusalSubject =
 	| { readonly kind: "invalid-case-location" }
+	| { readonly kind: "uuid-length-over-limit" }
 	| { readonly kind: "invalid-case-opened-date" }
 	| Extract<PreviewDataRefusalReason, { kind: "entry-record" }>
 	| HiddenCalculationRefusal
@@ -283,7 +290,8 @@ export function previewDataRefusalSubject(
 	if (reason.kind === "group-count") return { kind: "group-count" };
 	if (
 		reason.kind === "invalid-case-location" ||
-		reason.kind === "invalid-case-opened-date"
+		reason.kind === "invalid-case-opened-date" ||
+		reason.kind === "uuid-length-over-limit"
 	)
 		return reason;
 	if (reason.kind === "owner-without-place") return { kind: "owner-place" };

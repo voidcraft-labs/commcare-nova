@@ -1791,6 +1791,66 @@ describe("ordered selected-case batches", () => {
 		}
 	});
 
+	// A write whose condition is false is no write: a device neither computes
+	// its value nor saves it, so a value that would fail is never run, and a
+	// several-case form whose only writes are skipped changes no selected case
+	// (CommCare HQ writes a shared answer only where it is saved). Plausible
+	// failures: the skipped value evaluated anyway (the submission fails on
+	// `count-selected(5)`), and the skipped value counted as saved, which
+	// marks every selected case changed.
+	it.each([
+		["a skipped value that would fail", true],
+		["only skipped writes", false],
+	] as const)("changes no selected case for %s", async (_name, failing) => {
+		const store = makeStore();
+		await seedPatient(store, SESSION_CASE_ID, "Alice", { notes: "alice" });
+		await seedPatient(store, SECOND_SESSION_CASE_ID, "Bob", { notes: "bob" });
+		const before = new Map(
+			(
+				await store.query({
+					reading: SEARCH_READING,
+					appId: APP_ID,
+					caseType: "patient",
+					caseIds: [SESSION_CASE_ID, SECOND_SESSION_CASE_ID],
+				})
+			).map((row) => [row.case_id, row]),
+		);
+		const never = eq(literal("same"), literal("different"));
+		const failingValue: DomainExpression = {
+			kind: "call",
+			fn: "count-selected",
+			args: [term(literal(5))],
+		};
+		await submit(store, {
+			appId: APP_ID,
+			ordinary: {
+				kind: "followup",
+				caseIds: [SECOND_SESSION_CASE_ID, SESSION_CASE_ID],
+				selection: { kind: "multiple", maximum: 2 },
+				caseType: "patient",
+			},
+			operations: {
+				...ownProgram("followup", [
+					ownOp({
+						writes: [
+							{
+								property: "notes",
+								value: term(literal("written")),
+								condition: never,
+							},
+							...(failing
+								? [{ property: "age", value: failingValue, condition: never }]
+								: []),
+						],
+					}),
+				]),
+				sessionCaseIds: [SECOND_SESSION_CASE_ID, SESSION_CASE_ID],
+			},
+		});
+		for (const caseId of [SESSION_CASE_ID, SECOND_SESSION_CASE_ID])
+			expect(await patientRow(store, caseId)).toEqual(before.get(caseId));
+	});
+
 	it("evaluates a case write against the dates in the continuing device's signed case data", async () => {
 		const store = makeStore();
 		await seedPatient(store, SESSION_CASE_ID, "Alice");
@@ -9574,5 +9634,60 @@ it("keeps raw index type on the device and writes through that index before sync
 				properties: { notes: "Recorded through parent" },
 			},
 		],
+	});
+});
+
+// A native Save to Case block whose case ID is calculated keeps the text a
+// case value holds (`keepsCaseLeaf`): the compiler hands that back as
+// `{ caseLeaf }`. Every reader of the evaluated value takes its text, as a
+// device and HQ read the block's `@case_id`, `@user_id` and the copied value.
+// Plausible failure: a reader that prints the object (`[object Object]`), so
+// the block names no case and the submission is refused.
+describe("a Save to Case block whose case ID copies a case value", () => {
+	it("updates the case the selected case names", async () => {
+		const store = makeStore();
+		const namedCaseId = "named-by-the-selected-case";
+		await seedSessionPatient(store, { notes: namedCaseId });
+		await seedPatient(store, namedCaseId, "Named patient");
+		const cases = await store.readDeviceCaseDatabase({
+			appId: APP_ID,
+			restoreScope: { ownerIds: [ACTOR] },
+		});
+		const update = envOp(
+			operation({
+				action: "update",
+				caseType: "patient",
+				target: { kind: "expression", expr: term(prop("patient", "notes")) },
+				placement: {
+					kind: "save-to-case",
+					path: ["update_named"],
+					keepTargetId: true,
+				},
+				writes: [
+					{ property: "copy", value: term(literal("written")) },
+					{ property: "notes", value: term(prop("patient", "notes")) },
+				],
+			}),
+		);
+		const result = await submit(store, {
+			appId: APP_ID,
+			ordinary: followupOrdinary(),
+			operations: {
+				...rootProgram([update]),
+				openingReads: { cases, currentOwnerIds: [ACTOR] },
+			},
+		});
+		expect(result.operations[0]).toMatchObject({
+			executed: true,
+			caseId: namedCaseId,
+		});
+		const named = await patientRow(store, namedCaseId);
+		expect(named?.properties).toMatchObject({
+			copy: "written",
+			notes: namedCaseId,
+		});
+		const selected = await patientRow(store, SESSION_CASE_ID);
+		expect(selected?.properties).toMatchObject({ notes: namedCaseId });
+		expect(selected?.properties).not.toHaveProperty("copy");
 	});
 });

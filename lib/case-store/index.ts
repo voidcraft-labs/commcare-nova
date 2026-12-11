@@ -67,6 +67,7 @@ export type {
 	JsonPrimitive,
 	JsonValue,
 } from "./sql/database";
+export { isUuidLengthOverLimitError } from "./sql/uuidLength";
 export type {
 	ApplyCasePropertyRenameArgs,
 	ApplyCaseTypeSchemaRetirementArgs,

@@ -169,6 +169,76 @@ async function executeAgainstPredicate(
 }
 
 // ---------------------------------------------------------------
+// A device list's arithmetic is Core's binary64
+// ---------------------------------------------------------------
+//
+// Core computes `aval * bval` and `aval / bval` on doubles
+// (`XPathArithExpr.java::evalRaw`), orders them with no tolerance
+// (`XPathCmpExpr.java::evalRaw`) and tests two numbers equal within
+// 1e-12 (`XPathEqExpr.java::testEquality`). JavaScript numbers are the
+// same IEEE 754 binary64 doubles, so each expectation below is the
+// comparison Java makes, computed here in its own arithmetic. Plausible
+// failures: a filter computed in Postgres `numeric` (exact decimal), which
+// keeps `3 * 0.07 > 0.21` false and `0.3 div 3 >= 0.1` true; equality
+// tested exactly on doubles, which parts `3 * 0.07` from `0.21`; and
+// Postgres ordering NaN above every number.
+
+describe("compilePredicate — device arithmetic", () => {
+	const bmi = term(prop("patient", "bmi"));
+	const number = (value: number) => term(literal(value));
+	// Java's `0.0 / 0.0 > -1` is false: every comparison with NaN is.
+	const NAN_ABOVE_MINUS_ONE = false;
+	const cases = [
+		[
+			"3 * 0.07 > 0.21",
+			gt(arith("*", bmi, number(0.07)), number(0.21)),
+			3 * 0.07 > 0.21,
+		],
+		[
+			"0.3 div 3 >= 0.1",
+			gte(arith("div", bmi, number(3)), number(0.1)),
+			0.3 / 3 >= 0.1,
+		],
+		[
+			"3 * 0.07 = 0.21",
+			eq(arith("*", bmi, number(0.07)), number(0.21)),
+			Math.abs(3 * 0.07 - 0.21) < 1e-12,
+		],
+		[
+			"0 div 0 > -1",
+			gt(arith("div", arith("-", bmi, bmi), number(0)), number(-1)),
+			NAN_ABOVE_MINUS_ONE,
+		],
+	] as const;
+	for (const [name, predicate, javaAnswer] of cases)
+		test(`${name} answers as Java's doubles do`, async ({ db }) => {
+			const value = name.startsWith("0.3") ? "0.3" : "3";
+			await db
+				.insertInto("cases")
+				.values(
+					makeCaseRow({
+						case_id: PATIENT_CASE_ID,
+						case_type: "patient",
+						app_id: APP_ID,
+						project_id: OWNER_ID,
+						properties: JSON.stringify({ bmi: value }),
+					}),
+				)
+				.execute();
+			const rows = await executeAgainstPredicate(
+				db,
+				compilePredicate(predicate, makeCtx(db, { reading: "casedb" })),
+			);
+			expect(rows.length === 1).toBe(javaAnswer);
+			const negated = await executeAgainstPredicate(
+				db,
+				compilePredicate(not(predicate), makeCtx(db, { reading: "casedb" })),
+			);
+			expect(negated.length === 1).toBe(!javaAnswer);
+		});
+});
+
+// ---------------------------------------------------------------
 // Calendar-day search lowering — UTC-stable datetime bounds
 // ---------------------------------------------------------------
 
@@ -431,6 +501,47 @@ describe("compilePredicate — round-trip — match", () => {
 			compilePredicate(pred, makeCtx(db)),
 		);
 		expect(rows).toEqual([{ case_id: PATIENT_CASE_ID }]);
+	});
+
+	// A device reads an absent property and a blank prefix as `''`, and
+	// `''.startsWith('')` is true (`XPathStartsWithFunc.java::evalBody`), so
+	// in a list a blank prefix lists every case, one without the property
+	// too, and its negation lists none.
+	test("a device's blank prefix matches a case that lacks the property", async ({
+		db,
+	}) => {
+		await db
+			.insertInto("cases")
+			.values([
+				makeCaseRow({
+					case_id: PATIENT_CASE_ID,
+					case_type: "patient",
+					app_id: APP_ID,
+					project_id: OWNER_ID,
+					properties: JSON.stringify({ nickname: "Alice" }),
+				}),
+				makeCaseRow({
+					case_id: PATIENT_2_CASE_ID,
+					case_type: "patient",
+					app_id: APP_ID,
+					project_id: OWNER_ID,
+					properties: JSON.stringify({}),
+				}),
+			])
+			.execute();
+		const pred = match(prop("patient", "nickname"), "", "starts-with");
+		const listed = await executeAgainstPredicate(
+			db,
+			compilePredicate(pred, makeCtx(db, { reading: "casedb" })),
+		);
+		expect(listed.map((row) => row.case_id).sort()).toEqual(
+			[PATIENT_CASE_ID, PATIENT_2_CASE_ID].sort(),
+		);
+		const negated = await executeAgainstPredicate(
+			db,
+			compilePredicate(not(pred), makeCtx(db, { reading: "casedb" })),
+		);
+		expect(negated).toEqual([]);
 	});
 
 	// `fuzzy` mirrors CommCare HQ's case-search fuzzy branch (the OR

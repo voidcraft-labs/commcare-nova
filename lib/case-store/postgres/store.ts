@@ -1092,11 +1092,15 @@ export class PostgresCaseStore implements CaseStore {
 		// reading holds it; under an effective Search that is the results
 		// instance, not the query that chose the rows.
 		ctx.indexedResultIds = indexedResultIds;
+		// Each row a relation walks is kept only if the Search delivered it.
+		// The delivered IDs are a set the planner hashes once for the read
+		// (a hashed subplan or a semi-join), never a list each walked row
+		// searches again: a Search can deliver thousands of cases.
 		const onlyDeliveredCases =
 			(ids: readonly string[]) =>
 			<QB>(qb: QB, alias: string): QB =>
 				(qb as { where(condition: ReturnType<typeof sql<boolean>>): QB }).where(
-					sql<boolean>`${sql.ref(`${alias}.case_id`)} = any(${ids}::text[])`,
+					sql<boolean>`${sql.ref(`${alias}.case_id`)} in (select delivered.id from unnest(${ids}::text[]) as delivered(id))`,
 				);
 		if (resultIds !== undefined)
 			ctx.restrictToRestoreScope = onlyDeliveredCases(resultIds);
@@ -1998,6 +2002,17 @@ export class PostgresCaseStore implements CaseStore {
 							"detail_result_indices",
 							() => sql<Selectable<CaseIndicesTable>>`(
 							select * from jsonb_populate_recordset(null::case_indices, ${JSON.stringify(resultSnapshot.indices)}::jsonb)
+						)`,
+						)
+						// The same rows by key, for a walk's hops
+						// (`compileRelationPath.ts::keyedHops`): each hop reads the
+						// rows its key names, never every delivered case.
+						.with(
+							(cte) => cte("detail_result_keys").materialized(),
+							() => sql`(
+							select ${JSON.stringify(groupedRows(resultRows, (row) => row.case_id))}::jsonb as rows_by_id,
+								${JSON.stringify(groupedRows(resultSnapshot.indices, (edge) => edge.case_id))}::jsonb as edges_from,
+								${JSON.stringify(groupedRows(resultSnapshot.indices, (edge) => edge.ancestor_id))}::jsonb as edges_to
 						)`,
 						) as unknown as Kysely<Database>)
 				: restoreDb;
@@ -9323,4 +9338,19 @@ function parentColumn(
 		(identifier ?? "parent") === "parent"
 		? parent
 		: null;
+}
+
+/** Rows grouped under one of their keys, for a keyed read of sealed rows. */
+function groupedRows<Row>(
+	rows: readonly Row[],
+	key: (row: Row) => string,
+): Record<string, Row[]> {
+	const grouped = new Map<string, Row[]>();
+	for (const row of rows) {
+		const name = key(row);
+		const group = grouped.get(name);
+		if (group === undefined) grouped.set(name, [row]);
+		else group.push(row);
+	}
+	return Object.fromEntries(grouped);
 }
