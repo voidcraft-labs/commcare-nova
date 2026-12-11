@@ -2250,8 +2250,12 @@ function* reviewOf(input: {
 			draftChoices.choices[draftChoices.proposed].runsOnlyOn &&
 		choices.choices[preselectedAt].split ===
 			draftChoices.choices[draftChoices.proposed].split;
+	/* "The app can run in Web Apps too, and you can choose that here" holds
+	 * only where the choices offered here run both platforms: a lookup table
+	 * or a file that keeps Web Apps out narrows these choices, not the draft's,
+	 * which judged the content alone. */
 	const runsOnWhy: ReadingReview["runsOnWhy"] =
-		proposalStands && draftChoices.narrowedByHq
+		proposalStands && choices.narrowedByHq
 			? "web-apps-off-in-hq"
 			: proposalStands && draftChoices.keepsWebApps
 				? "keeps-web-apps"

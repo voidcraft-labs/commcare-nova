@@ -120,6 +120,7 @@ import {
 	setupArtifactFor,
 } from "../service";
 import {
+	appFirstGrant,
 	type DeploymentScope,
 	type DeploymentTargetKey,
 	HqChangesBaselineMovedError,
@@ -930,7 +931,7 @@ async function takenFor(
 				},
 				beforeLookupRead: () =>
 					withAppTx(async (tx) => {
-						await scope.requireOperation?.(tx);
+						await appFirstGrant(scope.appId, scope.requireOperation)?.(tx);
 						if (grant)
 							await authorizeAssignmentExport(
 								tx,

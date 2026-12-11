@@ -618,7 +618,20 @@ Membership `INSERT`/`UPDATE`/`DELETE` take the matching exclusive transaction
 lock from a Better Auth `BEFORE STATEMENT` trigger; `TRUNCATE` raises SQLSTATE
 `55000` once its `BEFORE TRUNCATE` trigger fires, without ever waiting on the
 advisory gate (ordinary table locks still apply). Existing-app protocols lock
-the app first, while creation is the only shared-gate-first exception. A
+the app first, while creation is the only shared-gate-first exception among
+them. A session or credential grant's lock takes the shared gate before any
+grant row (`lib/auth/dataGrant.ts::lockCurrentProjectGrant`), because
+accepting an invitation holds the gate exclusively and then updates the
+accepting session. A transaction that checks an operation's grant and then
+reads its app (a publish's refresh of the places and tables CommCare HQ
+manages, a bring-in of changes before it reads lookup data) still locks the
+app row first, shared, through `lib/deployment/store.ts::appFirstGrant`; an
+installation grant locks it for update itself. Holding the shared gate while
+waiting for an app row is not harmless: PostgreSQL queues a new shared request
+behind an exclusive one already waiting, so a blueprint commit holding that
+row and asking for the gate would wait behind a membership change, which
+waits for the first transaction, until the deadlock check reorders the queue
+after `deadlock_timeout`. A
 bring-in's birth is creation too: before the gate it locks, through the claim,
 at most one other app's row, and no row of the app it creates. It takes Project
 state only after the gate and after its app row is inserted. This serializes

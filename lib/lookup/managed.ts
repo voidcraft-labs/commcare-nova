@@ -1656,22 +1656,29 @@ export interface PublishedLookupTableLock {
 /**
  * Lock the tables a publish's workbook carries, in the lookup writers' order:
  * the publisher's `edit`, read on this transaction under the membership gate,
- * the Project's lookup state, then each table `FOR UPDATE` in id order. It
- * changes nothing and advances no revision: the caller records the workbook
- * it is about to send under these locks, which a hand-back of the same table
- * takes too. A table gone since is left out.
+ * then `grant` (the session or credential the caller acts on, whose rows come
+ * after the gate and the member row), the Project's lookup state, then each
+ * table `FOR UPDATE` in id order. It changes nothing and advances no
+ * revision: the caller records the workbook it is about to send under these
+ * locks, which a hand-back of the same table takes too. A table gone since is
+ * left out.
  */
 export async function lockLookupTablesForPublishInTransaction(
 	tx: Transaction<AppDatabase>,
 	publisher: { readonly projectId: string; readonly actorId: string },
 	tableIds: readonly string[],
+	grant?: (tx: Transaction<AppDatabase>) => Promise<void>,
 ): Promise<readonly PublishedLookupTableLock[]> {
-	if (tableIds.length === 0) return [];
+	if (tableIds.length === 0 && grant === undefined) return [];
 	const { projectId } = publisher;
-	await lockLookupProjectState(
+	const authority = await authorizeLookupWriteInTransaction(
 		tx,
-		await authorizeLookupWriteInTransaction(tx, publisher, "edit"),
+		publisher,
+		"edit",
 	);
+	await grant?.(tx);
+	if (tableIds.length === 0) return [];
+	await lockLookupProjectState(tx, authority);
 	const ids = [...new Set(tableIds)]
 		.map((id) => lookupTableIdSchema.parse(id))
 		.sort();

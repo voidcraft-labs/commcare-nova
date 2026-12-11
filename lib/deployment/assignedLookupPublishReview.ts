@@ -197,10 +197,15 @@ async function requireCurrentTarget(
 	sessionId: string,
 	connection: string,
 ) {
-	await sessionManagementGrant(scope.actorId, sessionId)(tx);
-	const [table] = await lockLookupTablesForPublishInTransaction(tx, scope, [
-		tableId,
-	]);
+	/* The lookup lock order (lib/lookup/CLAUDE.md § Valid writes): the
+	 * membership gate and member row, then the session's rows, then Project
+	 * state and the table. */
+	const [table] = await lockLookupTablesForPublishInTransaction(
+		tx,
+		scope,
+		[tableId],
+		sessionManagementGrant(scope.actorId, sessionId),
+	);
 	if (
 		!table ||
 		(table.hqServer === target.server &&

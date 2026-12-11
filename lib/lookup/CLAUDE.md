@@ -116,14 +116,25 @@ state only where it takes none. Create a separate table
 their rows first, before the prefix, on its plain path and, through
 `assignedSourceTransfer.ts::withVerifiedSourceOwners`' `lockFirst`, on the
 workbook path, whose writing transaction otherwise opens with the owner
-mapping's inventory scope. One path takes the grant before the gate: the
-assigned-lookup publish review's `requireReview`
-(`lib/deployment/assignedLookupPublishReview.ts::assignedWorkbookUploadAccess`),
-which `lockInventoryScope` runs before its own prefix, locks the session grant
-(the acting user, then the session, `FOR SHARE`), then the gate, Project state
-and the table, then the user's CommCare HQ connection. Every lock it takes
-before the gate is shared; no writer is known to hold the gate exclusively
-while it waits for a session, and none has been proven absent.
+mapping's inventory scope.
+
+The gate comes before the grant because a writer holds the gate exclusively
+and then wants a grant row: accepting an invitation inserts the member row
+(the gate, exclusive) and then updates the accepting session, in one
+transaction. A transaction holding a session `FOR SHARE` while it waited for
+the gate would deadlock with it. So the grant's own lock
+(`lib/auth/dataGrant.ts::lockCurrentProjectGrant`, under every
+`lockProjectDataGrant`, `sessionManagementGrant` and MCP write grant) takes the
+shared gate before any grant row, and no transaction holds a grant row while
+it waits for the gate. A writer that reads the member row and locks a grant
+passes the grant to the lock it already takes, which runs it after the gate
+and member row and before Project state:
+`managed.ts::lockLookupTablesForPublishInTransaction`'s `grant` (the assigned
+publish review's `requireCurrentTarget`, `lookupJsonCoordination.ts` and
+`lookupJsonRecovery.ts`) and `largeValues/service.ts::readLookupValueInTransaction`'s
+`grant`. A shared member row read after a grant row adds no edge: only
+membership DML locks a member row exclusively, and it holds the gate
+exclusively first.
 
 Case submissions also hold their app authority before locking the program's
 referenced lookup tables `FOR SHARE` in UUID order. These locks remain through

@@ -2207,6 +2207,33 @@ export function publishManagementGrant(
 	return (tx) => (tx ? check(tx) : withAppTx(check));
 }
 
+/** An operation's session or credential grant, for a transaction that also
+ * reads the existing app: the app row is locked shared before the grant, as
+ * every existing-app transaction locks its app first (lib/db/CLAUDE.md). The
+ * grant takes the membership gate (`lib/auth/dataGrant.ts::lockCurrentProjectGrant`),
+ * and a transaction holding the gate while it waits for an app row would
+ * queue a blueprint commit, which holds that row and wants the gate, behind
+ * a membership change waiting for the gate. `grant` must not lock the app
+ * row for update; an installation grant does, and runs first on its own
+ * (`publishManagementGrant`). Called with no transaction, the grant runs in
+ * its own, which reads no app. */
+export function appFirstGrant(
+	appId: string,
+	grant: HqManagementGrant | null | undefined,
+): HqManagementGrant | null {
+	if (!grant) return null;
+	return async (tx, afterInstallationImport) => {
+		if (tx)
+			await tx
+				.selectFrom("apps")
+				.select("id")
+				.where("id", "=", appId)
+				.forShare()
+				.execute();
+		await grant(tx, afterInstallationImport);
+	};
+}
+
 /** The concrete remote request whose answer supplies this failure. */
 export type PublishWriteResponse = {
 	readonly kind: "create" | "import" | "workbook" | "places";
