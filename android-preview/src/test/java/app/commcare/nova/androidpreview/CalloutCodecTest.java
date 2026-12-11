@@ -1,5 +1,6 @@
 package app.commcare.nova.androidpreview;
 
+import android.app.Activity;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
@@ -34,6 +35,26 @@ public class CalloutCodecTest {
                 Uri.parse(BuildConfig.NOVA_ORIGIN + "/android-preview/open?claim=" + claim)));
         assertNull(PreviewCalloutActivity.capability(
                 Uri.parse(BuildConfig.NOVA_ORIGIN + "/android-preview/other#" + claim)));
+    }
+
+    @Test
+    public void readsAFormReplyForEveryResultButCancelled() throws Exception {
+        JSONObject form = new JSONObject().put("kind", "form");
+        JSONObject list = new JSONObject().put("kind", "case-list");
+        Intent reply = new Intent().putExtra("odk_intent_data", "kept");
+        assertNull(PreviewCalloutActivity.unavailableReason(form, Activity.RESULT_OK, reply));
+        assertNull(PreviewCalloutActivity.unavailableReason(form, Activity.RESULT_FIRST_USER, reply));
+        assertEquals("cancelled",
+                PreviewCalloutActivity.unavailableReason(form, Activity.RESULT_CANCELED, reply));
+        assertEquals("unreadable",
+                PreviewCalloutActivity.unavailableReason(form, Activity.RESULT_OK, null));
+        assertEquals("unreadable",
+                PreviewCalloutActivity.unavailableReason(form, Activity.RESULT_FIRST_USER, null));
+        assertNull(PreviewCalloutActivity.unavailableReason(list, Activity.RESULT_OK, reply));
+        assertEquals("cancelled",
+                PreviewCalloutActivity.unavailableReason(list, Activity.RESULT_FIRST_USER, reply));
+        assertEquals("cancelled",
+                PreviewCalloutActivity.unavailableReason(list, Activity.RESULT_OK, null));
     }
 
     @Test

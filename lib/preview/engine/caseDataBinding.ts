@@ -1819,6 +1819,11 @@ export async function loadCasesAction(
 		const doc = prepared.environment?.doc;
 		const module =
 			moduleUuid === undefined ? undefined : doc?.modules[moduleUuid];
+		/* A menu listing another menu's forms lists that menu's case types. */
+		const listedModule =
+			moduleUuid === undefined || doc === undefined
+				? undefined
+				: menuWithInheritedCaseSettings(doc, moduleUuid as Uuid);
 		let formulaResult:
 			| {
 					lookup: CaseListDeviceLookup;
@@ -1908,7 +1913,7 @@ export async function loadCasesAction(
 			// describe all of the candidate values.
 			const usesDeviceProperty =
 				lookup.resultProperty !== undefined &&
-				((module?.caseListConfig?.additionalCaseTypes?.length ?? 0) > 0 ||
+				((listedModule?.caseListConfig?.additionalCaseTypes?.length ?? 0) > 0 ||
 					(lookup.resultProperty !== "case_name" &&
 						prepared.read.caseTypeSchemas
 							?.get(caseType)
@@ -2222,7 +2227,8 @@ export async function loadSearchResultsSnapshotAction(
 				!previewPlatformRules(prepared.context.device.platform)
 					.formSearchRerun ||
 				!environment ||
-				environment.doc.modules[menu]?.caseType !== caseType ||
+				menuWithInheritedCaseSettings(environment.doc, menu)?.caseType !==
+					caseType ||
 				!moduleFormsReadSearch(environment.doc.modules[menu]) ||
 				/* A run from the start is the menu's default search exactly
 				 * where its query is one. */
@@ -2572,9 +2578,17 @@ export async function loadCaseCountAction(args: {
 	includeHeld?: boolean;
 }): Promise<LoadCaseCountResult> {
 	try {
-		const identity = await resolvePreviewIdentity();
-		if (!identity) return { kind: "unauthenticated" };
-		const store = await gatedCaseStore(args.appId, identity, "view");
+		/* The running list's empty-state probe is worker-facing, so the
+		 * Android Preview host's session reads it. The Case data manager's
+		 * count of every stored row, held ones included, is the builder's. */
+		const store =
+			args.includeHeld === true
+				? await (async () => {
+						const identity = await resolvePreviewIdentity();
+						return identity && gatedCaseStore(args.appId, identity, "view");
+					})()
+				: await resolveWorkerCaseStore(args.appId, "view");
+		if (!store) return { kind: "unauthenticated" };
 		const count = await store.count({
 			appId: args.appId,
 			caseType: args.caseType,
@@ -2804,6 +2818,7 @@ export async function claimSearchedCasesAction(args: {
 		if (!input.success) throw new SearchChoiceUnavailable();
 		const parsed = input.data;
 		const context = await resolveAuthorizedPreviewContext({
+			workerSession: true,
 			appId: parsed.appId,
 			personaUuid: parsed.personaUuid,
 			required: "view",
@@ -2885,8 +2900,8 @@ export async function claimSearchedCasesAction(args: {
 		const appId = parsed.appId;
 		const blueprintDigest = canonicalJsonDigest(toPersistableDoc(doc));
 		const sealOf = (seal: z.output<typeof claimSeal>, sourceModule: Uuid) => {
-			const maximum =
-				doc.modules[sourceModule]?.caseListConfig?.selection?.maximum;
+			const maximum = menuWithInheritedCaseSettings(doc, sourceModule)
+				?.caseListConfig?.selection?.maximum;
 			const audience = selectionAudience(
 				{
 					appId,
@@ -4691,4 +4706,5 @@ import {
 	PERSONA_UNAVAILABLE_MESSAGE,
 	resolveAuthorizedPreviewContext,
 	resolvePreviewIdentity,
+	resolveWorkerCaseStore,
 } from "./previewAuthorization";

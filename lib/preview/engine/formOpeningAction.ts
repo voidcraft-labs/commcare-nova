@@ -195,9 +195,8 @@ const requestSchema = z.strictObject({
 	choice: manualChoiceSchema.optional(),
 	carried: z.array(manualChoiceSchema).optional(),
 	androidEntryPoint: androidEntryPointOpeningSchema.optional(),
-	/** The form entries the device submitted since it last synced, oldest
-	 * first: it holds each one's committed patch. */
-	afterSubmission: z.array(z.string().min(1)).max(32).optional(),
+	/** The form entries the device submitted since it last synced, in the
+	 * order of their receipts: it holds each one's committed patch. */
 	receiptRange: deviceReceiptRangeSchema.optional(),
 });
 
@@ -341,14 +340,10 @@ async function readOpening(
 				))
 		)
 			return reopen;
-		if (args.receiptRange && args.afterSubmission?.length) return reopen;
 		const receiptRange = previous?.submittedReceiptRange ?? args.receiptRange;
-		const entryKeys = previous?.submittedEntryKeys ?? args.afterSubmission;
 		const journal = receiptRange
 			? { run: args.run, ...receiptRange }
-			: entryKeys?.length
-				? { run: args.run, entries: entryKeys }
-				: undefined;
+			: undefined;
 		if (
 			previous &&
 			(args.calculationSearches !== undefined ||
@@ -589,7 +584,6 @@ async function readOpening(
 					(!previous.boundedFlatClose ||
 						!args.restore ||
 						args.bound ||
-						args.afterSubmission?.length ||
 						args.receiptRange)) ||
 				(!previous && (args.restore || args.resumeInto))
 			)
@@ -642,7 +636,6 @@ async function readOpening(
 			const projection: FormOpeningProjection = previous ?? {
 				startedAt: new Date().toISOString(),
 				cases: openingCaseData({ ...cases, ...groupFixture }),
-				...(entryKeys?.length && { submittedEntryKeys: entryKeys }),
 				...(receiptRange && { submittedReceiptRange: receiptRange }),
 				...(submittedCaseIds.length > 0 && { submittedCaseIds }),
 				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
@@ -679,7 +672,6 @@ async function readOpening(
 				args.bound ||
 				args.parentChoices ||
 				args.carried ||
-				args.afterSubmission?.length ||
 				args.receiptRange ||
 				(args.restore ? args.choice : prior.complete || !args.choice)
 			)
@@ -798,7 +790,6 @@ async function readOpening(
 				!args.bound?.length &&
 				!args.carried?.length &&
 				Object.keys(args.parentChoices ?? {}).length === 0 &&
-				!args.afterSubmission?.length &&
 				!args.recordSelection &&
 				!receiptRange &&
 				!args.androidEntryPoint &&
@@ -819,7 +810,10 @@ async function readOpening(
 				const held = new Set(restore.rows.map((row) => row.case_id));
 				const parentSelections: Record<string, PreviewMenuCaseSelection> = {};
 				for (const [module, ids] of Object.entries(args.parentChoices ?? {})) {
-					const caseType = doc.modules[module as Uuid]?.caseType;
+					const caseType = menuWithInheritedCaseSettings(
+						doc,
+						module as Uuid,
+					)?.caseType;
 					if (!caseType || ids.some((id) => !held.has(id))) return unavailable;
 					parentSelections[module] = {
 						caseType,
@@ -940,7 +934,6 @@ async function readOpening(
 				}),
 				cases: openingCaseData({ ...cases, ...groupFixture }),
 				...(aliasLinks && { aliasLinks }),
-				...(entryKeys?.length && { submittedEntryKeys: entryKeys }),
 				...(receiptRange && { submittedReceiptRange: receiptRange }),
 				lookup: lookup.data,
 				...(endpointSearches && { endpointSearches }),

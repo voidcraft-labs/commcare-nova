@@ -33,6 +33,7 @@ import {
 	moduleLanding,
 } from "@/lib/domain";
 import { generatedWordingId } from "@/lib/domain/generatedWording";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import { readPreviewScreen } from "@/lib/preview/engine/dataRefusal";
 import {
 	type NavigationItemVisibility,
@@ -369,8 +370,10 @@ function ModuleListHome() {
 									const launch = formLaunch({
 										formType: form.type,
 										moduleHasCaseType:
-											menuSource.modules[entry.moduleUuid]?.caseType !==
-											undefined,
+											menuWithInheritedCaseSettings(
+												menuSource.doc,
+												entry.moduleUuid,
+											)?.caseType !== undefined,
 									});
 									if (
 										form.shadowOf ||

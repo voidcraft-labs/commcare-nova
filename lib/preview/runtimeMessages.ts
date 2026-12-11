@@ -747,7 +747,7 @@ const spanish: Record<RuntimeMessage, string> = {
 	dataRefusalAmbiguousSearchChoice:
 		"Un cálculo de opciones en «{input}» leyó varios valores para una opción. Puede usar un cálculo que lea una sola etiqueta, un solo valor guardado o un solo valor de orden por opción.",
 	dataRefusalStartingChoice:
-		"El campo de búsqueda «{input}» empieza con una opción que su lista no ofrece. CommCare deja de lado esa opción solo en una búsqueda de más de un campo, así que un teléfono no abrirá esta búsqueda. Puede darle a «{input}» un valor inicial que su lista ofrezca.",
+		"El campo de búsqueda «{input}» empieza con una opción que su lista no ofrece. CommCare no pudo terminar de actualizar las listas. Puede revisar las respuestas iniciales y los filtros que deciden qué opciones aparecen.",
 	dataRefusalWorkerPersona:
 		"{subject} información del trabajador que {worker} no tiene, así que un teléfono se detiene aquí. Si lee el lugar de {worker}, puede darle un lugar a {worker} en Usuarios y personas, en la configuración de la app.",
 	dataRefusalWorkerMe:

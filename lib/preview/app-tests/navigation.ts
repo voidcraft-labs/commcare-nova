@@ -896,7 +896,7 @@ export function isCaseListMenuItemList(
 	)
 		return false;
 	if (screen.openedFrom === "case-list-menu-item") return true;
-	const mod = context.doc.modules[screen.moduleUuid];
+	const mod = menuWithInheritedCaseSettings(context.doc, screen.moduleUuid);
 	return (
 		mod?.caseType !== undefined &&
 		moduleIsBareCaseList(context.doc, screen.moduleUuid) &&

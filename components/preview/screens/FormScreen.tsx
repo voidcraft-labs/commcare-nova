@@ -206,6 +206,7 @@ import {
 	previewCaseListReturn,
 	previewMenuCaseContext,
 	previewSelectionsBefore,
+	searchListParentCase,
 } from "@/lib/preview/menuProjection";
 import type { PreviewDraft } from "@/lib/preview/previewFormRecords";
 import { refusalCopy, runtimeMessage } from "@/lib/preview/runtimeMessages";
@@ -604,10 +605,13 @@ function SearchBeforeForm({
 	const appId = useAppId();
 	const navigate = useNavigate();
 	const caseTypes = useMaterializableCaseTypes();
-	const parentCase = parentCaseConstraint(
-		source.doc,
+	/* The parent case the menu's list sent with its Search in this form's
+	 * entry, as that list sends it. */
+	const parentCase = searchListParentCase(
+		source,
 		menu,
-		previewMenuCaseContext(source, menu, selections).parentCase,
+		selections,
+		screen.moduleUuid,
 	);
 	const heldAnswers = props.projection?.completedSearchAnswers?.[menu];
 	const keptFrame = props.projection?.calculationSearches?.find(
@@ -618,6 +622,7 @@ function SearchBeforeForm({
 		appId,
 		doc: source.doc,
 		moduleUuid: menu,
+		route: screen.moduleUuid,
 		searchState: search,
 		keptFrame,
 		parentCase,

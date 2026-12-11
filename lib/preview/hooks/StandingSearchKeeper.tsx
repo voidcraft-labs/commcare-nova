@@ -16,6 +16,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { toRscSerializableDoc } from "@/lib/doc/ownRecords";
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { previewPlatformRules } from "@/lib/preview/platform";
+import { useLocation } from "@/lib/routing/hooks";
 import { previewSearchesOnEntry } from "@/lib/routing/previewSearchHistory";
 import {
 	readCurrentPreviewSearchContexts,
@@ -27,6 +28,7 @@ import {
 	useEditMode,
 	usePreviewDevice,
 	usePreviewMenuCaseSelections,
+	usePreviewParentCaseRequest,
 	usePreviewPersonaUuid,
 	usePreviewSessionId,
 } from "@/lib/session/hooks";
@@ -37,12 +39,12 @@ import {
 } from "@/lib/session/previewSearchState";
 import { useBuilderSessionApi } from "@/lib/session/provider";
 import type { PreviewSearchState } from "@/lib/session/types";
-import { parentCaseConstraint } from "../caseSelectionNavigation";
 import {
 	type KeepStandingSearchResult,
 	keepStandingSearchAction,
 } from "../engine/caseDataBinding";
 import { viewerTimeZone } from "../engine/caseDataBindingClient";
+import type { ParentCaseSelection } from "../engine/caseDataBindingTypes";
 import {
 	SEARCH_RUN_AGAIN_FAILED,
 	STANDING_SEARCH_CHANGED,
@@ -52,13 +54,15 @@ import {
 	previewSessionValues,
 } from "../engine/identity";
 import { withNavigationWidth } from "../engine/previewDevice";
-import { previewMenuCaseContext } from "../menuProjection";
+import { searchListParentCase } from "../menuProjection";
 import { previewStandingSearch } from "../searchStanding";
 import {
+	previewSearchRoute,
 	type StandingSearchToRunAgain,
 	standingSearchesToRunAgain,
 } from "../standingSearchRunAgain";
-import { useDocumentDigest } from "./useDocumentDigest";
+import { searchResultsDocument } from "../workerModule";
+import { useSearchDocumentDigests } from "./useDocumentDigest";
 import { usePreviewMenuSource } from "./usePreviewMenuSource";
 import {
 	usePreviewStandingSearchesForEntry,
@@ -94,14 +98,23 @@ export function StandingSearchKeeper() {
 	 * app runs nothing until they preview it again. Only a completed search
 	 * keeps a response a form opens on. */
 	const previewing = useEditMode() === "preview";
-	const holdsResponse = Object.values(searches).some(
-		(search) =>
-			search?.kind === "completed" &&
-			(search.resultReceipt !== undefined ||
-				search.previousResultReceipt !== undefined),
+	const holding = Object.entries(searches).flatMap(([menu, search]) =>
+		search?.kind === "completed" &&
+		(search.resultReceipt !== undefined ||
+			search.previousResultReceipt !== undefined)
+			? [menu as Uuid]
+			: [],
 	);
-	const document = useDocumentDigest(
-		previewing && holdsResponse && runsAgain ? doc : undefined,
+	/* Each menu's Search runs on a document of its own for the entry the
+	 * worker is on (`workerModule.ts::searchResultsDocument`), which its
+	 * kept response names. */
+	const location = useLocation();
+	const parentRequest = usePreviewParentCaseRequest();
+	const route = previewSearchRoute(location, parentRequest);
+	const documents = useSearchDocumentDigests(
+		previewing && holding.length > 0 && runsAgain ? doc : undefined,
+		holding,
+		route,
 	);
 	/* The worker's values the search's device values read, as the recorder
 	 * reads them (`useSubmittedSearchDeviceValues`): nothing is planned until
@@ -113,10 +126,15 @@ export function StandingSearchKeeper() {
 	);
 	const plan = useMemo(
 		() =>
-			document === undefined || awaitsPreviewIdentity(workerSession)
+			documents === undefined || awaitsPreviewIdentity(workerSession)
 				? undefined
-				: standingSearchesToRunAgain(doc, searches, document, workerSession),
-		[doc, document, searches, workerSession],
+				: standingSearchesToRunAgain(
+						doc,
+						searches,
+						(menu) => documents[menu],
+						workerSession,
+					),
+		[doc, documents, searches, workerSession],
 	);
 	/* Each result is written onto the search as it stands when the result
 	 * arrives, read then rather than captured, so a run that settles after
@@ -143,46 +161,52 @@ export function StandingSearchKeeper() {
 	);
 	const changed = plan?.changed;
 	useEffect(() => {
-		if (document === undefined || !changed) return;
-		for (const run of changed)
+		if (documents === undefined || !changed) return;
+		for (const run of changed) {
+			const document = documents[run.moduleUuid];
+			if (document === undefined) continue;
 			apply(run.moduleUuid, (search) =>
 				searchRunAgainRefused(search, run, document, STANDING_SEARCH_CHANGED),
 			);
-	}, [apply, changed, document]);
+		}
+	}, [apply, changed, documents]);
 	if (
 		plan === undefined ||
-		document === undefined ||
+		documents === undefined ||
 		appId === undefined ||
 		accessPhase !== "authorized"
 	)
 		return null;
 	return (
 		<>
-			{plan.run.map((run) => (
-				<StandingSearchRunAgainJob
-					key={JSON.stringify([
-						run.moduleUuid,
-						run.submission,
-						run.response,
-						document,
-					])}
-					run={run}
-					doc={doc}
-					document={document}
-					appId={appId}
-					persona={persona}
-					parentCase={parentCaseConstraint(
-						doc,
-						run.moduleUuid as Uuid,
-						previewMenuCaseContext(
+			{plan.run.flatMap((run) => {
+				/* The plan holds only searches whose document is worked out. */
+				const document = documents[run.moduleUuid];
+				if (document === undefined) return [];
+				return [
+					<StandingSearchRunAgainJob
+						key={JSON.stringify([
+							run.moduleUuid,
+							run.submission,
+							run.response,
+							document,
+						])}
+						run={run}
+						doc={doc}
+						route={route}
+						document={document}
+						appId={appId}
+						persona={persona}
+						parentCase={searchListParentCase(
 							menuSource,
 							run.moduleUuid as Uuid,
 							selections,
-						).parentCase,
-					)}
-					onSettled={apply}
-				/>
-			))}
+							route,
+						)}
+						onSettled={apply}
+					/>,
+				];
+			})}
 		</>
 	);
 }
@@ -190,6 +214,7 @@ export function StandingSearchKeeper() {
 function StandingSearchRunAgainJob({
 	run,
 	doc,
+	route,
 	document,
 	appId,
 	persona,
@@ -198,10 +223,11 @@ function StandingSearchRunAgainJob({
 }: {
 	readonly run: StandingSearchToRunAgain;
 	readonly doc: BlueprintDoc;
+	readonly route: Uuid | undefined;
 	readonly document: string;
 	readonly appId: string;
 	readonly persona: string | undefined;
-	readonly parentCase: ReturnType<typeof parentCaseConstraint>;
+	readonly parentCase: ParentCaseSelection | undefined;
 	readonly onSettled: (
 		moduleUuid: string,
 		reduce: (
@@ -216,14 +242,17 @@ function StandingSearchRunAgainJob({
 	/* One job per search, response and document (its key): it runs once,
 	 * with the inputs it mounted with. */
 	const [request] = useState(() => {
-		const menu = doc.modules[run.moduleUuid];
+		/* The document the menu's Results list ran its Search on: a menu
+		 * listing another menu's forms reads that menu's case type there. */
+		const listed = searchResultsDocument(doc, run.moduleUuid as Uuid, route);
+		const menu = listed.menu;
 		return menu?.caseType === undefined
 			? undefined
 			: {
 					appId,
 					caseType: menu.caseType,
 					moduleUuid: run.moduleUuid,
-					blueprint: toRscSerializableDoc(doc),
+					blueprint: toRscSerializableDoc(listed.doc),
 					caseListConfig: menu.caseListConfig,
 					excludedOwnerIdsExpression: menu.caseSearchConfig?.excludedOwnerIds,
 					inputValues: { ...run.answers },

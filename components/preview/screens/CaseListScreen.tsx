@@ -156,6 +156,7 @@ import {
 	calculatedSortWordingId,
 	generatedWordingId,
 } from "@/lib/domain/generatedWording";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import {
 	searchResultDetailColumns,
 	showsSearchResultOnDetail,
@@ -196,7 +197,6 @@ import { ordinaryCaseResultCell } from "@/lib/preview/caseMap";
 import {
 	caseSelectionRouteCaseAction,
 	caseSelectionRowAction,
-	previewCaseSelectionPath,
 	parentCaseConstraint as selectedParentConstraint,
 } from "@/lib/preview/caseSelectionNavigation";
 import {
@@ -355,6 +355,8 @@ import {
 import {
 	menuWithWorkerSelection,
 	projectWorkerColumn,
+	searchResultsDocument,
+	searchSelectionSource,
 	type WorkerListPurpose,
 	workerListDocument,
 	workerListExcludedOwners,
@@ -680,12 +682,11 @@ export function CaseListScreen({
 		language.profileUuid,
 	);
 	const routeModuleUuid = requestingModuleUuid ?? moduleUuid;
-	const selectionSourceUuid =
-		requestingModuleUuid === undefined
-			? undefined
-			: previewCaseSelectionPath(menuSource.doc, requestingModuleUuid).find(
-					({ detail }) => detail === moduleUuid,
-				)?.source;
+	const selectionSourceUuid = searchSelectionSource(
+		menuSource.doc,
+		moduleUuid,
+		requestingModuleUuid,
+	);
 	const advancedSelection =
 		routeModuleUuid !== undefined &&
 		menuEntriesAreAdvanced(menuSource.doc, routeModuleUuid);
@@ -780,16 +781,18 @@ export function CaseListScreen({
 	const caseType = caseTypes.find((ct) => ct.name === mod?.caseType);
 	const config = mod?.caseListConfig;
 	const ownWording = caseListOwnWording(platformRules, config);
+	/* The document this list sends for its Search, which every reader of
+	 * the response it keeps names the same way
+	 * (`workerModule.ts::searchResultsDocument`). */
 	const listDoc = useMemo(
 		() =>
-			workerListDocument(
+			searchResultsDocument(
 				menuSource.doc,
 				moduleUuid,
+				requestingModuleUuid,
 				listPurpose,
-				true,
-				selectionSourceUuid,
-			),
-		[menuSource.doc, moduleUuid, listPurpose, selectionSourceUuid],
+			).doc,
+		[menuSource.doc, moduleUuid, listPurpose, requestingModuleUuid],
 	);
 	const resultDetailMenu = listDoc.modules[moduleUuid];
 	const canonicalConfig = resultDetailMenu?.caseListConfig;
@@ -1769,6 +1772,8 @@ export function CaseListScreen({
 		appId,
 		doc: menuSource.doc,
 		moduleUuid,
+		...(requestingModuleUuid !== undefined && { route: requestingModuleUuid }),
+		...(listPurpose !== undefined && { purpose: listPurpose }),
 		searchState,
 		parentCase: parentCaseConstraint,
 		caseTypes: menuSource.caseTypes,
@@ -3802,7 +3807,10 @@ export function CaseListScreen({
 										taskContinuation.caseDatabase,
 										selected.cases[0].caseId,
 										reachableCaseTypes(
-											menuSource.modules[target.moduleUuid].caseType,
+											menuWithInheritedCaseSettings(
+												menuSource.doc,
+												target.moduleUuid,
+											)?.caseType,
 											menuSource.caseTypes,
 										),
 									)

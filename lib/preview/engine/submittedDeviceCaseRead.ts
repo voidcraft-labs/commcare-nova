@@ -30,31 +30,17 @@ export async function readDeviceJournalPatches(
 		persona: identity.personaUuid ?? null,
 		device,
 		run: parsed.data.run,
-		journalGeneration:
-			"generation" in parsed.data ? parsed.data.generation : undefined,
+		journalGeneration: parsed.data.generation,
 	});
-	if ("last" in parsed.data) {
-		const { first, last } = parsed.data;
-		const patches = await store.readSubmittedCaseDatabaseJournal({
-			appId,
-			first,
-			last,
-			openingCarryScope: carryScope,
-			forLocalProjection,
-		});
-		return patches.length > 0 ? patches : undefined;
-	}
-	const patches: DeviceCaseDatabase[] = [];
-	for (const entryKey of parsed.data.entries) {
-		const patch = await store.readSubmittedCaseDatabasePatch({
-			appId,
-			entryKey,
-			openingCarryScope: carryScope,
-		});
-		if (!patch) return undefined;
-		patches.push(patch);
-	}
-	return patches;
+	const { first, last } = parsed.data;
+	const patches = await store.readSubmittedCaseDatabaseJournal({
+		appId,
+		first,
+		last,
+		openingCarryScope: carryScope,
+		forLocalProjection,
+	});
+	return patches.length > 0 ? patches : undefined;
 }
 
 export async function submittedDeviceCaseRead(

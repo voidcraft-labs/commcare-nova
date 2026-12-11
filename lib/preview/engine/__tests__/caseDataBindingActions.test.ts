@@ -27,6 +27,7 @@ import {
 	type LookupColumnId,
 	type LookupTableId,
 	type Module,
+	NEW_APP_SETTINGS,
 	plainColumn,
 	simpleSearchInputDef,
 	USERCASE_CASE_TYPE,
@@ -3907,6 +3908,111 @@ describe("claimSearchedCasesAction", () => {
 		).toEqual({
 			kind: "refused",
 			message: "Couldn't open this case. Try again in a moment.",
+		});
+	});
+
+	/** A menu that lists the Clients menu's forms with a Search of its own.
+	 *  The commit gate keeps its case type and selection on Clients. */
+	async function asRouteWorker(store: CaseStore) {
+		const { getSession } = await import("@/lib/auth-utils");
+		const { withProjectContext } = await import("@/lib/case-store");
+		vi.mocked(getSession).mockResolvedValueOnce({
+			user: { id: OWNER_A },
+			session: { id: "preview-session" },
+		} as unknown as Awaited<ReturnType<typeof getSession>>);
+		const doc = buildDoc({
+			appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
+			caseTypes: [{ name: "client", properties: [] }],
+			modules: [
+				{
+					uuid: testUuid("route-claim-source"),
+					name: "Clients",
+					caseType: "client",
+					caseListConfig: {
+						...caseListConfig([{ field: "case_name", header: "Name" }]),
+						selection: { kind: "multiple", maximum: 3 },
+					},
+					forms: [
+						{
+							name: "Visit",
+							type: "followup",
+							fields: [
+								f({ kind: "text", id: "visit_note", label: "Visit note" }),
+							],
+						},
+					],
+				},
+				{
+					uuid: testUuid("route-claim-menu"),
+					name: "Listed visits",
+					caseSearchConfig: {},
+					caseListConfig: caseListConfig([
+						{ field: "case_name", header: "Name" },
+					]),
+				},
+			],
+		});
+		doc.modules[testUuid("route-claim-menu")].formsFromMenu = {
+			menuUuid: testUuid("route-claim-source"),
+		};
+		assertAdmittedPreviewDoc(doc);
+		loadAppMock.mockResolvedValueOnce({ blueprint: doc });
+		vi.mocked(withProjectContext).mockResolvedValueOnce(store);
+	}
+
+	it("claims from a menu that lists another menu's forms, on that menu's case type and selection", async () => {
+		const claimCases = vi
+			.fn<CaseStore["claimCases"]>()
+			.mockResolvedValueOnce({ created: ["c-1", "c-2"], alreadyClaimed: [] });
+		await asRouteWorker(actionStore({ claimCases }));
+		const { claimSearchedCasesAction } = await import("../caseDataBinding");
+		expect(
+			await claimSearchedCasesAction({
+				appId: APP_ID,
+				caseIds: ["c-1", "c-2"],
+				sources: [
+					{
+						moduleUuid: testUuid("route-claim-menu"),
+						caseIds: ["c-1", "c-2"],
+						answers: [],
+					},
+				],
+				prior: [],
+			}),
+		).toEqual({
+			kind: "claimed",
+			created: ["c-1", "c-2"],
+			alreadyClaimed: [],
+		});
+		expect(
+			claimCases.mock.calls[0]?.[0].fromSearches?.[0]?.query,
+		).toMatchObject({ appId: APP_ID, caseType: "client" });
+	});
+
+	it("seals a several-case Search selection from such a menu with the selection it lists", async () => {
+		const claimCases = vi
+			.fn<CaseStore["claimCases"]>()
+			.mockResolvedValueOnce({ created: ["c-1"], alreadyClaimed: [] });
+		await asRouteWorker(actionStore({ claimCases }));
+		const { claimSearchedCasesAction } = await import("../caseDataBinding");
+		expect(
+			await claimSearchedCasesAction({
+				appId: APP_ID,
+				caseIds: [],
+				sources: [],
+				prior: [],
+				selection: {
+					id: testUuid("route-claim-selection"),
+					revision: testUuid("route-claim-revision"),
+					previewRun: testUuid("route-claim-run"),
+					source: { moduleUuid: testUuid("route-claim-menu"), answers: [] },
+				},
+			}),
+		).toEqual({ kind: "claimed-selection", created: 1 });
+		expect(claimCases.mock.calls[0]?.[0].sealedSearches?.[0]).toMatchObject({
+			maximum: 3,
+			audience: { module: testUuid("route-claim-menu") },
+			query: { caseType: "client" },
 		});
 	});
 });

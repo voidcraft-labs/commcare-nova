@@ -433,13 +433,17 @@ export function inlineSearchFor(
 	ctx: FormLinkProjectionContext,
 	moduleUuid: Uuid,
 ): InlineSearchEmission | undefined {
-	const mod = doc.modules[moduleUuid];
+	/* A menu listing another menu's forms runs its own Search over the case
+	 * type it lists, which only the menu it lists stores. */
+	const mod = menuWithInheritedCaseSettings(doc, moduleUuid);
 	if (mod === undefined || !moduleUsesInlineSearch(mod)) return undefined;
 	const held = ctx.inlineSearches.get(moduleUuid);
 	if (held !== undefined) return held;
 	const parentUuid = parentSelectModuleUuid(doc, moduleUuid);
 	const ancestorCaseType =
-		parentUuid === undefined ? undefined : doc.modules[parentUuid]?.caseType;
+		parentUuid === undefined
+			? undefined
+			: menuWithInheritedCaseSettings(doc, parentUuid)?.caseType;
 	const search = projectSearchOf(mod);
 	const built = buildInlineSearch({
 		projectSearchId: search && ctx.projectSearchId?.(search.searchUuid),
@@ -453,6 +457,19 @@ export function inlineSearchFor(
 	});
 	ctx.inlineSearches.set(moduleUuid, built);
 	return built;
+}
+
+/** `inlineSearchFor`'s query metadata alone, for a projection that reads
+ *  only the entry's datums. */
+function inlineSearchMetadataFor(
+	doc: BlueprintDoc,
+	ctx: FormLinkProjectionContext,
+	moduleUuid: Uuid,
+) {
+	const mod = menuWithInheritedCaseSettings(doc, moduleUuid);
+	return mod !== undefined && moduleUsesInlineSearch(mod)
+		? inlineSearchQueryMetadata(mod, moduleIndexOf(ctx, moduleUuid))
+		: undefined;
 }
 
 /**
@@ -473,12 +490,7 @@ function withInlineSearchQueries(
 			!sessionDatumRequiresSelection(datum) || sourceUuid === undefined
 				? undefined
 				: ctx.entryMetadataOnly
-					? moduleUsesInlineSearch(doc.modules[sourceUuid])
-						? inlineSearchQueryMetadata(
-								doc.modules[sourceUuid],
-								moduleIndexOf(ctx, sourceUuid),
-							)
-						: undefined
+					? inlineSearchMetadataFor(doc, ctx, sourceUuid)
 					: inlineSearchFor(doc, ctx, sourceUuid)?.query;
 		if (query !== undefined) {
 			const queryDatum: SessionDatum = {

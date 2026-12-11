@@ -9,6 +9,7 @@ import {
 	type Uuid,
 	uuidSchema,
 } from "@/lib/domain";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import type { PreviewMenuCaseSelection } from "@/lib/session/types";
 import { previewMenuCaseContext } from "../menuProjection";
 import { previewPlatformRules } from "../platform";
@@ -61,7 +62,9 @@ async function selectionMembership(
 	source: ClaimPriorSelection,
 	prior: boolean,
 ): Promise<SearchClaimMembership> {
-	const mod = world.doc.modules[source.moduleUuid];
+	/* A menu listing another menu's forms keeps its own Search and takes its
+	 * case type and selection from that menu. */
+	const mod = menuWithInheritedCaseSettings(world.doc, source.moduleUuid);
 	if (!mod?.caseType || source.caseIds.length > caseSelectionMaximum(mod))
 		throw new SearchChoiceUnavailable();
 	const searching = source.answers !== undefined;
@@ -125,7 +128,7 @@ export async function searchClaimMemberships(
 	const supplied: Record<string, PreviewMenuCaseSelection> =
 		Object.create(null);
 	for (const source of prior) {
-		const module = world.doc.modules[source.moduleUuid];
+		const module = menuWithInheritedCaseSettings(world.doc, source.moduleUuid);
 		if (module?.caseType)
 			supplied[source.moduleUuid] = {
 				caseType: module.caseType,

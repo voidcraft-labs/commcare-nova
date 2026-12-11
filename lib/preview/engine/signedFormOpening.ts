@@ -220,14 +220,13 @@ function signature(
 	secret: string,
 	audience: FormOpeningAudience,
 	content: string,
-	version: SignedFormOpening["version"],
 ) {
 	if (!secret)
 		throw new Error(
 			"Signing a form opening requires the configured service secret.",
 		);
 	return createHmac("sha256", secret)
-		.update(`nova:worker-form-opening:v${version}\u0000`)
+		.update(`nova:worker-form-opening:v${openingVersion}\u0000`)
 		.update(canonicalJsonText(audience))
 		.update("\u0000")
 		.update(canonicalTextDigest(content))
@@ -290,9 +289,7 @@ export async function signFormOpening(
 	return {
 		version: openingVersion,
 		content,
-		signature: signature(secret, audience, content, openingVersion).toString(
-			"hex",
-		),
+		signature: signature(secret, audience, content).toString("hex"),
 	};
 }
 
@@ -302,13 +299,13 @@ function authenticatedManifest(
 	value: SignedFormOpening,
 ): Manifest {
 	if (
-		(value.version !== 1 && value.version !== openingVersion) ||
+		value.version !== openingVersion ||
 		typeof value.content !== "string" ||
 		typeof value.signature !== "string" ||
 		!/^[0-9a-f]{64}$/.test(value.signature) ||
 		!timingSafeEqual(
 			Buffer.from(value.signature, "hex"),
-			signature(secret, audience, value.content, value.version),
+			signature(secret, audience, value.content),
 		)
 	)
 		throw new CaptureSubmissionRejectedError(reopen);

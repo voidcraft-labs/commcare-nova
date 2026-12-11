@@ -301,7 +301,7 @@ export function useEntryPointPreviewSetup(uuid: Uuid) {
 						);
 						const parentModuleUuid = module?.parentCaseModuleUuid;
 						const parentCaseType = parentModuleUuid
-							? doc.modules[parentModuleUuid]?.caseType
+							? menuWithInheritedCaseSettings(doc, parentModuleUuid)?.caseType
 							: undefined;
 						return {
 							...requirement,

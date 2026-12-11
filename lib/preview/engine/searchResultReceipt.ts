@@ -215,12 +215,17 @@ type EncodedCalculation = SearchResultDetailCalculation["values"][number] & {
 type DetailReceiptPart = { readonly caseId: string; readonly digest: string };
 type EncodedDetailFrame = Omit<SearchResultDetailFrame, "calculations"> & {
 	readonly resultParts?: readonly DetailReceiptPart[];
-	// Recognize receipts produced by a session that was already open.
-	readonly calculations?: readonly {
-		readonly caseId: string;
-		readonly values: readonly EncodedCalculation[];
-	}[];
 };
+/** Every key `keepSearchResultDetail` writes. A frame kept in any other
+ * shape is no evidence for these Details, so the worker runs Search again. */
+const ENCODED_DETAIL_FRAME_KEYS: ReadonlySet<string> = new Set([
+	"visibleCaseIds",
+	"answers",
+	"inputValues",
+	"resultInstanceReceipt",
+	"resultDocument",
+	"resultParts",
+] satisfies (keyof EncodedDetailFrame)[]);
 
 /** Keep the offered roster and submitted answers once. Each case has its own
  * calculation part, so opening Details reads at most that case's values. */
@@ -365,6 +370,9 @@ export async function readKeptSearchResultDetailFrame(
 			);
 			if (
 				!Array.isArray(frame?.visibleCaseIds) ||
+				Object.keys(frame).some(
+					(name) => !ENCODED_DETAIL_FRAME_KEYS.has(name),
+				) ||
 				!frame.visibleCaseIds.includes(caseId)
 			)
 				return;
@@ -374,7 +382,7 @@ export async function readKeptSearchResultDetailFrame(
 						{ ...audience, contentDigest: part.digest },
 						tx,
 					)
-				: frame.calculations?.find((row) => row.caseId === caseId)?.values;
+				: undefined;
 			if (part && values === undefined) return;
 			return {
 				visibleCaseIds: frame.visibleCaseIds,

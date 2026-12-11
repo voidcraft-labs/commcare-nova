@@ -2,8 +2,8 @@ import "server-only";
 
 import { CaptureSubmissionRejectedError } from "@/lib/case-store/errors";
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
-import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import { afterEmptySearchRegistrationFormOf } from "@/lib/domain/menuForms";
+import { searchResultsDocument } from "../workerModule";
 import { formSearchFrameReferencesSchema } from "./formOpeningSnapshot";
 import { resolveAuthorizedPreviewContext } from "./previewAuthorization";
 import type { PreviewDevice } from "./previewDevice";
@@ -92,7 +92,10 @@ export async function readSubmissionSearchFrames(args: {
 		[...requested.keys()].some((menu) => !needed.has(menu))
 	)
 		throw invalid();
+	// Reached only by a worker's form opening and submission, so the Android
+	// Preview host's app-bound session reads it as those do.
 	const context = await resolveAuthorizedPreviewContext({
+		workerSession: true,
 		appId: args.appId,
 		personaUuid: args.personaUuid,
 		device: args.device,
@@ -100,7 +103,6 @@ export async function readSubmissionSearchFrames(args: {
 	});
 	if (context.kind !== "ready")
 		throw new CaptureSubmissionRejectedError(SEARCH_FRAME_UNAVAILABLE);
-	const ranOn = searchDocumentDigest(args.doc);
 	const result: CompletedFormSearch[] = [];
 	for (const [menu, read] of needed) {
 		const request = requested.get(menu);
@@ -111,7 +113,12 @@ export async function readSubmissionSearchFrames(args: {
 			if (offeredOnEmpty) throw invalid(menu);
 			continue;
 		}
-		const caseType = menuWithInheritedCaseSettings(args.doc, menu)?.caseType;
+		/* The document the menu's Results list ran its Search on in this
+		 * form's entry, and its case type there: a menu listing another
+		 * menu's forms, or the parent list of such a menu's entry, runs it on
+		 * its own (`workerModule.ts::searchResultsDocument`). */
+		const listed = searchResultsDocument(args.doc, menu, formMenu);
+		const caseType = listed.menu?.caseType;
 		if (!caseType) throw invalid(menu);
 		const snapshot = await readKeptSearchResult(
 			{
@@ -119,7 +126,7 @@ export async function readSubmissionSearchFrames(args: {
 				moduleUuid: menu,
 				caseType,
 				submission: request.submission,
-				document: ranOn,
+				document: searchDocumentDigest(listed.doc),
 			},
 			context,
 			request.resultReceipt,
