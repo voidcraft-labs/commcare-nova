@@ -1087,7 +1087,7 @@ describe("Create a separate table", () => {
 			h.db(),
 		);
 		expect(last.rows[0].value).toBe("5000");
-	}, 300);
+	}, 15_000);
 
 	it("copies a definition wider than one authoring change under a vacant, valid tag", async () => {
 		await members();

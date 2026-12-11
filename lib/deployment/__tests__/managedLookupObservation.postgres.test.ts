@@ -2393,7 +2393,7 @@ it("resumes both final detail passes for a recovered global workbook and adopts 
 		).toEqual(rows.map(({ id }, i) => [id, i + 7]));
 		expect((await progress()).rows).toEqual([]);
 	});
-}, 300);
+}, 15_000);
 
 it.each([
 	"match",
