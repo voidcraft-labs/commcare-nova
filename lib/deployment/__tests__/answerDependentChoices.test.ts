@@ -341,7 +341,10 @@ describe("a filter over the combinations of earlier answers", () => {
 		expect(messages[0]).toContain(
 			"more combinations of earlier answers than Nova checks",
 		);
-	});
+		// Four passes each spend the whole limit before falling back, which is
+		// seconds of work by design: the default five-second limit is too
+		// tight on a shared runner.
+	}, 30_000);
 
 	it("names a duplicate through clauses that read separate answers", async () => {
 		// The three or-clauses each read one answer: 3 x 31 evaluations a
