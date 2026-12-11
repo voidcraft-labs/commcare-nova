@@ -43,6 +43,7 @@ import {
 	caseImageMapAssets,
 	caseListColumnTextShows,
 	dormantRegistrationMedia,
+	type Module,
 } from "./modules";
 import {
 	MEDIA_ROLE_KIND,
@@ -306,30 +307,9 @@ export function* walkAssetRefs(doc: BlueprintDoc): Generator<AssetRef> {
 				{ kind: "case_list_registration_audio_label", ...menu },
 			);
 		}
-		for (const [code, files] of Object.entries(
-			dormantRegistrationMedia(mod, doc.forms)?.filesByCode ?? {},
-		)) {
-			if (files.icon)
-				yield {
-					assetId: files.icon,
-					slotKind: "image",
-					location: {
-						kind: "case_list_registration_icon",
-						...menu,
-						language: code,
-					},
-				};
-			if (files.audioLabel)
-				yield {
-					assetId: files.audioLabel,
-					slotKind: "audio",
-					location: {
-						kind: "case_list_registration_audio_label",
-						...menu,
-						language: code,
-					},
-				};
-		}
+		const dormant = dormantRegistrationMedia(mod, doc.forms);
+		if (dormant !== undefined)
+			yield* dormantRegistrationFileRefs(dormant.filesByCode, menu);
 		const lookupIcon = mod.caseListConfig?.deviceLookup?.icon;
 		if (lookupIcon !== undefined) {
 			yield {
@@ -573,6 +553,35 @@ export function bulkUploadAssetIds(doc: BlueprintDoc): Set<IconRef> {
 	return carried;
 }
 
+/** The files a menu's saved Register block names, one reference per file. */
+function* dormantRegistrationFileRefs(
+	filesByCode: NonNullable<Module["dormantRegistrationMedia"]>["filesByCode"],
+	menu: { readonly moduleUuid: Uuid; readonly moduleName: string },
+): Generator<AssetRef> {
+	for (const [code, files] of Object.entries(filesByCode)) {
+		if (files.icon)
+			yield {
+				assetId: files.icon,
+				slotKind: "image",
+				location: {
+					kind: "case_list_registration_icon",
+					...menu,
+					language: code,
+				},
+			};
+		if (files.audioLabel)
+			yield {
+				assetId: files.audioLabel,
+				slotKind: "audio",
+				location: {
+					kind: "case_list_registration_audio_label",
+					...menu,
+					language: code,
+				},
+			};
+	}
+}
+
 /**
  * Collect the de-duplicated set of every media `MediaAssetId` referenced
  * anywhere in the blueprint — a thin wrapper over `walkAssetRefs` for
@@ -591,25 +600,21 @@ export function collectAssetRefs(doc: BlueprintDoc): Set<IconRef> {
 }
 
 /**
- * Every asset id PRESENT in the doc — the superset {@link collectAssetRefs} would
- * yield if nothing were render-gated. It adds the one gated slot the gated walk
- * omits: image-map rows on fully off-screen, unsorted saved columns. Those don't
- * render today (so the validator/manifest rightly ignore them), but they
- * PERSIST in the doc and {@link remapAssetRefs} rewrites them un-gated — so a
- * move must copy + repoint them too, or making the carrier active later would
- * surface a dangling cross-Project ref. This is the move's (and the reverse-
- * index's) collection basis; the gated `collectAssetRefs` stays the emit/
+ * Every asset id PRESENT in the doc: the ids of {@link walkAuthoredAssetRefs},
+ * a superset of {@link collectAssetRefs}. Carriers that do not render today
+ * (image-map rows on fully off-screen, unsorted saved columns; a menu's saved
+ * Register files while `modules.ts::dormantRegistrationMedia` keeps them
+ * from being emitted) are left out
+ * of emission, so the validator and manifest rightly ignore them, but they
+ * PERSIST in the doc and {@link remapAssetRefs} rewrites them ungated. A move
+ * must copy and repoint them too, or making the carrier active later would
+ * surface a dangling cross-Project ref. This is the move's (and the reverse
+ * index's) collection basis; the gated `collectAssetRefs` stays the emit and
  * validate basis.
  */
 export function collectAuthoredAssetRefs(doc: BlueprintDoc): Set<IconRef> {
-	const ids = collectAssetRefs(doc);
-	for (const mod of Object.values(doc.modules)) {
-		for (const column of mod.caseListConfig?.columns ?? []) {
-			if (column.kind !== "image-map") continue;
-			for (const row of column.mapping)
-				for (const assetId of caseImageMapAssets(row)) ids.add(assetId);
-		}
-	}
+	const ids = new Set<IconRef>();
+	for (const ref of walkAuthoredAssetRefs(doc)) ids.add(ref.assetId);
 	return ids;
 }
 
@@ -641,6 +646,19 @@ export function* walkAuthoredAssetRefs(doc: BlueprintDoc): Generator<AssetRef> {
 		const mod = doc.modules[moduleUuid];
 		if (!mod) continue;
 		const moduleName = mod.name;
+		// The menu's saved Register files stay in the document while something
+		// keeps them from being emitted (the menu mounts a Register action of
+		// its own, holds a registration form, or no longer holds the block's
+		// form); the emitted walk yields them only while they are emitted.
+		const stored = mod.dormantRegistrationMedia;
+		if (
+			stored !== undefined &&
+			dormantRegistrationMedia(mod, doc.forms) === undefined
+		)
+			yield* dormantRegistrationFileRefs(stored.filesByCode, {
+				moduleUuid,
+				moduleName,
+			});
 		for (const column of mod.caseListConfig?.columns ?? []) {
 			if (column.kind !== "image-map" || caseListColumnTextShows(column)) {
 				continue;
