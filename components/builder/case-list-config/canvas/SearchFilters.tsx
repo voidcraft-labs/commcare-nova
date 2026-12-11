@@ -36,6 +36,7 @@ import {
 	CANONICAL_STANDARD_CASE_PROPERTY_LABELS,
 	isDeviceOnlyCaseProperty,
 } from "@/lib/domain/standardCaseProperties";
+import { showToast } from "@/lib/ui/toastStore";
 import { newUuid } from "../uuid";
 import { SearchResultOrder } from "./SearchResultOrder";
 
@@ -281,20 +282,31 @@ export function SearchFilters({
 				<SearchResultOrder
 					order={search?.requestOrder ?? []}
 					properties={orderProperties}
-					onChange={(order) =>
+					onChange={(order) => {
+						// The menu's request order holds no index fallback. A term the
+						// order cannot hold is said, never thrown from the handler.
+						const parsed = order.length
+							? searchRequestOrderSchema.safeParse(order)
+							: undefined;
+						if (parsed !== undefined && !parsed.success) {
+							showToast(
+								"error",
+								"This order wasn't saved",
+								parsed.error.issues[0]?.message,
+							);
+							return;
+						}
 						commitMany([
 							{
 								kind: "updateModule",
 								uuid: moduleUuid,
 								patch: {},
 								caseSearchConfigPatch: {
-									requestOrder: order.length
-										? searchRequestOrderSchema.parse(order)
-										: null,
+									requestOrder: parsed?.data ?? null,
 								},
 							},
-						])
-					}
+						]);
+					}}
 				/>
 			</fieldset>
 			{filters.map((row, index) => (
