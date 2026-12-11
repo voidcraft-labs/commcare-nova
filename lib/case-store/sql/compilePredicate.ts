@@ -131,6 +131,7 @@ import type {
 	Term,
 } from "@/lib/domain/expression/types";
 import { isConditionArm, isRelationPath } from "@/lib/domain/expression/types";
+import { drawsPerCaseRowCheck } from "@/lib/domain/expression/vocabulary/caseRowDraws";
 import { walkExpression, walkPropertyRefs } from "@/lib/domain/expression/walk";
 import { SYSTEM_DATETIME_CASE_PROPERTIES } from "@/lib/domain/standardCaseProperties";
 import { CaseSearchUnavailableError } from "../searchRequest";
@@ -1796,17 +1797,35 @@ function readsAsDeviceText(
 }
 
 /**
- * `in` compiles as an OR of scalar equalities, the left side compiled and
- * evaluated once for all of them. A relation-valued left side has already
- * become `exists(via, where: in(prop(self), ...))`, so every equality here
- * evaluates against one related row at a time.
+ * `combine` over `arms`, each of which reads `left`, as the wire prints it:
+ * once in each arm (`fromExpression.ts`, the `in` and `between` arms). Where
+ * `left` draws (`caseRowDraws.ts`: `random()`, `uuid()`), a device draws again
+ * in each arm, so each arm compiles a draw of its own; otherwise `left` is
+ * compiled and evaluated once for all of them (`compileSharingOperands`).
+ */
+function compileArmsReadingLeft(
+	left: DomainExpression,
+	arms: readonly ((ctx: PredicateCompileContext) => Expression<SqlBool>)[],
+	combine: (arms: Expression<SqlBool>[]) => Expression<SqlBool>,
+	ctx: PredicateCompileContext,
+): Expression<SqlBool> {
+	return drawsPerCaseRowCheck(left)
+		? combine(arms.map((arm) => arm(ctx)))
+		: compileSharingOperands([left], arms, combine, ctx);
+}
+
+/**
+ * `in` compiles as an OR of scalar equalities, the left side read as the
+ * wire prints it (`compileArmsReadingLeft`). A relation-valued left side has
+ * already become `exists(via, where: in(prop(self), ...))`, so every equality
+ * here evaluates against one related row at a time.
  */
 function compileIn(
 	pred: Extract<DomainExpression, { kind: "in" }>,
 	ctx: PredicateCompileContext,
 ): Expression<SqlBool> {
-	return compileSharingOperands(
-		[pred.left],
+	return compileArmsReadingLeft(
+		pred.left,
 		pred.values.map(
 			(value) => (armCtx: PredicateCompileContext) =>
 				compileEquality(pred.left, { kind: "term", term: value }, armCtx),
@@ -1833,8 +1852,8 @@ function compileBetween(
 		// Relation normalization deliberately splits related two-bound ranges into
 		// two independently quantified comparisons before this scalar helper runs.
 		const { lower, upper } = pred;
-		return compileSharingOperands(
-			[pred.left],
+		return compileArmsReadingLeft(
+			pred.left,
 			[
 				(armCtx) => compileOrderedComparison(pred.left, lowerOp, lower, armCtx),
 				(armCtx) => compileOrderedComparison(pred.left, upperOp, upper, armCtx),

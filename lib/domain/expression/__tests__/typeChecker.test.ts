@@ -4907,4 +4907,30 @@ describe("a call in a case list filter the device evaluates", () => {
 	])("holds the call as each case's test under %s", (_operator, expression) => {
 		expect(codes(filterErrors(expression))).toEqual([]);
 	});
+
+	// A draw is held there as CommCare runs it: the wire prints the left side
+	// in each arm and the device draws again in each, as the case store does
+	// (`compilePredicate.ts::compileArmsReadingLeft`).
+	it.each([
+		[
+			"between",
+			between(
+				{ kind: "call", fn: "random", args: [] },
+				{ lower: term(literal(0.4)), upper: term(literal(0.6)) },
+			),
+		],
+		[
+			"in",
+			isIn(
+				{ kind: "call", fn: "uuid", args: [term(literal(1))] },
+				literal("A"),
+				literal("B"),
+			),
+		],
+	] satisfies [string, Expression][])(
+		"holds a draw as the left side of %s",
+		(_operator, expression) => {
+			expect(codes(filterErrors(expression))).toEqual([]);
+		},
+	);
 });
