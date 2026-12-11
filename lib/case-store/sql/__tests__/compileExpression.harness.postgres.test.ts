@@ -366,10 +366,12 @@ describe("compileExpression — round-trip — form bindings", () => {
 				${fallback} AS fallback, pg_typeof(${fallback})::text AS fallback_type,
 				${blankText} AS blank_text
 			`.execute(db);
+			// `double()` is a device's binary64 number in a `casedb` reading
+			// (`compileArith`'s contract), so the switch over it is one too.
 			expect(rows).toEqual([
 				{
 					selected: null,
-					type: "numeric",
+					type: "double precision",
 					fallback: "15",
 					fallback_type: "numeric",
 					blank_text: "",

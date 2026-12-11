@@ -932,8 +932,13 @@ function compileCaseNodeTestValue(
 		return sql`to_jsonb((${compileExpression(expr, ctx)})::boolean)`;
 	if (scalar === "date" && dateNumber)
 		return sql`jsonb_build_array(${compileNumberDate(expr, ctx, dateNumber)})`;
+	// A number read as a device number. A bound answer reaches the cast as
+	// text, gated by the branch that reads it (`numericBranchOperand`): a
+	// parameter the cast typed `float8` would fail to bind a blank answer even
+	// where no branch reads it, and a constant cast in an untaken branch would
+	// fail as Postgres plans the read.
 	if (scalar === "number")
-		return sql`jsonb_build_array((${compileExpression(expr, ctx)})::float8::text)`;
+		return sql`jsonb_build_array((${numericBranchOperand(compileExpression(expr, ctx), ctx)})::float8::text)`;
 	return sql`to_jsonb((${compileDeviceTextExpression(expr, ctx)})::text)`;
 }
 

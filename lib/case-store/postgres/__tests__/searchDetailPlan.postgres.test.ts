@@ -8,6 +8,11 @@
 // delivered IDs again for each row it keeps or drops, so a Details tab over a
 // Search that delivered thousands of cases costs delivered cases times rows
 // walked. The plan of the statement the store really runs is measured.
+//
+// The Search delivered cases another worker owns, as a Search usually does,
+// so the worker's own restore is empty and the measurement is the delivered
+// walk's alone. The restore closure over the worker's own cases
+// (`compileRestoreScope.ts`) is another statement part with its own cost.
 
 import {
 	type CompiledQuery,
@@ -35,6 +40,8 @@ const database = setupPerTestDatabase({
 const APP = "search-detail-app";
 const PROJECT = "search-detail-project";
 const WORKER = "search-detail-worker";
+/** Owns every case the Search delivers; the worker owns none of them. */
+const OTHER_OWNER = "search-detail-other-owner";
 const CHILDREN = 3000;
 
 interface PlanNode {
@@ -112,7 +119,7 @@ it("reads a Search result's Details in time that grows with the delivered cases,
 		UNION ALL
 		SELECT 'child-' || n, $1, $2, $3, 'household', 'Child', '{}'::jsonb
 		FROM generate_series(1, $4::integer) AS n`,
-		[APP, PROJECT, WORKER, CHILDREN],
+		[APP, PROJECT, OTHER_OWNER, CHILDREN],
 	);
 	await database.pool.query(
 		`INSERT INTO case_indices (case_id, ancestor_id, target_case_type, identifier, relationship, depth)
@@ -146,6 +153,7 @@ it("reads a Search result's Details in time that grows with the delivered cases,
 			{
 				uuid: CHILD_COUNT,
 				expression: count(subcasePath("parent", "household")),
+				deviceText: true,
 			},
 		],
 	});
