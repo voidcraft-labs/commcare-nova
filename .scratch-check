@@ -5,4 +5,4 @@ lib/commcare/validator lib/commcare/suite
 lib/commcare/lookup lib/deployment/__tests__/answerDependentChoices.test.ts
 lib/deployment/__tests__/tableSources.postgres.test.ts
 lib/commcare/__tests__/suiteOracle.test.ts lib/commcare/xpath lib/domain/expression/__tests__/functionOffers.test.ts
---version > /dev/null; node_modules/.bin/vitest run --shard=9/10; s=$?; grep -m1 "model name" /proc/cpuinfo; nproc; exit $s
+--passWithNoTests no-such-test-file-selected > /dev/null; node_modules/.bin/vitest run --shard=9/10; s=$?; grep -m1 "model name" /proc/cpuinfo; nproc; exit $s
