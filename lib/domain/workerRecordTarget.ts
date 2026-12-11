@@ -1,5 +1,10 @@
 import { entrySelectionSettings } from "./formEntryCases";
-import type { CaseOperation, Form } from "./forms";
+import {
+	type CaseOperation,
+	type Form,
+	type GuardKind,
+	operationGuardKinds,
+} from "./forms";
 
 /**
  * The case type of a worker's own record.
@@ -40,5 +45,24 @@ export function addressesWorkerRecord(
 			(row) =>
 				row.uuid === ref.selection && row.caseType === USERCASE_CASE_TYPE,
 		)
+	);
+}
+
+/**
+ * Whether a case change's saved type calculation for `guard` has a check to
+ * stand in: the change is held in Save to Case, saves to a case rather than
+ * the worker's record, and its block carries that check. The commit gate
+ * refuses a calculation with none, and an edit that takes the check away
+ * drops the calculation with it (`applyMutations`).
+ */
+export function guardTypeExpressionHasCheck(
+	form: Pick<Form, "caseSelections">,
+	operation: CaseOperation,
+	guard: GuardKind,
+): boolean {
+	return (
+		operation.placement?.kind === "save-to-case" &&
+		!addressesWorkerRecord(form, operation) &&
+		operationGuardKinds(operation).includes(guard)
 	);
 }

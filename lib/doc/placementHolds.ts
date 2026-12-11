@@ -491,6 +491,17 @@ export function holdChangeMoves(
 	next: BlueprintDoc,
 	change: PlacementHoldChange,
 ): boolean {
+	// Where a form's case-change groups sit among its questions, and the
+	// order of the case blocks in a selected-case row, is layout the reducer
+	// keeps beside the questions as they move, are removed, and as case
+	// changes are reordered (`applyMutations`, `caseChangeGroupsAfterOperationMove`).
+	// It names no place a case change is received at: each change's own
+	// placement holds its path. An editor's batch may therefore change it,
+	// even where the earlier positions could still be written, to positions
+	// the form can write: each in a scope of the form, before a question of
+	// that scope.
+	if (change.target.target === "case-change-groups")
+		return holdExpresses(next, placementHoldEntry(change.target, change.to));
 	if (change.from === null) return false;
 	if (change.target.target === "case-operation") {
 		const from =

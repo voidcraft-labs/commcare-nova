@@ -1,13 +1,16 @@
 import type { Draft } from "immer";
+import {
+	settleCaseOperationEdit,
+	settleCaseWriteEdit,
+} from "@/lib/doc/caseOperationSettle";
 import { caseWriteIdOf, caseWriteKeyId } from "@/lib/doc/caseWriteKeys";
 import { spliceAfter, spliceEntryAfter } from "@/lib/doc/mutations/sequence";
-import type { BlueprintDoc, Mutation } from "@/lib/doc/types";
+import type { BlueprintDoc, Mutation, MutationResult } from "@/lib/doc/types";
 import {
-	CASE_FACET_OF_ONLY_IF_CHANGED,
 	caseChangeGroupsAfterOperationMove,
 	caseOperationSchema,
-	caseWriteValueField,
 	type Form,
+	linkKeepsSavedTargetId,
 	type Uuid,
 } from "@/lib/domain";
 import { routeContainsForm } from "@/lib/domain/listedForms";
@@ -106,7 +109,7 @@ export function applyFormMutation(
 				| "setFormOtherwise";
 		}
 	>,
-): void {
+): MutationResult {
 	switch (mut.kind) {
 		// ── After-submit links ─────────────────────────────────────────
 		// `formLinks` IS the sequence (array position), so add and move are
@@ -347,61 +350,22 @@ export function applyFormMutation(
 						} as Record<string, unknown>;
 						const patch = semantic.patch as Record<string, unknown>;
 						applyPatch(prospective, patch);
-						if (
-							prospective.action !== "create" ||
-							(prospective.caseType !== current.caseType &&
-								!Object.hasOwn(patch, "typeCalculation"))
-						)
-							delete prospective.typeCalculation;
-						if (
-							prospective.action !== "create" ||
-							(prospective.caseType !== current.caseType &&
-								!Object.hasOwn(patch, "typeChoice"))
-						)
-							delete prospective.typeChoice;
-						if (
-							prospective.action !== "create" ||
-							(prospective.caseType !== current.caseType &&
-								!Object.hasOwn(patch, "typeExpression"))
-						)
-							delete prospective.typeExpression;
-						if (prospective.action !== "create")
-							delete prospective.ownerAfterCreate;
-						if (
-							prospective.action !== "update" &&
-							prospective.action !== "create"
-						) {
-							delete prospective.retypeExpression;
-							delete prospective.retypeCondition;
-						}
-						if (
-							(prospective.action !== "update" &&
-								prospective.action !== "create") ||
-							(Object.hasOwn(patch, "rename") &&
-								!Object.hasOwn(patch, "renameCondition") &&
-								(patch.rename === null || patch.rename === undefined))
-						)
-							delete prospective.renameCondition;
-						// Saving a name or owner only when changed means nothing once
-						// the patch stops saving that name or owner. A flag the patch
-						// itself sets stays for the gate to judge.
-						for (const [flag, facet] of Object.entries(
-							CASE_FACET_OF_ONLY_IF_CHANGED,
-						))
-							if (
-								Object.hasOwn(patch, facet) &&
-								(patch[facet] === null || patch[facet] === undefined) &&
-								patch[flag] !== true
-							)
-								delete prospective[flag];
+						// The slots this patch settles without naming them, by the
+						// rules the planner and an editor's rebase share.
+						settleCaseOperationEdit(current, prospective, (key) =>
+							Object.hasOwn(patch, key),
+						);
+						// What is left can still lack a slot the action needs (a
+						// create with no name). Nothing changes, and the refusal
+						// stops the batch at the gate rather than committing the
+						// rest of it without this edit.
 						const parsed = caseOperationSchema.safeParse(prospective);
-						if (!parsed.success) {
-							console.warn(
-								`updateForm: skipped an invalid ${semantic.targetAction} case-operation patch for ${semantic.uuid}.`,
-								{ patch: semantic.patch, issues: parsed.error.issues },
-							);
-							return;
-						}
+						if (!parsed.success)
+							return {
+								refused: "case-operation-incomplete",
+								formUuid: mut.uuid,
+								operationUuid: semantic.uuid,
+							};
 						operations[index] = parsed.data;
 						form.caseOperations = operations;
 						return;
@@ -455,13 +419,11 @@ export function applyFormMutation(
 							write as unknown as Record<string, unknown>,
 							semantic.patch as Record<string, unknown>,
 						);
-						if (
-							semantic.patch.value !== undefined &&
-							semantic.patch.requiresPresentAnswer === undefined &&
-							write.requiresPresentAnswer &&
-							caseWriteValueField(write.value)?.link !== false
-						)
-							delete write.requiresPresentAnswer;
+						settleCaseWriteEdit(
+							write,
+							(key) =>
+								(semantic.patch as Record<string, unknown>)[key] !== undefined,
+						);
 						form.caseOperations = operations;
 						return;
 					}
@@ -529,27 +491,28 @@ export function applyFormMutation(
 							(candidate) => candidate.identifier === semantic.identifier,
 						);
 						if (link === undefined) return;
-						/* Every link-patch slot is required, including `target`.
+						/* The type, target and relationship are required slots, and
 						 * `target: null` is the authored unlink intent, not the
 						 * persistence representation of clearing an optional slot.
 						 * Assign these keys directly so a granular unlink remains a
 						 * complete CaseOperationLink and composes with concurrent edits
-						 * to its type or relationship. */
-						const previousOpUuid =
-							link.target?.kind === "op" ? link.target.opUuid : undefined;
-						const previousKind = link.target?.kind;
-						for (const [key, value] of Object.entries(semantic.patch)) {
+						 * to its type or relationship. The relationship question and
+						 * the saved-ID flag are optional: `null` drops them. */
+						const previous = link.target === null ? null : { ...link.target };
+						const { keepTargetId, relationshipQuestion, ...slots } =
+							semantic.patch;
+						for (const [key, value] of Object.entries(slots)) {
 							if (value !== undefined) {
 								(link as unknown as Record<string, unknown>)[key] = value;
 							}
 						}
-						if (
-							link.target?.kind !== "expression" &&
-							!(
-								link.target?.kind === "session" && previousKind === "session"
-							) &&
-							(link.target?.kind !== "op" ||
-								link.target.opUuid !== previousOpUuid)
+						if (relationshipQuestion === null) delete link.relationshipQuestion;
+						else if (relationshipQuestion !== undefined)
+							link.relationshipQuestion = relationshipQuestion;
+						if (keepTargetId === true) link.keepTargetId = true;
+						else if (
+							keepTargetId === null ||
+							!linkKeepsSavedTargetId(previous, link.target)
 						)
 							delete link.keepTargetId;
 						form.caseOperations = operations;

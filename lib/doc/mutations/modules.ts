@@ -636,8 +636,14 @@ function reduceModuleMutation(
 				(rule) => rule.uuid === mut.uuid,
 			);
 			if (!sort) return;
-			const { comparator, blanks, label, savedLabelTexts, ...values } =
-				structuredClone(mut.patch);
+			const {
+				comparator,
+				blanks,
+				label,
+				inactiveLabel,
+				savedLabelTexts,
+				...values
+			} = structuredClone(mut.patch);
 			Object.assign(sort, values);
 			if (comparator === null) delete sort.comparator;
 			else if (comparator !== undefined) sort.comparator = comparator;
@@ -650,6 +656,8 @@ function reduceModuleMutation(
 				delete sort.inactiveLabel;
 				sort.label = label;
 			}
+			if (inactiveLabel === null) delete sort.inactiveLabel;
+			else if (inactiveLabel !== undefined) sort.inactiveLabel = inactiveLabel;
 			if (savedLabelTexts === null) delete sort.savedLabelTexts;
 			else if (savedLabelTexts !== undefined)
 				sort.savedLabelTexts = savedLabelTexts;

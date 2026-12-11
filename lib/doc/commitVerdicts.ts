@@ -95,7 +95,11 @@ import {
 } from "@/lib/doc/mutationSequenceAdmission";
 import { applyMutations } from "@/lib/doc/mutations";
 import { mutationTargetsInvalid } from "@/lib/doc/mutationTargetAdmission";
-import type { Mutation, MutationResult } from "@/lib/doc/types";
+import type {
+	Mutation,
+	MutationRefusal,
+	MutationResult,
+} from "@/lib/doc/types";
 import { offeredChoiceRefusal } from "@/lib/doc/userFacingErrors";
 import {
 	type BlueprintDoc,
@@ -502,6 +506,12 @@ export interface PreparedMutationCandidate {
 	readonly sequenceAdmissionIssue?: MutationSequenceAdmissionIssue;
 	readonly targetAdmissionIssue?: true;
 	readonly renamePlanIssue?: CasePropertyRenamePlanIssue;
+	/** The first mutation the reducer refused (`MutationRefusal`): the stored
+	 *  shape cannot hold its result, so the batch commits none of it. */
+	readonly refusedMutation?: {
+		readonly mutationIndex: number;
+		readonly refusal: MutationRefusal;
+	};
 	readonly casePropertyRenamePlan?: CasePropertyRenamePlan;
 }
 
@@ -628,6 +638,15 @@ export function* prepareMutationCandidateSteps(
 	const nextDoc = produce(prevDoc, (draft) => {
 		results = applyMutations(draft, mutations);
 	});
+	const refusedAt = results.findIndex((result) => result !== undefined);
+	const refusal = results[refusedAt];
+	if (refusal !== undefined)
+		return {
+			mutations,
+			nextDoc: prevDoc,
+			results: [],
+			refusedMutation: { mutationIndex: refusedAt, refusal },
+		};
 	const moveIssue = implicitTabMembershipChange(prevDoc, nextDoc, mutations);
 	if (moveIssue)
 		return {
@@ -661,7 +680,8 @@ export function preparedCandidateHasAdmissionIssue(
 		prepared.identityAdmissionIssue !== undefined ||
 		prepared.sequenceAdmissionIssue !== undefined ||
 		prepared.targetAdmissionIssue === true ||
-		prepared.renamePlanIssue !== undefined
+		prepared.renamePlanIssue !== undefined ||
+		prepared.refusedMutation !== undefined
 	);
 }
 
@@ -763,6 +783,33 @@ function admissionIssueVerdict(
 					"This change refers to a target whose identity, kind, scope, action, or collection membership is not valid in the current app.",
 					{},
 				),
+			],
+		};
+	}
+	if (prepared.refusedMutation !== undefined) {
+		const { mutationIndex, refusal } = prepared.refusedMutation;
+		return {
+			ok: false,
+			nextDoc: prepared.nextDoc,
+			findings: [
+				refusal.refused === "case-operation-incomplete"
+					? validationError(
+							"MUTATION_CASE_OPERATION_INCOMPLETE",
+							"form",
+							"That edit would leave a case change without something its action needs, so nothing was saved. Open the case change, check its action and target, and make the edit again.",
+							{ formUuid: refusal.formUuid },
+							{
+								mutationIndex: String(mutationIndex),
+								operationUuid: refusal.operationUuid,
+							},
+						)
+					: validationError(
+							"MUTATION_FIELD_PATCH_INVALID",
+							"field",
+							"That edit gives a question a value its kind can't hold, so nothing was saved. Open the question, check the value you changed, and make the edit again.",
+							{ fieldUuid: refusal.fieldUuid },
+							{ mutationIndex: String(mutationIndex) },
+						),
 			],
 		};
 	}

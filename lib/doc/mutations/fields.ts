@@ -1,7 +1,12 @@
 import { type Draft, isDraft, original } from "immer";
 import { holdsUserRepeat } from "@/lib/doc/groupFieldLists";
 import { spliceAfter, spliceEntryAfter } from "@/lib/doc/mutations/sequence";
-import type { BlueprintDoc, Mutation, Uuid } from "@/lib/doc/types";
+import type {
+	BlueprintDoc,
+	Mutation,
+	MutationResult,
+	Uuid,
+} from "@/lib/doc/types";
 import {
 	type Field,
 	fieldKindDeclaresKey,
@@ -51,7 +56,7 @@ export function applyFieldMutation(
 				| "moveOption";
 		}
 	>,
-): void {
+): MutationResult {
 	switch (mut.kind) {
 		case "addField": {
 			const parentField = draft.fields[mut.parentUuid];
@@ -123,18 +128,12 @@ export function applyFieldMutation(
 			// can carry) — defense-in-depth without a meaningful cost.
 			const merged = pickFieldKeysForKind(spread, mut.targetKind);
 			const result = fieldSchema.safeParse(merged);
-			if (!result.success) {
-				// A patch that fails the schema is a programmer error — log
-				// with the exact issues so the offending call site is easy
-				// to locate, then skip the update rather than throwing from
-				// inside an Immer reducer (a throw would propagate up through
-				// `store.applyMany()` and crash the surrounding render).
-				console.warn(
-					`updateField: a patch for ${mut.uuid} (kind=${field.kind}) didn't fit the field's schema and was skipped. The merged shape failed validation. Check that every patch value is the right type for its key.`,
-					{ patch: mut.patch, issues: result.error.issues },
-				);
-				return;
-			}
+			// A patched question its kind cannot hold changes nothing, and the
+			// refusal stops the batch at the gate rather than committing the
+			// rest of it without this edit. Throwing here instead would crash
+			// a replay inside `store.applyMany()`.
+			if (!result.success)
+				return { refused: "field-patch-invalid", fieldUuid: mut.uuid };
 			// Zod returns a deep clone. Restore every unpatched slot from the
 			// already-valid previous field so Immer's structural-sharing contract
 			// remains precise: an update to one slot must not make calculate,

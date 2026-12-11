@@ -41,6 +41,7 @@ import {
 	submissionLayout,
 	submitsWithoutQuestion,
 } from "@/lib/domain/submissionLayout";
+import { guardTypeExpressionHasCheck } from "@/lib/domain/workerRecordTarget";
 import { assertNever } from "@/lib/utils/assertNever";
 import { normalizeBlueprintOwnRecords } from "../ownRecords";
 import { applyAppMutation } from "./app";
@@ -151,9 +152,9 @@ function dispatchMutation(
 		case "setFormMedia": {
 			// As for a menu's write above.
 			const watch = watchFirstMenuCase(draft, above);
-			applyFormMutation(draft, mut);
+			const result = applyFormMutation(draft, mut);
 			reconcileFirstMenuCaseChange(draft, watch);
-			return;
+			return result;
 		}
 		case "addField":
 		case "removeField":
@@ -165,8 +166,7 @@ function dispatchMutation(
 		case "updateOption":
 		case "removeOption":
 		case "moveOption":
-			applyFieldMutation(draft, mut);
-			return;
+			return applyFieldMutation(draft, mut);
 		case "addUserProperty":
 		case "updateUserProperty":
 		case "removeUserProperty":
@@ -238,8 +238,8 @@ function applyOne(
 }
 
 /**
- * Apply a single mutation to an Immer draft and return any metadata the
- * reducer produces. Every mutation returns `undefined`.
+ * Apply a single mutation to an Immer draft and return its result:
+ * `undefined`, or the refusal of a mutation the stored shape cannot hold.
  *
  * The reference index is seeded (built from the full doc) on first contact and
  * maintained incrementally by the mutation's application. The batch entry
@@ -250,6 +250,41 @@ export function applyMutation(
 	mut: Mutation,
 ): MutationResult {
 	return applyMutations(draft, [mut])[0];
+}
+
+/**
+ * A saved type calculation stands in for one check of a Save to Case block
+ * (`guardTypeExpressionHasCheck`). An edit that takes the check away (the
+ * rename that needed a text check, the last link an expression names, the
+ * hold in Save to Case) drops the calculation with it, at the end of the
+ * batch so a check the same batch puts back keeps it. Only a form the batch
+ * edits or holds can change either side.
+ */
+function dropUncheckedGuardTypeExpressions(
+	draft: Draft<BlueprintDoc>,
+	muts: readonly Mutation[],
+): void {
+	const touched = new Set<Uuid>();
+	for (const mut of muts)
+		if (mut.kind === "updateForm") touched.add(mut.uuid);
+		else if (mut.kind === "holdPlacements")
+			for (const hold of mut.holds)
+				if ("formUuid" in hold) touched.add(hold.formUuid);
+	for (const formUuid of touched) {
+		const form = ownRecordValue(draft.forms, formUuid);
+		for (const operation of form?.caseOperations ?? []) {
+			const formulas = operation.guardTypeExpressions;
+			if (form === undefined || formulas === undefined) continue;
+			const kept = formulas.filter(({ guard }) =>
+				guardTypeExpressionHasCheck(form, operation, guard),
+			);
+			if (kept.length === formulas.length) continue;
+			if (operation.action !== "create" && operation.action !== "update")
+				continue;
+			if (kept.length === 0) delete operation.guardTypeExpressions;
+			else operation.guardTypeExpressions = kept;
+		}
+	}
 }
 
 function caseChangeGroupNeighbors(doc: BlueprintDoc, form: Uuid) {
@@ -355,6 +390,7 @@ export function applyMutations(
 	for (const mut of reductionMutations) {
 		results.push(applyOne(draft, mut, batch, above));
 	}
+	dropUncheckedGuardTypeExpressions(draft, muts);
 	if (draft.appSettings.retainedMenuOrder !== undefined) {
 		const saved = draft.appSettings.retainedMenuOrder;
 		const folded = new Set(

@@ -160,6 +160,7 @@ import { WRITABLE_STANDARD_CASE_PROPERTY_WORDS } from "@/lib/domain/standardCase
 import { submissionLayout } from "@/lib/domain/submissionLayout";
 import { workerRecordWriteNameAllowed } from "@/lib/domain/usercase";
 import { addressesWorkerRecord } from "@/lib/domain/workerRecordRequirements";
+import { guardTypeExpressionHasCheck } from "@/lib/domain/workerRecordTarget";
 import {
 	entryDatumIdResolver,
 	entryDatumIds,
@@ -889,9 +890,7 @@ function validateOperation(
 	const formulaGuards = new Set<string>();
 	for (const { guard, value } of operation.guardTypeExpressions ?? []) {
 		if (
-			workerRecord ||
-			operation.placement?.kind !== "save-to-case" ||
-			!activeGuards.includes(guard) ||
+			!guardTypeExpressionHasCheck(ctx.form, operation, guard) ||
 			formulaGuards.has(guard)
 		) {
 			errors.push(

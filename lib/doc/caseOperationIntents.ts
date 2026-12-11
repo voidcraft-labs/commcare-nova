@@ -2,6 +2,7 @@ import {
 	type CaseOperation,
 	type CaseOperationLink,
 	type CaseTarget,
+	linkKeepsSavedTargetId,
 	USERCASE_CASE_TYPE,
 } from "@/lib/domain";
 import { sameCaseOperationTargetIdentity } from "./caseOperationOrder";
@@ -108,16 +109,7 @@ export function retargetCaseOperationLink(
 	precedingOperations: readonly CaseOperation[],
 	initialSessionCaseType: string | undefined,
 ): CaseOperationLink {
-	if (
-		link.keepTargetId &&
-		(target?.kind === "expression" ||
-			(target?.kind === "session" && link.target?.kind === "session") ||
-			(target?.kind === "worker-record" &&
-				link.target?.kind === "worker-record") ||
-			(target?.kind === "op" &&
-				link.target?.kind === "op" &&
-				target.opUuid === link.target.opUuid))
-	)
+	if (link.keepTargetId && linkKeepsSavedTargetId(link.target, target))
 		return { ...link, target };
 	const { keepTargetId: _savedId, ...next } = link;
 	if (target === null) return { ...next, target };
