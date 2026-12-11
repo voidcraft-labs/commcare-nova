@@ -1,1 +1,5 @@
 # One line of `vitest run` arguments per selection, each its own job. Removed before the PR heads.
+components/preview/screens/__tests__/moduleScreenNavigation.test.ts lib/preview/engine/__tests__/signedFormOpening.test.ts lib/preview/engine/__tests__/chosenCaseFilter.postgres.test.ts lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts
+lib/preview/app-tests
+lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts
+lib/case-store/migrations/__tests__/submittedPropertyValues.postgres.test.ts lib/case-store/__tests__/appTestNamespace.postgres.test.ts
