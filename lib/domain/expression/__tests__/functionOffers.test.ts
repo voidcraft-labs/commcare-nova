@@ -122,6 +122,9 @@ describe("function offers", () => {
 		expect(mismatches).toEqual([]);
 	});
 
+	// Every recorded call probe at every site, each asking the gate about
+	// every function the place could offer: 2.4 to 5.2 s on a CI runner,
+	// depending on the runner's speed.
 	it("offers, at the place each recorded probe's call stands, every call the gate admits there", () => {
 		const probes = admissionProbes();
 		const mismatches: string[] = [];
@@ -143,7 +146,7 @@ describe("function offers", () => {
 			}
 		}
 		expect(mismatches).toEqual([]);
-	});
+	}, 15_000);
 
 	it("completes in form logic exactly the names the place holds", () => {
 		for (const [key, context] of sites) {

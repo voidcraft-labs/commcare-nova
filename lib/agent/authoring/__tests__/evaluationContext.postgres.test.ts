@@ -52,6 +52,9 @@ function mcpRequest<Context extends object>(
 	return { ...ctx, dataGrant: { kind: "session", sessionId: SESSION_ID } };
 }
 
+// Four whole evaluations, each opening the shared form through both of its
+// filtered case lists over real Postgres rows: about 1.2 s apiece on a CI
+// runner (4.7 to 5.5 s in all, depending on the runner's speed).
 it("checks shared opening choices against the worker's filtered lists in real and scenario data", async () => {
 	const source = independentChoicesBlueprint("opening-choices");
 	const parent = Object.values(source.forms).find(
@@ -147,7 +150,7 @@ it("checks shared opening choices against the worker's filtered lists in real an
 	});
 	expect(rows).toHaveLength(2);
 	expect(rows.map((row) => row.properties)).toEqual([{}, {}]);
-});
+}, 15_000);
 
 it("uses the authorized worker's records and makes no case or blueprint writes", async () => {
 	const source = await createEvaluationApp(
