@@ -731,3 +731,120 @@ def test_address_blank_checkbox_surfaces_when_lookup_receiver_refreshes(
     assert ticked == {"name": PLACE["place_name"], "picker": True, "district": False}
     assert refreshed == {"name": PLACE["place_name"], "picker": True, "district": True}
     assert submitted == [{"district": "" if clear_before else "#,#1", "village": "Example Town"}]
+
+
+def _owner_service(project, mode):
+    """A project search (``case_search_endpoint_id``) whose one parameter is ``owner_id``, for the menu's search."""
+    from proof.hq import operations
+    from proof.hq.project_search import install_project_searches
+
+    service = {"id": 64, "version": 1, "name": "Owner directory",
+               "parameters": [{"name": "owner_id", "type": "text"}]}
+    if mode == "service-projectdb":
+        # A project database search takes no parameter its query leaves out (``UserSQL._clean_parameters``), and
+        # the request also sends the village the worker typed.
+        service["parameters"].append({"name": "village", "type": "text"})
+        service["sql"] = ("SELECT case_id, case_name FROM visit"
+                          " WHERE prop__district = :owner_id OR case_name = :village")
+    else:
+        service.update(case_type="visit", properties=[{"name": "district", "data_type": "plain"}],
+                       query={"type": "all", "children": [{"type": "component", "field": "district",
+                              "operator": "equals", "inputs": {"value": {"type": "parameter", "value": "owner_id"}}}]})
+    with project.unit.operation("owner-directory", mode.encode()), project.unit.app_save():
+        install_project_searches(project.unit, [service])
+        app = operations.held_app(project.unit, project.app_id)
+        app.modules[0].search_config.case_search_endpoint_id = service["id"]
+        app.modules[0].search_config.default_properties = []
+        app.save()
+    return str(service["id"])
+
+
+@pytest.mark.parametrize("search", ["menu", *SERVICE_CASES])
+@pytest.mark.parametrize("widget", ["text", "select1"], ids=["text-owner", "choice-owner"])
+def test_address_blank_reaches_a_hidden_owner_only_when_its_choices_redraw(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, widget, search,
+):
+    """A hidden ``owner_id`` prompt an address picker fills, with ``allow_blank_value`` on both. The picker's box
+    ticks the model of each prompt whose receive topic is the picker's name (``query.js::toggleBlankSearch``), and
+    the request sends what each prompt's own drawn box shows (``getEncodedValue``). A prompt with choices draws again
+    after each answer Formplayer checks (``notifyFieldChange``); a hidden text prompt never does. So the text owner
+    sends the filled value alone and HQ searches, while the choice owner sends a blank before it and HQ refuses a
+    second value beside an owner (``SearchCriteria._validate_multiple_terms``). A project search's request passes the
+    same check first (``extract_search_request_config`` validates every value before the service is chosen), so the
+    owner parameter of either kind of project search answers the same."""
+    from copy import deepcopy
+    from dataclasses import replace
+
+    from proof.formplayer.hq import SEARCHES
+    from proof.observe.search_address import set_district_choices
+
+    document = webapps_documents["hq-search"]
+
+    def configure(config):
+        enabled = enable_address_search(config)
+        if search == "menu":
+            return enabled
+        return replace(enabled, flags=enabled.flags | {"CASE_SEARCH_ENDPOINTS", "PROJECT_DB"})
+
+    def change(app):
+        _geocoder_fields(app, "owner")
+        fields = app["modules"][0]["search_config"]["properties"]
+        next(field for field in fields if field["name"] == "home")["allow_blank_value"] = True
+        owner = {
+            "doc_type": "CaseSearchProperty", "name": "owner_id", "label": {"en": "Owner"},
+            "hidden": True, "allow_blank_value": True, "receiver_expression": "home-region",
+        }
+        if widget != "text":
+            district = next(field for field in fields if field["name"] == "district")
+            owner.update(input_=widget, itemset=deepcopy(district["itemset"]))
+        fields.append(owner)
+
+    observe = {"eval": "() => document.getElementById('owner_id_allow_blank')?.checked ?? null"}
+    opening = [
+        {"geocoderFixture": {"query": "Visit Road", "feature": PLACE}},
+        *steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"), steps.SCREEN,
+    ]
+    tick = steps.click("input#home_allow_blank")
+    pick = [
+        TYPE_ADDRESS,
+        {"until": "webapps/choose_address", "arg": {"name": PLACE["place_name"], "scope": "#home_mapbox"},
+         "within": 8000},
+        steps.SETTLE,
+    ]
+    refresh = [
+        {"mark": True}, *steps.fill('input.query-field[id="Village"]', "Example Town"),
+        {"awaitRequest": {"method": "POST", "pathname": steps.NAVIGATE}, "sinceMark": True},
+        steps.SETTLE,
+    ]
+    with webapps_hq.authored_project(document, "A", configure=configure) as project:
+        set_district_choices(project, (("0", "Plain"), ("1", "Upper valley")))
+        endpoint_id = None if search == "menu" else _owner_service(project, search)
+        with project.released(formplayer_runner, change=change, database=address_default_database(document)) as release:
+            run = Session(release, editor_driver).run([
+                *opening, *tick, *pick, *refresh, observe, *steps.run_search(), steps.SCREEN,
+            ])
+            searched = [(asked.status, asked.refusal, asked.raised, asked.error)
+                        for asked in release.hq.exchanges if asked.url_name in SEARCHES]
+            sent = [asked.values("owner_id") for asked in release.hq.searches]
+            endpoints = [asked.values("x_commcare_endpoint_id") for asked in release.hq.searches]
+    checked = run.value(len(opening) + len(tick) + len(pick) + len(refresh))
+    submitted = [entry["inputs"] for request in _menu_requests(run) if request["searched"]
+                 for entry in request["queryData"].values() if isinstance(entry, dict) and entry.get("execute")]
+    evidence("hidden-owner-blank", {
+        "widget": widget, "search": search, "checked": checked, "submitted": submitted, "sent": sent,
+        "endpoints": endpoints, "searched": searched, "pageErrors": run.page_errors, "screens": run.screens,
+    })
+    assert endpoints == [() if endpoint_id is None else (endpoint_id,)] * len(sent), endpoints
+    if widget == "text":
+        assert not run.page_errors, run.page_errors
+        assert checked is False
+        assert submitted == [{"owner_id": "Upper valley", "village": "Example Town"}], submitted
+        assert sent == [("Upper valley",)], sent
+        assert [status for status, *_ in searched] == [200], searched
+    else:
+        assert checked is True
+        assert submitted == [{"owner_id": "#,#1", "village": "Example Town"}], submitted
+        assert sent == [("", "1")], sent
+        assert searched and all(status != 200 for status, *_ in searched), searched
+        assert all("Multiple values are only supported for simple text and range searches"
+                   in f"{refusal}{error}" for _, refusal, _, error in searched), searched

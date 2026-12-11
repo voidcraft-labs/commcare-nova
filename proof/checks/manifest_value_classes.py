@@ -7312,15 +7312,31 @@ allow_blank_on_a_hidden_prompt.__doc__ = """``case-search/allow-blank-value-on-a
 ``hidden`` prompt, whose row Web Apps hides whole (``query.js``, ``d-none``) and whose checkbox starts unchecked
 (``query.js::initialize``)."""
 
-allow_blank_beside_the_owner = _prompt_reader(
-    lambda prompt: not prompt.get("hidden")
-    and not prompt.get("exclude")
-    and prompt.get("name") == "owner_id"
-    and bool(prompt.get("allow_blank_value"))
-)
-allow_blank_beside_the_owner.__doc__ = """``case-search/allow-blank-value-on-a-prompt-named-owner-id``: ``allow_blank_value``
-on a shown ``owner_id`` prompt without ``exclude``, which reaches HQ as the owner filter, and HQ refuses a second
-value beside an owner (``case_search/models.py::SearchCriteria._validate_multiple_terms``)."""
+def allow_blank_beside_the_owner(use, manifest):
+    """``case-search/allow-blank-value-on-a-prompt-named-owner-id``: ``allow_blank_value`` on an ``owner_id``
+    prompt without ``exclude`` that sends its blank, which reaches HQ as the owner filter, and HQ refuses a second
+    value beside an owner (``case_search/models.py::SearchCriteria._validate_multiple_terms``). A shown prompt has
+    its own box. A hidden one sends the blank only where a shown address picker's own box ticks it (Web Apps ticks
+    each prompt whose receive topic is the picker's name, ``query.js::toggleBlankSearch``) and the prompt draws
+    again, which only a prompt with choices does (``notifyFieldChange`` redraws each field whose answer carries
+    ``itemsetChoices``); ``getEncodedValue`` sends what the drawn box shows."""
+    at, config = _search(use)
+    prompt = at.nearest("CaseSearchProperty") if at is not None else None
+    if prompt is None:
+        return None
+    if prompt.get("exclude") or prompt.get("name") != "owner_id" or not prompt.get("allow_blank_value"):
+        return False
+    if not prompt.get("hidden"):
+        return True
+    itemset, receive = prompt.get("itemset"), prompt.get("receiver_expression")
+    if config is None or not (isinstance(itemset, dict) and itemset.get("nodeset")) or not isinstance(receive, str):
+        return False
+    topic = receive.split("-", 1)[0]
+    return any(
+        isinstance(row, dict) and row.get("name") == topic and _ordinary_address_source(row)
+        and row.get("allow_blank_value") is True and row.get("hidden") is not True
+        for row in config.get("properties") or []
+    )
 
 later_validations = _prompt_reader(
     lambda prompt: len(_validations(prompt)) > 1 and not prompt.get("hidden") and not _address_field(prompt)

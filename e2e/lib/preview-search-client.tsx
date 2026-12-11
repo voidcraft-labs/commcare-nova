@@ -74,6 +74,11 @@ const addressBlank = new URLSearchParams(window.location.search).has(
 );
 const requiredAddressReceiver =
 	new URLSearchParams(window.location.search).get("address-blank") === "text";
+/* `?address-blank=hidden` adds two fields Web Apps does not draw, filled from
+ * the address and searching for blank: an area typed as text and a sector
+ * chosen from a list. */
+const hiddenAddressReceivers =
+	new URLSearchParams(window.location.search).get("address-blank") === "hidden";
 const addressPicker =
 	addressBlank || new URLSearchParams(window.location.search).has("address");
 const repeatedHeadings = new URLSearchParams(window.location.search).has(
@@ -182,6 +187,43 @@ const inputs: SearchInputDef[] = [
 				),
 			]
 		: []),
+	...(hiddenAddressReceivers
+		? [
+				simpleSearchInputDef(
+					testUuid("search-address-area"),
+					"area",
+					"Area",
+					"text",
+					"area",
+					{
+						allowBlank: true,
+						hidden: true,
+						addressReceiver: {
+							kind: "address",
+							source: addressUuid,
+							parts: ["city"],
+						},
+					},
+				),
+				simpleSearchInputDef(
+					testUuid("search-address-sector"),
+					"sector",
+					"Sector",
+					"select",
+					"sector",
+					{
+						allowBlank: true,
+						hidden: true,
+						options: DESTINATIONS_LOOKUP.optionsSource,
+						addressReceiver: {
+							kind: "address",
+							source: addressUuid,
+							parts: ["city"],
+						},
+					},
+				),
+			]
+		: []),
 	...(hiddenField
 		? [
 				hiddenSearchInputDef(
@@ -226,6 +268,8 @@ const caseType = {
 			data_type: "date" as const,
 		},
 		{ name: "region", label: proseText("Region"), data_type: "text" as const },
+		{ name: "area", label: proseText("Area"), data_type: "text" as const },
+		{ name: "sector", label: proseText("Sector"), data_type: "text" as const },
 	],
 };
 const moduleUuid = testUuid("native-search-module");
