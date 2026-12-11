@@ -102,12 +102,11 @@ import {
 	DETAIL_CLAIMS,
 	displayNames,
 	dormantFormContextSource,
-	type LookupResultKey,
-	lookupResultKey,
 	readCaseDetails,
 	readColumnVia,
 	sameState,
 } from "./details";
+import { type LookupResultKey, lookupResultKey } from "./lookupResultKey";
 import {
 	CALCULATED_FIELD,
 	implicitRuleColumn,
@@ -1391,6 +1390,23 @@ function lookupValueSpellingsAsPrinted(
 			if ("formula" in extra && printed.has(extra.uuid))
 				delete extra.savedSpelling;
 	});
+}
+
+/**
+ * The canonical row `lookup-value-spellings-nova-prints`: a calculated lookup value holding a
+ * saved spelling the publish does not keep (Nova's print byte for byte, or no spelling of it),
+ * and the same value with none. Nova writes the saved spelling only where it is another
+ * spelling of its print, and its print otherwise (`deviceLookup.ts::deviceLookupArgumentRows`),
+ * so both print one `lookup_extras` row, and the reader returns the value with none, as its
+ * reading does (`lookupValueSpellingsAsPrinted`).
+ */
+export function lookupValueSpellingsNovaPrints(
+	doc: BlueprintDoc,
+): BlueprintDoc {
+	let next = doc;
+	for (const moduleUuid of doc.moduleOrder)
+		next = lookupValueSpellingsAsPrinted(next, moduleUuid, undefined);
+	return next;
 }
 
 export function lookupResultFormulasAsKeys(doc: BlueprintDoc): BlueprintDoc {

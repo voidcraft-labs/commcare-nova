@@ -14,6 +14,7 @@ import {
 	type LookupWireNaming,
 } from "../../lookup/naming";
 import { literalText } from "../../reader/caseList/literalText";
+import { lookupResultKey } from "../../reader/caseList/lookupResultKey";
 import { sameXPathText } from "../../reader/syntaxCompare";
 import { sharedFormSyntax } from "../../reader/syntaxRead";
 import { w } from "../../xpath/wire/builders";
@@ -270,15 +271,36 @@ export function deviceLookupResultWire(
 	naming?: LookupWireNaming,
 	datumId?: WireTermBindings["datumId"],
 ): WireExpr {
-	return lookup.resultFormula === undefined
-		? lookupCaseKeyWire(lookup.resultProperty, lookup.resultKeyAffixes)
-		: deviceLookupResultFormulaWire(
-				lookup.resultFormula,
-				expressions,
-				target,
-				naming,
-				datumId,
-			);
+	if (lookup.resultFormula === undefined)
+		return lookupCaseKeyWire(lookup.resultProperty, lookup.resultKeyAffixes);
+	const formula = deviceLookupResultFormulaWire(
+		lookup.resultFormula,
+		expressions,
+		target,
+		naming,
+		datumId,
+	);
+	// A formula whose print is a compact key (the case's id, or one text
+	// property of the row, between fixed texts) is written in the key's own
+	// print, which CommCare reads as the same key: the reader holds the
+	// template as that key, and the formula and the key print one template
+	// (`reader/caseList/index.ts::lookupResultFormulasAsKeys`).
+	const hqFormula =
+		target === "hq-json"
+			? formula
+			: deviceLookupResultFormulaWire(
+					lookup.resultFormula,
+					expressions,
+					"hq-json",
+					naming,
+					datumId,
+				);
+	const key = lookupResultKey(
+		serializeWire(hqFormula, { target: "hq-json", interpolation: "none" }).text,
+	);
+	return key === undefined
+		? formula
+		: lookupCaseKeyWire(key.resultProperty, key.resultKeyAffixes);
 }
 
 export function lookupConfidenceColumn(

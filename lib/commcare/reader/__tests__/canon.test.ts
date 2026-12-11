@@ -99,6 +99,7 @@ import {
 	prop,
 	relationStep,
 	term,
+	today,
 	whenInput,
 } from "@/lib/domain/expression/builders";
 import { generatedWordingId } from "@/lib/domain/generatedWording";
@@ -914,6 +915,28 @@ function profileWithout(files: Map<string, string>, key: string): unknown[] {
 		.map((child) => [child.name, child.attributes, child.children]);
 }
 
+/** A list of patients whose Android lookup keys each row by `formula`. */
+function formulaKeyedLookup(formula: Expression): BlueprintDoc {
+	return patients(
+		[
+			plainColumn(uuid(1), "case_name", "Name"),
+			plainColumn(uuid(2), "notes", "Notes"),
+		],
+		{
+			list: {
+				deviceLookup: {
+					action: "org.nova.proof.CASE_LOOKUP",
+					label: "Find a patient",
+					responses: ["first"],
+					resultHeading: "Confidence",
+					resultFormula: formula,
+					extras: [{ name: "mode", value: "scan" }],
+				},
+			},
+		},
+	);
+}
+
 const PAIRS: readonly Pair[] = [
 	{
 		id: "default-restored-case-label-is-absent",
@@ -1523,6 +1546,47 @@ const PAIRS: readonly Pair[] = [
 						},
 					},
 				},
+			),
+	},
+	{
+		id: "lookup-value-spellings-nova-prints",
+		name: "a calculated Android lookup value saved in Nova's own print, and one saved in no spelling of it",
+		other: () =>
+			patients([plainColumn(uuid(1), "case_name", "Name")], {
+				list: {
+					deviceLookup: {
+						action: "org.nova.proof.CASE_LOOKUP",
+						label: "Find a patient",
+						responses: ["first"],
+						evaluateExtras: true,
+						extras: [
+							{
+								name: "mode",
+								uuid: uuid(3),
+								formula: today(),
+								savedSpelling: "today()",
+							},
+							{
+								name: "since",
+								uuid: uuid(4),
+								formula: today(),
+								savedSpelling: "now()",
+							},
+						],
+					},
+				},
+			}),
+	},
+	{
+		id: "lookup-result-formulas-are-their-keys",
+		name: "an Android lookup keyed by a formula of two fixed texts before one text property of the row",
+		other: () =>
+			formulaKeyedLookup(
+				concat(
+					term(literal("Key")),
+					term(literal(": ")),
+					term(prop("patient", "notes")),
+				),
 			),
 	},
 	{
@@ -2373,6 +2437,19 @@ describe("each canonicalization's pair", () => {
 		[
 			"a sorted column over an inline Search's answer",
 			() => searchAnswerColumn({ sorted: true }),
+		],
+		// The near miss of `lookup-result-formulas-are-their-keys`: a key of
+		// two properties of the row is no compact key, and stays a formula.
+		[
+			"an Android lookup keyed by fixed text before two properties of the row",
+			() =>
+				formulaKeyedLookup(
+					concat(
+						term(literal("Key: ")),
+						term(prop("patient", "case_name")),
+						term(prop("patient", "notes")),
+					),
+				),
 		],
 	];
 	for (const [name, build] of kept)

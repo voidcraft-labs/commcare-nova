@@ -8,7 +8,11 @@
 import { describe, expect, it } from "vitest";
 import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
-import { detailLanguageValue, NEW_APP_SETTINGS } from "@/lib/domain";
+import {
+	type BlueprintDoc,
+	detailLanguageValue,
+	NEW_APP_SETTINGS,
+} from "@/lib/domain";
 import { builtinIconRef } from "@/lib/domain/builtinIcons";
 import { concat, literal, prop, term, today } from "@/lib/domain/expression";
 import { walkExpressionTerms } from "@/lib/domain/expression/walk";
@@ -1314,8 +1318,49 @@ describe("a detail's callout and tabs", () => {
 		);
 	});
 
+	// A saved spelling the publish does not keep (Nova's print itself, or no
+	// spelling of it) prints as no spelling does, and the document reads back
+	// as its canonical form (`lookup-value-spellings-nova-prints`).
+	it.each([
+		["Nova's print", "today()"],
+		["no spelling of the print", "now()"],
+	])(
+		"reads a calculated lookup value saved in %s back as its canonical form",
+		async (_name, savedSpelling) => {
+			const doc = patients([plainColumn(uuid(1), "case_name", "Name")], {
+				list: {
+					deviceLookup: {
+						action: "org.nova.proof.CASE_LOOKUP",
+						label: "Find a visit",
+						responses: ["first"],
+						evaluateExtras: true,
+						extras: [
+							{ name: "mode", uuid: uuid(3), formula: today(), savedSpelling },
+						],
+					},
+				},
+			});
+			const reading = await readLists(doc);
+			expect(closedCodes(reading)).toEqual([]);
+			const canonical = READER_CANONICAL_CHOICES.reduce(
+				(current, choice) => choice.apply(current),
+				doc,
+			);
+			const want =
+				canonical.modules[canonical.moduleOrder[0] as string]?.caseListConfig
+					?.deviceLookup?.extras;
+			expect(want).toEqual([{ name: "mode", uuid: uuid(3), formula: today() }]);
+			expect(listOf(reading).deviceLookup?.extras).toEqual([
+				{ name: "mode", uuid: expect.any(String), formula: today() },
+			]);
+		},
+	);
+
 	// A result key Nova writes as a formula of one property of the row prints
-	// the bytes the compact key prints, and reads back as that key.
+	// the bytes the compact key prints, and reads back as that key. A formula
+	// whose own print is another spelling of the key (fixed texts split in
+	// two, an empty text after the property) is written in the key's print,
+	// so the publish after a reading changes no byte.
 	it.each([
 		["a property of the row", () => term(prop("patient", "notes"))],
 		[
@@ -1326,6 +1371,19 @@ describe("a detail's callout and tabs", () => {
 					term(prop("patient", "notes")),
 					term(literal("-v1")),
 				),
+		],
+		[
+			"a property of the row after two fixed texts",
+			() =>
+				concat(
+					term(literal("Key")),
+					term(literal(": ")),
+					term(prop("patient", "notes")),
+				),
+		],
+		[
+			"a property of the row joined to an empty text",
+			() => concat(term(prop("patient", "notes")), term(literal(""))),
 		],
 	])(
 		"reads a lookup result formula of %s back as its compact key",
@@ -1370,6 +1428,11 @@ describe("a detail's callout and tabs", () => {
 				resultProperty: want?.resultProperty,
 				resultKeyAffixes: want?.resultKeyAffixes,
 			});
+			// Both members print one template, so the row is one wire.
+			const template = async (one: BlueprintDoc) =>
+				(await emittedApp(one)).modules[0].case_details.short
+					.lookup_field_template;
+			expect(await template(doc)).toBe(await template(canonical));
 		},
 	);
 
