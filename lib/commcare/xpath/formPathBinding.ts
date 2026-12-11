@@ -1306,8 +1306,11 @@ function instancePath(
 		predicates.length === 1 &&
 		binder.scope.reading !== undefined &&
 		context.ruleSet === "record";
+	// A lookup names its rows by the table's tag; rows read through `*` keep
+	// that spelling as a projection of the rows.
 	if (
 		base.kind === "table-rows" &&
+		!base.anyChildRow &&
 		(predicates.length === 2 || firstOfAll) &&
 		last?.kind === "number" &&
 		last.value === 1 &&

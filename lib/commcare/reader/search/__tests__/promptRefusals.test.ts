@@ -42,6 +42,7 @@ import {
 } from "@/lib/domain/modules";
 import { unavailableUses } from "@/lib/domain/platformUses";
 import { resolveSearchInputChoices } from "@/lib/preview/engine/searchExpressionEvaluation";
+import { lookupWireNaming } from "../../../lookup/naming";
 import { searchAddressReceiverCompatibility } from "../../../validator/rules/case-list/searchAddressReceiverCompatibility";
 import { runValidation } from "../../../validator/runner";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
@@ -3252,6 +3253,29 @@ describe("a Search field Nova cannot hold", () => {
 				},
 			});
 		});
+
+		// A lookup list holds only its rows, so `*` and the tag read the same
+		// rows on a device; the reading keeps the spelling it was given.
+		it.each([
+			"instance('item-list:t')/t_list/*[1]/code",
+			"instance('item-list:t')/t_list/*[code = 'a'][1]/code",
+		])(
+			"publishes the wildcard of the first-row lookup %s before sending Search",
+			async (read) => {
+				const outcome = await readDeviceFilterValue(read);
+				if (outcome.kind !== "read")
+					throw new Error(JSON.stringify(outcome.findings));
+				const body = exportedBody(outcome.draft.doc, {
+					expand: { lookupNaming: lookupWireNaming([TABLE_T]) },
+				});
+				const config = (body.modules as JsonObject[])[0]
+					?.search_config as JsonObject;
+				const query = (config.default_properties as JsonObject[]).find(
+					(row) => row.property === "_xpath_query",
+				);
+				expect(query?.defaultValue).toEqual(expect.stringContaining(read));
+			},
+		);
 
 		it("keeps the first restored case name across types as a Search filter value", async () => {
 			const read = "instance('casedb')/casedb/case[1]/case_name";
