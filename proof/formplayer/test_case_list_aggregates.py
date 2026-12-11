@@ -255,6 +255,86 @@ def test_web_apps_orders_a_list_by_a_fresh_random_draw_on_each_request(
     assert len({tuple(order) for order in loads}) > 1, loads
 
 
+@pytest.mark.parametrize(("wait", "kept"), [
+    ("300", "every case but the first, by case ID going down"),
+    ("-1", "none: the list fails"),
+], ids=["pause", "negative-wait"])
+def test_web_apps_waits_for_each_case_and_lists_by_the_value_sleep_gives(
+    hq, formplayer_runner, editor_driver, formplayer_documents, evidence, wait, kept,
+):
+    """A list filter of ``sleep(ms, test)`` and a calculated sort of ``sleep(ms, @case_id)``, saved by HQ's Case List
+    tab, list the cases the test keeps in the order of the value: Formplayer builds the list on each request
+    (``EntityScreenHelper.java::initEntities``), testing each case of the nodeset with the filter as its predicate and
+    working out each case's sort value once (``NodeEntityFactory.java::getEntity``), and ``XPathSleepFunc.evalBody``
+    waits ``FunctionUtils.toInt(ms).intValue()`` milliseconds each time, then returns its second argument as it
+    evaluated. Six cases tested and five sort values at 300 milliseconds each take at least 3.3 seconds, so the
+    request that lists them does, where a wait that never ran would not. A negative wait throws
+    (``Thread.sleep``'s IllegalArgumentException) as the filter tests the first case, and the list does not open."""
+    import time
+
+    from proof.formplayer.test_case_list_moments import _sorting
+    from proof.formplayer.webapps import FormplayerRefused
+    from proof.matrix.bases.case_lists import save_list
+
+    document = formplayer_documents["hq-case-lists"]
+    database = casedata.document_case_database(document)
+    sample = next(case for case in database.cases if case.case_type == "patient")
+    patients = tuple(replace(sample, case_id=f"pause-patient-{i}") for i in range(6))
+    database = replace(database, cases=patients)
+    PAGE = 50
+    list_filter = f"sleep({wait}, @case_id != 'pause-patient-0')"
+    order = {
+        "field": "", "type": "plain", "direction": "descending", "blanks": "first",
+        "display": "Waited order", "sort_calculation": f"sleep({wait}, @case_id)",
+    }
+    # HQ's Case List tab offers a calculated sort only under its flag.
+    with webapps_hq.authored_project(document, "A", configure=_sorting) as project:
+        app = operations.held_app(project.unit, project.app_id)
+        list_view = app.get_module(0).case_details.short
+        author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
+        columns = [column.to_json() for column in list_view.columns]
+        save_list(author, project.app_id, 0, columns=columns, sort_elements=[order], filter=list_filter)
+        with project.released(
+            formplayer_runner, driver=editor_driver,
+            saves=((pages.CASE_LIST, project.module_id(0)),), database=database,
+        ) as release, release.run(f"sleep-list-{wait}"):
+            short = release.doc["modules"][0]["case_details"]["short"]
+            assert short["filter"] == list_filter, short
+            [saved] = short["sort_elements"]
+            assert saved["sort_calculation"] == order["sort_calculation"], saved
+            web = apps.web(formplayer_runner, release)
+            top = web.navigate()
+            titles = [command["displayText"] for command in top["commands"]]
+            selections = [str(titles.index("Patients"))]
+            started = time.monotonic()
+            try:
+                response = web.navigate(selections, cases_per_page=PAGE)
+                if screen_kind(response) == "commands":
+                    response = web.navigate(
+                        [*response["selections"], str(len(response["commands"]) - 1)], cases_per_page=PAGE,
+                    )
+                refused = None
+            except FormplayerRefused as error:
+                response, refused = None, str(error)[:2000]
+            elapsed = time.monotonic() - started
+    listed = (
+        [entity["id"] for entity in response.get("entities") or []]
+        if isinstance(response, dict) and screen_kind(response) == "entities"
+        else None
+    )
+    failure = refused or (
+        (response.get("exception") or (response.get("notification") or {}).get("message"))
+        if isinstance(response, dict) else None
+    )
+    evidence(f"sleep-list-{wait}", {"kept": kept, "listed": listed, "seconds": elapsed, "failure": failure})
+    if wait == "-1":
+        assert listed is None, (listed, failure)
+        assert failure, response
+        return
+    assert listed == [f"pause-patient-{i}" for i in (5, 4, 3, 2, 1)], (listed, failure)
+    assert elapsed >= (6 + 5) * 0.3, elapsed
+
+
 def test_web_apps_tests_each_case_with_a_fresh_uuid_on_each_load(
     hq, formplayer_runner, editor_driver, formplayer_documents, evidence,
 ):

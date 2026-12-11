@@ -294,6 +294,53 @@ def test_android_tests_each_case_with_a_fresh_uuid(android_documents, hq, androi
     assert set(kept) == every, kept
 
 
+@pytest.mark.parametrize("wait", ["5", "-1"], ids=["pause", "negative-wait"])
+def test_android_waits_for_each_case_and_lists_by_the_value_sleep_gives(android_documents, hq, android_evidence, wait):
+    """A list filter of ``sleep(ms, test)`` and a calculated sort of ``sleep(ms, value)`` list the cases the test
+    keeps in the order of the value: Android expands the nodeset with the filter as its predicate
+    (``EntityLoaderHelper.kt::loadEntities``, ``expandReferenceList``) and works out each case's sort value once
+    (``NodeEntityFactory.getEntity``), and ``XPathSleepFunc.evalBody`` waits, then returns its second argument as it
+    evaluated. A filter that keeps every case but Zuri and a sort by the case's name going down list Caro, Beno,
+    Asha. A negative wait throws (``Thread.sleep``'s IllegalArgumentException) as the filter tests the
+    first case, and the list does not open."""
+    from proof.android import observe
+    from proof.formplayer import hq as formplayer_hq
+    from proof.observe.record import Blobs
+    from proof.rules.conftest import published
+
+    document = android_documents["targeted-independent-case-order"]
+
+    def change(source):
+        short = source["modules"][0]["case_details"]["short"]
+        short["filter"] = f"sleep({wait}, case_name != 'Zuri')"
+        short["sort_elements"] = [{
+            "field": "", "type": "plain", "direction": "descending", "blanks": "first",
+            "display": {"en": ""}, "sort_calculation": f"sleep({wait}, case_name)", "doc_type": "SortElement",
+        }]
+
+    with (
+        published(document, None) as app,
+        formplayer_hq.serve(app.unit, document, app.app_id, database=_restored(document), change=change) as served,
+    ):
+        blobs = Blobs()
+        found = observe.app(
+            served, blobs, label=f"sleep-list-{wait}", archive=observe.release_archive(served),
+            commands=["m0-f0"], searches=[],
+        )
+        answer = blobs.get_json(found["answer"])
+    assert answer["install"] == "Installed", answer["install"]
+    walk = answer["walks"]["m0-f0"]
+    lists = [step["list"] for step in walk.get("steps", []) if step["screen"] == LIST]
+    listed = [_texts(row)[0] for row in lists[0]["rows"] if _texts(row)] if lists else None
+    raised = walk.get("raised") or {}
+    android_evidence("sleep-list", {"wait": wait, "listed": listed, "raised": raised.get("class")})
+    if wait == "-1":
+        assert not listed, (listed, raised)
+        assert "IllegalArgumentException" in f"{raised.get('class')} {raised.get('stack', '')}", walk
+        return
+    assert listed == ["Caro", "Beno", "Asha"], (listed, raised)
+
+
 def test_android_orders_a_list_by_a_fresh_random_draw_on_each_load(android_documents, hq, android_evidence):
     """A calculated sort of ``random()`` orders the list by a draw for each case: Android loads the list
     (``EntityLoaderHelper.kt::loadEntities``), works out each case's sort value once (``NodeEntityFactory.getEntity``)
