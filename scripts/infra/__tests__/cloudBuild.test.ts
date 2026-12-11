@@ -19,7 +19,10 @@ const config = z
 				secretEnv: z.array(z.string()).optional(),
 			}),
 		),
-		options: z.object({ machineType: z.string().optional() }),
+		options: z.object({
+			machineType: z.string().optional(),
+			pool: z.object({ name: z.string() }),
+		}),
 		substitutions: z.record(z.string(), z.string()),
 		availableSecrets: z.object({
 			secretManager: z.array(
@@ -28,6 +31,11 @@ const config = z
 		}),
 	})
 	.parse(parse(readFileSync("cloudbuild.yaml", "utf8")));
+
+/** The benchmark measures the release build, so it runs on the same worker. */
+const benchmark = z
+	.object({ options: z.object({ pool: z.object({ name: z.string() }) }) })
+	.parse(parse(readFileSync("cloudbuild.benchmark.yaml", "utf8")));
 
 const buildId = "00000000-0000-4000-8000-000000000001";
 const ci = z
@@ -258,7 +266,13 @@ describe("application release admission and authority", () => {
 		expect(ancestors("prerequisites")).toEqual(new Set());
 		expect(ancestors("publish-cache")).toContain("export-cache");
 		expect(ancestors("deploy")).not.toContain("publish-cache");
+		// The worker pool decides the machine. A machine type named here would
+		// ask the pool for one it does not hold.
 		expect(config.options.machineType).toBeUndefined();
+		expect(config.options.pool.name).toBe(
+			"projects/commcare-nova/locations/us-central1/workerPools/nova-build",
+		);
+		expect(benchmark.options.pool).toEqual(config.options.pool);
 	});
 
 	test("the Action encryption key is pinned and available only to the application build", () => {

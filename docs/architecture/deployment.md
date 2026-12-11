@@ -22,8 +22,26 @@ Cloud Build uses one immutable tool image containing the pinned Cloud SDK,
 Docker CLI, Buildx, and Node versions. Its independent build recipe is
 `scripts/infra/Dockerfile.build-tools`; build and push it explicitly when those
 pins change, then update the digest in both Cloud Build configurations. The
-application pipeline never builds its own tooling. The worker machine size is
-the Cloud Build default.
+application pipeline never builds its own tooling.
+
+Both Cloud Build configurations run on the private worker pool `nova-build` in
+us-central1: one `e2-highmem-4` worker (4 vCPU, 32 GB) with a 100 GB disk and
+public egress. Next's compile peaked at 14.4 GB there on 2026-12-11, and the
+region's default pool offers this project only a 2 vCPU, 8 GB worker, which the
+kernel kills mid-compile. A build that dies there has already run its
+migrations, so the pool is a release prerequisite, not a speed setting. The
+project's private-pool quota in the region is 4 concurrent build CPUs, which is
+why the worker has 4: a larger machine type is refused until that quota is
+raised. The pool bills per build minute and nothing while idle. It is stable
+infrastructure, created once:
+
+```bash
+gcloud builds worker-pools create nova-build --project=commcare-nova \
+  --region=us-central1 --worker-machine-type=e2-highmem-4 --worker-disk-size=100
+```
+
+`scripts/infra/provision-deployment-identities.sh` grants the build account
+`roles/cloudbuild.workerPoolUser`, which a build needs to run there.
 
 A private registry cache holds the installed dependency layer, exported with
 `mode=min` from the `deps` target. npm installs directly into that layer, and
@@ -62,7 +80,7 @@ The build runs Next compilation, Next page generation, the native production
 type check, and Sentry upload in sequence. Compilation uses Next's compile mode
 and exits before generate mode loads routes and prerenders pages. Releasing the
 compiler's memory first keeps the two phases from peaking together on the
-default worker. Parallel type checking and source-map processing also caused CPU
+worker. Parallel type checking and source-map processing also caused CPU
 contention on that worker. The compiler processes use one Rayon, Tokio,
 and Go worker to reduce measured contention without changing the Cloud Build
 machine. These settings belong only to the builder stage. CI continues to
@@ -357,7 +375,7 @@ gcloud builds submit --project=commcare-nova --region=us-central1 \
 ```
 
 Use `_CACHE_MODE=cold` for a cache-free control. Measure cold and warm builds on
-the same default machine and include cache restore/export costs. The release
+the same worker pool and include cache restore/export costs. The release
 targets are under eight minutes cold and under four minutes warm, measured
 through successful production deployment and public verification. A build-only
 benchmark cannot establish either release target.
