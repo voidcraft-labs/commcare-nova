@@ -1796,10 +1796,6 @@ export function compileDeviceTextExpression(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
-	// `sleep` returns its value's node unchanged, so the device reads that
-	// value's own text: the projection below applies to the value inside.
-	if (expr.kind === "call" && expr.fn === "sleep")
-		return compileSleep(expr.args, ctx, compileDeviceTextExpression);
 	const compiled = compileReadingText(expr, ctx);
 	const data = scalarDataType(typeOf(expr, recordQueryContextFor(ctx))?.data);
 	if (
