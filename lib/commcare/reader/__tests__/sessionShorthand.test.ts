@@ -15,9 +15,10 @@ import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import { type BlueprintDoc, proseText } from "@/lib/domain";
 import type { Expression } from "@/lib/domain/expression/types";
 import { DERIVED_WIRE_IDENTITY } from "../../wireIdentity";
+import { heldAppOf } from "../held";
 import { matchingResolver } from "../identity";
 import { externalIdentityMap } from "../identityMap";
-import { knownCaseTypesOf, readHqApp } from "../index";
+import { readHqApp } from "../index";
 import { exportedBody, inputFor } from "./novaExport";
 
 const MODULE = testUuid("session-shorthand-module");
@@ -65,7 +66,7 @@ async function read(body: Record<string, unknown>, doc: BlueprintDoc) {
 				doc.appId,
 				externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
 			),
-			knownCaseTypes: knownCaseTypesOf(doc),
+			held: heldAppOf(doc),
 		}),
 	);
 }

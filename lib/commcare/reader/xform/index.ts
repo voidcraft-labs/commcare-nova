@@ -1361,8 +1361,8 @@ export function expressionEnvOf(ctx: ReadContext): ExpressionReadEnv {
 		formPlaces,
 		computedDatums,
 		directFormWithoutSessionSupplier: directFormWithoutSessionSupplier(ctx),
-		...(ctx.input.knownCaseTypes !== undefined && {
-			knownCaseTypes: ctx.input.knownCaseTypes,
+		...(ctx.input.held !== undefined && {
+			knownCaseTypes: ctx.input.held.caseTypes,
 		}),
 	};
 }

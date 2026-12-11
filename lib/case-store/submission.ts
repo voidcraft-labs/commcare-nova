@@ -106,6 +106,8 @@ export interface SubmissionReceiptClaim extends SubmissionReceiptIdentity {
  */
 export interface OperationIterationBindings {
 	readonly formFields: ReadonlyMap<Uuid, string | readonly string[]>;
+	/** Values from a committed calculation may hold a different class on each row. */
+	readonly calculatedClasses?: ReadonlyMap<Uuid, ScalarHeld>;
 	/** Non-relevant fields are blank for expressions but absent from the submission. */
 	readonly absentFields?: ReadonlySet<Uuid>;
 }

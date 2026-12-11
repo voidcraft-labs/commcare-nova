@@ -1109,6 +1109,12 @@ describe("a select whose choices are the worker's cases, read whole", () => {
 												...(options.status !== undefined && {
 													status: options.status,
 												}),
+												...(options.labelProperty !== undefined && {
+													labelProperty: options.labelProperty,
+												}),
+												...(options.sortProperty !== undefined && {
+													sortProperty: options.sortProperty,
+												}),
 											}
 										: {
 												kind: "cases",
@@ -1236,15 +1242,30 @@ describe("a select whose choices are the worker's cases, read whole", () => {
 		]);
 	});
 
-	it("refuses a custom label over untyped cases", async () => {
-		const { atQuestion } = await questionFindings(undefined, {
+	it("preserves independent label and sort properties across restored case types", async () => {
+		const { outcome, atQuestion } = await questionFindings(undefined, {
 			allCases: true,
 			xml: (xml) =>
-				xml.replace('<label ref="case_name"/>', '<label ref="region"/>'),
+				xml
+					.replace('<label ref="case_name"/>', '<label ref="region"/>')
+					.replace(
+						'<value ref="@case_id"/>',
+						'<value ref="@case_id"/><sort ref="case_name"/>',
+					),
 		});
-		expect(atQuestion).toEqual([
-			`${Q("itemset-over-casedb-or-another-instance-advanced-data-source")} `,
-		]);
+		expect(atQuestion).toEqual([]);
+		if (outcome.kind !== "read") throw new Error("Expected a read form.");
+		expect(
+			Object.values(outcome.draft.doc.fields).find(
+				(field) => field.id === "clinic",
+			),
+		).toMatchObject({
+			optionsSource: {
+				kind: "available-cases",
+				labelProperty: "region",
+				sortProperty: "case_name",
+			},
+		});
 	});
 
 	it("refuses the raw unfiltered source when the control saves several values", async () => {
@@ -1309,6 +1330,82 @@ describe("a select whose choices are the worker's cases, read whole", () => {
 			`${Q("itemset-over-casedb-or-another-instance-advanced-data-source")} `,
 		]);
 	});
+
+	it.each(["", "./", "././", "current()/", "current()/./", "(current())/"])(
+		"reads explicit child and attribute axes on case choices with prefix %s",
+		async (prefix) => {
+			const { outcome } = await questionFindings("region = 'north'", {
+				labelProperty: "region",
+				sortProperty: "region",
+				xml: (xml) =>
+					xml
+						.replace(
+							'<label ref="region"/>',
+							`<label ref="${prefix}child::region"/>`,
+						)
+						.replace(
+							'<sort ref="region"/>',
+							`<sort ref="${prefix}child::region"/>`,
+						)
+						.replace(
+							'<value ref="@case_id"/>',
+							`<value ref="${prefix}attribute::case_id"/>`,
+						),
+			});
+			if (outcome.kind !== "read") throw new Error(JSON.stringify(outcome));
+			expect(
+				Object.values(outcome.draft.doc.fields).find(
+					({ id }) => id === "clinic",
+				),
+			).toMatchObject({
+				optionsSource: {
+					kind: "cases",
+					labelProperty: "region",
+					sortProperty: "region",
+				},
+			});
+		},
+	);
+
+	it.each(["(.)/region", "(region)/."])(
+		"keeps an invalid grouped choice path outside the compact projection: %s",
+		async (ref) => {
+			const { outcome } = await questionFindings("region = 'north'", {
+				labelProperty: "region",
+				xml: (xml) =>
+					xml.replace('<label ref="region"/>', `<label ref="${ref}"/>`),
+			});
+			expect(outcome.kind).not.toBe("read");
+		},
+	);
+
+	it.each([false, true])(
+		"reads external ID attributes on case choices with an all-type source: %s",
+		async (allCases) => {
+			const { outcome, atQuestion } = await questionFindings(
+				"region = 'north'",
+				{
+					...(allCases && { allCases: true as const }),
+					labelProperty: "external_id",
+					sortProperty: "external_id",
+					xml: (xml) =>
+						xml.replaceAll('ref="external_id"', 'ref="@external_id"'),
+				},
+			);
+			expect(atQuestion).toEqual([]);
+			if (outcome.kind !== "read") throw new Error("Expected a read form");
+			expect(
+				Object.values(outcome.draft.doc.fields).find(
+					(field) => field.id === "clinic",
+				),
+			).toMatchObject({
+				optionsSource: {
+					labelProperty: "external_id",
+					sortProperty: "external_id",
+				},
+			});
+		},
+	);
 
 	it("leaves a second label and value of a case choices itemset unclaimed", async () => {
 		const value = '<value ref="@case_id"/>';

@@ -1,6 +1,6 @@
 import type { SyntaxNode } from "@lezer/common";
 import { toBoolean, toNumber, xpathToString } from "./coerce";
-import type { DayNumberEpoch } from "./coreDays";
+import { type DayNumberEpoch, evaluateInDeviceZone } from "./coreDays";
 import {
 	applyStructuralStep,
 	contextualizeAbsolutePathSelection,
@@ -39,6 +39,7 @@ export const ASYNC_XPATH_FUNCTIONS: ReadonlySet<string> = new Set([
 ]);
 
 export interface XPathAsyncEvaluationTools {
+	readonly deviceTimeZone?: string;
 	readonly signal?: AbortSignal;
 	readonly delay?: (milliseconds: number) => Promise<void>;
 	readonly crypto?: Pick<Crypto, "getRandomValues" | "subtle">;
@@ -89,7 +90,9 @@ async function evaluateAsyncNode(
 ): Promise<XPathRuntimeValue> {
 	throwIfAborted(tools.signal);
 	if (!containsAsyncFunction(node, source)) {
-		return evaluateSyntaxNode(node, source, context);
+		return evaluateInDeviceZone(tools.deviceTimeZone, () =>
+			evaluateSyntaxNode(node, source, context),
+		);
 	}
 
 	const type = node.type.name;
@@ -140,12 +143,12 @@ async function evaluateAsyncNode(
 	}
 	if (type === "UnaryNegativeExpr") {
 		const [operand] = getBinaryOperands(node);
-		return operand
-			? -toNumber(
-					await evaluateAsyncNode(operand, source, context, tools),
-					dayNumberEpochOf(context),
-				)
-			: 0;
+		if (!operand) return 0;
+		const value = await evaluateAsyncNode(operand, source, context, tools);
+		return evaluateInDeviceZone(
+			tools.deviceTimeZone,
+			() => -toNumber(value, dayNumberEpochOf(context)),
+		);
 	}
 	if (type === "AndExpr" || type === "OrExpr") {
 		const [left, right] = getBinaryOperands(node);
@@ -165,11 +168,13 @@ async function evaluateAsyncNode(
 		if (!left || !right) return missingXPathBinaryOperand(type);
 		const leftValue = await evaluateAsyncNode(left, source, context, tools);
 		const rightValue = await evaluateAsyncNode(right, source, context, tools);
-		return applyXPathBinaryOperation(
-			type,
-			leftValue,
-			rightValue,
-			dayNumberEpochOf(context),
+		return evaluateInDeviceZone(tools.deviceTimeZone, () =>
+			applyXPathBinaryOperation(
+				type,
+				leftValue,
+				rightValue,
+				dayNumberEpochOf(context),
+			),
 		);
 	}
 
@@ -247,9 +252,8 @@ async function evaluateAsyncInvoke(
 
 	if (name === "sleep") {
 		if (values.length !== 2) throw new Error("sleep() requires two arguments.");
-		const milliseconds = javaInt32(
-			values[0] ?? Number.NaN,
-			dayNumberEpochOf(context),
+		const milliseconds = evaluateInDeviceZone(tools.deviceTimeZone, () =>
+			javaInt32(values[0] ?? Number.NaN, dayNumberEpochOf(context)),
 		);
 		if (milliseconds < 0) {
 			throw new Error("Sleep duration must be a nonnegative integer.");
@@ -268,6 +272,26 @@ async function evaluateAsyncInvoke(
 			((message, key, algorithm) =>
 				javaRosaEncryptString(message, key, algorithm, {
 					crypto: tools.crypto,
+					...(context.observeVolatile !== undefined && {
+						randomBytes: (length) => {
+							const sample = context.observeVolatile?.(
+								"encrypt-iv",
+								[length],
+								() =>
+									Array.from(
+										(tools.crypto ?? globalThis.crypto).getRandomValues(
+											new Uint8Array(length),
+										),
+										(byte) => byte.toString(16).padStart(2, "0"),
+									).join(""),
+							);
+							if (typeof sample !== "string")
+								throw new Error("Expected the worker's encryption nonce.");
+							return Uint8Array.from({ length }, (_, index) =>
+								Number.parseInt(sample.slice(index * 2, index * 2 + 2), 16),
+							);
+						},
+					}),
 				}))
 		)(
 			xpathToString(values[0] ?? ""),
@@ -340,14 +364,19 @@ async function evaluateAsyncInvoke(
 		context.formText,
 	);
 	if (formTextInvocation.kind === "handled") return formTextInvocation.value;
-	const invocation = invokeFunction(name, values, {
-		locale: context.locale,
-		dayNumberEpoch: dayNumberEpochOf(context),
-	});
+	const invocation = evaluateInDeviceZone(tools.deviceTimeZone, () =>
+		invokeFunction(name, values, {
+			locale: context.locale,
+			dayNumberEpoch: dayNumberEpochOf(context),
+			observeVolatile: context.observeVolatile,
+		}),
+	);
 	if (invocation.kind === "handled") return invocation.value;
-	const generated = context.invokeGeneratedFunction?.(
-		name,
-		values.map(unpackXPathRuntimeValue),
+	const generated = evaluateInDeviceZone(tools.deviceTimeZone, () =>
+		context.invokeGeneratedFunction?.(
+			name,
+			values.map(unpackXPathRuntimeValue),
+		),
 	);
 	if (generated?.kind === "handled") return generated.value;
 	throw new Error(`Unsupported XPath function in Preview: ${name}()`);

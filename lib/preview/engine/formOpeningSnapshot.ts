@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { withSnapshotDecimals } from "@/lib/case-store/restoredCaseValue";
 import type { CaseRow } from "@/lib/case-store/store";
 import {
 	type BlueprintDoc,
@@ -8,6 +9,8 @@ import {
 } from "@/lib/domain";
 import { formStructure } from "@/lib/domain/expression/formStructure";
 import { lookupTableIdSchema } from "@/lib/domain/lookupIds";
+import { afterEmptySearchRegistrationFormOf } from "@/lib/domain/menuForms";
+import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import { expressionSlotValues } from "@/lib/domain/referenceSlots";
 import type {
 	WebFormActivityEntry,
@@ -15,6 +18,7 @@ import type {
 } from "@/lib/domain/webFormActivity";
 import type { EntrySessionData } from "./entrySessionData";
 import { expressionReadsCaseDatabase } from "./expressionCaseReads";
+import { formNeedsWorkerHistory } from "./formWorkerHistory";
 import type { LookupFixtureDataWire } from "./lookupDataBinding";
 import {
 	formLogicLookupExpressions,
@@ -26,6 +30,19 @@ import {
 } from "./lookupTableReferences";
 import type { PreviewDevice } from "./previewDevice";
 import type { CaseDatabaseSnapshot } from "./xpathInstances";
+
+export const formSearchFrameReferencesSchema = z
+	.array(
+		z.strictObject({
+			menu: uuidSchema,
+			submission: z.uuid(),
+			resultReceipt: z.string().regex(/^[a-f0-9]{64}$/),
+		}),
+	)
+	.max(64);
+export type FormSearchFrameReference = z.infer<
+	typeof formSearchFrameReferencesSchema
+>[number];
 
 type TimestampKey = "opened_on" | "modified_on" | "closed_on";
 type StoredOpeningRow = Omit<CaseRow, TimestampKey> &
@@ -57,12 +74,15 @@ export function restoreOpeningCases(
 ): CaseDatabaseSnapshot {
 	return {
 		...snapshot,
-		rows: snapshot.rows.map((row) => ({
-			...row,
-			opened_on: row.opened_on === null ? null : new Date(row.opened_on),
-			modified_on: row.modified_on === null ? null : new Date(row.modified_on),
-			closed_on: row.closed_on === null ? null : new Date(row.closed_on),
-		})),
+		rows: withSnapshotDecimals(snapshot.rows, snapshot.propertyTypes).map(
+			(row) => ({
+				...row,
+				opened_on: row.opened_on === null ? null : new Date(row.opened_on),
+				modified_on:
+					row.modified_on === null ? null : new Date(row.modified_on),
+				closed_on: row.closed_on === null ? null : new Date(row.closed_on),
+			}),
+		),
 	};
 }
 
@@ -132,8 +152,24 @@ export interface FormOpeningProjection {
 	readonly datums: Readonly<Record<string, string>>;
 	readonly resolvedEntries: Readonly<Record<string, string>>;
 	readonly sessionData: Readonly<Record<string, string>>;
+	readonly selectedCases?: EntrySessionData["selectedCases"];
+	/** Includes automatic, related and worker-record selections used for opening assignments. */
+	readonly reachedCaseIds?: readonly (readonly [Uuid, string])[];
+	/** The completed searches that supplied this opening. An empty list signs
+	 * a route which opened with the Search screen's starting answers. */
+	readonly calculationSearches?: readonly FormSearchFrameReference[];
+	/** Kept prompt answers per Search on this signed entry's route. */
+	readonly completedSearchAnswers?: Readonly<
+		Record<string, readonly (readonly [string, string])[]>
+	>;
+	/** The query manager's initial instance when no completed Search supplied it. */
+	readonly startingSearchAnswers?: readonly (readonly [string, string])[];
 	/** Case IDs set by the form's root ready actions at its first opening. */
 	readonly caseCreateIds?: Readonly<Record<string, string>>;
+	/** Values available to expressions for the worker that opened this entry. */
+	readonly workerIdentity?: import("./identity").ResolvedPreviewIdentity;
+	readonly caseListSearchText?: string;
+	readonly entrySupplies?: import("@/lib/domain").CaseCreationLaunch;
 	readonly complete: boolean;
 }
 
@@ -160,8 +196,26 @@ export interface FormOpeningState {
 }
 
 /** These inputs first exist when this form entry opens. A missing binding
- * would otherwise let submission reinterpret the worker's choices. */
+ * would otherwise let submission reinterpret the worker's choices, accept
+ * a numeric Hidden Value without the history that replays it, or save the
+ * registration a menu offers only after its Search found nothing without
+ * that empty Search, which the opening alone signs. */
 export function formNeedsOpeningEvidence(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+): boolean {
+	const menu = moduleUuidOfForm(doc, formUuid);
+	return (
+		formNeedsWorkerHistory(doc, formUuid) ||
+		formOpeningHoldsEntryInputs(doc, formUuid) ||
+		(menu !== undefined &&
+			afterEmptySearchRegistrationFormOf(doc, menu) === formUuid)
+	);
+}
+
+/** The entry's own choices, records, lookups and session values the opening
+ * signs, apart from the worker history a numeric Hidden Value needs. */
+export function formOpeningHoldsEntryInputs(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 ): boolean {

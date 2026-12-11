@@ -24,6 +24,7 @@ import {
 	type CaseOperation,
 	type CaseOperationWrite,
 	type CaseType,
+	calculatedColumn,
 	type OrganizationLevel,
 	type OwnCaseOperation,
 	type TargetedCaseOperation,
@@ -44,7 +45,10 @@ import {
 	term,
 	unowned,
 } from "@/lib/domain/expression";
-import { SEARCH_READING } from "@/lib/domain/expression/temporalType";
+import {
+	CASEDB_READING,
+	SEARCH_READING,
+} from "@/lib/domain/expression/temporalType";
 import { proseText } from "@/lib/domain/prose";
 import { buildSimpleBlueprint } from "../../__tests__/fixtures/simpleBlueprint";
 import {
@@ -157,7 +161,33 @@ const NARROW: CaseType = {
 	properties: [{ name: "notes", label: proseText("Notes"), data_type: "text" }],
 };
 
-const ALL_TYPES = [PATIENT, PATIENT_V2, VISIT, NARROW];
+// One record type in three declarations: `score` and `kept` as a whole
+// number, a decimal and text, `reading` as a decimal, a whole number and text.
+const tally = (
+	name: string,
+	score: "int" | "decimal" | "text",
+	reading: "int" | "decimal" | "text",
+): CaseType => ({
+	name,
+	properties: [
+		{ name: "score", label: proseText("Score"), data_type: score },
+		{ name: "kept", label: proseText("Kept"), data_type: score },
+		{ name: "reading", label: proseText("Reading"), data_type: reading },
+	],
+});
+const TALLY_INT = tally("tally_int", "int", "decimal");
+const TALLY_DECIMAL = tally("tally_decimal", "decimal", "int");
+const TALLY_TEXT = tally("tally_text", "text", "text");
+
+const ALL_TYPES = [
+	PATIENT,
+	PATIENT_V2,
+	VISIT,
+	NARROW,
+	TALLY_INT,
+	TALLY_DECIMAL,
+	TALLY_TEXT,
+];
 const SCHEMAS = buildCaseTypeMap(buildSimpleBlueprint(ALL_TYPES, APP_ID));
 let receiptSequence = 0;
 
@@ -4123,6 +4153,77 @@ describe("retype", () => {
 		).toEqual([]);
 	});
 
+	it.each(["tally_decimal", "tally_text"] as const)(
+		"keeps the text a worker read when a whole number and a decimal change declaration (to %s)",
+		async (toCaseType) => {
+			const store = makeStore();
+			await store.insert({
+				appId: APP_ID,
+				row: {
+					case_id: SESSION_CASE_ID,
+					case_type: "tally_int",
+					case_name: "Tally",
+					status: "open",
+					properties: JSON.stringify({ score: 7, reading: 7 }),
+				},
+			});
+			// Text a whole-number declaration holds, as a retype keeps it.
+			await (dbHandle.db as Kysely<Database>)
+				.updateTable("cases")
+				.set({
+					properties: JSON.stringify({ score: 7, kept: "007", reading: 7 }),
+				})
+				.where("case_id", "=", SESSION_CASE_ID)
+				.execute();
+			const deviceText = async (caseType: string) => {
+				const columns = ["score", "kept", "reading"].map((property) =>
+					calculatedColumn(
+						testUuid(`tally-${property}`),
+						property,
+						term(prop(caseType, property)),
+					),
+				);
+				const [row] = await store.query({
+					reading: CASEDB_READING,
+					appId: APP_ID,
+					caseType,
+					caseTypeSchemas: SCHEMAS,
+					calculated: columns,
+				});
+				return columns.map((column) => row?.calculated?.[column.uuid]);
+			};
+			// A whole number reads `7`, a decimal's 7 reads `7.0`.
+			expect(await deviceText("tally_int")).toEqual(["7", "007", "7.0"]);
+
+			await submit(store, {
+				appId: APP_ID,
+				ordinary: { kind: "none" },
+				operations: rootProgram([
+					envOp(
+						operation({
+							uuid: OP_A,
+							action: "update",
+							caseType: "tally_int",
+							target: { kind: "session" },
+							retype: toCaseType,
+						}),
+					),
+				]),
+			});
+
+			expect(await deviceText(toCaseType)).toEqual(["7", "007", "7.0"]);
+			const stored = await (dbHandle.db as Kysely<Database>)
+				.selectFrom("cases")
+				.select(["case_type", "properties"])
+				.where("case_id", "=", SESSION_CASE_ID)
+				.executeTakeFirstOrThrow();
+			expect(stored).toEqual({
+				case_type: toCaseType,
+				properties: { score: "7", kept: "007", reading: "7.0" },
+			});
+		},
+	);
+
 	it("rejects a retype whose retained document the destination schema cannot hold", async () => {
 		const store = makeStore();
 		// `age` survives the retype but `narrow` declares only `notes` —
@@ -5073,6 +5174,7 @@ describe("the form's own case", () => {
 							{
 								property: "owner_id",
 								value: term(literal(owner)),
+								onlyIfChanged: true,
 								via: [{ identifier: "parent" }],
 							},
 						],
@@ -5099,6 +5201,9 @@ describe("the form's own case", () => {
 			"The household",
 		);
 
+		await sql`update cases set owner_id = null, modified_by = 'group-a' where app_id = ${APP_ID} and case_id = ${HOUSEHOLD_ID}`.execute(
+			dbHandle.db,
+		);
 		await submit(store, {
 			appId: APP_ID,
 			ordinary: followupOrdinary(),
@@ -5119,7 +5224,7 @@ describe("the form's own case", () => {
 		const first = "00000000-0000-7000-8000-000000001001";
 		const second = "00000000-0000-7000-8000-000000001002";
 		await seedSessionPatient(store);
-		await seedPatient(store, first, "First household", { notes: "A" });
+		await seedPatient(store, first, "First household", { notes: "\t A  " });
 		await seedPatient(store, second, "Second household", { notes: "neighbor" });
 		const link = (target: string) =>
 			submit(store, {
@@ -5177,6 +5282,15 @@ describe("the form's own case", () => {
 						onlyIfChanged: true,
 					},
 					{ property: "copy", value: term(literal(value)) },
+					{
+						property: "notes",
+						value: term(
+							prop("patient", "notes", {
+								kind: "ancestor",
+								via: [{ identifier: "parent", throughCaseType: "patient" }],
+							}),
+						),
+					},
 					{ property: "age", value: term(literal("42")), onlyIfChanged: true },
 				],
 			});
@@ -5187,11 +5301,18 @@ describe("the form's own case", () => {
 					...ownProgram("followup", [
 						{ ...own, viaCaseTypes: new Map([[0, "patient"]]) },
 					]),
+					caseTypeSchemas: new Map([
+						...SCHEMAS,
+						["patient", { ...PATIENT, parent_type: "patient" }],
+					]),
 					openingReads: view,
 				},
 			});
 		};
 		await visit("A", entered);
+		expect((await patientRow(store, SESSION_CASE_ID))?.properties.notes).toBe(
+			"A",
+		);
 		expect((await patientRow(store, first))?.properties.notes).toBe("B");
 		await visit("C", entered);
 		expect((await patientRow(store, first))?.properties.notes).toBe("C");

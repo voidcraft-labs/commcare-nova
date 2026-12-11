@@ -42,6 +42,7 @@ import {
 	switchExpr,
 	term,
 	timeLiteral,
+	valueList,
 	whenInput,
 	within,
 } from "@/lib/domain/expression/builders";
@@ -2063,7 +2064,7 @@ test("a list of values is an exact any-of, and its negation keeps the case that 
 	).toEqual([]);
 });
 
-test("a list of values matches each item as the exact text the case holds, a number's as the text Nova stores", async ({
+test("a list of values matches each item as the exact text the case holds, including numeric property spellings", async ({
 	db,
 }) => {
 	await seedProperties(db, [
@@ -2079,14 +2080,13 @@ test("a list of values matches each item as the exact text the case holds, a num
 			...Expression[],
 		],
 	});
-	// HQ's terms compare the stored text. Nova stores a number as its JSONB
-	// number, so each of these is the text Nova stores for it, `'5'`.
+	// HQ compares each supplied keyword without numeric coercion.
 	expect(
 		await matchedIds(
 			db,
 			eq(prop("patient", "age"), list("5.0", "05", " 5", "5e0")),
 		),
-	).toEqual(["five"]);
+	).toEqual([]);
 	expect(
 		await matchedIds(db, eq(prop("patient", "age"), list("five", "50"))),
 	).toEqual([]);
@@ -2109,6 +2109,44 @@ test("a list of values matches each item as the exact text the case holds, a num
 	expect(
 		await matchedIds(db, neq(prop("patient", "age"), list("abc"))),
 	).toEqual(["absent", "empty", "five", "thirty"]);
+});
+
+test("retained decimals compare as restored text on a device and exact keywords in Search", async ({
+	db,
+}) => {
+	await seedProperties(db, [
+		["padded", { bmi: "007", nickname: "7" }],
+		["exact", { bmi: "7", nickname: "7" }],
+		["word", { bmi: "blue", nickname: "blue" }],
+		["number", { bmi: 7, nickname: "7.0" }],
+		["blank", {}],
+	]);
+	const value = prop("patient", "bmi");
+	const caption = prop("patient", "nickname");
+	const device = async (predicate: Expression) =>
+		(
+			await executeAgainstPredicate(
+				db,
+				compilePredicate(predicate, makeCtx(db, { reading: "casedb" })),
+			)
+		)
+			.map(({ case_id }) => case_id)
+			.sort();
+	expect(await device(eq(value, caption))).toEqual(
+		["blank", "exact", "number", "word"].sort(),
+	);
+	expect(await device(eq(value, literal("007")))).toEqual(["padded"]);
+	expect(await matchedIds(db, eq(value, literal(7)))).toEqual([
+		"exact",
+		"number",
+	]);
+	expect(await matchedIds(db, eq(value, literal("007")))).toEqual(["padded"]);
+	expect(
+		await matchedIds(
+			db,
+			eq(value, valueList(term(literal("007")), term(literal("blue")))),
+		),
+	).toEqual(["padded", "word"]);
 });
 
 test("a date or a number equal to text HQ's search does not convert finds the cases holding that exact text", async ({

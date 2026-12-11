@@ -6,7 +6,7 @@
  * parent where every link out of it agrees, one property per name the app
  * writes, loads or reads, choices where select questions write a property,
  * and a type only where a reader needs it to write the same wire, or, for an
- * app Nova holds, where its document declares one (`ReaderInput.knownCaseTypes`).
+ * app Nova holds, where its document declares one (`ReaderInput.held.caseTypes`).
  */
 
 import { type Draft, produce } from "immer";
@@ -87,7 +87,7 @@ const NOT_CATALOGUED: ReadonlySet<string> = new Set([
 /** Adds `(caseType, name)` to `caseTypes` where the type holds no such
  *  property and the name is no standard property: label the name, placed in
  *  name order by code unit, with the `data_type` `told` says the document Nova
- *  holds declares for it (`ReaderInput.knownCaseTypes`) and none otherwise. A
+ *  holds declares for it (`ReaderInput.held.caseTypes`) and none otherwise. A
  *  no-op otherwise, and where the catalog holds no case type of that name: a
  *  property is declared on a type the app has, never on one an expression
  *  names alone. It reads and writes the catalog it is given and nothing else. */
@@ -781,7 +781,7 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 	// whose type no other change may name. After every type a change names, so
 	// a type some change names keeps its place.
 	for (const link of links) noteType(caseTypes, link.parent);
-	noteParents(caseTypes, links, selections, ctx.input.knownCaseTypes);
+	noteParents(caseTypes, links, selections, ctx.input.held?.caseTypes);
 	const selects = selectTypes(
 		writes.flatMap((one) =>
 			one.read === true
@@ -802,7 +802,7 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 		}
 		declareSelectTypes(draft, selects);
 		declareDays(draft, writes);
-		declareToldTypes(draft, ctx.input.knownCaseTypes, writes);
+		declareToldTypes(draft, ctx.input.held?.caseTypes, writes);
 		DATETIME_DECLARATIONS.set(ctx, declareHiddenDateTimes(draft, writes));
 	});
 	const retainedBasicDays = retainBasicDaysBesideNumbers(ctx, writes);
@@ -1205,7 +1205,7 @@ function recordComparedTypes(
  *  in menu order; `parent_type` and `relationship` where the document's
  *  links agree, and the document's own where no link and no parent selection
  *  gives a type one (a reading of its export is told them,
- *  `ReaderInput.knownCaseTypes`); properties by `noteProperty`; `data_type`
+ *  `ReaderInput.held.caseTypes`); properties by `noteProperty`; `data_type`
  *  the document's own on each property it keeps (a reading of its export is
  *  told that too), else where every writer is a select question of one kind
  *  or a record slot's comparison gives one; choices where
@@ -1393,7 +1393,7 @@ export function catalogAsRead(
 		}
 		declareSelectTypes(draft, selects);
 		// Every property kept keeps the type the document declares for it, as a
-		// reading of its export is told it (`ReaderInput.knownCaseTypes`) and
+		// reading of its export is told it (`ReaderInput.held.caseTypes`) and
 		// declares it (`noteProperty`, `declareToldTypes`): no print tells a
 		// reading a declared type, and every print of a read of the property
 		// lowers by it. The gate holds a declaration to the questions writing the

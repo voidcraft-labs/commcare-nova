@@ -181,14 +181,27 @@ export type PutOutcome =
 	/** A transient 5xx / network failure (and a recoverable 401 — a lapsed
 	 *  session that a re-auth can recover): the batch stays in `sentPending` and
 	 *  the retry loop re-sends it. `detail` (HTTP status / body / network stack)
-	 *  feeds the deduped observability report. */
+	 *  feeds the deduped observability report. `transport` says no complete
+	 *  response reached the page: `request` when the request failed before any
+	 *  headers, `body` when headers arrived and the body could not be read. */
 	| {
 			ok: false;
 			kind: "network";
 			detail?: string;
 			httpStatus?: number;
 			error?: unknown;
-	  };
+			transport?: TransportFailure;
+	  }
+	/** The transport failed while the page was departing (after `pagehide`
+	 *  and before any `pageshow` restored it): the page's own departure cut the
+	 *  save off, not an outage. The batch stays unacknowledged and is re-sent
+	 *  if the page is restored and recovery resumes; nothing is reported. A
+	 *  transport failure on a page that is not departing, mounted or not, is
+	 *  `network`. */
+	| { ok: false; kind: "interrupted" };
+
+/** Where a request failed without a complete response reaching the page. */
+export type TransportFailure = "request" | "body";
 
 /** Structured failure handed to the provider-owned observability boundary. */
 export interface ReconcilerObservedFailure {
@@ -209,6 +222,8 @@ export interface ReconcilerObservedFailure {
 	readonly pointer?: string;
 	readonly reason?: string;
 	readonly issues?: readonly string[];
+	/** Set when no complete response reached the page (see `PutOutcome`). */
+	readonly transport?: TransportFailure;
 }
 
 /** Typed rejection from the provider's authoritative reload transport. */
@@ -217,6 +232,8 @@ export class ReconcilerReloadError extends Error {
 	readonly httpStatus?: number;
 	readonly issues?: readonly string[];
 	readonly originalError?: unknown;
+	/** Set when no complete response reached the page (see `PutOutcome`). */
+	readonly transport?: TransportFailure;
 
 	constructor(
 		failureKind: ReconcilerReloadError["failureKind"],
@@ -225,6 +242,7 @@ export class ReconcilerReloadError extends Error {
 			httpStatus?: number;
 			issues?: readonly string[];
 			originalError?: unknown;
+			transport?: TransportFailure;
 		},
 	) {
 		super(options.message);
@@ -233,6 +251,7 @@ export class ReconcilerReloadError extends Error {
 		this.httpStatus = options.httpStatus;
 		this.issues = options.issues;
 		this.originalError = options.originalError;
+		this.transport = options.transport;
 	}
 }
 
@@ -1245,6 +1264,14 @@ export function createReconciler(
 			maybeRunDeferredReload();
 			return;
 		}
+		if (outcome.kind === "interrupted") {
+			// The page's departure cut the save off. Keep the batch, and any reload
+			// deferred behind it, for the recovery tick: the provider gates
+			// scheduling while inactive and re-arms recovery when a restored page
+			// starts it again. Nothing is reported and no reload starts here.
+			scheduleRetryLoop();
+			return;
+		}
 		// Network / 5xx / recoverable 401: leave the batch in
 		// sentPending
 		// (localBase keeps folding it) and re-send it via the dedicated retry
@@ -1259,6 +1286,7 @@ export function createReconciler(
 			detail: outcome.detail,
 			httpStatus: outcome.httpStatus,
 			error: outcome.error,
+			transport: outcome.transport,
 		});
 		scheduleRetryLoop();
 		// A reload deferred behind this PUT must still run even though the PUT
@@ -1461,6 +1489,7 @@ export function createReconciler(
 								error: err.originalError ?? err,
 								httpStatus: err.httpStatus,
 								issues: err.issues,
+								transport: err.transport,
 							}
 						: {
 								operation: "reload-get",

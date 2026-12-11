@@ -19,6 +19,7 @@ import {
 	sourceFromBody,
 } from "../../__tests__/readerInput";
 import type { ReadContext } from "../../context";
+import { heldAppOf } from "../../held";
 import { readHqApp, STAGES } from "../../index";
 import type { ReadOutcome } from "../../types";
 
@@ -36,11 +37,14 @@ export interface MenuReading {
 	readonly app: AppJson;
 }
 
-/** `doc` emitted, `edit` applied to the stored JSON, and read back. */
+/** `doc` emitted, `edit` applied to the stored JSON, and read back: as a
+ *  re-read of `doc` where Nova holds it, or as a first reading of the app
+ *  (`reading: "first"`), which is told nothing it held. */
 export async function readMenusOf(
 	doc: BlueprintDoc,
 	edit: (app: AppJson) => void = () => {},
 	caseListActionsApplied = true,
+	reading: "held" | "first" = "held",
 ): Promise<MenuReading> {
 	const emitted = expandDoc(doc);
 	const app = JSON.parse(
@@ -53,10 +57,13 @@ export async function readMenusOf(
 	) as AppJson;
 	edit(app);
 	const input = readerInput(await sourceFromBody(app));
+	// A read-back of a document Nova holds is told all it holds that no export
+	// carries, where it runs among it, as production's re-reads are.
 	const outcome = readHqApp({
 		...input,
 		caseListActionsApplied,
 		recordDialect: () => undefined,
+		...(reading === "held" && { held: heldAppOf(doc) }),
 	});
 	return {
 		outcome,

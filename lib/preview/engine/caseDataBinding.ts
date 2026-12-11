@@ -20,6 +20,7 @@
 
 "use server";
 
+import { v4 as uuidv4 } from "uuid";
 import { z } from "zod";
 import { getSession } from "@/lib/auth-utils";
 import {
@@ -34,6 +35,7 @@ import {
 	ParkedValueNotFoundError,
 	type RestoreScope,
 	SEARCH_READING,
+	ViewerTimeZoneUnreadableError,
 } from "@/lib/case-store";
 import { prepareCaptureSubmissionBytes } from "@/lib/case-store/postgres/submissionAttachments";
 import {
@@ -68,6 +70,7 @@ import type {
 	Uuid,
 } from "@/lib/domain";
 import {
+	afterEmptySearchRegistrationFormOf,
 	caseListConfigSchema,
 	effectiveAppLocalization,
 	ownRecordValue,
@@ -84,6 +87,7 @@ import {
 	previewCaseSelectionMaximum,
 	STANDARD_CASE_SELECTION_MAXIMUM,
 } from "@/lib/domain/caseSelectionLimits";
+import { unreadableViewerTimeZoneMessage } from "@/lib/domain/deviceTimeZone";
 import type { Expression } from "@/lib/domain/expression";
 import { unhandledKindMessage } from "@/lib/domain/expression/errors";
 import { caseQueryReadingFor } from "@/lib/domain/expression/temporalType";
@@ -101,6 +105,7 @@ import {
 	caseListSortChoiceSchema,
 } from "../caseListSortMenu";
 import { previewPlatformRules } from "../platform";
+import { startingSearchIsDefaultSearch } from "../registrationReturnSearch";
 import { validateCaptureSubmissionProjection } from "./captureSubmissionValidation";
 import {
 	mapFilterPreviewError,
@@ -154,7 +159,17 @@ import {
 } from "./caseListOrder";
 import { completedSearchRequest } from "./completedSearchRequest";
 import { SearchInputValuesError } from "./dateRangeInputValidation";
-import { formNeedsOpeningEvidence } from "./formOpeningSnapshot";
+import {
+	EvaluationDeadlineError,
+	withEvaluationDeadline,
+} from "./evaluationDeadline";
+import { STANDING_SEARCH_CHANGED } from "./formOpeningMessages";
+import {
+	type FormSearchFrameReference,
+	formNeedsOpeningEvidence,
+	formSearchFrameReferencesSchema,
+} from "./formOpeningSnapshot";
+import { formNeedsWorkerHistory } from "./formWorkerHistory";
 import type { PreviewSearchSessionValues } from "./identity";
 import {
 	previewAsMe,
@@ -169,7 +184,9 @@ import {
 } from "./previewDevice";
 import {
 	previewCaseStoreBindings,
+	type SearchInputValues,
 	type SearchInputValuesWire,
+	searchInputInstanceValues,
 	searchInputValuesFromWire,
 	withSearchInputExpressionValues,
 } from "./runtimeBindings";
@@ -199,6 +216,7 @@ import {
 import {
 	searchFindsNothing,
 	searchInputRuntimeGlobalError,
+	searchInputRuntimeQuoteErrors,
 	searchInputSubmissionErrors,
 } from "./searchInputValidation";
 import {
@@ -211,6 +229,7 @@ import {
 	readKeptSearchResult,
 	readKeptSearchResultDetails,
 	SearchDetailFrameTooLarge,
+	searchDocumentDigest,
 } from "./searchResultReceipt";
 import {
 	readSearchResultsSnapshot,
@@ -224,14 +243,24 @@ import {
 	verifyFormOpening,
 	verifyReceiptRunTransition,
 } from "./signedFormOpening";
+import {
+	SUBMISSION_CHECK_TOO_LONG_MESSAGE,
+	submissionRequestBudgetMs,
+} from "./submissionReplayLimit";
+import { readSubmissionSearchFrames } from "./submissionSearchFrames";
 import type { ViewerLocation } from "./viewerLocation";
+import { unpackSubmissionWorkerHistory } from "./workerHistoryArchive";
 import { workerLocationFixture } from "./workerLocationFixture";
 import { readPreviewLookup } from "./workerLookupScope";
 import type {
 	LoadCaseDatabaseSnapshotResult,
 	LoadSearchResultsSnapshotResult,
+	SearchResultsSnapshot,
 } from "./xpathInstances";
-import { formReadsSearchScore } from "./xpathInstances";
+import {
+	formReadsSearchScore,
+	searchSnapshotSelectableIds,
+} from "./xpathInstances";
 
 // Errors thrown by the case-store layer are caught and mapped to
 // the `{ kind: "error" }` arm so an unhandled throw never tears
@@ -254,40 +283,53 @@ function stripDerivedFieldParent(blueprint: unknown): unknown {
 		: blueprint;
 }
 
+/** The live document a read names, as the server reads it; undefined when
+ * the payload is no document. */
+function candidateDocument(blueprint: unknown): BlueprintDoc | undefined {
+	const parsed = blueprintDocSchema.safeParse(
+		stripDerivedFieldParent(blueprint),
+	);
+	return parsed.success ? hydratePersistedBlueprint(parsed.data) : undefined;
+}
+
 /** A live list is evaluated against its exact candidate document. Membership and
  * worker identity are independently resolved from the saved app before this
- * read-only candidate reaches any expression or data query. */
+ * read-only candidate reaches any expression or data query. A search's
+ * response may be kept under that document's digest, as what its settings
+ * find, so for a search (`exact`) each setting the read runs on is that
+ * module's own, and one left out stands only for one the module lacks. */
 function candidateSearchEnvironment(args: {
 	blueprint?: BlueprintDoc;
 	moduleUuid?: string;
 	caseType: string;
 	caseListConfig?: CaseListConfig;
 	excludedOwnerIdsExpression?: Expression;
+	exact: boolean;
 }):
 	| { ok: true; environment: PreviewSearchEnvironment }
 	| { ok: false; message: string } {
-	const parsed = blueprintDocSchema.safeParse(
-		stripDerivedFieldParent(args.blueprint),
-	);
-	if (!parsed.success || args.moduleUuid === undefined)
+	const doc = candidateDocument(args.blueprint);
+	if (doc === undefined || args.moduleUuid === undefined)
 		return {
 			ok: false,
 			message:
 				"We couldn't match these settings to the current app. Reload the app and try again.",
 		};
-	const doc = hydratePersistedBlueprint(parsed.data);
 	const module = doc.modules[args.moduleUuid];
+	/* Outside a search, a setting left out is one the read does not apply. */
+	const differs = (supplied: unknown, own: unknown) =>
+		supplied === undefined
+			? args.exact && own !== undefined
+			: own === undefined ||
+				canonicalJsonDigest(supplied) !== canonicalJsonDigest(own);
 	if (
 		module === undefined ||
 		module.caseType !== args.caseType ||
-		(args.caseListConfig !== undefined &&
-			(module.caseListConfig === undefined ||
-				canonicalJsonDigest(args.caseListConfig) !==
-					canonicalJsonDigest(module.caseListConfig))) ||
-		(args.excludedOwnerIdsExpression !== undefined &&
-			(module.caseSearchConfig?.excludedOwnerIds === undefined ||
-				canonicalJsonDigest(args.excludedOwnerIdsExpression) !==
-					canonicalJsonDigest(module.caseSearchConfig.excludedOwnerIds)))
+		differs(args.caseListConfig, module.caseListConfig) ||
+		differs(
+			args.excludedOwnerIdsExpression,
+			module.caseSearchConfig?.excludedOwnerIds,
+		)
 	)
 		return {
 			ok: false,
@@ -447,6 +489,21 @@ function readsSearchPopulation(
 
 /** What a running list read asks: its live document and settings, the
  * worker it reads as and what that worker searched. */
+/** A read the worker's time zone decides, which the server cannot read:
+ * the screen says so in place of what it reads, with no Try again
+ * (`caseDataBindingTypes.ts::ReadErrorResult`). */
+function unreadableTimeZoneResult(err: ViewerTimeZoneUnreadableError): {
+	readonly kind: "error";
+	readonly message: string;
+	readonly timeZone: string;
+} {
+	return {
+		kind: "error",
+		message: unreadableViewerTimeZoneMessage(err.reported),
+		timeZone: err.reported,
+	};
+}
+
 type RunningCaseReadArgs = {
 	appId: string;
 	caseType: string;
@@ -465,7 +522,8 @@ type RunningCaseReadArgs = {
 	automaticSelection?: true;
 	/**
 	 * The viewer's IANA timezone — drives `format-date` rendering in
-	 * calculated columns (device-local parity). Omitted falls back to UTC.
+	 * calculated columns (device-local parity). Omitted reads UTC; an id the
+	 * server cannot read refuses the read (`ViewerTimeZoneUnreadableError`).
 	 */
 	viewerTimeZone?: string;
 	/** Which persona Preview is running as, if any. A SELECTOR — the
@@ -511,18 +569,27 @@ type RunningCaseReadArgs = {
 
 /** A running read made ready: the store bound to the worker and the read's
  * complete arguments; or the answer it has already reached. */
+type AuthorizedPreviewRead = Extract<
+	Awaited<ReturnType<typeof resolveAuthorizedPreviewContext>>,
+	{ kind: "ready" }
+>;
+
 type PreparedRunningCaseRead =
 	| {
 			readonly kind: "read";
 			readonly store: CaseStore;
 			readonly read: Parameters<typeof readCases>[1];
 			readonly environment: PreviewSearchEnvironment | undefined;
-			readonly context: Extract<
-				Awaited<ReturnType<typeof resolveAuthorizedPreviewContext>>,
-				{ kind: "ready" }
-			>;
+			readonly context: AuthorizedPreviewRead;
 	  }
-	| Exclude<LoadCasesResult, { kind: "rows" }>;
+	| {
+			readonly kind: "matched-none";
+			readonly answer: Extract<LoadCasesResult, { kind: "empty" }>;
+			readonly context: AuthorizedPreviewRead;
+			readonly environment: PreviewSearchEnvironment;
+			readonly inputValues?: SearchInputValues;
+	  }
+	| Exclude<LoadCasesResult, { kind: "rows" | "empty" }>;
 
 /** Authorize, check the live settings against their module, evaluate the
  * search's checks and its excluded owners, and compose the read. Results and
@@ -562,7 +629,13 @@ async function prepareRunningCaseRead(
 		args.caseListConfig !== undefined ||
 		args.excludedOwnerIdsExpression !== undefined
 	) {
-		const candidate = candidateSearchEnvironment(args);
+		const candidate = candidateSearchEnvironment({
+			...args,
+			exact:
+				args.search === true ||
+				inputValues !== undefined ||
+				args.searchSubmission !== undefined,
+		});
 		if (!candidate.ok)
 			return {
 				kind: "invalid-search",
@@ -676,16 +749,30 @@ async function prepareRunningCaseRead(
 					restoreScope: context.restoreScope,
 				})
 			: undefined;
-		const runtimeErrors = searchInputSubmissionErrors(
-			rules,
-			args.caseListConfig,
-			args.caseType,
-			inputValues,
-			searchSession,
+		const environment =
 			searchCases === undefined
 				? validationEnvironment
-				: { ...validationEnvironment, caseDatabase: searchCases },
-		);
+				: { ...validationEnvironment, caseDatabase: searchCases };
+		/* The menu's default search sends no prompt's answer and runs past a
+		 * prompt's error (Formplayer's `doQuery` with `isDefaultSearch`); a
+		 * hidden value's own rejection of what it reads still stops it. */
+		const runtimeErrors =
+			args.defaultSearch === true
+				? searchInputRuntimeQuoteErrors(
+						args.caseListConfig,
+						args.caseType,
+						inputValues,
+						searchSession,
+						environment,
+					)
+				: searchInputSubmissionErrors(
+						rules,
+						args.caseListConfig,
+						args.caseType,
+						inputValues,
+						searchSession,
+						environment,
+					);
 		const firstError = runtimeErrors.values().next().value;
 		if (firstError !== undefined) {
 			return {
@@ -723,9 +810,15 @@ async function prepareRunningCaseRead(
 			))
 	) {
 		return {
-			kind: "empty",
-			constraintSource:
-				inputValues === undefined ? "authored-rules" : "worker-search",
+			kind: "matched-none",
+			answer: {
+				kind: "empty",
+				constraintSource:
+					inputValues === undefined ? "authored-rules" : "worker-search",
+			},
+			context,
+			environment: requireEnvironment(),
+			inputValues,
 		};
 	}
 	const expressionInputValues =
@@ -873,13 +966,63 @@ async function prepareRunningCaseRead(
 	};
 }
 
+const startingSearchSchema = z.strictObject({ menu: uuidSchema });
+/** The cases the worker chose on the list a replayed search served. */
+const replayedSelectionSchema = z
+	.array(z.string().min(1).max(255))
+	.min(1)
+	.max(1000)
+	.refine((ids) => new Set(ids).size === ids.length);
+
+function keptInlineSearchAnswers(
+	module: NonNullable<BlueprintDoc["modules"][string]>,
+	answers: SearchInputValues | undefined,
+): readonly [string, string][] {
+	return [
+		...searchInputInstanceValues(
+			module.caseListConfig?.searchInputs ?? [],
+			answers ?? new Map(),
+		),
+	];
+}
+
 export async function loadCasesAction(
 	args: RunningCaseReadArgs,
 ): Promise<LoadCasesResult> {
 	try {
 		const prepared = await prepareRunningCaseRead(args);
-		if (prepared.kind !== "read") return prepared;
 		const { searchSubmission: submission, appId, moduleUuid, caseType } = args;
+		if (prepared.kind === "matched-none") {
+			const module =
+				prepared.environment.doc.modules[prepared.environment.moduleUuid];
+			if (
+				submission === undefined ||
+				moduleUuid === undefined ||
+				!moduleFormsReadSearch(module)
+			)
+				return prepared.answer;
+			const resultDocument = searchDocumentDigest(prepared.environment.doc);
+			const resultReceipt = await keepSearchResult(
+				{ appId, caseType, moduleUuid, submission, document: resultDocument },
+				prepared.context,
+				{
+					primaryIds: [],
+					rows: [],
+					totalMatches: 0,
+					formSearchAnswers: keptInlineSearchAnswers(
+						module,
+						prepared.inputValues,
+					),
+				},
+			);
+			return {
+				...prepared.answer,
+				resultReceipt,
+				resultDocument,
+				searchMatchCount: 0,
+			};
+		}
+		if (prepared.kind !== "read") return prepared;
 		const doc = prepared.environment?.doc;
 		const module =
 			moduleUuid === undefined ? undefined : doc?.modules[moduleUuid];
@@ -902,17 +1045,21 @@ export async function loadCasesAction(
 				: undefined;
 		const answers = prepared.read.inputValues;
 		let retain: Parameters<typeof readCases>[2];
-		if (scope && module && moduleFormsReadSearch(module))
+		/* The document a kept form response ran on, which the session holds
+		 * beside its receipt. */
+		let keptOn: string | undefined;
+		if (scope && doc && module && moduleFormsReadSearch(module)) {
+			const document = searchDocumentDigest(doc);
+			keptOn = document;
 			retain = {
 				kind: "instance",
 				keep: (instance) =>
-					keepSearchResult(
-						scope,
-						prepared.context,
-						searchResultsSnapshotFromInstance(instance),
-					),
+					keepSearchResult({ ...scope, document }, prepared.context, {
+						...searchResultsSnapshotFromInstance(instance),
+						formSearchAnswers: keptInlineSearchAnswers(module, answers),
+					}),
 			};
-		else if (scope && answers && detailColumns.length > 0) {
+		} else if (scope && answers && detailColumns.length > 0) {
 			const previewRun = args.previewRun;
 			if (previewRun === undefined)
 				return {
@@ -935,8 +1082,16 @@ export async function loadCasesAction(
 					}),
 			};
 		}
+		const keptFor = (result: LoadCasesResult): LoadCasesResult =>
+			keptOn !== undefined &&
+			(result.kind === "rows" || result.kind === "empty") &&
+			result.resultReceipt !== undefined
+				? { ...result, resultDocument: keptOn }
+				: result;
 		if (!args.automaticSelection) {
-			const result = await readCases(prepared.store, prepared.read, retain);
+			const result = keptFor(
+				await readCases(prepared.store, prepared.read, retain),
+			);
 			if (
 				result.kind !== "rows" ||
 				prepared.read.reading !== SEARCH_READING ||
@@ -998,16 +1153,18 @@ export async function loadCasesAction(
 						"The current list settings have not saved. Try again once they save.",
 				};
 		}
-		return await readCases(
-			prepared.store,
-			{
-				...prepared.read,
-				page: undefined,
-				datumOrder: true,
-				automaticMaximum: previewCaseSelectionMaximum(selection.maximum),
-				...(boundedFlatClose && { boundedFlatClose: true }),
-			},
-			retain,
+		return keptFor(
+			await readCases(
+				prepared.store,
+				{
+					...prepared.read,
+					page: undefined,
+					datumOrder: true,
+					automaticMaximum: previewCaseSelectionMaximum(selection.maximum),
+					...(boundedFlatClose && { boundedFlatClose: true }),
+				},
+				retain,
+			),
 		);
 	} catch (err) {
 		if (
@@ -1040,6 +1197,10 @@ export async function loadCasesAction(
 		// A read of data the worker's device lacks (a place key of a worker
 		// assigned nowhere): the screen stops on a phone, so it shows the
 		// refusal, and nothing is reported.
+		// A time zone the server cannot read: the worker's dates would be read
+		// in some other zone, so the screen says which zone and stops.
+		if (err instanceof ViewerTimeZoneUnreadableError)
+			return unreadableTimeZoneResult(err);
 		const refusal = serverPreviewDataRefusalOf(err);
 		if (refusal !== undefined)
 			return { kind: "data-refused", reason: refusal.reason };
@@ -1066,6 +1227,14 @@ export async function loadSearchResultsSnapshotAction(
 	args: Omit<RunningCaseReadArgs, "page" | "search" | "viewerLocation"> & {
 		readonly formUuid?: Uuid;
 		readonly resultReceipt?: string;
+		readonly replayedSearch?: FormSearchFrameReference;
+		/** The cases the worker chose on the list `replayedSearch` served:
+		 *  what the replay keeps as confirmed. */
+		readonly replayedSelection?: readonly string[];
+		/** A form of `menu` opened past a registration's return runs the
+		 *  search again from its starting values (`inputValues`); what it finds
+		 *  is kept for the form's opening. */
+		readonly startingSearch?: { readonly menu: Uuid };
 	},
 ): Promise<LoadSearchResultsSnapshotResult> {
 	try {
@@ -1073,7 +1242,10 @@ export async function loadSearchResultsSnapshotAction(
 		if (
 			submission !== undefined &&
 			moduleUuid !== undefined &&
-			args.caseIds === undefined
+			args.caseIds === undefined &&
+			args.replayedSearch === undefined &&
+			args.replayedSelection === undefined &&
+			args.startingSearch === undefined
 		) {
 			const context = await resolveAuthorizedPreviewContext({
 				appId,
@@ -1083,11 +1255,22 @@ export async function loadSearchResultsSnapshotAction(
 				device: args.device,
 			});
 			if (context.kind !== "ready") return context;
-			const snapshot = await readKeptSearchResult(
-				{ appId, caseType, moduleUuid, submission },
-				context,
-				args.resultReceipt,
-			);
+			/* A response is read for the document it ran on: after an edit,
+			 * the form reads a Search run on the edited app. */
+			const ranOn = candidateDocument(args.blueprint);
+			const snapshot =
+				ranOn &&
+				(await readKeptSearchResult(
+					{
+						appId,
+						caseType,
+						moduleUuid,
+						submission,
+						document: searchDocumentDigest(ranOn),
+					},
+					context,
+					args.resultReceipt,
+				));
 			if (snapshot === undefined)
 				return {
 					kind: "invalid-search",
@@ -1103,42 +1286,159 @@ export async function loadSearchResultsSnapshotAction(
 				throw new CaseSearchUnavailableError({ kind: "hit-score-unavailable" });
 			return { kind: "data", snapshot };
 		}
+		/* A form past the list whose search Web Apps runs again as it opens:
+		 * history gave the search back with other answers (`replayedSearch`,
+		 * the response that served the list the worker chose from, and
+		 * `replayedSelection`, the choice they made there, which Formplayer
+		 * still holds as confirmed), or a Register action's
+		 * return chose its new case and cleared the answers
+		 * (`startingSearch`), where the case is looked up in what the new run
+		 * finds. Either run is kept for the form's opening. */
+		const replay =
+			args.replayedSearch === undefined
+				? undefined
+				: formSearchFrameReferencesSchema.element.safeParse(
+						args.replayedSearch,
+					);
+		const starting =
+			args.startingSearch === undefined
+				? undefined
+				: startingSearchSchema.safeParse(args.startingSearch);
+		const selection =
+			args.replayedSelection === undefined
+				? undefined
+				: replayedSelectionSchema.safeParse(args.replayedSelection);
+		const rerunMenu = replay?.data?.menu ?? starting?.data?.menu;
+		const rerun = replay !== undefined || starting !== undefined;
+		const rerunRefused = {
+			kind: "invalid-search",
+			message:
+				"The search that supplied this form changed. You can run Search again to open it.",
+		} as const;
+		if (
+			rerun &&
+			(replay?.success === false ||
+				starting?.success === false ||
+				(replay !== undefined && starting !== undefined) ||
+				(replay === undefined) !== (selection === undefined) ||
+				selection?.success === false ||
+				args.caseIds !== undefined ||
+				args.searchSubmission !== undefined ||
+				rerunMenu !== moduleUuid)
+		)
+			return rerunRefused;
 		const prepared = await prepareRunningCaseRead({ ...args, search: true });
-		switch (prepared.kind) {
-			case "read":
-				break;
-			case "empty":
-				return { kind: "data", snapshot: { rows: [], totalMatches: 0 } };
-			case "invalid-search":
-				return { kind: "invalid-search", message: prepared.message };
-			default:
-				return prepared;
+		if (prepared.kind === "invalid-search")
+			return { kind: "invalid-search", message: prepared.message };
+		if (prepared.kind !== "read" && prepared.kind !== "matched-none")
+			return prepared;
+		let confirmedSelectionIds: readonly string[] | undefined;
+		const environment = prepared.environment;
+		const menu = rerunMenu;
+		if (rerun) {
+			if (
+				menu === undefined ||
+				!previewPlatformRules(prepared.context.device.platform)
+					.formSearchRerun ||
+				!environment ||
+				environment.doc.modules[menu]?.caseType !== caseType ||
+				!moduleFormsReadSearch(environment.doc.modules[menu]) ||
+				/* A run from the start is the menu's default search exactly
+				 * where its query is one. */
+				(starting !== undefined &&
+					(args.defaultSearch === true) !==
+						startingSearchIsDefaultSearch(environment.doc.modules[menu]))
+			)
+				return rerunRefused;
+			if (replay?.data !== undefined) {
+				const original = await readKeptSearchResult(
+					{
+						appId,
+						caseType,
+						moduleUuid: menu,
+						submission: replay.data.submission,
+						document: searchDocumentDigest(environment.doc),
+					},
+					prepared.context,
+					replay.data.resultReceipt,
+				);
+				const chosen = selection?.data;
+				if (!original || !chosen) return rerunRefused;
+				/* Formplayer confirms the selection the worker made: checked
+				 * against the list that served it as they made it
+				 * (`MenuSession.handleInput`, `EntityScreen.setSelectedEntity`),
+				 * then held by its address alone
+				 * (`RestoreFactory.isConfirmedSelection`). A response that was
+				 * itself a replay served no list, so its choice stands as it
+				 * was confirmed. */
+				if (original.confirmedSelectionIds !== undefined) {
+					const confirmed = new Set(original.confirmedSelectionIds);
+					if (
+						chosen.length !== confirmed.size ||
+						chosen.some((id) => !confirmed.has(id))
+					)
+						return rerunRefused;
+				} else {
+					const served = new Set(searchSnapshotSelectableIds(original));
+					if (chosen.some((id) => !served.has(id))) return rerunRefused;
+				}
+				confirmedSelectionIds = chosen;
+			}
 		}
-		const {
-			restoreScope: _restoreScope,
-			searchPopulation,
-			...read
-		} = prepared.read;
-		if (searchPopulation === undefined)
-			return {
-				kind: "error",
-				message:
-					"This module doesn't open on a search, so its forms have no search results to read.",
-			};
-		return {
-			kind: "data",
-			snapshot: await readSearchResultsSnapshot(
+		let snapshot: SearchResultsSnapshot;
+		if (prepared.kind === "matched-none") {
+			snapshot = { rows: [], totalMatches: 0 };
+		} else {
+			const {
+				restoreScope: _restoreScope,
+				searchPopulation,
+				...read
+			} = prepared.read;
+			if (searchPopulation === undefined)
+				return {
+					kind: "error",
+					message:
+						"This module doesn't open on a search, so its forms have no search results to read.",
+				};
+			snapshot = await readSearchResultsSnapshot(
 				prepared.store,
-				{
-					...read,
-					searchPopulation,
-				},
+				{ ...read, searchPopulation },
 				Boolean(
 					args.formUuid &&
 						args.blueprint &&
 						formReadsSearchScore(args.blueprint, args.formUuid),
 				),
+			);
+		}
+		if (!rerun || menu === undefined || !environment)
+			return { kind: "data", snapshot };
+		const kept: SearchResultsSnapshot = {
+			...snapshot,
+			...(confirmedSelectionIds && { confirmedSelectionIds }),
+			...(starting !== undefined && { fromStart: true }),
+			formSearchAnswers: keptInlineSearchAnswers(
+				environment.doc.modules[menu],
+				prepared.kind === "read"
+					? prepared.read.inputValues
+					: prepared.inputValues,
 			),
+		};
+		const fresh = uuidv4();
+		const resultReceipt = await keepSearchResult(
+			{
+				appId,
+				caseType,
+				moduleUuid: menu,
+				submission: fresh,
+				document: searchDocumentDigest(environment.doc),
+			},
+			prepared.context,
+			kept,
+		);
+		return {
+			kind: "data",
+			snapshot: kept,
+			keptFrame: { menu, submission: fresh, resultReceipt },
 		};
 	} catch (err) {
 		if (err instanceof AppAccessError)
@@ -1151,6 +1451,10 @@ export async function loadSearchResultsSnapshotAction(
 			};
 		if (err instanceof SearchInputValuesError)
 			return { kind: "invalid-search", message: err.message };
+		// A time zone the server cannot read: the worker's dates would be read
+		// in some other zone, so the screen says which zone and stops.
+		if (err instanceof ViewerTimeZoneUnreadableError)
+			return unreadableTimeZoneResult(err);
 		const refusal = serverPreviewDataRefusalOf(err);
 		if (refusal !== undefined)
 			return { kind: "data-refused", reason: refusal.reason };
@@ -1161,6 +1465,156 @@ export async function loadSearchResultsSnapshotAction(
 		return {
 			kind: "error",
 			message: "We couldn't load what the search found. Try again.",
+		};
+	}
+}
+
+/** What running a standing Search again for an edited app leaves the
+ * session with (`keepStandingSearchAction`). */
+export type KeepStandingSearchResult =
+	| {
+			readonly kind: "kept";
+			readonly resultReceipt: string;
+			/** `searchResultReceipt.ts::searchDocumentDigest` of the document
+			 * the Search ran on. */
+			readonly resultDocument: string;
+			/** The Search's primary matches on that document. */
+			readonly matchCount: number;
+	  }
+	| { readonly kind: "invalid-search"; readonly message: string }
+	| Exclude<
+			LoadSearchResultsSnapshotResult,
+			{ kind: "data" | "invalid-search" }
+	  >;
+
+/**
+ * Run a standing Search of a menu whose forms read it again for the document
+ * the builder now holds, with the answers and device values the worker
+ * searched with, and keep its response under that document's digest. A
+ * response is evidence only for the document it ran on
+ * (`searchResultReceipt.ts::searchDocumentDigest`), so after an edit the
+ * Search a worker stands on is run again as Web Apps runs it on every request
+ * (`platform.ts::formSearchRerun`), and a form opens on what it finds for the
+ * edited app. It is a Search like any other: authorized, checked against the
+ * live document's own settings for the menu and run on the case store, and
+ * kept under the search's own identity (`searchSubmission`).
+ */
+export async function keepStandingSearchAction(
+	args: Omit<
+		RunningCaseReadArgs,
+		| "page"
+		| "search"
+		| "viewerLocation"
+		| "caseIds"
+		| "automaticSelection"
+		| "previewRun"
+		| "sortChoice"
+		| "chosenCaseIds"
+	> & { readonly searchSubmission: string; readonly moduleUuid: string },
+): Promise<KeepStandingSearchResult> {
+	try {
+		const { searchSubmission: submission, moduleUuid, appId, caseType } = args;
+		const changed = {
+			kind: "invalid-search",
+			message: STANDING_SEARCH_CHANGED,
+		} as const;
+		if (!z.uuid().safeParse(submission).success) return changed;
+		/* Only the fields a standing Search carries reach the read. A Server
+		 * Action's arguments are whatever the caller sent, and a read keyed by
+		 * case ids (the case a no-matches form registered) skips the Search
+		 * itself, so it must never arrive here and be kept as one. */
+		const prepared = await prepareRunningCaseRead({
+			appId,
+			caseType,
+			moduleUuid,
+			search: true,
+			searchSubmission: submission,
+			blueprint: args.blueprint,
+			caseListConfig: args.caseListConfig,
+			inputValues: args.inputValues,
+			excludedOwnerIdsExpression: args.excludedOwnerIdsExpression,
+			parentCase: args.parentCase,
+			caseTypes: args.caseTypes,
+			viewerTimeZone: args.viewerTimeZone,
+			personaUuid: args.personaUuid,
+			device: args.device,
+			language: args.language,
+			defaultSearch: args.defaultSearch,
+			csqlRuntime: args.csqlRuntime,
+		});
+		if (prepared.kind === "invalid-search") return changed;
+		if (prepared.kind !== "read" && prepared.kind !== "matched-none")
+			return prepared;
+		const environment = prepared.environment;
+		const module = environment?.doc.modules[moduleUuid];
+		if (
+			!environment ||
+			!module ||
+			module.caseType !== caseType ||
+			!moduleFormsReadSearch(module) ||
+			!previewPlatformRules(prepared.context.device.platform).formSearchRerun
+		)
+			return changed;
+		let snapshot: SearchResultsSnapshot;
+		if (prepared.kind === "matched-none")
+			snapshot = { primaryIds: [], rows: [], totalMatches: 0 };
+		else {
+			const {
+				restoreScope: _restoreScope,
+				searchPopulation,
+				...read
+			} = prepared.read;
+			/* A response is kept as a Search's only when the server ran that
+			 * Search's request: never for a read of named cases. */
+			if (searchPopulation?.request === undefined || read.caseIds !== undefined)
+				return changed;
+			snapshot = await readSearchResultsSnapshot(prepared.store, {
+				...read,
+				searchPopulation,
+			});
+		}
+		const resultDocument = searchDocumentDigest(environment.doc);
+		const resultReceipt = await keepSearchResult(
+			{ appId, caseType, moduleUuid, submission, document: resultDocument },
+			prepared.context,
+			{
+				...snapshot,
+				formSearchAnswers: keptInlineSearchAnswers(
+					module,
+					prepared.kind === "read"
+						? prepared.read.inputValues
+						: prepared.inputValues,
+				),
+			},
+		);
+		return {
+			kind: "kept",
+			resultReceipt,
+			resultDocument,
+			matchCount: snapshot.totalMatches,
+		};
+	} catch (err) {
+		if (err instanceof AppAccessError)
+			return { kind: "error", message: "App not found." };
+		if (
+			err instanceof CaseSearchUnavailableError ||
+			err instanceof SearchInputValuesError
+		)
+			return { kind: "invalid-search", message: STANDING_SEARCH_CHANGED };
+		// A time zone the server cannot read: the worker's dates would be read
+		// in some other zone, so the screen says which zone and stops.
+		if (err instanceof ViewerTimeZoneUnreadableError)
+			return unreadableTimeZoneResult(err);
+		const refusal = serverPreviewDataRefusalOf(err);
+		if (refusal !== undefined)
+			return { kind: "data-refused", reason: refusal.reason };
+		reportUnexpectedActionError("keepStandingSearch", err, {
+			appId: args.appId,
+			caseType: args.caseType,
+		});
+		return {
+			kind: "error",
+			message: "We couldn't run the search again. Try again.",
 		};
 	}
 }
@@ -1635,6 +2089,7 @@ export async function loadCaseDataAction(
 				moduleUuid,
 				caseType,
 				caseListConfig,
+				exact: false,
 			});
 			if (!candidate.ok) return { kind: "error", message: candidate.message };
 			environment = candidate.environment;
@@ -1756,7 +2211,7 @@ export async function loadCaseDataAction(
 				environment === undefined
 					? caseTypes && caseTypes.length > 0
 						? new Map(caseTypes.map((entry) => [entry.name, entry]))
-						: undefined
+						: context.blueprint && buildCaseTypeMap(context.blueprint)
 					: buildCaseTypeMap(environment.doc),
 			...(deviceScoped !== true
 				? { reading: environmentReading(environment) }
@@ -1784,6 +2239,8 @@ export async function loadCaseDataAction(
 		// `error` arm WITHOUT alerting (`reportUnexpectedActionError`).
 		if (err instanceof AppAccessError)
 			return { kind: "error", message: "App not found." };
+		if (err instanceof ViewerTimeZoneUnreadableError)
+			return unreadableTimeZoneResult(err);
 		const refusal = serverPreviewDataRefusalOf(err);
 		if (refusal !== undefined)
 			return { kind: "data-refused", reason: refusal.reason };
@@ -2415,7 +2872,18 @@ function submittedPlaceIds(value: unknown): readonly string[] | undefined {
 	);
 }
 
+/** One submission request has the time Cloud Run gives a request, less a
+ * reserve (`submissionReplayLimit.ts`); every evaluation it runs shares that
+ * deadline, and reaching it tells the worker plainly that nothing was saved. */
 export async function submitFormAction(
+	...args: Parameters<typeof submitFormWithinRequest>
+): Promise<SubmissionResult> {
+	return withEvaluationDeadline(Date.now() + submissionRequestBudgetMs(), () =>
+		submitFormWithinRequest(...args),
+	);
+}
+
+async function submitFormWithinRequest(
 	mutation: SubmissionMutation,
 	appId: string,
 	expectedBlueprintDigest: string,
@@ -2435,6 +2903,7 @@ export async function submitFormAction(
 	entryGroupOwner?: string,
 	previewRun?: string,
 	receiptRunTransition?: unknown,
+	workerHistoryArchive?: string,
 ): Promise<SubmissionResult> {
 	try {
 		const entryPlaceIds = submittedPlaceIds(workerPlaceIds);
@@ -2444,9 +2913,7 @@ export async function submitFormAction(
 		 * is required: Server Action payloads are untrusted JSON. Consume the
 		 * normalized projection below so missing/stale clients cannot bypass
 		 * receipt, capture-intent, or committed-operation derivation. */
-		const wireMutation = mutation as unknown as SubmissionWireMutation;
-		const projection = validateCaptureSubmissionProjection(wireMutation);
-		const normalizedMutation = normalizeSubmissionWireMutation(wireMutation);
+		const projection = validateCaptureSubmissionProjection(mutation);
 		if (!/^[a-f0-9]{64}$/.test(expectedBlueprintDigest)) {
 			return {
 				kind: "blueprint-changed",
@@ -2481,6 +2948,13 @@ export async function submitFormAction(
 			actorUserId: session.user.id,
 			entryKey: projection.entryKey,
 		});
+		/* Only a caller who may edit this app reaches the history: inflating
+		 * and parsing it is the costliest step of reading the request. */
+		const wireMutation = await unpackSubmissionWorkerHistory(
+			mutation as unknown as SubmissionWireMutation,
+			workerHistoryArchive,
+		);
+		const normalizedMutation = normalizeSubmissionWireMutation(wireMutation);
 		if (authorized.kind === "replay") {
 			/* Receipt identity deliberately does not consult today's topology.
 			 * Try the selected persona identity first, then the only fallback a
@@ -2603,9 +3077,21 @@ export async function submitFormAction(
 		const boundedFlatClose =
 			module !== undefined &&
 			!!authoredBoundedFlatSelection(committed, module, projection.formUuid);
+		/* Every entry whose case changes read a numeric Hidden Value records
+		 * the worker's actions, and submission replays them. A tab whose
+		 * runtime predates that record has nothing to replay, so the worker
+		 * opens the form again in a refreshed page. */
+		if (
+			formNeedsWorkerHistory(committed, projection.formUuid) &&
+			normalizedMutation.operationAnswers?.workerHistory === undefined
+		)
+			throw new CaptureSubmissionRejectedError(
+				"This form was opened in an earlier version of Preview, so we couldn't check its calculated values. You can refresh the page and open the form again to submit it.",
+			);
 		if (
 			!binding &&
 			(boundedFlatClose ||
+				normalizedMutation.operationAnswers?.workerHistory !== undefined ||
 				formNeedsOpeningEvidence(committed, projection.formUuid))
 		) {
 			throw new CaptureSubmissionRejectedError(
@@ -2648,6 +3134,14 @@ export async function submitFormAction(
 				"The selected records changed. Reopen the form to choose them again.",
 			);
 		}
+		if (
+			opening &&
+			canonicalJsonDigest(opening.entrySupplies ?? null) !==
+				canonicalJsonDigest(normalizedMutation.entrySupplies ?? null)
+		)
+			throw new CaptureSubmissionRejectedError(
+				"The deep link values changed. You can open the link again to use its values.",
+			);
 		const boundedOpening = opening?.boundedFlatClose;
 		if (
 			boundedFlatClose !== (boundedOpening !== undefined) ||
@@ -2658,8 +3152,31 @@ export async function submitFormAction(
 			throw new CaptureSubmissionRejectedError(
 				"Reopen this form to choose the records again.",
 			);
+		/* The searches a replay reads are the ones the signed opening named,
+		 * never ones the submission names: an opening whose form reads no
+		 * Search signs none, and its submission reads none. The registration a
+		 * menu offers only after its Search found nothing stands on that
+		 * Search whatever its opening named. */
+		const searchReferences = opening?.calculationSearches;
+		const searchFrames =
+			searchReferences?.length ||
+			(opening &&
+				module !== undefined &&
+				afterEmptySearchRegistrationFormOf(committed, module) ===
+					projection.formUuid)
+				? await readSubmissionSearchFrames({
+						doc: committed,
+						appId,
+						formUuid: projection.formUuid,
+						moduleUuid: module,
+						device: admitted.device,
+						personaUuid,
+						references: searchReferences ?? [],
+					})
+				: undefined;
 		const built = await buildSubmissionOperationProgram({
 			opening,
+			searchFrames,
 			appId,
 			committedApp: authorized.app,
 			blueprintDigest: expectedBlueprintDigest,
@@ -2758,6 +3275,10 @@ export async function submitFormAction(
 			err instanceof FormAttachmentWriteRejectedError
 		)
 			return { kind: "error", message: "App not found." };
+		// Running out of the request's time is the worker's honest outcome,
+		// not a fault: say nothing was saved, and page no one.
+		if (err instanceof EvaluationDeadlineError)
+			return { kind: "error", message: SUBMISSION_CHECK_TOO_LONG_MESSAGE };
 		// Form submit: `CasePropertiesValidationError` is ordinary
 		// user error (the submitted values failed the schema), so it
 		// stays un-alerted — only raw DB / invariant failures report.

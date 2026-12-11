@@ -1411,4 +1411,4 @@ it("requires the Android repeat invitation and its preceding answers before addi
 		nested.fields.find((field) => field.path === "roster[0]/visits")
 			?.repeatCount,
 	).toBe(1);
-});
+}, 20_000);

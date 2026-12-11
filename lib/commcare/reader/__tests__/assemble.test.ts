@@ -97,9 +97,10 @@ import { tileColumnsShownNowhereAsRead } from "../caseList/tile";
 import { catalogAsRead } from "../caseManagement/catalog";
 import { updateBesideBareOwnAsOwnArm } from "../caseManagement/saveToCase";
 import type { ReadContext } from "../context";
+import { heldAppOf } from "../held";
 import { externalKey, matchingResolver, mintEntityUuid } from "../identity";
 import { externalIdentityMap } from "../identityMap";
-import { knownCaseTypesOf, readHqApp, STAGES } from "../index";
+import { readHqApp, STAGES } from "../index";
 import { resourcedDocument } from "../languages";
 import { exactSearchModeIsAbsent } from "../search/prompts";
 import { emptySearchSettingsBesideFieldsAreAbsent } from "../search/settings";
@@ -1033,7 +1034,7 @@ describe("the reader's canonical choices", () => {
 					doc.appId,
 					externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
 				),
-				knownCaseTypes: knownCaseTypesOf(doc),
+				held: heldAppOf(doc),
 			}),
 		);
 		expect(outcome.kind === "account" ? outcome.findings : []).toEqual([]);

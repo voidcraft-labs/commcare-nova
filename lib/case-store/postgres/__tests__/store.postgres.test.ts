@@ -27,18 +27,34 @@ import { Client, Pool } from "pg";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { withTransientRetry } from "@/lib/db/schemaSyncRetry";
-import type { BlueprintDoc, CaseType } from "@/lib/domain";
-import { eq, literal, prop } from "@/lib/domain/expression/builders";
+import {
+	type BlueprintDoc,
+	type CaseType,
+	calculatedColumn,
+} from "@/lib/domain";
+import {
+	arith,
+	eq,
+	literal,
+	lt,
+	prop,
+	term,
+} from "@/lib/domain/expression/builders";
 import { caseTypeToJsonSchema } from "@/lib/domain/expression/jsonSchema";
-import { SEARCH_READING } from "@/lib/domain/expression/temporalType";
+import {
+	CASEDB_READING,
+	SEARCH_READING,
+} from "@/lib/domain/expression/temporalType";
+import type { Expression } from "@/lib/domain/expression/types";
 import { proseText } from "@/lib/domain/prose";
+import { caseDatabaseXPathInstance } from "@/lib/preview/engine/xpathInstances";
 import { buildSimpleBlueprint } from "../../__tests__/fixtures/simpleBlueprint";
 import { runStoreContract } from "../../__tests__/storeContract";
 import { CaseNotFoundError, CasePropertiesValidationError } from "../../errors";
 import { HeuristicCaseGenerator } from "../../sample/heuristic";
 import { setupPerTestDatabase } from "../../sql/__tests__/perTestDatabase";
-import type { Database } from "../../sql/database";
-import { buildCaseTypeMap } from "../../store";
+import type { Database, JsonValue } from "../../sql/database";
+import { buildCaseTypeMap, type SortKey } from "../../store";
 import { caseSchemaIndexLockScope } from "../indexIdentity";
 import { PostgresCaseStore } from "../store";
 
@@ -655,14 +671,658 @@ describe("PostgresCaseStore — atomic case schema changes", () => {
 			property: "age",
 			change: { kind: "retype", fromType: "text", toType: "int" },
 		});
-		// Both rows rewrite: Alice's "30" → 30 in place; Bob's "abc"
-		// can't cast, so his value parks and the key drops.
+		// Both rows rewrite: Alice keeps the text "30" a worker read, now
+		// held for its whole number; Bob's "abc" can't cast, so his value
+		// parks and the key drops.
 		expect(report.migrated).toBe(2);
 		expect(report.parkedIds).toHaveLength(1);
 
 		const indexes = await readCaseExpressionIndexes(dbHandle.pool);
 		expect(indexes).toEqual([]);
 	});
+
+	it("keeps retained whole decimals' text and parks fractional, opaque, and out-of-range leaves", async () => {
+		const store = makeStore(OWNER_A);
+		const schema = (data_type: "decimal" | "int"): CaseType => ({
+			name: "patient",
+			properties: [{ name: "weight", label: proseText("Weight"), data_type }],
+		});
+		const install = (type: "decimal" | "int") =>
+			store.applySchemaChange({
+				appId: APP_ID,
+				caseType: "patient",
+				caseTypeSchemas: buildSchemaMap(schema(type)),
+			});
+		await install("decimal");
+		const db = dbHandle.db as unknown as Kysely<Database>;
+		const cases = [
+			["7.0", "7.0"],
+			["1.0E7", "1.0E7"],
+			["-2147483648.0", "-2147483648.0"],
+			["2147483648.0", undefined],
+			["7.1", undefined],
+			["7.000000000000000001", undefined],
+			["blue", undefined],
+		] as const;
+		for (const [index, [weight]] of cases.entries()) {
+			const caseId = `30000000-0000-0000-0000-00000000001${index}`;
+			await store.insert({
+				appId: APP_ID,
+				row: {
+					case_id: caseId,
+					case_type: "patient",
+					case_name: String(index),
+					properties: {},
+				},
+			});
+			await db
+				.updateTable("cases")
+				.set({ properties: JSON.stringify({ weight }) })
+				.where("case_id", "=", caseId)
+				.execute();
+		}
+		expect(
+			await store.conversionImpact({
+				appId: APP_ID,
+				caseType: "patient",
+				property: "weight",
+				toType: "int",
+			}),
+		).toMatchObject({ totalWithValue: 7, uncastable: 4 });
+		const report = await install("int");
+		expect(report.parkedIds).toHaveLength(4);
+		const rows = await db
+			.selectFrom("cases")
+			.select("properties")
+			.where("app_id", "=", APP_ID)
+			.orderBy("case_name")
+			.execute();
+		expect(rows.map(({ properties }) => properties.weight)).toEqual(
+			cases.map(([, expected]) => expected),
+		);
+		const parked = await db
+			.selectFrom("parked_case_values")
+			.select("original_value")
+			.where("id", "in", [...report.parkedIds])
+			.execute();
+		expect(parked.map((entry) => entry.original_value)).toEqual(
+			expect.arrayContaining(
+				cases.flatMap(([spelling, expected]) =>
+					expected === undefined ? [spelling] : [],
+				),
+			),
+		);
+	});
+
+	it("keeps the text a worker reads across a retype between decimal and text", async () => {
+		const store = makeStore(OWNER_A);
+		type Declared = "decimal" | "text" | "single_select" | "multi_select";
+		const schema = (data_type: Declared): CaseType => ({
+			name: "patient",
+			properties: [{ name: "weight", label: proseText("Weight"), data_type }],
+		});
+		const install = (type: Declared) =>
+			store.applySchemaChange({
+				appId: APP_ID,
+				caseType: "patient",
+				caseTypeSchemas: buildSchemaMap(schema(type)),
+			});
+		const db = dbHandle.db as unknown as Kysely<Database>;
+		const seed = async (values: readonly JsonValue[]) => {
+			for (const [index, weight] of values.entries()) {
+				const caseId = `31000000-0000-0000-0000-00000000001${index}`;
+				await store.insert({
+					appId: APP_ID,
+					row: {
+						case_id: caseId,
+						case_type: "patient",
+						case_name: String(index),
+						properties: {},
+					},
+				});
+				await db
+					.updateTable("cases")
+					.set({ properties: JSON.stringify({ weight }) })
+					.where("case_id", "=", caseId)
+					.execute();
+			}
+		};
+		const read = testUuid("device-weight");
+		/** What a worker's device reads for each case's weight, by case name. */
+		const deviceText = async (declared: Declared) => {
+			const rows = await store.query({
+				appId: APP_ID,
+				caseType: "patient",
+				reading: CASEDB_READING,
+				caseTypeSchemas: buildSchemaMap(schema(declared)),
+				calculated: [
+					calculatedColumn(read, "Weight", term(prop("patient", "weight"))),
+				],
+			});
+			return Object.fromEntries(
+				rows.map((row) => [row.case_name, row.calculated?.[read]]),
+			);
+		};
+
+		// A number a decimal declaration holds reads in Java's double
+		// spelling; submitted and retained text reads as itself.
+		await install("decimal");
+		await seed([43, 10_000_000, 1e21, 7.25, "7", "007", " 7 "]);
+		const asDecimal = await deviceText("decimal");
+		expect(asDecimal).toEqual({
+			"0": "43.0",
+			"1": "1.0E7",
+			"2": "1.0E21",
+			"3": "7.25",
+			"4": "7",
+			"5": "007",
+			"6": "7",
+		});
+
+		for (const declared of ["text", "single_select", "decimal"] as const) {
+			const report = await install(declared);
+			expect(report.parkedIds).toEqual([]);
+			expect(await deviceText(declared)).toEqual(asDecimal);
+		}
+		const rows = await db
+			.selectFrom("cases")
+			.select(["case_name", "properties"])
+			.where("app_id", "=", APP_ID)
+			.orderBy("case_name")
+			.execute();
+		// Back under a decimal, text that spells a number as the decimal reads
+		// it is that number again; other text keeps its spelling.
+		expect(rows.map(({ properties }) => properties.weight)).toEqual([
+			43,
+			10_000_000,
+			1e21,
+			7.25,
+			"7",
+			"007",
+			" 7 ",
+		]);
+
+		// A selection list holds that text as its one choice.
+		await install("decimal");
+		const lifted = await install("multi_select");
+		expect(lifted.parkedIds).toEqual([]);
+		const listed = await db
+			.selectFrom("cases")
+			.select(["case_name", "properties"])
+			.where("app_id", "=", APP_ID)
+			.orderBy("case_name")
+			.execute();
+		expect(listed.map(({ properties }) => properties.weight)).toEqual(
+			["43.0", "1.0E7", "1.0E21", "7.25", "7", "007", " 7 "].map((text) => [
+				text,
+			]),
+		);
+	});
+
+	it("keeps the text a worker reads across every retype between text, choices, whole numbers and decimals", async () => {
+		const store = makeStore(OWNER_A);
+		type Declared =
+			| "text"
+			| "single_select"
+			| "multi_select"
+			| "int"
+			| "decimal";
+		const types: readonly Declared[] = [
+			"text",
+			"single_select",
+			"multi_select",
+			"int",
+			"decimal",
+		];
+		// What a property of each declaration can hold, by case name: the
+		// numbers Nova stores and the text a submission, a copied case value
+		// or an earlier retype keeps.
+		const text: Record<string, JsonValue> = {
+			t43: "43",
+			t7: "7",
+			t007: "007",
+			t_7_: " 7 ",
+			"t7.0": "7.0",
+			"t7.25": "7.25",
+			"t1.0E21": "1.0E21",
+			"t-0.0": "-0.0",
+			blue: "blue",
+		};
+		const seeds: Record<Declared, Record<string, JsonValue>> = {
+			text,
+			single_select: text,
+			multi_select: {
+				m7: ["7"],
+				m007: ["007"],
+				"m7.0": ["7.0"],
+				"m7.25": ["7.25"],
+				blue: ["blue"],
+				m78: ["7", "8"],
+			},
+			int: {
+				"43": 43,
+				"1e7": 10_000_000,
+				t7: "7",
+				t007: "007",
+				t_7_: " 7 ",
+				"t7.0": "7.0",
+				"t1.0E7": "1.0E7",
+				"t7.25": "7.25",
+				"t-0.0": "-0.0",
+			},
+			decimal: {
+				"43": 43,
+				"1e7": 10_000_000,
+				"1e21": 1e21,
+				"7.25": 7.25,
+				t7: "7",
+				t007: "007",
+				t_7_: " 7 ",
+			},
+		};
+		// The values each retype sets aside for review: text that is no whole
+		// number (or none within a whole number's range), or no number. Text
+		// a number declaration already held is never set aside between the two.
+		const parks = (from: Declared, to: Declared): string[] => {
+			if (to === "int")
+				return {
+					text: ["t7.25", "t1.0E21", "blue"],
+					single_select: ["t7.25", "t1.0E21", "blue"],
+					multi_select: ["m7.25", "blue", "m78"],
+					int: [],
+					decimal: ["1e21", "7.25"],
+				}[from];
+			if (to === "decimal")
+				return {
+					text: ["blue"],
+					single_select: ["blue"],
+					multi_select: ["blue", "m78"],
+					int: [],
+					decimal: [],
+				}[from];
+			return [];
+		};
+		const db = dbHandle.db as unknown as Kysely<Database>;
+		let pair = 0;
+		for (const from of types) {
+			for (const to of types) {
+				if (from === to) continue;
+				pair += 1;
+				const caseType = `retyped_${pair}`;
+				const schema = (data_type: Declared): CaseType => ({
+					name: caseType,
+					properties: [{ name: "score", label: proseText("Score"), data_type }],
+				});
+				const install = (declared: Declared) =>
+					store.applySchemaChange({
+						appId: APP_ID,
+						caseType,
+						caseTypeSchemas: buildSchemaMap(schema(declared)),
+					});
+				/** What a worker's device reads for each case's score. */
+				const deviceText = async (declared: Declared) => {
+					const read = testUuid(`retyped-${pair}-score`);
+					const rows = await store.query({
+						appId: APP_ID,
+						caseType,
+						reading: CASEDB_READING,
+						caseTypeSchemas: buildSchemaMap(schema(declared)),
+						calculated: [
+							calculatedColumn(read, "Score", term(prop(caseType, "score"))),
+						],
+					});
+					return Object.fromEntries(
+						rows.map((row) => {
+							const value = row.calculated?.[read];
+							return [
+								row.case_name,
+								Array.isArray(value) ? value.join(" ").trim() : value,
+							];
+						}),
+					);
+				};
+				/** What Preview's device reads for each case's score: the casedb
+				 * instance its form engine evaluates, built from the device
+				 * snapshot the store returns. */
+				const previewText = async (declared: Declared) => {
+					const snapshot = await store.readDeviceCaseDatabase({
+						appId: APP_ID,
+						restoreScope: { ownerIds: [OWNER_A] },
+					});
+					return Object.fromEntries(
+						caseDatabaseXPathInstance(snapshot, [schema(declared)])
+							.root()
+							.children("casedb")[0]
+							.children("case")
+							.filter(
+								(entry) =>
+									entry.attributes("case_type")[0]?.value() === caseType,
+							)
+							.map((entry) => [
+								entry.children("case_name")[0]?.value(),
+								entry.children("score")[0]?.value(),
+							]),
+					);
+				};
+				const stored = async () =>
+					Object.fromEntries(
+						(
+							await db
+								.selectFrom("cases")
+								.select(["case_name", "properties"])
+								.where("app_id", "=", APP_ID)
+								.where("case_type", "=", caseType)
+								.execute()
+						).map(({ case_name, properties }) => [case_name, properties.score]),
+					);
+
+				await install(from);
+				for (const [name, score] of Object.entries(seeds[from])) {
+					const caseId = testUuid(`retyped-${pair}-${name}`);
+					await store.insert({
+						appId: APP_ID,
+						row: {
+							case_id: caseId,
+							case_type: caseType,
+							case_name: name,
+							properties: {},
+						},
+					});
+					await db
+						.updateTable("cases")
+						.set({ properties: JSON.stringify({ score }) })
+						.where("case_id", "=", caseId)
+						.execute();
+				}
+				const before = await deviceText(from);
+				const previewBefore = await previewText(from);
+				const report = await install(to);
+				const parked = parks(from, to);
+				expect(report.parkedIds, `${from} to ${to}`).toHaveLength(
+					parked.length,
+				);
+				const keptOnly = (texts: Record<string, unknown>) =>
+					Object.fromEntries(
+						Object.entries(texts).filter(([name]) => !parked.includes(name)),
+					);
+				expect(keptOnly(await deviceText(to)), `${from} to ${to}`).toEqual(
+					keptOnly(before),
+				);
+				// Preview's form engine reads the store's device snapshot, and it
+				// reads every value a list's SQL reads, before the retype and after.
+				expect(
+					previewBefore,
+					`Preview reads the ${from} values as SQL does`,
+				).toEqual(before);
+				const previewAfter = await previewText(to);
+				expect(
+					keptOnly(previewAfter),
+					`Preview reads ${from} to ${to} as SQL does`,
+				).toEqual(keptOnly(before));
+				for (const name of parked)
+					expect(
+						previewAfter[name],
+						`Preview holds no ${name} set aside by ${from} to ${to}`,
+					).toBeUndefined();
+				const values = await stored();
+				for (const name of parked)
+					expect(values[name], `${from} to ${to}: ${name}`).toBeUndefined();
+				// The examples a whole-number retype used to rewrite.
+				if (from === "decimal" && to === "int")
+					expect([values["43"], values["1e7"]]).toEqual(["43.0", "1.0E7"]);
+				// Text the new declaration reads as a number's own spelling is
+				// stored as that number.
+				if (from === "int" && to === "decimal")
+					expect([
+						values["43"],
+						values["1e7"],
+						values.t007,
+						values["t7.0"],
+					]).toEqual(["43", "10000000", "007", 7]);
+				if (from === "text" && to === "int")
+					expect([values.t007, values["t7.0"], values.t_7_, values.t7]).toEqual(
+						["007", "7.0", " 7 ", 7],
+					);
+				// A row's JSON keeps no negative zero, so `-0.0` stays the text
+				// the worker read rather than a number read `0.0`.
+				if (to === "decimal" && "t-0.0" in seeds[from])
+					expect(values["t-0.0"], `${from} to ${to}`).toBe("-0.0");
+			}
+		}
+	});
+
+	it("reads whole-number text a retype keeps as CommCare reads it", async () => {
+		// CommCare holds a case property as text (`Case.getPropertyString`). An
+		// expression reads it as a number through `FunctionUtils.toNumeric`
+		// (Java-trimmed, digits, `-` and `.` only, else NaN) and a whole-number
+		// sort through `FunctionUtils.toInt` (`EntitySorter.applyType`).
+		const store = makeStore(OWNER_A);
+		const schema: CaseType = {
+			name: "patient",
+			properties: [
+				{ name: "score", label: proseText("Score"), data_type: "int" },
+			],
+		};
+		const schemas = buildSchemaMap(schema);
+		await store.applySchemaChange({
+			appId: APP_ID,
+			caseType: "patient",
+			caseTypeSchemas: schemas,
+		});
+		const db = dbHandle.db as unknown as Kysely<Database>;
+		const scores: Record<string, JsonValue> = {
+			a: 43,
+			b: "007",
+			c: "8.0",
+			d: " 9 ",
+			e: 10_000_000,
+			f: "1.0E7",
+			g: "12.9",
+		};
+		for (const [name, score] of Object.entries(scores)) {
+			const caseId = testUuid(`whole-number-read-${name}`);
+			await store.insert({
+				appId: APP_ID,
+				row: {
+					case_id: caseId,
+					case_type: "patient",
+					case_name: name,
+					properties: {},
+				},
+			});
+			await db
+				.updateTable("cases")
+				.set({ properties: JSON.stringify({ score }) })
+				.where("case_id", "=", caseId)
+				.execute();
+		}
+		const score = term(prop("patient", "score"));
+		const names = async (args: { predicate?: Expression; sort?: SortKey[] }) =>
+			(
+				await store.query({
+					appId: APP_ID,
+					caseType: "patient",
+					reading: CASEDB_READING,
+					caseTypeSchemas: schemas,
+					...args,
+				})
+			).map((row) => row.case_name);
+
+		expect(
+			await names({
+				sort: [
+					{
+						kind: "expression",
+						expression: score,
+						comparator: "integer",
+						direction: "asc",
+						blanks: "last",
+					},
+				],
+			}),
+		).toEqual(["b", "c", "d", "g", "a", "e", "f"]);
+		expect(
+			(await names({ predicate: eq(score, term(literal(8))) })).sort(),
+		).toEqual(["c"]);
+		expect(
+			(await names({ predicate: lt(score, term(literal(13))) })).sort(),
+		).toEqual(["b", "c", "d", "g"]);
+		expect(
+			(await names({ predicate: eq(score, term(literal(10_000_000))) })).sort(),
+		).toEqual(["e"]);
+		const plusOne = testUuid("whole-number-read-plus-one");
+		const rows = await store.query({
+			appId: APP_ID,
+			caseType: "patient",
+			reading: CASEDB_READING,
+			caseTypeSchemas: schemas,
+			calculated: [
+				calculatedColumn(
+					plusOne,
+					"Plus one",
+					arith("+", score, term(literal(1))),
+				),
+			],
+		});
+		const sums = Object.fromEntries(
+			rows
+				.filter((row) => row.case_name !== "f")
+				.map((row) => [row.case_name, Number(row.calculated?.[plusOne])]),
+		);
+		expect(sums).toEqual({ a: 44, b: 8, c: 9, d: 10, e: 10_000_001, g: 13.9 });
+	});
+
+	it.each(
+		(["automatic", "manual"] as const).flatMap((recovery) =>
+			["7.25", "7.0", "007", "blue"].map((spelling) => ({
+				recovery,
+				spelling,
+			})),
+		),
+	)(
+		"restores a parked submitted decimal leaf ($recovery, $spelling)",
+		async ({ recovery, spelling }) => {
+			const store = makeStore(OWNER_A);
+			const schema = (data_type: "decimal" | "date"): CaseType => ({
+				name: "patient",
+				properties: [{ name: "weight", label: proseText("Weight"), data_type }],
+			});
+			const caseId = "30000000-0000-0000-0000-000000000009";
+			const install = (dataType: "decimal" | "date") =>
+				store.applySchemaChange({
+					appId: APP_ID,
+					caseType: "patient",
+					caseTypeSchemas: buildSchemaMap(schema(dataType)),
+				});
+			await install("decimal");
+			await store.insert({
+				appId: APP_ID,
+				row: {
+					case_id: caseId,
+					case_type: "patient",
+					case_name: "Case",
+					properties: {},
+				},
+			});
+			const db = dbHandle.db as unknown as Kysely<Database>;
+			await db
+				.updateTable("cases")
+				.set({ properties: JSON.stringify({ weight: spelling }) })
+				.where("case_id", "=", caseId)
+				.execute();
+			const parked = await install("date");
+			expect(parked.parkedIds).toHaveLength(1);
+			if (recovery === "manual")
+				await db
+					.updateTable("parked_case_values")
+					.set({ dismissed_at: new Date() })
+					.where("id", "in", [...parked.parkedIds])
+					.execute();
+			const changed = await install("decimal");
+			expect(changed.restored).toBe(recovery === "automatic" ? 1 : 0);
+			if (recovery === "manual")
+				await expect(
+					store.unparkValues({ appId: APP_ID, ids: parked.parkedIds }),
+				).resolves.toEqual({ restored: 1, kept: 0 });
+			const row = await db
+				.selectFrom("cases")
+				.select("properties")
+				.where("case_id", "=", caseId)
+				.executeTakeFirstOrThrow();
+			expect(row.properties.weight).toBe(spelling);
+		},
+	);
+
+	/* A value parked under one number declaration and put back under the
+	 * other reads as the direct retype between them writes it: CommCare
+	 * keeps the text a worker read, whichever route the author took. */
+	it.each(
+		(["automatic", "manual"] as const).flatMap((recovery) =>
+			(
+				[
+					{ from: "int", to: "decimal", stored: 7, reads: "7" },
+					{ from: "decimal", to: "int", stored: 7, reads: "7.0" },
+					{ from: "decimal", to: "int", stored: 1e7, reads: "1.0E7" },
+				] as const
+			).map((retype) => ({ recovery, ...retype })),
+		),
+	)(
+		"restores a parked number as the direct retype writes it ($recovery, $from to $to, $stored)",
+		async ({ recovery, from, to, stored, reads }) => {
+			const store = makeStore(OWNER_A);
+			type Declared = "int" | "decimal" | "date";
+			const install = (parked: Declared, direct: Declared) =>
+				store.applySchemaChange({
+					appId: APP_ID,
+					caseType: "patient",
+					caseTypeSchemas: buildSchemaMap({
+						name: "patient",
+						properties: [
+							{ name: "score", label: proseText("Score"), data_type: parked },
+							{ name: "direct", label: proseText("Direct"), data_type: direct },
+						],
+					}),
+				});
+			const caseId = "30000000-0000-0000-0000-00000000000a";
+			await install(from, from);
+			await store.insert({
+				appId: APP_ID,
+				row: {
+					case_id: caseId,
+					case_type: "patient",
+					case_name: "Case",
+					properties: {},
+				},
+			});
+			const db = dbHandle.db as unknown as Kysely<Database>;
+			await db
+				.updateTable("cases")
+				.set({ properties: JSON.stringify({ score: stored, direct: stored }) })
+				.where("case_id", "=", caseId)
+				.execute();
+			const parked = await install("date", from);
+			expect(parked.parkedIds).toHaveLength(1);
+			if (recovery === "manual")
+				await db
+					.updateTable("parked_case_values")
+					.set({ dismissed_at: new Date() })
+					.where("id", "in", [...parked.parkedIds])
+					.execute();
+			const changed = await install(to, to);
+			expect(changed.restored).toBe(recovery === "automatic" ? 1 : 0);
+			if (recovery === "manual")
+				await expect(
+					store.unparkValues({ appId: APP_ID, ids: parked.parkedIds }),
+				).resolves.toEqual({ restored: 1, kept: 0 });
+			const row = await db
+				.selectFrom("cases")
+				.select("properties")
+				.where("case_id", "=", caseId)
+				.executeTakeFirstOrThrow();
+			expect(row.properties.direct).toBe(reads);
+			expect(row.properties.score).toBe(reads);
+		},
+	);
 
 	it("on multi_select→text retype: array values join space-separated (the XForms wire convention)", async () => {
 		// A multi-select property's stored value is a JSONB array of

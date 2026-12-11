@@ -62,7 +62,11 @@ import {
 	resolveCaseListTemporalType,
 	type TemporalType,
 } from "@/lib/domain/expression/temporalType";
-import { scalarDataType, typeOf } from "@/lib/domain/expression/typeChecker";
+import {
+	scalarDataType,
+	typeOf,
+	visitAssignmentOutputs,
+} from "@/lib/domain/expression/typeChecker";
 import type {
 	ArithOp,
 	DateAddInterval,
@@ -72,6 +76,7 @@ import type {
 } from "@/lib/domain/expression/types";
 import { isConditionArm, isRelationPath } from "@/lib/domain/expression/types";
 import { CaseSearchUnavailableError } from "../searchRequest";
+import { bindOnce, sharedOperandRead, sharingScope } from "./bindOnce";
 import { compileTableLookup } from "./compileLookup";
 import {
 	compileRelationPath,
@@ -88,6 +93,7 @@ import {
 	type TermCompileContext,
 } from "./compileTerm";
 import { compileCoreDayNumber, compileEpochDayInstant } from "./coreDayNumber";
+import { coreSortNumber } from "./coreSortNumber";
 import type { Database } from "./database";
 import {
 	NAIVE_TEMPORAL_TEXT_PATTERN,
@@ -98,7 +104,7 @@ import {
 	javaOffsetMinutes,
 	javaWallInstant,
 } from "./javaZone";
-import { resolveViewerTimeZone } from "./viewerTimeZone";
+import { sqlViewerTimeZone } from "./viewerTimeZone";
 
 // ---------------------------------------------------------------
 // Public types
@@ -157,6 +163,15 @@ export function compileExpression(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
+	const sharing = sharingScope(ctx.sharedOperands, expr);
+	if (sharing !== undefined)
+		return sharedOperandRead(
+			sharing,
+			expr,
+			[ctx.anchorAlias, ctx.relationPathDepth ?? 0, ctx.lookupRowScope],
+			(enclosing) =>
+				compileExpression(expr, { ...ctx, sharedOperands: enclosing }),
+		);
 	if (isConditionArm(expr)) {
 		if (ctx.compilePredicate === undefined)
 			throw new Error(
@@ -174,6 +189,15 @@ export function compileExpression(
 			eb.lit(false),
 		) as AliasableExpression<unknown>;
 	}
+	if (
+		ctx.reading !== "search" &&
+		(expr.kind === "if" ||
+			expr.kind === "switch" ||
+			expr.kind === "coalesce") &&
+		isNumericOperand(expr, ctx) &&
+		hasNumericCaseCopyOutput(expr, ctx)
+	)
+		return compileNumericCaseCopy(expr, ctx);
 	switch (expr.kind) {
 		case "term":
 			return compileTerm(expr.term, ctx);
@@ -205,6 +229,8 @@ export function compileExpression(
 		case "date-add":
 			return compileDateAdd(expr.date, expr.interval, expr.quantity, ctx);
 		case "date-coerce":
+			if (usesCaseDateText(expr.value, ctx))
+				return compileCaseCopyDate(expr.value, ctx);
 			if (isNumericOperand(expr.value, ctx))
 				return compileCoreDayNumber(
 					compileExpression(expr.value, ctx),
@@ -358,6 +384,8 @@ export function compileReadingText(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
+	if (hasNumericCaseCopyOutput(expr, ctx))
+		return compileReadingCaseText(expr, ctx);
 	const compiled = compileExpression(expr, ctx);
 	if (
 		ctx.reading !== "results" ||
@@ -370,6 +398,17 @@ export function compileReadingText(
 		eb.fn<Date>("timezone", [eb.val("UTC"), compiled]),
 		eb.val(HQ_DATETIME_PATTERN),
 	]);
+}
+
+/** A calculated column displays the result's actual restored case text.
+ * Other results keep the projection the column renderer already consumes. */
+export function compileRecordColumnValue(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> {
+	return hasNumericCaseCopyOutput(expr, ctx)
+		? compileReadingCaseText(expr, ctx)
+		: compileExpression(expr, ctx);
 }
 
 /**
@@ -431,11 +470,289 @@ export function compileSubmittedTextValue(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
+	if (expr.kind === "term" && expr.term.kind === "field") {
+		const text = ctx.bindings.formFields?.get(expr.term.uuid);
+		if (typeof text === "string") return eb.cast(eb.val(text), "text");
+	}
+	if (hasNumericCaseCopyOutput(expr, ctx))
+		return compileCaseCopyBranch(expr, ctx);
 	const compiled = compileExpression(expr, ctx);
 	const data = scalarDataType(typeOf(expr, recordQueryContextFor(ctx))?.data);
 	return data === "int" || data === "decimal"
 		? eb.cast(compiled, "float8")
 		: compiled;
+}
+
+/** Retain a restored leaf's text when the chosen result copies a case value.
+ * Numeric inputs and new calculations keep their ordinary value class. */
+export function compileSubmittedDecimalValue(
+	expression: DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> {
+	return hasCaseCopyOutput(expression, (output) => isCaseCopyLeaf(output, ctx))
+		? compileCaseCopyBranch(expression, ctx)
+		: compileExpression(expression, ctx);
+}
+
+type CompileBranch = (
+	value: DomainExpression,
+	ctx: ExpressionCompileContext,
+) => AliasableExpression<unknown>;
+
+function isCaseCopyLeaf(
+	value: DomainExpression,
+	ctx: ExpressionCompileContext,
+): boolean {
+	return (
+		(value.kind === "term" && value.term.kind === "prop") ||
+		readChosenCaseProperty(value) !== undefined ||
+		isBoundCaseText(value, ctx)
+	);
+}
+
+/** A calculated answer can have a numeric declaration and still hold the
+ * original case text. The submitted value is already that lexical answer. */
+function isBoundCaseText(
+	value: DomainExpression,
+	ctx: ExpressionCompileContext,
+): value is Extract<DomainExpression, { kind: "term" }> {
+	return (
+		value.kind === "term" &&
+		value.term.kind === "field" &&
+		ctx.formFieldHeld?.get(value.term.uuid) === "string" &&
+		isNumericOperand(value, ctx)
+	);
+}
+
+function hasCaseCopyOutput(
+	expression: DomainExpression,
+	accepts: (output: DomainExpression) => boolean,
+): boolean {
+	let found = false;
+	visitAssignmentOutputs(expression, [], (output) => {
+		if (accepts(output)) found = true;
+	});
+	return found;
+}
+
+function hasNumericCaseCopyOutput(
+	expression: DomainExpression,
+	ctx: ExpressionCompileContext,
+): boolean {
+	return hasCaseCopyOutput(
+		expression,
+		(output) => isCaseCopyLeaf(output, ctx) && isNumericOperand(output, ctx),
+	);
+}
+
+function storedCaseCopyLeaf(
+	value: DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> | undefined {
+	if (value.kind === "term" && value.term.kind === "prop")
+		return compileStoredText(value.term, ctx);
+	if (isBoundCaseText(value, ctx)) return compileTerm(value.term, ctx);
+	const chosen = readChosenCaseProperty(value);
+	return chosen && compileChosenCaseProperty(chosen, ctx, "stored-text");
+}
+
+function compileReadingCaseText(
+	value: DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> {
+	const selected = comparisonCaseValue(value, ctx);
+	const row = sql.ref("device_value.selected");
+	const number = sql.ref("device_number.value");
+	return sql`(select case when jsonb_typeof(${row}) <> 'array' or ${row} is null
+		then ${row} #>> '{}'
+		when ${number} is null or ${number} = 'NaN'::float8 then 'NaN'
+		when abs(${number}) < 1e-12 then '0'
+		when ${number} between -2147483648 and 2147483647
+			and abs(${number} - trunc(${number})) < 1e-12 then trunc(${number})::int::text
+		else public.nova_device_decimal_text(${number}) end
+		from (select ${selected} as selected offset 0) as device_value
+		cross join lateral (
+			select case when jsonb_typeof(${row}) = 'array' then (${row}->>0)::float8 end as value offset 0
+		) as device_number)`;
+}
+
+function compileCaseValueBranches(
+	value: DomainExpression,
+	ctx: ExpressionCompileContext,
+	branch: CompileBranch,
+): AliasableExpression<unknown> | undefined {
+	switch (value.kind) {
+		case "if":
+			return compileIf(value.cond, value.then, value.else, ctx, branch);
+		case "switch":
+			return compileSwitch(value.on, value.cases, value.fallback, ctx, branch);
+		case "coalesce":
+			return compileCoalesce(value.values, ctx, branch);
+		default:
+			return undefined;
+	}
+}
+
+function compileCaseCopyBranch(
+	value: DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> {
+	const selection = compileCaseValueBranches(value, ctx, compileCaseCopyBranch);
+	if (selection !== undefined) return selection;
+	const leaf = storedCaseCopyLeaf(value, ctx);
+	if (leaf !== undefined)
+		return sql`jsonb_build_object('caseLeaf', (${leaf})::text)`;
+	if (isNumericOperand(value, ctx)) {
+		if (
+			value.kind === "term" &&
+			value.term.kind === "field" &&
+			ctx.bindings.formFields?.get(value.term.uuid) === ""
+		)
+			return sql`null::jsonb`;
+		return sql`to_jsonb((${compileCast(value, "numeric", ctx)})::float8)`;
+	}
+	return sql`to_jsonb((${compileExpression(value, ctx)})::text)`;
+}
+
+/** XPath selects a nonblank restored leaf before reading it as a number.
+ * A present value that is not numeric must not select a later fallback. */
+function compileNumericCaseCopy(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> {
+	const value = sql.ref("case_number.value");
+	return sql`(select nullif(${caseScalarNumber(value, ctx)}, 'NaN'::float8)
+		from (select ${comparisonCaseValue(expr, ctx)} as value offset 0) as case_number)`;
+}
+
+/** A restored numeric-property leaf can still be text. date() parses the
+ * selected text as a date, and reads only an actual number as epoch days. */
+function usesCaseDateText(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+): boolean {
+	return (
+		ctx.reading !== "search" &&
+		(hasNumericCaseCopyOutput(expr, ctx) ||
+			scalarDataType(typeOf(expr, recordQueryContextFor(ctx))?.data) === "text")
+	);
+}
+
+function compileCaseCopyDate(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+	includeClock = false,
+): AliasableExpression<unknown> {
+	const value = sql.ref("case_date.value");
+	const text = sql`(${value} #>> '{}')`;
+	const numeric = sql`nullif((${value}->>0)::float8, 'NaN'::float8)`;
+	const zone = sqlViewerTimeZone(ctx.bindings.viewerTimeZone);
+	const day = compileCoreDayNumber(
+		numeric,
+		ctx.reading,
+		ctx.bindings.viewerTimeZone,
+	);
+	const dayValue = includeClock ? sql`(${day})::timestamp` : day;
+	const copiedClock = compileCaseCopiedClock(text, zone);
+	const dateValue = includeClock
+		? copiedClock
+		: sql`(${javaLocalTimestamp(zone, javaWallInstant(zone, copiedClock))})::date`;
+	return sql`(select case when jsonb_typeof(${value}) = 'array' then ${dayValue}
+		else ${dateValue} end
+		from (select ${comparisonCaseValue(expr, ctx)} as value offset 0) as case_date)`;
+}
+
+/** Core shifts the clock of offset-bearing text into the device zone, then
+ * copies the clock into the original authored calendar date. */
+function compileCaseCopiedClock(
+	text: AliasableExpression<unknown>,
+	zone: string,
+): AliasableExpression<unknown> {
+	const parsed = sql.ref("date_parts.calendar_date");
+	const clock = sql.ref("date_parts.source_clock");
+	const offset = sql.ref("date_parts.offset_milliseconds");
+	const provided = sql`((${parsed} + ${clock}) at time zone 'UTC') - (${offset} * interval '1 millisecond')`;
+	const adjusted = javaLocalTimestamp(zone, provided);
+	return sql`(select ${parsed} + case when ${offset} is null then ${clock}
+		else (${adjusted})::time end
+		from public.nova_device_date_parts(${text}) as date_parts)`;
+}
+
+function comparisonCaseValue(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> {
+	// A predicate that compares one operand in several arms (`in`'s items)
+	// reads it here, not through `compileExpression`: share it the same way.
+	const sharing = sharingScope(ctx.sharedOperands, expr);
+	if (sharing !== undefined)
+		return sharedOperandRead(
+			sharing,
+			expr,
+			[ctx.anchorAlias, ctx.relationPathDepth ?? 0, ctx.lookupRowScope],
+			(enclosing) =>
+				comparisonCaseValue(expr, { ...ctx, sharedOperands: enclosing }),
+		);
+	const selected = compileCaseValueBranches(expr, ctx, comparisonCaseValue);
+	if (selected !== undefined) return selected;
+	const leaf = storedCaseCopyLeaf(expr, ctx);
+	if (leaf !== undefined) return sql`to_jsonb((${leaf})::text)`;
+	if (!isNumericOperand(expr, ctx))
+		return sql`to_jsonb((${compileDeviceTextExpression(expr, ctx)})::text)`;
+	if (
+		expr.kind === "term" &&
+		expr.term.kind === "field" &&
+		ctx.bindings.formFields?.get(expr.term.uuid) === ""
+	)
+		return sql`null::jsonb`;
+	return sql`jsonb_build_array((${compileCast(expr, "numeric", ctx)})::float8)`;
+}
+
+function caseScalarNumber(
+	value: AliasableExpression<unknown>,
+	ctx: ExpressionCompileContext,
+) {
+	const [parsed] = coreSortNumber(
+		sql<string>`(${value} #>> '{}')`,
+		"decimal",
+		ctx.bindings.viewerTimeZone,
+	);
+	return sql`case when jsonb_typeof(${value}) = 'array'
+		then (${value}->>0)::float8 else ${parsed} end`;
+}
+
+/** Core compares the values of the branches that actually ran. A restored
+ * case value is text. An authored number makes the other operand numeric. */
+export function compileDeviceCaseCopyEquality(
+	left: DomainExpression,
+	right: DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<SqlBool> | undefined {
+	if (
+		ctx.reading === "search" ||
+		(!hasNumericCaseCopyOutput(left, ctx) &&
+			!hasNumericCaseCopyOutput(right, ctx))
+	)
+		return undefined;
+	for (const expr of [left, right]) {
+		const type = scalarDataType(typeOf(expr, recordQueryContextFor(ctx))?.data);
+		if (
+			type !== "int" &&
+			type !== "decimal" &&
+			type !== "text" &&
+			type !== "single_select" &&
+			type !== "multi_select"
+		)
+			return undefined;
+	}
+	const lhs = sql.ref("device_case_values.lhs");
+	const rhs = sql.ref("device_case_values.rhs");
+
+	return sql<SqlBool>`(select case when jsonb_typeof(${lhs}) = 'array' or jsonb_typeof(${rhs}) = 'array'
+		then coalesce(abs((${caseScalarNumber(lhs, ctx)}) - (${caseScalarNumber(rhs, ctx)})) < 1e-12, false)
+		else coalesce(${lhs} #>> '{}', '') = coalesce(${rhs} #>> '{}', '') end
+		from (select ${comparisonCaseValue(left, ctx)} as lhs,
+			${comparisonCaseValue(right, ctx)} as rhs offset 0) as device_case_values)`;
 }
 
 /** Module-scoped expression builder. */
@@ -451,7 +768,7 @@ const eb = expressionBuilder<Database, keyof Database>();
 export function compileToday(
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
-	const zone = resolveViewerTimeZone(ctx.bindings.viewerTimeZone);
+	const zone = sqlViewerTimeZone(ctx.bindings.viewerTimeZone);
 	return eb.cast(eb.fn<Date>("timezone", [eb.val(zone), compileNow()]), "date");
 }
 
@@ -472,7 +789,7 @@ function compileDeviceDay(
 	value: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
-	const zone = resolveViewerTimeZone(ctx.bindings.viewerTimeZone);
+	const zone = sqlViewerTimeZone(ctx.bindings.viewerTimeZone);
 	return eb.cast(
 		javaLocalTimestamp(
 			zone,
@@ -488,6 +805,15 @@ function compileCast(
 	cast: "date" | "timestamptz" | "numeric",
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
+	if (cast === "numeric" && isBoundCaseText(value, ctx)) {
+		const inner = compileTerm(value.term, ctx);
+		const [number] = coreSortNumber(
+			numericBranchOperand(inner, ctx),
+			"decimal",
+			ctx.bindings.viewerTimeZone,
+		);
+		return sql`nullif(${number}, 'NaN'::float8)::text::numeric`;
+	}
 	const inner = compileExpression(value, ctx);
 	return eb.cast(
 		cast === "numeric"
@@ -579,22 +905,24 @@ function branchAlias(ctx: ExpressionCompileContext, name: string): string {
  * `timestamp` cast in the pinned arm still lets Postgres reject impossible
  * calendar dates rather than normalizing them silently. Exported for the
  * interval-text sort key (`compileIntervalText.ts`), which reads a stored
- * date in the viewer's zone the same way.
+ * date in the viewer's zone the same way. The operand is read once
+ * (`bindOnce`), however many arms read it.
  */
 export function compilePinnedInstant(
 	inner: AliasableExpression<unknown>,
 	zone: string,
 ): AliasableExpression<unknown> {
-	const temporalText = blankTemporalOperand(inner);
-	const trimmedText = eb.fn<string>("btrim", [temporalText]);
-	const isNaive = eb(trimmedText, "~", eb.val(NAIVE_TEMPORAL_TEXT_PATTERN));
-	const pinned = javaWallInstant(zone, eb.cast(trimmedText, "timestamp"));
-	return eb
-		.case()
-		.when(isNaive)
-		.then(pinned)
-		.else(eb.cast(temporalText, "timestamptz"))
-		.end();
+	return bindOnce("pinned_text", blankTemporalOperand(inner), (text) => {
+		const trimmedText = eb.fn<string>("btrim", [text]);
+		const isNaive = eb(trimmedText, "~", eb.val(NAIVE_TEMPORAL_TEXT_PATTERN));
+		const pinned = javaWallInstant(zone, eb.cast(trimmedText, "timestamp"));
+		return eb
+			.case()
+			.when(isNaive)
+			.then(pinned)
+			.else(eb.cast(text, "timestamptz"))
+			.end();
+	});
 }
 
 /**
@@ -758,27 +1086,31 @@ function makeIntervalForUnit(
  * Adapt a numeric calendar quantity to `make_interval`'s integer slot without
  * rounding. The invalid branch depends on the runtime value, so Postgres only
  * evaluates its intentionally invalid text→integer cast when the quantity has
- * a fractional component. This stays entirely on Kysely's typed expression
- * surface; no raw SQL or string interpolation reaches the query.
+ * a fractional component. The quantity is read once (`bindOnce`): every
+ * path reads it first in the whole-number check.
  */
 function calendarQuantityAsInteger(
 	quantityExpr: AliasableExpression<unknown>,
 ): AliasableExpression<unknown> {
-	const numeric = eb.cast(quantityExpr, "numeric");
-	const truncated = eb.fn("trunc", [numeric]);
-	const invalid = eb.cast(
-		eb.fn("concat", [
-			numeric,
-			eb.cast(eb.val(" is not a whole month-or-year quantity"), "text"),
-		]),
-		"integer",
+	return bindOnce(
+		"calendar_quantity",
+		eb.cast(quantityExpr, "numeric"),
+		(numeric) =>
+			eb
+				.case()
+				.when(eb(numeric, "=", eb.fn("trunc", [numeric])))
+				.then(eb.cast(numeric, "integer"))
+				.else(
+					eb.cast(
+						eb.fn("concat", [
+							numeric,
+							eb.cast(eb.val(" is not a whole month-or-year quantity"), "text"),
+						]),
+						"integer",
+					),
+				)
+				.end(),
 	);
-	return eb
-		.case()
-		.when(eb(numeric, "=", truncated))
-		.then(eb.cast(numeric, "integer"))
-		.else(invalid)
-		.end();
 }
 
 /**
@@ -800,7 +1132,7 @@ function compileConcat(
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
 	const partExprs = parts.map((p) =>
-		eb.cast(compileExpression(p, ctx), "text"),
+		eb.cast(compileReadingText(p, ctx), "text"),
 	);
 	return eb.fn<string>("concat", partExprs);
 }
@@ -839,11 +1171,13 @@ function compileTemporalBranch(
 	ctx: ExpressionCompileContext,
 	promoteDate: boolean,
 ): AliasableExpression<unknown> {
-	const compiled = compileExpression(value, ctx);
+	const compiled = isBoundCaseText(value, ctx)
+		? compileCast(value, "numeric", ctx)
+		: compileExpression(value, ctx);
 	return promoteDate
 		? compilePinnedInstant(
 				compiled,
-				resolveViewerTimeZone(ctx.bindings.viewerTimeZone),
+				sqlViewerTimeZone(ctx.bindings.viewerTimeZone),
 			)
 		: compiled;
 }
@@ -877,7 +1211,12 @@ function compileBranchValues(
 	values: readonly DomainExpression[],
 	ctx: ExpressionCompileContext,
 	contexts?: readonly ExpressionCompileContext[],
+	branch?: CompileBranch,
 ): AliasableExpression<unknown>[] {
+	if (branch)
+		return values.map((value, index) =>
+			branch(value, contexts?.[index] ?? ctx),
+		);
 	const promotions = temporalBranchPromotions(values, ctx);
 	return values.map((value, index) =>
 		compileBranchValue(value, contexts?.[index] ?? ctx, promotions[index]),
@@ -905,6 +1244,7 @@ function compileBranchValue(
 function compileCoalesce(
 	values: ReadonlyArray<DomainExpression>,
 	ctx: ExpressionCompileContext,
+	branch?: CompileBranch,
 ): AliasableExpression<unknown> {
 	const promotions = temporalBranchPromotions(values, ctx);
 	const valueExprs: AliasableExpression<unknown>[] = [];
@@ -916,7 +1256,9 @@ function compileCoalesce(
 		// nulls instead, retaining the original positions for blank handling.
 		if (v.kind === "term" && v.term.kind === "literal" && v.term.value === null)
 			continue;
-		let compiled = compileBranchValue(v, valueContext, promotions[index]);
+		let compiled = branch
+			? branch(v, valueContext)
+			: compileBranchValue(v, valueContext, promotions[index]);
 		// Nothing after the fallback consumes it as a guard. Keep it inside
 		// COALESCE so an unknown bound parameter inherits the preceding type.
 		if (index === values.length - 1) {
@@ -937,18 +1279,15 @@ function compileCoalesce(
 			? query.crossJoinLateral(projection)
 			: (eb.selectFrom(projection) as unknown as DynamicBranchQuery);
 		const value = branchValueRef(alias);
-		valueExprs.push(
-			eb
-				.case()
-				.when(eb.cast(value, "text"), "=", "")
-				.then(null)
-				.else(value)
-				.end(),
-		);
-		valueContext = withNumericBranchCondition(
-			valueContext,
-			eb.or([eb(value, "is", null), eb(eb.cast(value, "text"), "=", "")]),
-		);
+		const blank =
+			branch === comparisonCaseValue
+				? sql<SqlBool>`coalesce(${value} #>> '{}', '') = '' or
+					(jsonb_typeof(${value}) = 'array' and coalesce(${value}->>0, 'NaN') = 'NaN')`
+				: branch === compileCaseCopyBranch
+					? sql<SqlBool>`case when jsonb_typeof(${value}) = 'object' then coalesce(${value}->>'caseLeaf','') = '' else coalesce(${value} #>> '{}','') = '' end`
+					: eb.or([eb(value, "is", null), eb(eb.cast(value, "text"), "=", "")]);
+		valueExprs.push(eb.case().when(blank).then(null).else(value).end());
+		valueContext = withNumericBranchCondition(valueContext, blank);
 	}
 	return query
 		? query.select(eb.fn<unknown>("coalesce", valueExprs).as("value"))
@@ -965,6 +1304,7 @@ function compileIf(
 	thenBranch: DomainExpression,
 	elseBranch: DomainExpression,
 	ctx: ExpressionCompileContext,
+	branch?: CompileBranch,
 ): AliasableExpression<unknown> {
 	const compilePredicate = ctx.compilePredicate;
 	if (compilePredicate === undefined) {
@@ -994,6 +1334,7 @@ function compileIf(
 			withNumericBranchCondition(ctx, selected),
 			withNumericBranchCondition(ctx, eb.not(selected)),
 		],
+		branch,
 	);
 	// Passing typed expressions (not raw values) to `.then` /
 	// `.else` keeps the parameter channel consistent — Kysely
@@ -1016,6 +1357,7 @@ function compileSwitch(
 	cases: ReadonlyArray<SwitchCase>,
 	fallback: DomainExpression,
 	ctx: ExpressionCompileContext,
+	branch?: CompileBranch,
 ): AliasableExpression<unknown> {
 	const nullSelector =
 		on.kind === "term" && on.term.kind === "literal" && on.term.value === null;
@@ -1065,6 +1407,7 @@ function compileSwitch(
 		[...cases.map((entry) => entry.then), fallback],
 		ctx,
 		contexts,
+		branch,
 	);
 	const fallbackExpr = branches[cases.length];
 	// `as unknown as` per-iteration widens because TS can't
@@ -1211,15 +1554,28 @@ function compileCount(
  * Postgres `concat` would otherwise skip a null token and leave any
  * surrounding authored literals visible.
  */
+function compileDateFormattingInstant(
+	date: DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> {
+	const selected = compileCaseValueBranches(
+		date,
+		ctx,
+		compileDateFormattingInstant,
+	);
+	if (selected !== undefined) return selected;
+	const zone = sqlViewerTimeZone(ctx.bindings.viewerTimeZone);
+	return date.kind === "date-coerce" && usesCaseDateText(date.value, ctx)
+		? javaWallInstant(zone, compileCaseCopyDate(date.value, ctx, true))
+		: compilePinnedInstant(compileExpression(date, ctx), zone);
+}
+
 function compileFormatDate(
 	date: DomainExpression,
 	pattern: string | DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
-	const zone = resolveViewerTimeZone(ctx.bindings.viewerTimeZone);
-	const dateExpr = compileExpression(date, ctx);
-	const instant = compilePinnedInstant(dateExpr, zone);
-	const wallClock = javaLocalTimestamp(zone, instant);
+	const zone = sqlViewerTimeZone(ctx.bindings.viewerTimeZone);
 	const wirePattern = fixedDatePattern(pattern);
 	if (wirePattern === undefined)
 		throw new Error(
@@ -1239,19 +1595,44 @@ function compileFormatDate(
 		);
 	}
 
-	const parts = parsed.segments.map((segment) =>
-		segment.kind === "literal"
-			? sqlTextValue(segment.text)
-			: compileCommCareDateToken(wallClock, instant, zone, segment.token),
+	const readsWallClock = parsed.segments.some(
+		(segment) =>
+			segment.kind === "token" &&
+			segment.token !== "%" &&
+			segment.token !== "Z",
 	);
-	const formatted =
-		parts.length === 0 ? sqlTextValue("") : eb.fn<string>("concat", parts);
-	return eb
-		.case()
-		.when(eb(instant, "is", null))
-		.then(eb.cast(eb.val(null), "text"))
-		.else(formatted)
-		.end();
+	const format = (
+		instant: AliasableExpression<unknown>,
+		wallClock: AliasableExpression<unknown> | undefined,
+	) => {
+		const parts = parsed.segments.map((segment) =>
+			segment.kind === "literal"
+				? sqlTextValue(segment.text)
+				: compileCommCareDateToken(wallClock, instant, zone, segment.token),
+		);
+		return parts.length === 0
+			? sqlTextValue("")
+			: eb.fn<string>("concat", parts);
+	};
+	return bindOnce(
+		"formatted_instant",
+		compileDateFormattingInstant(date, ctx),
+		(instant) =>
+			eb
+				.case()
+				.when(eb(instant, "is", null))
+				.then(eb.cast(eb.val(null), "text"))
+				.else(
+					readsWallClock
+						? bindOnce(
+								"formatted_wall_clock",
+								javaLocalTimestamp(zone, instant),
+								(wallClock) => format(instant, wallClock),
+							)
+						: format(instant, undefined),
+				)
+				.end(),
+	);
 }
 
 /**
@@ -1262,15 +1643,26 @@ function compileFormatDate(
  * read).
  */
 function compileCommCareDateToken(
-	wallClock: AliasableExpression<unknown>,
+	wallClock: AliasableExpression<unknown> | undefined,
 	instant: AliasableExpression<unknown>,
 	zone: string,
 	token: CommCareDateFormatToken,
 ): AliasableExpression<unknown> {
+	const wall = (): AliasableExpression<unknown> => {
+		if (wallClock !== undefined) return wallClock;
+		throw new Error(
+			compilerBugMessage({
+				where: "compileExpression.compileCommCareDateToken",
+				invariant: `the format-date token %${token} compiled without its wall clock`,
+				detail:
+					"compileFormatDate binds the wall clock whenever a token other than %% or %Z reads it.",
+			}),
+		);
+	};
 	const toChar = (postgresPattern: string) =>
-		eb.fn<string>("to_char", [wallClock, sqlTextValue(postgresPattern)]);
+		eb.fn<string>("to_char", [wall(), sqlTextValue(postgresPattern)]);
 	const datePart = (part: "month" | "dow") =>
-		eb.cast(eb.fn<number>("date_part", [eb.val(part), wallClock]), "integer");
+		eb.cast(eb.fn<number>("date_part", [eb.val(part), wall()]), "integer");
 
 	switch (token) {
 		case "%":
@@ -1347,7 +1739,16 @@ function compileTimezoneOffsetToken(
 	instant: AliasableExpression<unknown>,
 	zone: string,
 ): AliasableExpression<unknown> {
-	const minutes = javaOffsetMinutes(zone, instant);
+	return bindOnce(
+		"offset_minutes",
+		javaOffsetMinutes(zone, instant),
+		timezoneOffsetText,
+	);
+}
+
+function timezoneOffsetText(
+	minutes: AliasableExpression<unknown>,
+): AliasableExpression<unknown> {
 	const twoDigit = (value: AliasableExpression<unknown>) =>
 		eb.fn<string>("lpad", [
 			eb.cast(value, "text"),

@@ -184,6 +184,8 @@ it("saves closed-only case choices and their property filter through the shared 
 		answering: true,
 	});
 	const closedCases = {
+		labelProperty: "region",
+		sortProperty: "rank",
 		kind: "available-cases",
 		status: "closed",
 		propertyMatch: { property: "survey_ready", text: "yes" },

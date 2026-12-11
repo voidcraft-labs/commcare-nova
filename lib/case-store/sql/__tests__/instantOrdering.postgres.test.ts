@@ -22,9 +22,8 @@
 //   pair that reads `now` are moved by the transaction's own clock: every
 //   operand of such a pair keeps its distance from the fixed clock.
 //
-// The readings change only `date_opened` and `last_modified`, never a
-// custom property, so running the table under all three is an invariance
-// check, not three meanings.
+// A device parses case XML before evaluating a custom property. A padded
+// UTC timestamp becomes a valid instant there. HQ search reads its stored spelling.
 import { sql } from "kysely";
 import { describe } from "vitest";
 import {
@@ -213,6 +212,19 @@ function resolve(
 	}
 }
 
+function readInstant(value: ReturnType<typeof resolve>, reading: CaseReading) {
+	if (value.instant !== undefined || reading !== "casedb" || !value.text)
+		return value.instant;
+	// CaseXmlParser applies Java String.trim() to XML element text. Of the
+	// remaining malformed operands only padded UTC instants become valid.
+	// biome-ignore lint/suspicious/noControlCharactersInRegex: XML payload of Java String.trim(), excluding NUL which Postgres disallows.
+	const text = value.text.replace(/^[\x01-\x20]+|[\x01-\x20]+$/g, "");
+	return text !== value.text &&
+		/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?Z$/.test(text)
+		? micros(text)
+		: undefined;
+}
+
 function verdict(
 	operator: InstantOperator,
 	left: bigint | undefined,
@@ -257,7 +269,8 @@ interface SeededPair {
 	readonly shape: string;
 	readonly left: SideKind;
 	readonly right: SideKind;
-	readonly expected: Readonly<Record<InstantOperator, boolean>>;
+	readonly leftInstant: ReturnType<typeof resolve>;
+	readonly rightInstant: ReturnType<typeof resolve>;
 }
 
 async function seedPairs(
@@ -286,12 +299,6 @@ async function seedPairs(
 		const rightKind = sideKind(right);
 		const shape = `${leftKind}|${rightKind}`;
 		const caseId = `pair-${index}`;
-		const expected = Object.fromEntries(
-			instantOperators.map((operator) => [
-				operator,
-				verdict(operator, l.instant, r.instant),
-			]),
-		) as Record<InstantOperator, boolean>;
 		if (pairs.length !== instantOperators.length)
 			throw new Error(`Pair '${key}' does not carry all six operators.`);
 		seeded.push({
@@ -300,7 +307,8 @@ async function seedPairs(
 			shape,
 			left: leftKind,
 			right: rightKind,
-			expected,
+			leftInstant: l,
+			rightInstant: r,
 		});
 		const properties: Record<string, string> = { shape };
 		const store = (kind: SideKind, side: Side, text: string | undefined) => {
@@ -387,7 +395,11 @@ describe("instant ordering over the shared operand table", () => {
 							.filter(
 								(operator) =>
 									actual.get(pair.caseId)?.[operator] !==
-									pair.expected[operator],
+									verdict(
+										operator,
+										readInstant(pair.leftInstant, reading),
+										readInstant(pair.rightInstant, reading),
+									),
 							)
 							.map((operator) => `${pair.id} ${operator}`),
 					);

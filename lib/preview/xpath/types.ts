@@ -21,6 +21,7 @@ import type {
 	XPathNode,
 	XPathRuntimeValue,
 } from "./runtimeValues";
+import type { ObserveVolatile } from "./volatileValues";
 
 /**
  * XPath date value, a first-class type in CommCare's XPath variant: Core's
@@ -93,7 +94,12 @@ export class XPathDate {
 		const rawDate = separator === -1 ? s : s.slice(0, separator);
 		const date = parseJavaRosaDateFields(rawDate);
 		if (date === null) return null;
-		if (separator === -1) return XPathDate.fromCalendarDays(date.days);
+		if (separator === -1) {
+			const localDay = localCalendarDays(localMidnight(date.days));
+			return XPathDate.fromCalendarDays(
+				Number.isFinite(localDay) ? localDay : date.days,
+			);
+		}
 
 		const time = parseJavaRosaTimeFields(s.slice(separator + 1), date);
 		if (time === null) return null;
@@ -257,6 +263,7 @@ export interface XPathFormText {
 
 /** Context for evaluating XPath expressions within a form. */
 export interface EvalContext {
+	observeVolatile?: ObserveVolatile;
 	/** The form's own text, for `jr:itext` and `jr:choice-name`. Absent
 	 * outside a form, where Core installs neither handler. */
 	formText?: XPathFormText;

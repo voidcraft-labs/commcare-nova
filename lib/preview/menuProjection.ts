@@ -1037,6 +1037,29 @@ export function previewCaseListReturn(
 		: { moduleUuid: form.moduleUuid, target: { formUuid: form.formUuid } };
 }
 
+/**
+ * Where Search again (or Back to results) goes from a form whose Search is no
+ * longer evidence for it (`submissionSearchFrames.ts::SearchFrameUnavailableError`):
+ * the case list of `menu`, the menu whose Search the worker runs again or
+ * whose results they choose from again. Where that is
+ * the list the form returns to anyway, it holds what that return holds
+ * (`previewCaseListReturn`); on any other list, such as a parent menu's whose
+ * Search the form reads, it holds nothing.
+ */
+export function previewSearchAgainReturn(
+	target: PreviewCaseListTarget | undefined,
+	form: { readonly moduleUuid: Uuid; readonly formUuid: Uuid },
+	menu: Uuid,
+): {
+	readonly moduleUuid: Uuid;
+	readonly target: { readonly formUuid: Uuid } | undefined;
+} {
+	const back = previewCaseListReturn(target, form);
+	return back.moduleUuid === menu
+		? back
+		: { moduleUuid: menu, target: undefined };
+}
+
 /** A case list's own form menu, held with its chosen cases: the step of
  *  the session between choosing the cases on the list and choosing a form,
  *  which Preview keeps on its own history entry, the cases in that entry's

@@ -1,6 +1,8 @@
 "use server";
 
+import { ViewerTimeZoneUnreadableError } from "@/lib/case-store";
 import type { Uuid } from "@/lib/domain";
+import { unreadableViewerTimeZoneMessage } from "@/lib/domain/deviceTimeZone";
 import { LookupError } from "@/lib/lookup/errors";
 import { resolveAuthorizedPreviewContext } from "./previewAuthorization";
 import type { PreviewDevice } from "./previewDevice";
@@ -31,6 +33,13 @@ export async function openSearchRangesAction(args: {
 	} catch (error) {
 		if (error instanceof LookupError && error.code === "storage_limit")
 			return { kind: "unavailable", message: error.message } as const;
+		if (error instanceof ViewerTimeZoneUnreadableError)
+			return {
+				kind: "unavailable",
+				message: unreadableViewerTimeZoneMessage(error.reported),
+				// Opening them again finds the same: nothing to try again.
+				timeZone: error.reported,
+			} as const;
 		const refusal = serverPreviewDataRefusalOf(error);
 		if (refusal) return { kind: "refused", reason: refusal.reason } as const;
 		throw error;

@@ -1,4 +1,8 @@
-import type { BlueprintDoc } from "@/lib/domain";
+import {
+	type BlueprintDoc,
+	isDeviceCaseOptionsSource,
+	proseSurfaceReads,
+} from "@/lib/domain";
 import {
 	type Expression,
 	isTerm,
@@ -10,6 +14,26 @@ import {
 	walkTerm,
 } from "@/lib/domain/expression/walk";
 import { expressionSlotValues } from "@/lib/domain/referenceSlots";
+
+/** Case-backed choices and interpolated question text do not use expression slots. */
+export function fieldReadsCaseOutsideExpression(
+	field: BlueprintDoc["fields"][string],
+	doc: BlueprintDoc,
+): boolean {
+	if (
+		(field.kind === "single_select" || field.kind === "multi_select") &&
+		isDeviceCaseOptionsSource(field.optionsSource)
+	)
+		return true;
+	return proseSurfaceReads(field, doc).some(({ template }) =>
+		template.parts.some(
+			({ kind }) =>
+				kind === "case-ref" ||
+				kind === "user-ref" ||
+				kind === "user-property-ref",
+		),
+	);
+}
 
 /**
  * Structural dependencies only. Literal strings never request case data.

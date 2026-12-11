@@ -877,6 +877,23 @@ function profileWithout(files: Map<string, string>, key: string): unknown[] {
 
 const PAIRS: readonly Pair[] = [
 	{
+		id: "default-restored-case-label-is-absent",
+		name: "a restored case choice explicitly displaying the case name",
+		other: () =>
+			survey([
+				f({
+					kind: "single_select",
+					id: "service",
+					label: "Service",
+					optionsSource: {
+						kind: "available-cases",
+						labelProperty: "case_name",
+						sortProperty: "region",
+					},
+				}),
+			]),
+	},
+	{
 		id: "hidden-answer-type-as-automatic",
 		name: "a hidden value whose chosen answer type is the text its automatic type writes",
 		other: () =>
@@ -2359,7 +2376,7 @@ async function readBack(doc: BlueprintDoc, lookup?: CorpusDocument["lookup"]) {
 }
 
 /** The pairs of `case-catalog-is-as-read` whose print lowers by a type the catalog declares and
- *  nothing writes, which a read back is told (`ReaderInput.knownCaseTypes`). */
+ *  nothing writes, which a read back is told (`ReaderInput.held.caseTypes`). */
 const TOLD_TYPES: readonly string[] = [
 	"a sort on a calculated column adding to a whole-number property nothing writes",
 	"a date property nothing writes read as a date and time",

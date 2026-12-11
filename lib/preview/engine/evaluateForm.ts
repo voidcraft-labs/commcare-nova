@@ -1,8 +1,13 @@
 import "server-only";
 import { resolve } from "node:path";
 import { Worker } from "node:worker_threads";
+import { CaptureSubmissionRejectedError } from "@/lib/case-store/errors";
 import type { BlueprintDoc } from "@/lib/domain";
-import type { evaluateFormSnapshot } from "./evaluateFormSnapshot";
+import type {
+	AuthorizedOpening,
+	evaluateAuthorizedFormOpeningSnapshot,
+	evaluateFormSnapshot,
+} from "./evaluateFormSnapshot";
 import {
 	EvaluationDeadlineError,
 	remainingEvaluationTime,
@@ -15,6 +20,7 @@ import {
 	type FormRefusalDetails,
 	FormRefusedError,
 } from "./formEvaluationTypes";
+import type { openingSearchAnswers } from "./openingSearchAnswers";
 import type {
 	evaluatePostSubmissionSnapshot,
 	PostSubmissionEvaluationInput,
@@ -24,9 +30,19 @@ import type {
 	SearchEvaluationInput,
 } from "./searchEvaluation";
 import {
+	replayAllowedMs,
+	SubmissionCheckTooLongError,
+	submissionReplayAllowance,
+} from "./submissionReplayLimit";
+import {
 	type DataRefusalTransfer,
 	dataRefusalFromTransfer,
 } from "./surfacedDataRefusal";
+import {
+	type CaseCalculationVerification,
+	hasCaseCalculationsToVerify,
+	submissionCalculationEntries,
+} from "./verifyCaseCalculationAnswers";
 
 export {
 	FormEvaluationInputError,
@@ -39,12 +55,17 @@ type WorkerResult<T> =
 	| {
 			ok: false;
 			inputError: boolean;
+			submissionRejected?: true;
 			message: string;
 			error?: Error;
 			fault?: FormEvaluationFault;
 			refusal?: FormRefusalDetails;
 			dataRefusal?: DataRefusalTransfer;
 	  };
+/** A worker's report that it finished `progress` units of its work. */
+interface WorkerProgress {
+	readonly progress: number;
+}
 
 /** A read-only form run owns one bounded thread, including FormEngine and its
  * XPath evaluator. Join termination on every outcome before releasing the call. */
@@ -54,6 +75,17 @@ export async function evaluateForm(
 	context: FormEvaluationContext,
 ): Promise<EvaluationResult> {
 	return evaluateInWorker<EvaluationResult>("form", doc, input, context);
+}
+
+export async function evaluateAuthorizedFormOpening(
+	doc: BlueprintDoc,
+	input: FormEvaluationInput,
+	context: FormEvaluationContext,
+	authorized: AuthorizedOpening,
+) {
+	return evaluateInWorker<
+		Awaited<ReturnType<typeof evaluateAuthorizedFormOpeningSnapshot>>
+	>("authorized-opening", doc, input, context, authorized);
 }
 
 export async function evaluateSearch(
@@ -69,6 +101,15 @@ export async function evaluateSearch(
 	);
 }
 
+export async function evaluateOpeningSearchAnswers(
+	input: Parameters<typeof openingSearchAnswers>[0],
+) {
+	return runEvaluationWorker<ReturnType<typeof openingSearchAnswers>>({
+		kind: "opening-search-answers",
+		input: { ...input, lookup: transferableLookupData(input.lookup) },
+	});
+}
+
 export async function evaluatePostSubmission(
 	doc: BlueprintDoc,
 	input: PostSubmissionEvaluationInput,
@@ -79,51 +120,112 @@ export async function evaluatePostSubmission(
 	>("after-submit", doc, input, context);
 }
 
-async function evaluateInWorker<T>(
-	kind: "form" | "search" | "after-submit",
+/** Signed calculation assertions also run off the request thread. A Java
+ * pattern never owns the event loop that must enforce its deadline. */
+export async function verifySubmissionCaseCalculations(
+	input: CaseCalculationVerification,
+) {
+	if (!hasCaseCalculationsToVerify(input)) return undefined;
+	const entries = submissionCalculationEntries(input.answers);
+	const allowance = submissionReplayAllowance();
+	const matched = await runEvaluationWorker<
+		readonly [number, "number" | "string"][]
+	>(
+		{ kind: "verify-submission", input, allowance },
+		{
+			ms: replayAllowedMs(allowance, 0),
+			earned: (replayed) => replayAllowedMs(allowance, replayed),
+			error: () => new SubmissionCheckTooLongError(),
+		},
+	);
+	return new Map(matched.map(([index, value]) => [entries[index], value]));
+}
+
+function evaluateInWorker<T>(
+	kind: "form" | "search" | "after-submit" | "authorized-opening",
 	doc: BlueprintDoc,
 	input:
 		| FormEvaluationInput
 		| SearchEvaluationInput
 		| PostSubmissionEvaluationInput,
 	context: FormEvaluationContext,
+	authorized?: AuthorizedOpening,
+): Promise<T> {
+	return runEvaluationWorker<T>({
+		kind,
+		doc,
+		input,
+		authorized,
+		context: {
+			...context,
+			lookup: transferableLookupData(context.lookup),
+		},
+	});
+}
+
+function transferableLookupData(lookup: FormEvaluationContext["lookup"]) {
+	return {
+		projectRevision: lookup.projectRevision,
+		definitions: lookup.definitions,
+		rowsByTable: lookup.rowsByTable,
+	};
+}
+
+/** An evaluation's own limit, and what reaching it means. The request's
+ * deadline, when it comes first, ends the evaluation as that deadline. An
+ * evaluation that reports its progress (`{ progress: n }` from the worker)
+ * earns more time with it: `earned(n)` is its whole allowance, from its
+ * start, once it has reported `n`. A worker that stalls reports nothing, so
+ * its limit stays where its last report left it. */
+interface EvaluationLimit {
+	readonly ms: number;
+	readonly earned?: (progress: number) => number;
+	readonly error: () => Error;
+}
+
+const ORDINARY_LIMIT: EvaluationLimit = {
+	ms: 30_000,
+	error: () =>
+		new FormEvaluationInputError("Evaluation exceeded its 30-second limit."),
+};
+
+async function runEvaluationWorker<T>(
+	workerData: unknown,
+	limit: EvaluationLimit = ORDINARY_LIMIT,
 ): Promise<T> {
 	remainingEvaluationTime();
 	const worker = new Worker(
 		resolve(process.cwd(), "public/form-evaluation/worker.mjs"),
 		{
-			workerData: {
-				kind,
-				doc,
-				input,
-				context: {
-					...context,
-					lookup: {
-						projectRevision: context.lookup.projectRevision,
-						definitions: context.lookup.definitions,
-						rowsByTable: context.lookup.rowsByTable,
-					},
-				},
-			},
+			workerData,
 			resourceLimits: { maxOldGenerationSizeMb: 128 },
 		},
 	);
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	try {
-		const remaining = remainingEvaluationTime();
-		const limitedByCall = remaining <= 30_000;
+		const started = performance.now();
 		return await new Promise<T>((accept, reject) => {
-			timer = setTimeout(
-				() =>
-					reject(
-						limitedByCall
-							? new EvaluationDeadlineError()
-							: new FormEvaluationInputError(
-									"Evaluation exceeded its 30-second limit.",
-								),
-					),
-				Math.min(30_000, remaining),
-			);
+			const limitAt = (allowedMs: number) => {
+				clearTimeout(timer);
+				let remaining: number;
+				try {
+					remaining = remainingEvaluationTime();
+				} catch (error) {
+					reject(error);
+					return;
+				}
+				const ownMs = started + allowedMs - performance.now();
+				timer = setTimeout(
+					() =>
+						reject(
+							remaining <= ownMs
+								? new EvaluationDeadlineError()
+								: limit.error(),
+						),
+					Math.max(0, Math.min(ownMs, remaining)),
+				);
+			};
+			limitAt(limit.ms);
 			worker.once("error", reject);
 			worker.once("exit", (code) =>
 				reject(
@@ -132,7 +234,11 @@ async function evaluateInWorker<T>(
 					),
 				),
 			);
-			worker.once("message", (message: WorkerResult<T>) => {
+			worker.on("message", (message: WorkerResult<T> | WorkerProgress) => {
+				if ("progress" in message) {
+					if (limit.earned) limitAt(limit.earned(message.progress));
+					return;
+				}
 				if (message.ok) {
 					try {
 						remainingEvaluationTime();
@@ -146,9 +252,14 @@ async function evaluateInWorker<T>(
 							? dataRefusalFromTransfer(message.dataRefusal)
 							: message.refusal !== undefined
 								? new FormRefusedError(message.refusal)
-								: message.inputError
-									? new FormEvaluationInputError(message.message, message.fault)
-									: (message.error ?? new Error(message.message)),
+								: message.submissionRejected
+									? new CaptureSubmissionRejectedError(message.message)
+									: message.inputError
+										? new FormEvaluationInputError(
+												message.message,
+												message.fault,
+											)
+										: (message.error ?? new Error(message.message)),
 					);
 			});
 		});

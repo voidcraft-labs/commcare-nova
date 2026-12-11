@@ -309,6 +309,31 @@ def fixture_itemset_ordinal_spelling(before, after, instances):
     )
 
 
+def case_itemset_projection_spelling(before, after, nodesets, instances):
+    """Core skips self steps and builds both external ID nodes from the case's value."""
+    def leaf(text):
+        match tree(text):
+            case ("path", None, None, steps) | ("path", "SLASH", ("call", "current", ()), steps):
+                steps = tuple(step for step in steps if step != ("step", "self", "node()", ()))
+                match steps:
+                    case (("step", ("child" | "attribute") as axis, name, ()),) if "*" not in name and not name.endswith("()"):
+                        return ("case-external-id", name) if name == "external_id" else (axis, name)
+        return None
+
+    first, second = leaf(before), leaf(after)
+    if first is None or first != second:
+        return False
+    for nodeset, declared in zip(nodesets, instances, strict=True):
+        match tree(nodeset):
+            case ("path", "SLASH", ("call", "instance", (("str", identity),)), (
+                ("step", "child", "casedb", ()), ("step", "child", "case", _),
+            )) if declared.get(identity) == "jr://instance/casedb":
+                continue
+            case _:
+                return False
+    return True
+
+
 def same(before, after, *, instances=({}, {}), context=None) -> bool:
     """Whether two texts of one expression slot are one expression (the module's docstring): ``instances`` is each
     form's sources by instance id, ``context`` the steps of the node the slot is about."""

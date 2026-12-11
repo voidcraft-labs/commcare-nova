@@ -3,20 +3,40 @@
 import { v7 } from "uuid";
 import { afterEach, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
+import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { PostgresCaseStore } from "@/lib/case-store/postgres/store";
+import {
+	ENDPOINT_FORM,
+	ENDPOINT_MODULE,
+	endpointWireFixture,
+} from "@/lib/commcare/__tests__/endpointWireFixture";
 import { evaluateCommit } from "@/lib/commcare/validator/gate";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import { reclaimExpiredFormOpeningData } from "@/lib/db/formOpeningData";
-import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
+import {
+	hydratePersistedBlueprint,
+	rebuildFieldParent,
+} from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import {
 	effectiveCaseTypes,
 	type FormSelectionSource,
 	NEW_APP_SETTINGS,
+	proseText,
+	reachableCaseTypes,
 } from "@/lib/domain";
-import { eq, literal, matchAll, tableLookup } from "@/lib/domain/expression";
+import {
+	caseListSearchText,
+	eq,
+	formatDate,
+	formField,
+	literal,
+	matchAll,
+	now,
+	tableLookup,
+	term,
+} from "@/lib/domain/expression";
 import {
 	lookupColumnIdSchema,
 	lookupTableIdSchema,
@@ -25,8 +45,13 @@ import { applyLookupAuthoringBatchInTransaction } from "@/lib/lookup/authoringBa
 import { getLookupTable, updateLookupRow } from "@/lib/lookup/service";
 import { authorizeLookupWriteInTransaction } from "@/lib/lookup/writerTransaction";
 import { independentChoicesBlueprint } from "@/proof/targeted/documents/independentFormChoices";
+import { createInProcessXPathWorkerFactory } from "../../xpath/inProcessWorkerClient";
+import { XPathRuntime } from "../../xpath/workerClient";
 import { submitFormAction } from "../caseDataBinding";
-import { blueprintRevisionDigest } from "../caseDataBindingClient";
+import {
+	blueprintRevisionDigest,
+	caseDatabaseToFormPreloads,
+} from "../caseDataBindingClient";
 import { EngineController } from "../engineController";
 import {
 	authorizeSavedFormReceiptRun,
@@ -37,9 +62,11 @@ import {
 	restoreOpeningCases,
 	restoreOpeningLookup,
 } from "../formOpeningSnapshot";
+import { formNeedsWorkerHistory } from "../formWorkerHistory";
 import { previewAsPersona } from "../identity";
 import { resolveAuthorizedPreviewContext } from "../previewAuthorization";
 import { signFormOpening } from "../signedFormOpening";
+import { packSubmissionWorkerHistory } from "../workerHistoryTransport";
 import { androidDevice, webAppsDevice } from "./fixtures/previewDevices";
 
 const member = vi.hoisted(() => ({
@@ -65,6 +92,498 @@ const project = "signed-entry-project";
 afterEach(() => {
 	vi.unstubAllEnvs();
 });
+
+const EARLIER_PREVIEW =
+	"This form was opened in an earlier version of Preview, so we couldn't check its calculated values. You can refresh the page and open the form again to submit it.";
+
+it.each([
+	"static",
+	"default",
+	"blank",
+	"available-cases",
+	"cases",
+	"random",
+] as const)(
+	"accepts a signed numeric Hidden Value only through its recorded worker history with %s",
+	async (mode) => {
+		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic worker history rollout secret");
+		const form = testUuid("rollout-survey");
+		const field = testUuid("rollout-score");
+		const module = testUuid("rollout-module");
+		const app = "worker-history-rollout";
+		const question = testUuid("rollout-case-choice");
+		const hasCaseChoice = mode === "available-cases" || mode === "cases";
+		const volatile = mode === "random";
+		const score = volatile ? "0.25" : mode === "blank" ? "" : "7";
+		const doc = buildDoc(
+			{
+				appId: app,
+				caseTypes: [
+					{
+						name: "patient",
+						properties: [
+							{
+								name: "score",
+								label: "Score",
+								data_type: volatile ? "decimal" : "int",
+							},
+						],
+					},
+				],
+				modules: [
+					{
+						uuid: module,
+						name: "Visits",
+						forms: [
+							{
+								uuid: form,
+								name: "Score a visit",
+								type: "survey",
+								fields: [
+									{
+										uuid: field,
+										kind: "hidden",
+										id: "score",
+										...(volatile
+											? {
+													calculate: {
+														kind: "call" as const,
+														fn: "random" as const,
+														args: [],
+													},
+												}
+											: mode === "default"
+												? { default_value: term(literal(7)) }
+												: mode === "blank"
+													? {}
+													: { calculate: term(literal(7)) }),
+									},
+									...(hasCaseChoice
+										? [
+												f({
+													uuid: question,
+													id: "case_choice",
+													kind: "single_select",
+													label: "Patient",
+													optionsSource:
+														mode === "cases"
+															? {
+																	kind: "cases",
+																	caseType: "patient",
+																	labelProperty: "case_name",
+																}
+															: { kind: "available-cases" },
+												}),
+											]
+										: []),
+								],
+							},
+						],
+					},
+				],
+			},
+			(draft) => {
+				draft.forms[form].caseOperations = [
+					{
+						uuid: testUuid("rollout-create"),
+						id: "score_visit",
+						action: "create",
+						caseType: "patient",
+						target: { kind: "new" },
+						name: term(literal("Visit")),
+						writes: [{ property: "score", value: term(formField(field)) }],
+					},
+				];
+			},
+		);
+		await h.seedProjectMember(member.id, project, "owner");
+		await h.pool().query(
+			`INSERT INTO auth_session (id, "userId", token, "createdAt", "updatedAt", "expiresAt")
+		VALUES ($1, $2, $1, now(), now(), now() + interval '1 day')`,
+			[member.session, member.id],
+		);
+		await h.seedAppWithBlueprint(doc, {
+			id: app,
+			owner: member.id,
+			projectId: project,
+		});
+		await h.pool().query(
+			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+		VALUES ($1,$2,'unrelated-worker-case','patient','Unrelated','open',$3,'{}')`,
+			[app, project, member.id],
+		);
+		const device = webAppsDevice();
+		const context = await resolveAuthorizedPreviewContext({
+			appId: app,
+			device,
+			loadBlueprint: true,
+			required: "edit",
+		});
+		if (context.kind !== "ready" || !context.blueprint)
+			throw new Error("Expected the committed visit.");
+		const blueprintDigest = await blueprintRevisionDigest(
+			hydratePersistedBlueprint(context.blueprint),
+		);
+		const run = v7();
+		const currentEntryKey = v7();
+		const current = await readFormOpeningAction(
+			{ app, module, form, blueprintDigest, run, entry: currentEntryKey },
+			device,
+		);
+		if (current.kind !== "opening")
+			throw new Error(`Expected the entry to open, got ${current.kind}.`);
+		expect(current.projection.workerIdentity).toMatchObject({
+			ownerId: member.id,
+		});
+		if (!hasCaseChoice) expect(current.projection.cases.rows).toEqual([]);
+		const historyless = {
+			kind: "survey" as const,
+			formUuid: form,
+			entryKey: currentEntryKey,
+			attachmentRefs: [],
+			operationAnswers: {
+				root: [{ fieldUuid: field, value: score }],
+				repeats: [],
+			},
+		};
+		const submit = (
+			mutation: Parameters<typeof submitFormAction>[0],
+			archive?: string,
+		) =>
+			submitFormAction(
+				mutation,
+				app,
+				blueprintDigest,
+				"UTC",
+				undefined,
+				undefined,
+				device,
+				undefined,
+				undefined,
+				undefined,
+				archive,
+			);
+		const signed = {
+			...historyless,
+			formOpening: { run, module, evidence: current.evidence },
+		};
+		/* A tab opened before Preview recorded worker history submits its
+		 * answers with no history, with or without a signed opening, and
+		 * with or without the earlier runtime's marker or its retained
+		 * clock and entropy readings. Each reaches the worker as the same
+		 * notice, and none is checked any other way. */
+		const refusedEntries: Parameters<typeof submitFormAction>[0][] = [
+			historyless,
+			signed,
+			{ ...signed, workerHistoryProtocol: true } as Parameters<
+				typeof submitFormAction
+			>[0],
+			{
+				...signed,
+				operationAnswers: {
+					...signed.operationAnswers,
+					observations: [
+						{
+							path: "/data/score",
+							slot: "calculate",
+							readings: [{ name: "random", value: 0.25 }],
+						},
+					],
+				},
+			} as Parameters<typeof submitFormAction>[0],
+		];
+		for (const refused of refusedEntries)
+			expect(await submit(refused)).toEqual({
+				kind: "error",
+				message: EARLIER_PREVIEW,
+			});
+		const store = createBlueprintDocStore();
+		store.getState().load(doc);
+		store.getState().startTracking();
+		const controller = new EngineController(
+			new XPathRuntime({ workerFactory: createInProcessXPathWorkerFactory() }),
+		);
+		let currentScore: string;
+		try {
+			controller.setDocStore(store);
+			controller.setPreviewDevice(device);
+			controller.setPreviewIdentity(context.identity);
+			await controller.activateFormAsync(
+				form,
+				undefined,
+				restoreOpeningCases(current.projection.cases),
+				undefined,
+				{
+					appId: app,
+					boundCases: [],
+					menuSelections: {},
+					openedEntryKey: currentEntryKey,
+					heldEntryValues: current.projection.resolvedEntries,
+				},
+			);
+			if (hasCaseChoice) {
+				const choices = controller.store.getState()[question].choices;
+				expect(choices).toHaveLength(mode === "available-cases" ? 2 : 1);
+				expect(choices).toContainEqual(
+					expect.objectContaining({
+						value: "unrelated-worker-case",
+						label: "Unrelated",
+					}),
+				);
+				expect(
+					await controller.setValueAtAsync(
+						"/data/case_choice",
+						"unrelated-worker-case",
+					),
+				).toBe(true);
+			}
+			const checked = await controller.validateAllAsync();
+			expect(checked.kind).toBe("valid");
+			const submitted = await controller.computeSubmissionMutationAsync(
+				{},
+				currentEntryKey,
+				checked,
+			);
+			if (!submitted) throw new Error("The validated form could not submit.");
+			const { operationAnswers } = submitted.mutation;
+			const calculated = operationAnswers?.root.find(
+				({ fieldUuid }) => fieldUuid === field,
+			)?.value;
+			if (typeof calculated !== "string")
+				throw new Error("The form did not supply its score.");
+			expect(
+				operationAnswers?.workerHistory,
+				"Every numeric Hidden Value a case change reads, blank or default included, records the worker's history.",
+			).toBeDefined();
+			currentScore = calculated;
+			if (volatile) {
+				expect(Number(currentScore)).toBeGreaterThanOrEqual(0);
+				expect(Number(currentScore)).toBeLessThan(1);
+			} else expect(currentScore).toBe(score);
+			if (!operationAnswers) throw new Error("The form supplied no answers.");
+			const forged = await packSubmissionWorkerHistory({
+				...signed,
+				operationAnswers: {
+					...operationAnswers,
+					root: operationAnswers.root.map((answer) =>
+						answer.fieldUuid === field ? { ...answer, value: "8" } : answer,
+					),
+				},
+			});
+			expect(await submit(forged.mutation, forged.historyData)).toEqual({
+				kind: "error",
+				message:
+					"This form’s earlier answers or calculated values no longer match. You can reopen the form and try again.",
+			});
+			const packed = await packSubmissionWorkerHistory({
+				...signed,
+				operationAnswers,
+			});
+			/* The replay reads only the Search receipts the signed opening
+			 * names. This survey reads no Search, so its opening names none and
+			 * a receipt the submission names itself is never read. */
+			const result = await submit(
+				{
+					...packed.mutation,
+					calculationSearches: [
+						{ menu: module, submission: "unsigned", resultReceipt: "unsigned" },
+					],
+				} as Parameters<typeof submitFormAction>[0],
+				packed.historyData,
+			);
+			expect(result, JSON.stringify(result)).toMatchObject({ kind: "survey" });
+		} finally {
+			controller.dispose();
+			await controller.awaitSettled();
+		}
+		const saved = await h
+			.pool()
+			.query(
+				"SELECT properties->>'score' AS score FROM cases WHERE app_id = $1 AND case_name = 'Visit'",
+				[app],
+			);
+		// A blank write saves no value, as the device's does.
+		expect(saved.rows.map((row) => row.score)).toEqual([
+			currentScore === "" ? null : currentScore,
+		]);
+	},
+	20_000,
+);
+
+it("opens a case-sharing registration with the worker’s group and writes its calculated value", async () => {
+	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic signed group registration");
+	const app = "worker-history-group-registration";
+	const module = testUuid("group-registration-menu");
+	const form = testUuid("group-registration-form");
+	const score = testUuid("group-registration-score");
+	const group = testUuid("group-registration-group");
+	const persona = { uuid: testUuid("group-registration-worker"), name: "Jo" };
+	const blueprint = buildDoc({
+		appId: app,
+		appSettings: { ...NEW_APP_SETTINGS, caseSharing: true },
+		caseTypes: [
+			{
+				name: "patient",
+				properties: [{ name: "score", label: "Score", data_type: "int" }],
+			},
+		],
+		modules: [
+			{
+				uuid: module,
+				name: "Patients",
+				caseType: "patient",
+				caseListConfig: caseListConfig([
+					{ field: "case_name", header: "Name" },
+				]),
+				forms: [
+					{
+						uuid: form,
+						name: "Register",
+						type: "registration",
+						fields: [
+							f({
+								kind: "text",
+								id: "name",
+								label: "Name",
+								caseWrite: { caseType: "patient", property: "case_name" },
+							}),
+							f({
+								uuid: score,
+								kind: "hidden",
+								id: "score",
+								calculate: term(literal(12)),
+								caseWrite: { caseType: "patient", property: "score" },
+							}),
+						],
+					},
+				],
+			},
+		],
+	});
+	const doc = {
+		...blueprint,
+		personas: { [persona.uuid]: persona },
+		personaOrder: [persona.uuid],
+	};
+	await h.seedProjectMember(member.id, project, "owner");
+	await h.seedAppWithBlueprint(doc, {
+		id: app,
+		owner: member.id,
+		projectId: project,
+	});
+	const pool = h.pool();
+	await pool.query(
+		`INSERT INTO auth_session (id, "userId", token, "createdAt", "updatedAt", "expiresAt")
+		 VALUES ($1, $2, $1, now(), now(), now() + interval '1 day')`,
+		[member.session, member.id],
+	);
+	await pool.query(
+		"INSERT INTO worker_groups (project_id,id,name,shares_cases) VALUES ($1,$2,$3,true)",
+		[project, group, "North team"],
+	);
+	await pool.query(
+		"INSERT INTO worker_group_members (project_id,group_id,app_id,persona_id) VALUES ($1,$2,$3,$4)",
+		[project, group, app, persona.uuid],
+	);
+	const device = webAppsDevice();
+	const context = await resolveAuthorizedPreviewContext({
+		appId: app,
+		device,
+		personaUuid: persona.uuid,
+		loadBlueprint: true,
+		required: "edit",
+	});
+	if (context.kind !== "ready" || !context.blueprint)
+		throw new Error("Expected the assigned worker.");
+	const blueprintDigest = await blueprintRevisionDigest(
+		hydratePersistedBlueprint(context.blueprint),
+	);
+	const run = v7();
+	const entry = v7();
+	const opened = await readFormOpeningAction(
+		{
+			app,
+			module,
+			form,
+			run,
+			entry,
+			blueprintDigest,
+			persona: persona.uuid,
+		},
+		device,
+	);
+	if (opened.kind !== "opening" || !opened.projection.complete)
+		throw new Error(JSON.stringify(opened));
+	expect(opened.projection.workerIdentity).toBeDefined();
+	expect(opened.projection.cases.workerGroups).toMatchObject([
+		{ id: group, name: "North team" },
+	]);
+	const store = createBlueprintDocStore();
+	store.getState().load(doc);
+	store.getState().startTracking();
+	const controller = new EngineController(
+		new XPathRuntime({ workerFactory: createInProcessXPathWorkerFactory() }),
+	);
+	try {
+		controller.setDocStore(store);
+		controller.setPreviewDevice(device);
+		controller.setPreviewIdentity(context.identity);
+		await controller.activateFormAsync(
+			form,
+			undefined,
+			restoreOpeningCases(opened.projection.cases),
+			undefined,
+			{
+				appId: app,
+				boundCases: [],
+				menuSelections: {},
+				openedEntryKey: entry,
+				heldEntryValues: opened.projection.resolvedEntries,
+			},
+		);
+		expect(await controller.setValueAtAsync("/data/name", "New patient")).toBe(
+			true,
+		);
+		const checked = await controller.validateAllAsync();
+		expect(checked.kind).toBe("valid");
+		const submitted = await controller.computeSubmissionMutationAsync(
+			{},
+			entry,
+			checked,
+		);
+		if (!submitted) throw new Error("The registration did not submit.");
+		const packed = await packSubmissionWorkerHistory({
+			...submitted.mutation,
+			formOpening: { module, run, evidence: opened.evidence },
+		});
+		const result = await submitFormAction(
+			packed.mutation,
+			app,
+			blueprintDigest,
+			"UTC",
+			persona.uuid,
+			undefined,
+			device,
+			group,
+			run,
+			undefined,
+			packed.historyData,
+		);
+		expect(result, JSON.stringify(result)).toMatchObject({
+			kind: "registration",
+		});
+		const kept = await pool.query(
+			"SELECT owner_id, case_name, properties->>'score' AS score FROM cases WHERE app_id = $1 AND case_type = 'patient'",
+			[app],
+		);
+		expect(kept.rows).toEqual([
+			{ owner_id: group, case_name: "New patient", score: "12" },
+		]);
+	} finally {
+		controller.dispose();
+		await controller.awaitSettled();
+	}
+}, 20_000);
 
 it("opens assigned lookup choices for the signed Preview worker", async () => {
 	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic signed lookup opening secret");
@@ -338,6 +857,89 @@ async function openPracticeForm(
 	return { app, pool, device, doc, module, request, first, next: first.next };
 }
 
+it("evaluates a ready activity title in the worker's calendar after the final case choice", async () => {
+	const day = testUuid("choice-opening-day");
+	const at = new Date();
+	const zone = at.getUTCHours() < 11 ? "Etc/GMT+12" : "Pacific/Kiritimati";
+	const local = new Intl.DateTimeFormat("en", {
+		timeZone: zone,
+		year: "numeric",
+		month: "2-digit",
+		day: "2-digit",
+	}).formatToParts(at);
+	const expectedDay = ["year", "month", "day"]
+		.map((kind) => local.find(({ type }) => type === kind)?.value)
+		.join("-");
+	expect(expectedDay).not.toBe(at.toISOString().slice(0, 10));
+	const title = testUuid("choice-opening-title");
+	const key = testUuid("choice-opening-key");
+	const window = testUuid("choice-opening-window");
+	const { device, request, first } = await openPracticeForm(2, (doc) => {
+		const form = Object.values(doc.forms).find(
+			(candidate) => candidate.name === "Visit two people",
+		);
+		if (!form) throw new Error("Expected the case choice form.");
+		doc.fields[day] = {
+			uuid: day,
+			id: "opening_day",
+			kind: "hidden",
+			calculate: formatDate(now(), "%Y-%m-%d"),
+		};
+		doc.fields[title] = {
+			uuid: title,
+			id: "opening_title",
+			kind: "text",
+			label: { parts: [{ kind: "field-ref", uuid: day }] },
+		};
+		doc.fields[key] = {
+			uuid: key,
+			id: "opening_key",
+			kind: "text",
+			label: proseText("Visit"),
+		};
+		doc.fields[window] = {
+			uuid: window,
+			id: "opening_window",
+			kind: "text",
+			label: proseText("90"),
+		};
+		doc.fieldOrder[form.uuid].push(day, title, key, window);
+		doc.forms[form.uuid] = {
+			...form,
+			activityKeyText: { carrier: { field: key, role: "field-label" } },
+			activityTitleText: { carrier: { field: title, role: "field-label" } },
+			activityWindowText: { carrier: { field: window, role: "field-label" } },
+		};
+		rebuildFieldParent(doc);
+		expect(
+			evaluateCommit({
+				nextDoc: doc,
+				lookupContext: LOOKUP_CONTEXT_UNAVAILABLE,
+			}),
+		).toEqual({ ok: true });
+	});
+	let pending = first;
+	for (const caseId of ["training-1", "training-2"]) {
+		if (!pending.next) throw new Error("Expected a manual case choice.");
+		const next = await readFormOpeningAction(
+			{
+				...request,
+				previous: pending.evidence,
+				viewerTimeZone: zone,
+				choice: { selection: pending.next.selectionUuid, caseId },
+			},
+			device,
+		);
+		if (next.kind !== "opening")
+			throw new Error(`The case choice was refused: ${next.kind}.`);
+		pending = next;
+	}
+	expect(pending.projection.webActivity).toMatchObject({
+		title: expectedDay,
+		windowSeconds: 90,
+	});
+}, 20_000);
+
 it("rejects an over-limit bound selection before reading the signed worker restore", async () => {
 	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic signed selection secret");
 	const app = "signed-bound-selection";
@@ -463,7 +1065,8 @@ it.each([false, true])(
 			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
 		VALUES ($1,$2,'training-1','person','First record','open',$3,'{}'),
 		       ($1,$2,'training-2','person','Second record','open',$3,'{}'),
-		       ($1,$2,'unrelated','person','Large unrelated record','open',$4,jsonb_build_object('payload',repeat('Ω',200000)))`,
+		       ($1,$2,'unrelated','person','Large unrelated record','open',$4,jsonb_build_object('payload',repeat('Ω',200000))),
+		       ($1,$2,'other-type','household','A household','open',$3,'{}')`,
 			[app, project, member.id, automatic ? "another-worker" : member.id],
 		);
 		const module = doc.moduleOrder[0];
@@ -584,6 +1187,32 @@ it.each([false, true])(
 			expect(
 				(await submit(selected.toReversed(), opened.evidence)).kind,
 			).not.toBe("close");
+			/* The signed opening holds the worker's exact choice: a submission
+			 * closing part of it, more than it, another record in its place or
+			 * one record twice closes nothing. */
+			for (const forged of [
+				[selected[0]],
+				[...selected, "unrelated"],
+				[selected[0], "unrelated"],
+				[selected[0], selected[0]],
+			])
+				expect(await submit(forged, opened.evidence), forged.join()).toEqual({
+					kind: "error",
+					message:
+						"The selected records changed. Reopen the form to choose them again.",
+				});
+			/* Nor does an opening sign a choice the list could not have given:
+			 * one record twice, a record that does not exist, or one of another
+			 * type. */
+			for (const bound of [
+				[selected[0], selected[0]],
+				[selected[0], "missing"],
+				[selected[0], "other-type"],
+			])
+				expect(
+					await readFormOpeningAction({ ...request, bound }, device),
+					bound.join(),
+				).toMatchObject({ kind: "record-unavailable" });
 			const closed = await submit(selected, opened.evidence);
 			expect(closed).toMatchObject({ kind: "close", caseIds: selected });
 			expect(await submit(selected, opened.evidence)).toEqual(closed);
@@ -1712,3 +2341,295 @@ it("matches the device's numeric only-if-changed write onto a retained text prop
 		cases.map(({ id, after }) => ({ case_id: id, members: after })),
 	);
 });
+
+it("replays a calculation over the case list's search text the signed opening holds", async () => {
+	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic case list search text replay");
+	const app = "case-list-search-text-replay";
+	const typed = testUuid("search-text-typed");
+	const doc = buildDoc({
+		appId: app,
+		appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "android" },
+		caseTypes: [
+			{
+				name: "patient",
+				properties: [{ name: "typed", label: "Typed", data_type: "int" }],
+			},
+		],
+		modules: [
+			{
+				name: "Patients",
+				caseType: "patient",
+				caseListConfig: caseListConfig([
+					{ field: "case_name", header: "Name" },
+				]),
+				forms: [
+					{
+						name: "Note the search",
+						type: "followup",
+						fields: [
+							{
+								kind: "hidden",
+								id: "typed",
+								uuid: typed,
+								calculate: {
+									kind: "call",
+									fn: "string-length",
+									args: [caseListSearchText()],
+								},
+								caseWrite: { caseType: "patient", property: "typed" },
+							},
+						],
+					},
+				],
+			},
+		],
+	});
+	const module = doc.moduleOrder[0];
+	const [form] = doc.formOrder[module];
+	expect(
+		evaluateCommit({ nextDoc: doc, lookupContext: LOOKUP_CONTEXT_UNAVAILABLE }),
+	).toEqual({ ok: true });
+	await h.seedAppWithBlueprint(doc, {
+		id: app,
+		owner: member.id,
+		projectId: project,
+	});
+	await h.seedProjectMember(member.id, project, "editor");
+	const pool = h.pool();
+	await pool.query(
+		`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+		VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+		[member.session, member.id],
+	);
+	await pool.query(
+		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+		VALUES ($1,$2,'smith','patient','Smith','open',$3,'{}'::jsonb)`,
+		[app, project, member.id],
+	);
+	const context = await resolveAuthorizedPreviewContext({
+		appId: app,
+		device: androidDevice(),
+		loadBlueprint: true,
+		required: "edit",
+	});
+	if (context.kind !== "ready") throw new Error("Expected the saved app.");
+	const blueprintDigest = await blueprintRevisionDigest(doc);
+	const device = androidDevice();
+	const run = v7();
+	const entry = v7();
+	const opening = await readFormOpeningAction(
+		{
+			app,
+			module,
+			form,
+			entry,
+			run,
+			blueprintDigest,
+			bound: ["smith"],
+			caseListSearchText: "Smi",
+		},
+		device,
+	);
+	if (opening.kind !== "opening")
+		throw new Error(`Expected a signed opening, got ${opening.kind}`);
+	// Android keeps the list's search text on the frame as `stringquery`.
+	expect(opening.projection.sessionData).toMatchObject({ stringquery: "Smi" });
+	const store = createBlueprintDocStore();
+	store.getState().load(doc);
+	store.getState().startTracking();
+	const controller = new EngineController(
+		new XPathRuntime({ workerFactory: createInProcessXPathWorkerFactory() }),
+	);
+	const caseDatabase = restoreOpeningCases(opening.projection.cases);
+	try {
+		controller.setDocStore(store);
+		controller.setPreviewDevice(device);
+		controller.setPreviewIdentity(context.identity);
+		expect(
+			await controller.activateFormAsync(
+				form,
+				caseDatabaseToFormPreloads(
+					caseDatabase,
+					"smith",
+					reachableCaseTypes("patient", doc.caseTypes ?? []),
+				),
+				caseDatabase,
+				undefined,
+				{
+					appId: app,
+					boundCases: [{ caseId: "smith", caseName: "Smith" }],
+					menuSelections: {},
+					openedEntryKey: entry,
+					heldEntryValues: opening.projection.resolvedEntries,
+					caseListSearchText: "Smi",
+				},
+			),
+		).toBe(true);
+		const checked = await controller.validateAllAsync();
+		expect(checked.kind).toBe("valid");
+		const submitted = await controller.computeSubmissionMutationAsync(
+			{ caseIds: ["smith"] },
+			entry,
+			checked,
+		);
+		const answers = submitted?.mutation.operationAnswers;
+		expect(
+			answers?.root.find(({ fieldUuid }) => fieldUuid === typed)?.value,
+		).toBe("3");
+		if (!submitted || !answers?.workerHistory)
+			throw new Error("The entry did not record the worker's history.");
+		const packed = await packSubmissionWorkerHistory({
+			...submitted.mutation,
+			formOpening: { module, run, evidence: opening.evidence },
+		});
+		const result = await submitFormAction(
+			packed.mutation,
+			app,
+			blueprintDigest,
+			"UTC",
+			undefined,
+			undefined,
+			device,
+			undefined,
+			undefined,
+			undefined,
+			packed.historyData,
+		);
+		expect(result, JSON.stringify(result)).toMatchObject({ kind: "followup" });
+	} finally {
+		controller.dispose();
+		await controller.awaitSettled();
+	}
+	const saved = await pool.query(
+		"SELECT properties->>'typed' AS typed FROM cases WHERE app_id = $1 AND case_id = 'smith'",
+		[app],
+	);
+	expect(saved.rows).toEqual([{ typed: "3" }]);
+}, 20_000);
+
+/* A deep link that supplies the new case's ID opens a form whose signed
+ * session names that ID. Its submission creates the case under the ID the
+ * opening signed and no other, whatever else the form's opening needs. */
+it("creates a deep link's case only under the ID its signed opening holds", async () => {
+	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic deep link supplies");
+	const app = "deep-link-supplied-id";
+	const doc = endpointWireFixture("registration-supplied");
+	await h.seedProjectMember(member.id, project, "owner");
+	await h.pool().query(
+		`INSERT INTO auth_session (id, "userId", token, "createdAt", "updatedAt", "expiresAt")
+		VALUES ($1, $2, $1, now(), now(), now() + interval '1 day')`,
+		[member.session, member.id],
+	);
+	await h.seedAppWithBlueprint(doc, {
+		id: app,
+		owner: member.id,
+		projectId: project,
+	});
+	const device = webAppsDevice();
+	const context = await resolveAuthorizedPreviewContext({
+		appId: app,
+		device,
+		loadBlueprint: true,
+		required: "edit",
+	});
+	if (context.kind !== "ready" || !context.blueprint)
+		throw new Error("Expected the committed registration.");
+	const committed = hydratePersistedBlueprint(context.blueprint);
+	// The form records no worker history, so nothing else ties the IDs.
+	expect(formNeedsWorkerHistory(committed, ENDPOINT_FORM)).toBe(false);
+	const blueprintDigest = await blueprintRevisionDigest(committed);
+	const own = committed.forms[ENDPOINT_FORM].caseOperations?.find(
+		(operation) => operation.action === "own",
+	);
+	const entryPointUuid = committed.forms[ENDPOINT_FORM].entryPoint?.uuid;
+	if (!own || !entryPointUuid) throw new Error("Expected the deep link.");
+	const supplies = (caseId: string) => ({
+		entryPointUuid,
+		creations: [{ operationUuid: own.uuid, caseId }],
+	});
+	const run = v7();
+	const entry = v7();
+	const opened = await readFormOpeningAction(
+		{
+			app,
+			module: ENDPOINT_MODULE,
+			form: ENDPOINT_FORM,
+			blueprintDigest,
+			run,
+			entry,
+			entrySupplies: supplies("planned-visit"),
+		},
+		device,
+	);
+	if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
+	expect(opened.projection.entrySupplies).toEqual(supplies("planned-visit"));
+	const store = createBlueprintDocStore();
+	store.getState().load(committed);
+	store.getState().startTracking();
+	const controller = new EngineController(
+		new XPathRuntime({ workerFactory: createInProcessXPathWorkerFactory() }),
+	);
+	let mutation: Parameters<typeof submitFormAction>[0];
+	try {
+		controller.setDocStore(store);
+		controller.setPreviewDevice(device);
+		controller.setPreviewIdentity(context.identity);
+		await controller.activateFormAsync(
+			ENDPOINT_FORM,
+			undefined,
+			restoreOpeningCases(opened.projection.cases),
+			undefined,
+			{
+				appId: app,
+				boundCases: [],
+				menuSelections: {},
+				openedEntryKey: entry,
+				heldEntryValues: opened.projection.resolvedEntries,
+			},
+		);
+		expect(await controller.setValueAtAsync("/data/notes", "Planned")).toBe(
+			true,
+		);
+		const checked = await controller.validateAllAsync();
+		expect(checked.kind).toBe("valid");
+		const submitted = await controller.computeSubmissionMutationAsync(
+			{},
+			entry,
+			checked,
+		);
+		if (!submitted) throw new Error("The validated form could not submit.");
+		mutation = {
+			...submitted.mutation,
+			formOpening: { run, module: ENDPOINT_MODULE, evidence: opened.evidence },
+		};
+	} finally {
+		controller.dispose();
+		await controller.awaitSettled();
+	}
+	const submit = (entrySupplies?: ReturnType<typeof supplies>) =>
+		submitFormAction(
+			{ ...mutation, ...(entrySupplies && { entrySupplies }) },
+			app,
+			blueprintDigest,
+			"UTC",
+			undefined,
+			undefined,
+			device,
+		);
+	const changed = {
+		kind: "error",
+		message:
+			"The deep link values changed. You can open the link again to use its values.",
+	};
+	expect(await submit(supplies("another-visit"))).toEqual(changed);
+	expect(await submit()).toEqual(changed);
+	const accepted = await submit(supplies("planned-visit"));
+	expect(accepted.kind, JSON.stringify(accepted)).not.toBe("error");
+	const saved = await h
+		.pool()
+		.query(
+			"SELECT case_id FROM cases WHERE app_id = $1 AND case_type = 'patient'",
+			[app],
+		);
+	expect(saved.rows).toEqual([{ case_id: "planned-visit" }]);
+}, 20_000);

@@ -52,7 +52,7 @@
 		}
 		return { edited: true, way, value: added };
 	}
-	if (way === "itemset-query") {
+	if (way === "itemset-query" || way === "itemset-property") {
 		const select = core.form.getMugByPath(path);
 		if (!select) return { edited: false, reason: `no select at ${path}` };
 		const itemsets = core.form
@@ -62,6 +62,12 @@
 			return { edited: false, reason: `no single itemset at ${path}` };
 		const [itemset] = itemsets;
 		vellum.setCurrentMug(itemset);
+		if (way === "itemset-property") {
+			if (!["sortRef", "labelRef", "valueRef"].includes(property))
+				return { edited: false, reason: "unknown itemset property" };
+			itemset.p[property] = value;
+			return { edited: true, way, value: itemset.p[property] };
+		}
 		const $designer = $("#formdesigner");
 		$designer.find(".collapse-toggle.collapsed").trigger("click");
 		const $button = $designer

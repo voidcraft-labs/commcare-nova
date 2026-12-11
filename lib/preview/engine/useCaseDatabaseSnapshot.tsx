@@ -6,11 +6,9 @@ import { useBlueprintDocEq } from "@/lib/doc/hooks/useBlueprintDoc";
 import {
 	type BlueprintDoc,
 	effectivePostSubmit,
-	isDeviceCaseOptionsSource,
 	isOrdinaryCaseSearchConfig,
 	materializableCaseTypes,
 	moduleUuidOfForm,
-	proseSurfaceReads,
 	USERCASE_CASE_TYPE,
 } from "@/lib/domain";
 import { slotContext } from "@/lib/domain/expression/context";
@@ -31,6 +29,7 @@ import type { CaseDatabaseControllerState } from "./engineController";
 import {
 	appReadsPlaces,
 	expressionReadsCaseDatabase,
+	fieldReadsCaseOutsideExpression,
 } from "./expressionCaseReads";
 import { moduleFirstMenuCases } from "./frameLanding";
 import { moduleSearchReadsCaseDatabase } from "./searchCsqlRuntime";
@@ -105,18 +104,8 @@ export function caseDatabaseRequirements(
 				expressionReadsCaseDatabase(expression, doc),
 		),
 	);
-	// Prose has typed references too, but deliberately is not an XPath carrier.
-	// Labels, hints, help and inline choices must load the same structural cases
-	// as calculations; literal text that resembles a hashtag is not a read.
-	const proseReference = Object.values(doc.fields).some((field) =>
-		proseSurfaceReads(field, doc).some((read) =>
-			read.template?.parts.some(
-				(part) =>
-					part.kind === "case-ref" ||
-					part.kind === "user-ref" ||
-					part.kind === "user-property-ref",
-			),
-		),
+	const outsideExpression = Object.values(doc.fields).some((field) =>
+		fieldReadsCaseOutsideExpression(field, doc),
 	);
 	/* Menu display conditions are navigation XPath, not form XPath, so the
 	 * scan above passes over them; one that reads the device's cases (a
@@ -179,20 +168,14 @@ export function caseDatabaseRequirements(
 	const hasCaseBearingModule = Object.values(doc.modules).some(
 		(module) => module.caseType !== undefined,
 	);
-	const caseChoices = Object.values(doc.fields).some(
-		(field) =>
-			(field.kind === "single_select" || field.kind === "multi_select") &&
-			isDeviceCaseOptionsSource(field.optionsSource),
-	);
 	const entryRecords = Object.values(doc.forms).some(
 		(form) => entrySelectionSettings(form)?.length,
 	);
 	const required =
 		doc.appSettings.caseSharing === true ||
 		entryRecords ||
-		caseChoices ||
 		explicitReference ||
-		proseReference ||
+		outsideExpression ||
 		navigationReference ||
 		listActionReference ||
 		searchReference ||

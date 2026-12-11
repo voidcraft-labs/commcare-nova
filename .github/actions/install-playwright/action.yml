@@ -1,0 +1,116 @@
+name: Install Playwright (headless shell, WebKit + OS deps)
+description: >
+  Writes the Ubuntu package sources apt reads, proves apt can see the WebKit
+  dependencies through them, then installs Chromium's headless shell and
+  WebKit with their OS dependencies.
+
+# Why the step writes the whole Ubuntu sources file instead of editing it
+#
+# The hosted runner's /etc/apt/sources.list.d/ubuntu.sources is not part of
+# the image: cloud-init writes it when the machine boots, from a template the
+# image carries. The step used to edit that file in place with sed. On some
+# ubuntu-26.04 runners provisioned on AWS (image 20261207.23.1, provisioner
+# 20261207.648) apt then read no Ubuntu source at all: `apt-get update` fetched
+# only packages.microsoft.com, printed no error, and every WebKit dependency
+# was "Unable to locate package" (CI runs 48571479451 and 48454571941). The sed
+# succeeded there, so the file existed but held no Ubuntu stanza apt read
+# afterwards; what it held was not recorded. An edit can only rewrite what the
+# file already holds; writing the stanza ourselves gives apt the same sources
+# on every runner, whatever the boot wrote.
+#
+# The archive is preferred over the runner's mirror list when it answers, as
+# the step did before, and the mirror list is the fallback.
+#
+# The file each runner started with is printed in a collapsed group, and the
+# step proves apt can see the WebKit dependencies before Playwright runs, so a
+# runner whose sources still cannot be read fails with one sentence naming
+# what apt saw instead of dozens of package errors.
+
+runs:
+  using: composite
+  steps:
+    - name: Install Playwright (headless shell, WebKit + OS deps)
+      shell: bash
+      run: |
+        set -euo pipefail
+        . /etc/os-release
+        codename="${VERSION_CODENAME:?}"
+        sources=/etc/apt/sources.list.d/ubuntu.sources
+        mirrors=/etc/apt/apt-mirrors.txt
+        # Two of the WebKit dependencies that only the Ubuntu archive carries.
+        witnesses="libgtk-4-1 libwoff1"
+
+        show_sources() {
+          for file in /etc/apt/sources.list /etc/apt/sources.list.d/*; do
+            [ -f "$file" ] || continue
+            echo "--- $file ($(stat -c '%s bytes, written %y' "$file"))"
+            grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$file" || echo "(no lines apt reads)"
+          done
+          echo "--- $mirrors"
+          cat "$mirrors" 2>/dev/null || echo "(missing)"
+        }
+
+        missing_witnesses() {
+          local package candidate missing=""
+          for package in $witnesses; do
+            candidate="$(apt-cache policy "$package" | awk '/Candidate:/ { print $2 }')"
+            if [ -z "$candidate" ] || [ "$candidate" = "(none)" ]; then missing="$missing $package"; fi
+          done
+          echo "${missing# }"
+        }
+
+        echo "::group::Package sources this runner started with"
+        show_sources
+        echo "::endgroup::"
+
+        if curl --fail --silent --show-error --connect-timeout 4 --max-time 8 \
+          --output /dev/null "https://archive.ubuntu.com/ubuntu/dists/$codename/InRelease"; then
+          uri=https://archive.ubuntu.com/ubuntu/
+        elif [ -s "$mirrors" ]; then
+          echo '::warning::The Ubuntu archive did not answer, so apt uses the runner'"'"'s package mirrors.'
+          uri="mirror+file:$mirrors"
+        else
+          echo "::error::Neither the Ubuntu archive nor a runner mirror list ($mirrors) is available, so apt has no Ubuntu source for the WebKit dependencies."
+          exit 1
+        fi
+
+        sudo tee "$sources" > /dev/null <<EOF
+        Types: deb
+        URIs: $uri
+        Suites: $codename $codename-updates $codename-backports $codename-security
+        Components: main universe restricted multiverse
+        Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+        EOF
+        # Refresh only the Ubuntu lists, and fail on any list that does not
+        # download: the image carries lists from its build, which would
+        # otherwise stand in for sources apt cannot reach. Other sources'
+        # lists are kept; Playwright's own update refreshes every source.
+        if ! sudo apt-get update \
+          -o Dir::Etc::sourcelist="$sources" -o Dir::Etc::sourceparts=- \
+          -o APT::Get::List-Cleanup=0 -o APT::Update::Error-Mode=any; then
+          echo "::group::Package sources after the rewrite"
+          show_sources
+          echo "::endgroup::"
+          echo "::error::apt could not download the Ubuntu package lists from $uri, so the WebKit dependencies cannot be installed; the sources apt read are listed above."
+          exit 1
+        fi
+
+        missing="$(missing_witnesses)"
+        if [ -n "$missing" ]; then
+          echo "::group::Package sources after the rewrite"
+          show_sources
+          echo "::endgroup::"
+          echo "::error::apt read no Ubuntu packages from $uri after $sources was written: $missing has no install candidate, and the sources apt read are listed above."
+          exit 1
+        fi
+
+        if ! npx playwright install --with-deps --only-shell chromium webkit; then
+          missing="$(missing_witnesses)"
+          if [ -n "$missing" ]; then
+            echo "::group::Package sources after the failed install"
+            show_sources
+            echo "::endgroup::"
+            echo "::error::The Ubuntu sources apt read changed while Playwright installed: $missing lost its install candidate after the check passed, and the sources apt read are listed above."
+          fi
+          exit 1
+        fi

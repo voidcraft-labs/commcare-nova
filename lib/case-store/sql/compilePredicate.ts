@@ -111,11 +111,20 @@ import {
 	wireTimeOfDay,
 } from "@/lib/domain/temporalValues";
 import { CaseSearchUnavailableError } from "../searchRequest";
+import {
+	bindOnce,
+	readOnce,
+	type SharedOperandScope,
+	sharedOperandValue,
+	sharingScope,
+} from "./bindOnce";
 import { certifiedFuzzyMatch } from "./certifiedFuzzyMatch";
 import {
 	type CompilePredicateThunk,
+	compileDeviceCaseCopyEquality,
 	compileDeviceTextExpression,
 	compileExpression,
+	compileReadingText,
 	compileTemporalValues,
 	type ExpressionCompileContext,
 } from "./compileExpression";
@@ -610,7 +619,8 @@ function compileComparison(
  *   when both are blank, as `'' = ''` is on a device, where SQL's `NULL = NULL`
  *   is unknown. Numbers and temporal values are not: a device compares a
  *   blank number as `NaN`, and the instant lowering reads a blank as no
- *   instant, neither of which equals itself;
+ *   instant, neither of which equals itself. Each operand is compiled and
+ *   evaluated once for both;
  * - otherwise the typed comparison, bare, so its expression index applies.
  */
 function compileEquality(
@@ -622,6 +632,50 @@ function compileEquality(
 		return compileValueListEquality(left, right, ctx);
 	if (left.kind === "value-list")
 		return compileValueListEquality(right, left, ctx);
+	const deviceCaseEquality = compileDeviceCaseCopyEquality(
+		left,
+		right,
+		expressionContextFor(ctx),
+	);
+	if (deviceCaseEquality !== undefined) return deviceCaseEquality;
+	const leftLeaf = directStoredProperty(left);
+	const rightLeaf = directStoredProperty(right);
+	const lexical = (leaf: PropertyRef) =>
+		eb.fn.coalesce(compileStoredText(leaf, ctx), eb.val(""));
+	if (
+		ctx.reading === "casedb" &&
+		leftLeaf &&
+		rightLeaf &&
+		!SYSTEM_DATETIME_CASE_PROPERTIES.has(leftLeaf.property) &&
+		!SYSTEM_DATETIME_CASE_PROPERTIES.has(rightLeaf.property) &&
+		(storedTextDataType(leftLeaf, ctx) === "decimal" ||
+			storedTextDataType(rightLeaf, ctx) === "decimal")
+	)
+		return eb(lexical(leftLeaf), "=", lexical(rightLeaf));
+	for (const [leaf, other] of [
+		[leftLeaf, right],
+		[rightLeaf, left],
+	] as const) {
+		if (!leaf) continue;
+		const type = storedTextDataType(leaf, ctx);
+		if (type !== "int" && type !== "decimal") continue;
+		const value = decidedListItem(other, ctx);
+		if (
+			typeof value === "string" &&
+			(ctx.reading === "search" || isTextValue(other, ctx))
+		)
+			return eb(lexical(leaf), "=", eb.val(value));
+		if (ctx.reading === "search" && typeof value === "number")
+			return eb(
+				compileStoredText(leaf, ctx),
+				"=",
+				eb.val(
+					Number.isInteger(value)
+						? formatNumeric(value)
+						: openJdk17DoubleToString(value),
+				),
+			);
+	}
 	const coerced = coercedEqualityOf(left, right, ctx);
 	if (coerced?.kind === "integer-text")
 		return compileEquality(coerced.number, coerced.literal, ctx);
@@ -631,18 +685,98 @@ function compileEquality(
 	const rightConstant = constantComparand(right, ctx);
 	if (rightConstant?.blank) return compileAbsenceCheck(left, ctx);
 	if (leftConstant?.blank) return compileAbsenceCheck(right, ctx);
-	const typed = compileOrderedComparison(left, "=", right, ctx);
 	if (
 		leftConstant !== undefined ||
 		rightConstant !== undefined ||
 		!readsAsDeviceText(left, ctx) ||
 		!readsAsDeviceText(right, ctx)
 	)
-		return typed;
-	return eb.or([
-		typed,
-		eb.and([compileAbsenceCheck(left, ctx), compileAbsenceCheck(right, ctx)]),
-	]);
+		return compileOrderedComparison(left, "=", right, ctx);
+	return compileSharingOperands(
+		[left, right],
+		[
+			(armCtx) => compileOrderedComparison(left, "=", right, armCtx),
+			(armCtx) =>
+				eb.and([
+					compileAbsenceCheck(left, armCtx),
+					compileAbsenceCheck(right, armCtx),
+				]),
+		],
+		(arms) => eb.or(arms),
+		ctx,
+	);
+}
+
+/**
+ * `combine` over `arms`, each operand they all read compiled and evaluated
+ * once (`bindOnce.ts::SharedOperandScope`). A term is not shared: it reads a
+ * column, a stored property bare where its expression index applies, or a
+ * value decided before the query runs.
+ */
+function compileSharingOperands(
+	operands: readonly DomainExpression[],
+	arms: readonly ((ctx: PredicateCompileContext) => Expression<SqlBool>)[],
+	combine: (arms: Expression<SqlBool>[]) => Expression<SqlBool>,
+	ctx: PredicateCompileContext,
+): Expression<SqlBool> {
+	const plain = () => combine(arms.map((arm) => arm(ctx)));
+	let shared = [...new Set(operands)].filter(
+		(operand) =>
+			operand.kind !== "term" &&
+			sharingScope(ctx.sharedOperands, operand) === undefined,
+	);
+	if (shared.length === 0 || arms.length < 2) return plain();
+	let depth = 0;
+	for (let at = ctx.sharedOperands; at !== undefined; at = at.parent)
+		depth += 1;
+	for (let pass = 0; pass < 2 && shared.length > 0; pass++) {
+		const scope: SharedOperandScope = {
+			parent: ctx.sharedOperands,
+			aliases: new Map(
+				shared.map((operand, index) => [
+					operand,
+					`shared_operand_${depth}_${index}`,
+				]),
+			),
+			row: [ctx.anchorAlias, ctx.relationPathDepth ?? 0, ctx.lookupRowScope],
+			elsewhere: new Set(),
+			arm: 0,
+			reads: new Map(),
+		};
+		const armCtx = { ...ctx, sharedOperands: scope };
+		const compiled = arms.map((arm, index) => {
+			scope.arm = index;
+			return arm(armCtx);
+		});
+		const values = shared.map((operand) =>
+			sharedOperandValue(scope, operand, arms.length),
+		);
+		if (values.every((value) => value !== undefined))
+			return shared.reduceRight<Expression<SqlBool>>(
+				(body, operand, index) =>
+					bindOnce(
+						scope.aliases.get(operand) as string,
+						values[index] as AliasableExpression<unknown>,
+						() => sql<SqlBool>`${body}`,
+					),
+				combine(compiled),
+			);
+		shared = shared.filter((_, index) => values[index] !== undefined);
+	}
+	return plain();
+}
+
+function directStoredProperty(expr: DomainExpression): PropertyRef | undefined {
+	if (expr.kind === "term" && expr.term.kind === "prop") return expr.term;
+}
+
+function isTextValue(
+	value: DomainExpression,
+	ctx: PredicateCompileContext,
+): boolean {
+	return (
+		scalarDataType(typeOf(value, recordQueryContextFor(ctx))?.data) === "text"
+	);
 }
 
 /**
@@ -735,6 +869,8 @@ function compileTextAsNumberEquality(
 	number: number,
 	ctx: PredicateCompileContext,
 ): Expression<SqlBool> {
+	// The text and, where it spells a decimal, its number are each read once
+	// (`bindOnce`): the number only behind the shape that makes it one.
 	const trimmed = eb.fn<string>("btrim", [
 		eb.cast<string>(
 			compileDeviceTextExpression(text, expressionContextFor(ctx)),
@@ -742,40 +878,47 @@ function compileTextAsNumberEquality(
 		),
 		eb.val(JAVA_TRIMMED_CHARACTERS),
 	]);
-	const read = eb.cast<string>(trimmed, "numeric");
-	const parsed = eb
-		.case()
-		.when(eb(eb.fn("abs", [read]), ">=", eb.val(1e308)))
-		.then(eb.cast(eb.val(null), "float8"))
-		.when(eb(eb.fn("abs", [read]), "<", eb.val(1e-300)))
-		.then(eb.cast(eb.val(0), "float8"))
-		.else(eb.cast(read, "float8"))
-		.end();
-	const numeric = eb(
-		eb.fn("abs", [eb(parsed, "-", eb.cast(eb.val(number), "float8"))]),
-		"<",
-		eb.val(1e-12),
-	);
-	const asDay =
+	const numeric = (read: AliasableExpression<unknown>) =>
+		eb(
+			eb.fn("abs", [
+				eb(
+					eb
+						.case()
+						.when(eb(eb.fn("abs", [read]), ">=", eb.val(1e308)))
+						.then(eb.cast(eb.val(null), "float8"))
+						.when(eb(eb.fn("abs", [read]), "<", eb.val(1e-300)))
+						.then(eb.cast(eb.val(0), "float8"))
+						.else(eb.cast(read, "float8"))
+						.end(),
+					"-",
+					eb.cast(eb.val(number), "float8"),
+				),
+			]),
+			"<",
+			eb.val(1e-12),
+		);
+	const day =
 		Number.isInteger(number) && number >= -2147483648 && number <= 2147483647
-			? dayTextEquals(trimmed, number, ctx)
+			? number
 			: undefined;
-	let comparison = eb
-		.case()
-		.when(eb(trimmed, "~", eb.val(PLAIN_DECIMAL_PATTERN)))
-		.then(numeric);
-	if (asDay !== undefined)
-		comparison = comparison
-			.when(eb(trimmed, "~", eb.val(DAY_TEXT_PATTERN)))
-			.then(asDay);
-	return comparison.else(eb.lit(false)).end() as Expression<SqlBool>;
+	return bindOnce("number_text", trimmed, (text) => {
+		let comparison = eb
+			.case()
+			.when(eb(text, "~", eb.val(PLAIN_DECIMAL_PATTERN)))
+			.then(bindOnce("number_read", eb.cast(text, "numeric"), numeric));
+		if (day !== undefined)
+			comparison = comparison
+				.when(eb(text, "~", eb.val(DAY_TEXT_PATTERN)))
+				.then(dayTextEquals(text, day, ctx));
+		return comparison.else(eb.lit(false)).end();
+	}) as Expression<SqlBool>;
 }
 
 /** Whether `year-month-day` text names the day whose number is `day`: each
  *  piece a Java `int`, and the three the fields of the date `date(day)`
  *  gives under the reading. */
 function dayTextEquals(
-	text: AliasableExpression<string>,
+	text: AliasableExpression<unknown>,
 	day: number,
 	ctx: PredicateCompileContext,
 ): Expression<SqlBool> {
@@ -905,13 +1048,7 @@ function compileValueListEquality(
 				),
 			);
 	} else {
-		const numeric = dataType === "int" || dataType === "decimal";
-		const spelled = [
-			...new Set(
-				filled.map((text) => (numeric ? storedNumberText(text) : text)),
-			),
-		];
-		if (spelled.length > 0) matches.push(eb(stored, "in", spelled));
+		if (filled.length > 0) matches.push(eb(stored, "in", filled));
 	}
 	if (texts.has("")) {
 		matches.push(
@@ -937,19 +1074,6 @@ function listItemText(value: FormFieldBindingValue): string | undefined {
 	if (typeof value === "string") return value;
 	if (typeof value === "boolean") return String(value);
 	return undefined;
-}
-
-/**
- * The text a number property holds once Nova stores `text` for it: the
- * number `storageValueFromEvaluation` reads it as (`Number`), spelled as
- * Postgres prints that JSONB number, which is `formatNumeric`'s spelling. An
- * item that reads as no finite number is no stored number's text, and is
- * kept as it is.
- */
-function storedNumberText(text: string): string {
-	if (text.trim() === "") return text;
-	const value = Number(text);
-	return Number.isFinite(value) ? formatNumeric(value) : text;
 }
 
 /** A list item's value when it is decided before the query runs. */
@@ -1026,7 +1150,22 @@ function compileOrderedComparison(
 					),
 				);
 			}
-			const bound = compileExpression(right, expressionContextFor(ctx));
+			// Under a search bound the number and date comparisons read the
+			// value only in the `else` of `case when <uncertain>`, so a row whose
+			// stored text is uncertain never computes it. An operand shared
+			// around the arms (`compileSharingOperands`) would be computed for
+			// that row as well, so there the value compiles outside every sharing
+			// scope: no arm reads it through one, and it is not bound. No
+			// predicate reaches this with a shared operand today (an `=` takes
+			// `exact-text`, and `between` shares its left side, here a property
+			// term, which is never shared); this keeps the rule true if one does.
+			const guarded = ctx.searchBound !== undefined && mode !== "exact-text";
+			const bound = compileExpression(
+				right,
+				expressionContextFor(
+					guarded ? { ...ctx, sharedOperands: undefined } : ctx,
+				),
+			);
 			if (mode === "exact-text")
 				return eb(raw, operator, sql`(${bound})::text`);
 			if (mode === "number") {
@@ -1078,12 +1217,17 @@ function compileOrderedComparison(
 		const day = compileExpression(right, sqlCtx);
 		const nextDay = operator === ">" || operator === "<=";
 		const midnight = sql<Date>`timezone(${zone}, ((${day})::date + ${nextDay ? 1 : 0}::integer)::timestamp)`;
-		return operator === "="
-			? eb.and([
-					eb(instant, ">=", midnight),
-					eb(instant, "<", sql<Date>`${midnight} + interval '24 hours'`),
-				])
-			: eb(instant, operator, midnight);
+		if (operator !== "=") return eb(instant, operator, midnight);
+		const sameDay = (start: AliasableExpression<unknown>) =>
+			eb.and([
+				eb(instant, ">=", start),
+				eb(instant, "<", sql<Date>`${start} + interval '24 hours'`),
+			]);
+		// Both bounds read the day; the first always runs, so a computed day
+		// is read once for the two. A term stays inline, as `in` keeps it.
+		return right.kind === "term"
+			? sameDay(midnight)
+			: (readOnce("system_day", midnight, sameDay) as Expression<SqlBool>);
 	}
 	if (operator !== "=") {
 		for (const operand of [left, right])
@@ -1137,18 +1281,23 @@ function readsAsDeviceText(
 }
 
 /**
- * `in` compiles as an OR of scalar equalities. A relation-valued left side has
- * already become `exists(via, where: in(prop(self), ...))`, so every equality
- * here evaluates against one related row at a time.
+ * `in` compiles as an OR of scalar equalities, the left side compiled and
+ * evaluated once for all of them. A relation-valued left side has already
+ * become `exists(via, where: in(prop(self), ...))`, so every equality here
+ * evaluates against one related row at a time.
  */
 function compileIn(
 	pred: Extract<DomainExpression, { kind: "in" }>,
 	ctx: PredicateCompileContext,
 ): Expression<SqlBool> {
-	return eb.or(
-		pred.values.map((value) =>
-			compileEquality(pred.left, { kind: "term", term: value }, ctx),
+	return compileSharingOperands(
+		[pred.left],
+		pred.values.map(
+			(value) => (armCtx: PredicateCompileContext) =>
+				compileEquality(pred.left, { kind: "term", term: value }, armCtx),
 		),
+		(arms) => eb.or(arms),
+		ctx,
 	);
 }
 
@@ -1168,10 +1317,16 @@ function compileBetween(
 	if (pred.lower !== undefined && pred.upper !== undefined) {
 		// Relation normalization deliberately splits related two-bound ranges into
 		// two independently quantified comparisons before this scalar helper runs.
-		return eb.and([
-			compileOrderedComparison(pred.left, lowerOp, pred.lower, ctx),
-			compileOrderedComparison(pred.left, upperOp, pred.upper, ctx),
-		]);
+		const { lower, upper } = pred;
+		return compileSharingOperands(
+			[pred.left],
+			[
+				(armCtx) => compileOrderedComparison(pred.left, lowerOp, lower, armCtx),
+				(armCtx) => compileOrderedComparison(pred.left, upperOp, upper, armCtx),
+			],
+			(arms) => eb.and(arms),
+			ctx,
+		);
 	}
 	if (pred.lower !== undefined) {
 		return compileOrderedComparison(pred.left, lowerOp, pred.lower, ctx);
@@ -2126,8 +2281,8 @@ function compileAbsenceCheck(
 	// '' asks PostgreSQL to cast the empty string to that type and throws.
 	// Casting both uses also gives otherwise-untyped runtime bindings a type
 	// in the IS NULL arm. NULL stays NULL; nonempty values stay nonblank.
-	const operand = eb.cast(compileValueExprOperand(left, ctx), "text");
-	return eb.or([eb(operand, "is", null), eb(operand, "=", eb.val(""))]);
+	const operand = compileReadingText(left, expressionContextFor(ctx));
+	return blankText(eb.cast(operand, "text"));
 }
 
 /**
@@ -2149,6 +2304,14 @@ function compilePropertyAbsenceCheck(
 				detail: `Property '${property.property}' retained a '${property.via?.kind}' relation path.`,
 			}),
 		);
+	}
+
+	if (
+		(ctx.reading === "casedb" ||
+			(ctx.reading === "results" && propertyName === "owner_id")) &&
+		reservedColumnFor(propertyName, ctx)?.blankable !== false
+	) {
+		return blankText(compileStoredText(property, ctx));
 	}
 
 	// Reserved scalars live outside the JSONB document. A non-blankable one

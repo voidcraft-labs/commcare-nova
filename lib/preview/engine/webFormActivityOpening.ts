@@ -19,12 +19,15 @@ import {
 } from "@/lib/domain/webFormActivity";
 import { previewPlatformRules } from "../platform";
 import type { EntrySessionData } from "./entrySessionData";
-import { evaluateAuthorizedFormOpeningSnapshot } from "./evaluateFormSnapshot";
+import { evaluateAuthorizedFormOpening } from "./evaluateForm";
 import type { FormOpeningAudience } from "./formOpeningSnapshot";
 import type { ResolvedPreviewIdentity } from "./identity";
 import type { PreviewLookupData } from "./lookupEvaluation";
 import { previewAppLanguage } from "./previewDevice";
-import type { CaseDatabaseSnapshot } from "./xpathInstances";
+import type {
+	CaseDatabaseSnapshot,
+	CompletedFormSearch,
+} from "./xpathInstances";
 
 /** Formplayer computes volatility before a worker answers the form and
  * keeps that key on submission. A shadow uses its ordinary form's namespace. */
@@ -37,6 +40,10 @@ export async function evaluateFormOpeningActions(input: {
 	readonly caseIds: readonly string[];
 	readonly cases: CaseDatabaseSnapshot;
 	readonly lookup: PreviewLookupData;
+	readonly searches?: readonly CompletedFormSearch[];
+	readonly startingSearchAnswers?: readonly (readonly [string, string])[];
+	readonly viewerTimeZone?: string;
+	readonly parentChoices?: Readonly<Record<string, readonly string[]>>;
 }): Promise<
 	| {
 			readonly activity?: WebFormActivityEntry;
@@ -64,24 +71,37 @@ export async function evaluateFormOpeningActions(input: {
 			operation.target.expr !== undefined,
 	);
 	if (!includeActivity && !exactRoot) return undefined;
-	const { activity, caseCreateIds } =
-		await evaluateAuthorizedFormOpeningSnapshot(
-			doc,
-			{
-				formUuid: audience.form,
-				caseIds: input.caseIds,
-				answers: [],
-				language,
+	const search = input.searches?.find(({ menu }) => menu === audience.module);
+	const { activity, caseCreateIds } = await evaluateAuthorizedFormOpening(
+		doc,
+		{
+			formUuid: audience.form,
+			caseIds: input.caseIds,
+			answers: [],
+			language,
+		},
+		{
+			identity,
+			device: audience.device,
+			cases: input.cases,
+			lookup: input.lookup,
+			searches: input.searches,
+			searchResults: search?.results ?? reached.searchResults,
+			searchAnswers: search?.answers.map(([name, value]) => ({ name, value })),
+		},
+		{
+			entryKey: audience.entry,
+			parentChoices: input.parentChoices,
+			startingSearchAnswers: input.startingSearchAnswers,
+			viewerTimeZone: input.viewerTimeZone,
+			session: {
+				...reached,
+				searches: input.searches ?? reached.searches,
+				searchResults: search?.results ?? reached.searchResults,
 			},
-			{
-				identity,
-				device: audience.device,
-				cases: input.cases,
-				lookup: input.lookup,
-				searchResults: reached.searchResults,
-			},
-			{ entryKey: audience.entry, session: reached, includeActivity },
-		);
+			includeActivity,
+		},
+	);
 	if (!activity) return { caseCreateIds };
 	const windowSeconds = webFormActivityWindow(activity.window);
 	if (windowSeconds <= 0) throw new InvalidWebActivityWindowError();

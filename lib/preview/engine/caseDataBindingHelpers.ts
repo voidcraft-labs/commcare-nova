@@ -4,10 +4,17 @@ import { dateRetypeOverwrite } from "@/lib/domain/caseRetype";
 import { connectActivitySites } from "@/lib/domain/connectActivitySites";
 import type { ConnectSubmissionProgram } from "@/lib/domain/connectSubmissionFacts";
 import { USERCASE_CASE_TYPE } from "@/lib/domain/usercase";
+import { operationFormFieldRefs } from "./caseOperationInputs";
+import { verifySubmissionCaseCalculations } from "./evaluateForm";
+import {
+	type CaseCalculationVerification,
+	requireNoCaseCalculations,
+} from "./verifyCaseCalculationAnswers";
 import {
 	type PreviewLookupScope,
 	readPreviewLookup,
 } from "./workerLookupScope";
+import type { CompletedFormSearch } from "./xpathInstances";
 // lib/preview/engine/caseDataBindingHelpers.ts
 //
 // Server-only I/O helpers the running-app view's data binding wraps
@@ -169,7 +176,6 @@ import {
 } from "@/lib/domain/captureFormats";
 import { entryNewCaseKeyNumbering } from "@/lib/domain/entryCaseIdentity";
 import type { Expression, Term } from "@/lib/domain/expression";
-import { walkExpressionTerms } from "@/lib/domain/expression";
 import {
 	ancestorPath,
 	concat,
@@ -2091,17 +2097,58 @@ function caseOperationAnswerScopes(
 	formUuid: Uuid,
 	answers: SubmissionOperationAnswers,
 	operations: readonly CaseOperation[],
-	appendedRoot?: readonly Uuid[],
+	appendedRoot: readonly Uuid[] | undefined,
+	consumedFields: ReadonlySet<Uuid>,
+	verifiedClasses:
+		| ReadonlyMap<SubmissionAnswerEntry, "number" | "string">
+		| undefined,
+	hasSignedOpening: boolean,
+	serverEvaluatedAnswers = false,
 ): Pick<CaseOperationProgram, "scopes" | "scopeOrder" | "effectOrder"> {
+	const fields = formExpressionFacts(doc, formUuid)?.fields;
 	const bindings = (entries: readonly SubmissionAnswerEntry[]) => {
 		const formFields = new Map<Uuid, SubmissionAnswerEntry["value"]>();
 		const absentFields = new Set<Uuid>();
-		for (const { fieldUuid, value, absent } of entries) {
+		const calculatedClasses = new Map<
+			Uuid,
+			NonNullable<SubmissionAnswerEntry["calculatedClass"]>
+		>();
+		for (const entry of entries) {
+			const { fieldUuid, value, absent, calculatedClass } = entry;
 			const field = asUuid(fieldUuid);
 			formFields.set(field, value);
 			if (absent) absentFields.add(field);
+			if (
+				absent ||
+				typeof value !== "string" ||
+				value === "" ||
+				!consumedFields.has(field)
+			)
+				continue;
+			const authored = fields?.get(field);
+			if (authored?.hiddenValueSource !== "calculate") continue;
+			if (authored.type !== "decimal" && authored.type !== "int") continue;
+			const verified = verifiedClasses?.get(entry);
+			if (
+				(calculatedClass === "string" || hasSignedOpening) &&
+				!serverEvaluatedAnswers &&
+				verified === undefined
+			)
+				throw new CaptureSubmissionRejectedError(
+					"A Hidden Value no longer matches the calculation for this form. You can open the form again to load its current values.",
+				);
+			const held = verified ?? calculatedClass;
+			if (
+				held === "string" ||
+				(held === "number" && Number.isFinite(Number(value)))
+			)
+				calculatedClasses.set(field, held);
 		}
-		return { formFields, ...(absentFields.size > 0 && { absentFields }) };
+		return {
+			formFields,
+			...(absentFields.size > 0 && { absentFields }),
+			...(calculatedClasses.size > 0 && { calculatedClasses }),
+		};
 	};
 	const repeats = caseOperationRepeatScopes(doc, formUuid);
 	const supplied = new Map(
@@ -2318,7 +2365,10 @@ export async function buildSubmissionOperationProgram(args: {
 	readonly committedApp: Pick<AppDoc, "blueprint" | "mutation_seq">;
 	readonly blueprintDigest: string;
 	readonly opening?: FormOpeningProjection;
+	readonly searchFrames?: readonly CompletedFormSearch[];
 	readonly testOpening?: AppTestCaseOpening;
+	/** Set only by the App Test server, which evaluates the form itself. */
+	readonly serverEvaluatedAnswers?: true;
 	readonly identity: ResolvedPreviewIdentity;
 	/** The device the form ran on, whose session context values a case
 	 *  operation writing one writes. */
@@ -2372,7 +2422,7 @@ export async function buildSubmissionOperationProgram(args: {
 					blueprint: app.blueprint,
 				})
 			: undefined;
-	const built = buildCaseOperationProgramFromDoc({
+	const built = await buildCaseOperationProgramWithRuntime({
 		workerGroups: args.testWorkerGroups ?? workerScope?.groups,
 		workerScopeRevision: workerScope?.revisions,
 		blueprint: app.blueprint,
@@ -2381,7 +2431,9 @@ export async function buildSubmissionOperationProgram(args: {
 		identity: args.identity,
 		device: args.device,
 		opening: args.opening,
+		searchFrames: args.searchFrames,
 		testOpening: args.testOpening,
+		serverEvaluatedAnswers: args.serverEvaluatedAnswers,
 		...(args.opening && { currentOwnerIds: workerScope?.ownerIds }),
 		...(movesOwnerToPlace && {
 			workerPlaceIds:
@@ -2528,77 +2580,6 @@ async function withProgramLookupTableSchemas(
 	};
 }
 
-/**
- * Every form field the operations bound to ONE multiplicity scope read.
- *
- * Scope binding is the operation's own `forEach.repeat` — an operation with
- * none runs once against the root bag. Only these references compile for that
- * scope, which is what keeps the completeness check from demanding an answer
- * the submission will never read.
- */
-function operationFormFieldRefs(
-	operations: readonly CaseOperation[],
-	repeatUuid: Uuid | undefined,
-	ownConditions: readonly Expression[],
-): ReadonlySet<Uuid> {
-	const refs = new Set<Uuid>();
-	/* `field` is a TERM kind, not a Expression kind — walking expression
-	 * nodes only ever sees the `{ kind: "term" }` wrapper around it. */
-	const note = (term: Term) => {
-		if (term.kind === "field") refs.add(term.uuid);
-	};
-	for (const operation of operations) {
-		if (operation.forEach?.repeat !== repeatUuid) continue;
-		// A create's `idFrom` is a field reference like any other, and the
-		// builder's own `referencedFieldUuids` counts it. Missing it here
-		// meant the staleness guard passed and `allocateCreateIdentities`
-		// then read an absent answer as the empty key — rejecting the
-		// whole submission with a blank-identity error about a question
-		// the worker was never shown, instead of asking them to reload.
-		if (operation.target?.kind === "new" && operation.target.idFrom) {
-			refs.add(operation.target.idFrom);
-		}
-		for (const link of operation.links ?? [])
-			if (link.relationshipQuestion !== undefined)
-				refs.add(link.relationshipQuestion);
-		for (const expression of [
-			operation.name,
-			operation.owner,
-			operation.ownerAfterCreate?.value,
-			operation.rename,
-			...(operation.target?.kind === "expression" ||
-			(operation.target?.kind === "new" && operation.target.expr !== undefined)
-				? [operation.target.expr]
-				: []),
-			...(operation.links ?? []).flatMap((link) =>
-				link.target?.kind === "expression" ? [link.target.expr] : [],
-			),
-			...(operation.writes ?? []).map((write) => write.value),
-		]) {
-			if (expression !== undefined) walkExpressionTerms(expression, note);
-		}
-		for (const predicate of [
-			operation.condition,
-			operation.closeCondition,
-			operation.action === "create"
-				? operation.typeChoice?.condition
-				: undefined,
-			operation.ownerCondition,
-			operation.ownerAfterCreate?.condition,
-			...(operation.writes ?? []).flatMap((write) =>
-				write.condition === undefined ? [] : [write.condition],
-			),
-		]) {
-			if (predicate !== undefined) walkExpressionTerms(predicate, note);
-		}
-	}
-	// The form's open and close conditions run once, at the root.
-	if (repeatUuid === undefined) {
-		for (const condition of ownConditions) walkExpressionTerms(condition, note);
-	}
-	return refs;
-}
-
 /** The slots of the committed form the program evaluates: every operation
  * slot and the form's open and close conditions. */
 function programSlot(slot: string): boolean {
@@ -2677,11 +2658,14 @@ function committedProgramForm(
  * I/O wrapper above owns the doc load; acceptance tests drive this
  * directly against the storage executor.
  */
-export function buildCaseOperationProgramFromDoc(args: {
+interface CaseOperationProgramInput {
 	readonly currentOwnerIds?: readonly string[];
 	readonly blueprint: PersistableDoc;
 	readonly opening?: FormOpeningProjection;
+	readonly searchFrames?: readonly CompletedFormSearch[];
 	readonly testOpening?: AppTestCaseOpening;
+	/** Set only by the App Test server, which evaluates the form itself. */
+	readonly serverEvaluatedAnswers?: true;
 	readonly mutation: SubmissionMutation;
 	readonly projection: CaptureSubmissionProjection;
 	readonly identity: ResolvedPreviewIdentity;
@@ -2693,7 +2677,44 @@ export function buildCaseOperationProgramFromDoc(args: {
 	readonly workerScopeRevision?: WorkerRestoreScope["revisions"];
 	readonly workerPlaceIds?: readonly string[];
 	readonly viewerTimeZone?: string;
-}): BuiltSubmissionOperations {
+}
+
+export function buildCaseOperationProgramFromDoc(
+	args: CaseOperationProgramInput,
+): BuiltSubmissionOperations {
+	const program = deriveCaseOperationProgram(args);
+	const request = program.next();
+	if (request.done) return request.value;
+	return finishedCaseOperationProgram(
+		program.next(requireNoCaseCalculations(request.value)),
+	);
+}
+
+export async function buildCaseOperationProgramWithRuntime(
+	args: CaseOperationProgramInput,
+): Promise<BuiltSubmissionOperations> {
+	const program = deriveCaseOperationProgram(args);
+	const request = program.next();
+	if (request.done) return request.value;
+	const verified = await verifySubmissionCaseCalculations(request.value);
+	return finishedCaseOperationProgram(program.next(verified));
+}
+
+function finishedCaseOperationProgram(
+	step: IteratorResult<CaseCalculationVerification, BuiltSubmissionOperations>,
+): BuiltSubmissionOperations {
+	if (!step.done)
+		throw new Error("Expected one calculation verification per submission.");
+	return step.value;
+}
+
+function* deriveCaseOperationProgram(
+	args: CaseOperationProgramInput,
+): Generator<
+	CaseCalculationVerification,
+	BuiltSubmissionOperations,
+	ReadonlyMap<SubmissionAnswerEntry, "number" | "string"> | undefined
+> {
 	const { mutation } = args;
 	const entryUuid = args.projection.formUuid;
 	const blueprint = args.blueprint;
@@ -3058,12 +3079,51 @@ export function buildCaseOperationProgramFromDoc(args: {
 	});
 
 	const answers = mutation.operationAnswers ?? { root: [], repeats: [] };
+	const scheduledOperations = envelopeOperations.map(
+		({ operation }) => operation,
+	);
+	const ownConditions = [
+		ownCase?.openCondition,
+		ownCase?.closeCondition,
+	].filter((condition): condition is Expression => condition !== undefined);
+	const referencedByScope = new Map(
+		[
+			...new Set([
+				undefined,
+				...scheduledOperations.map((op) => op.forEach?.repeat),
+			]),
+		].map((repeat) => [
+			repeat,
+			operationFormFieldRefs(scheduledOperations, repeat, ownConditions),
+		]),
+	);
+	const consumedFields = new Set(
+		[...referencedByScope.values()].flatMap((fields) => [...fields]),
+	);
+	const verifyOpeningCalculations = args.opening !== undefined;
 	const { scopes, scopeOrder, effectOrder } = caseOperationAnswerScopes(
 		doc,
 		formUuid,
 		answers,
-		envelopeOperations.map(({ operation }) => operation),
+		scheduledOperations,
 		overlap?.appended,
+		consumedFields,
+		verifyOpeningCalculations && !args.serverEvaluatedAnswers
+			? yield {
+					doc,
+					formUuid,
+					entryUuid,
+					answers,
+					consumedFields,
+					opening: args.opening,
+					searchFrames: args.searchFrames,
+					device: args.device,
+					identity: args.identity,
+					viewerTimeZone: args.viewerTimeZone,
+				}
+			: undefined,
+		verifyOpeningCalculations,
+		args.serverEvaluatedAnswers,
 	);
 
 	/* The same staleness one level finer. A peer can add a FIELD an operation
@@ -3080,15 +3140,13 @@ export function buildCaseOperationProgramFromDoc(args: {
 	 * it would reject an honest submission. */
 	const missingFieldScopes = scopes.filter((scope) => {
 		if (scope.iterations.length === 0) return false;
-		const referenced = operationFormFieldRefs(
-			envelopeOperations.map(({ operation }) => operation),
+		const referenced = referencedByScope.get(
 			"repeat" in scope ? scope.repeat : undefined,
-			[ownCase?.openCondition, ownCase?.closeCondition].filter(
-				(condition): condition is Expression => condition !== undefined,
-			),
 		);
 		return scope.iterations.some((iteration) =>
-			[...referenced].some((fieldUuid) => !iteration.formFields.has(fieldUuid)),
+			[...(referenced ?? [])].some(
+				(fieldUuid) => !iteration.formFields.has(fieldUuid),
+			),
 		);
 	});
 	if (missingFieldScopes.length > 0) {

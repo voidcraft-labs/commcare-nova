@@ -3,7 +3,11 @@
 // decide a result the other should.
 import { sql } from "kysely";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { type CaseType, calculatedColumn } from "@/lib/domain";
+import {
+	type CasePropertyDataType,
+	type CaseType,
+	calculatedColumn,
+} from "@/lib/domain";
 import {
 	ancestorPath,
 	arith,
@@ -11,6 +15,7 @@ import {
 	coalesce,
 	count,
 	dateAdd,
+	dateCoerce,
 	datetimeLiteral,
 	eq,
 	formatDate,
@@ -26,6 +31,7 @@ import {
 	switchExpr,
 	term,
 } from "@/lib/domain/expression/builders";
+import { openJdk17DoubleToString } from "@/lib/domain/expression/openJdk17DoubleString";
 import {
 	CASEDB_READING,
 	type CaseReading,
@@ -128,6 +134,315 @@ async function seed(db: ExpressionCompileContext["db"]) {
 		)
 		.execute();
 }
+
+test("renders binary64 at the same boundaries as the device number printer", async ({
+	db,
+}) => {
+	const values = [
+		0,
+		1,
+		-7,
+		0.001,
+		0.0001,
+		1e7,
+		1e23,
+		Number.MIN_VALUE,
+		Number.MAX_VALUE,
+		Math.PI,
+		1.0000000000000002,
+	];
+	for (let power = -1074; power <= 1023; power += 13) {
+		values.push(2 ** power, -(1.375 * 2 ** power));
+	}
+	const rows = await sql<{
+		text: string;
+	}>`select public.nova_device_decimal_text(v) as text from unnest(${values}::float8[]) with ordinality as numbers(v,n) order by n`.execute(
+		db,
+	);
+	expect(rows.rows.map((row) => row.text)).toEqual(
+		values.map(openJdk17DoubleToString),
+	);
+});
+
+test("rounds retained fractional seconds before truncating milliseconds", async ({
+	db,
+}) => {
+	const values = [
+		["2024-01-02T01:00:00.00099999999999999999", "001"],
+		["2024-01-02T01:00:00.00099999999999999", "000"],
+	] as const;
+	const ctx = context(db, "UTC");
+	for (const [value, expected] of values) {
+		const formatted = compileExpression(
+			formatDate(dateCoerce(term(literal(value))), "%3"),
+			ctx,
+		);
+		const result = await db
+			.selectNoFrom(formatted.as("millisecond"))
+			.executeTakeFirstOrThrow();
+		expect(result.millisecond).toBe(expected);
+	}
+});
+
+for (const [zone, retained, expected, clock] of [
+	["America/Los_Angeles", "2024-01-02T01:00:00Z", "2024-01-02", "17:00:00"],
+	["Pacific/Kiritimati", "2024-01-02T23:45:00-11:00", "2024-01-02", "00:45:00"],
+	["UTC", "٢٠٢٤-٠٢-٢٩T7:8:9.25suffix", "2024-02-29", "07:08:09"],
+	["UTC", "2024-01-02T15:45:00Z", "2024-01-02", "15:45:00"],
+	["UTC", "1582-10-08", "1582-10-18", "00:00:00"],
+	["Pacific/Apia", "2011-12-30", "2011-12-31", "00:00:00"],
+	["Pacific/Apia", "2011-12-30T12:00:00", "2011-12-31", "12:00:00"],
+	["UTC", "", null, null],
+] as const) {
+	test(`reads a retained calendar date and clock in ${zone} from ${JSON.stringify(retained)}`, async ({
+		db,
+	}) => {
+		await db
+			.insertInto("cases")
+			.values(
+				makeCaseRow({
+					case_id: CHILD,
+					case_type: "visit",
+					app_id: APP,
+					project_id: PROJECT,
+					properties: JSON.stringify({ retained }),
+				}),
+			)
+			.execute();
+		for (const dataType of ["decimal", "text"] as const) {
+			const ctx: ExpressionCompileContext = {
+				...context(db, zone),
+				caseTypeSchemas: new Map([
+					[
+						"visit",
+						{
+							name: "visit",
+							properties: [
+								{
+									name: "retained",
+									label: proseText("Retained"),
+									data_type: dataType,
+								},
+							],
+						},
+					],
+				]),
+			};
+			const expression = dateCoerce(term(prop("visit", "retained")));
+			const date = compileExpression(expression, ctx);
+			const formatted = compileExpression(
+				formatDate(
+					ifExpr(
+						eq(term(literal(1)), term(literal(1))),
+						expression,
+						term(literal("2026-01-01")),
+					),
+					"%H:%M:%S",
+				),
+				ctx,
+			);
+			const result = await db
+				.selectFrom("cases as c")
+				.where("c.case_id", "=", CHILD)
+				.select([
+					sql<string | null>`(${date})::text`.as("date"),
+					formatted.as("clock"),
+				])
+				.executeTakeFirstOrThrow();
+			expect(result).toEqual({ date: expected, clock });
+		}
+	});
+}
+
+for (const retained of [
+	"tomorrow",
+	"2023-02-29",
+	"2024-01-02T",
+	"2024-01-02T25:00Z",
+	"2024-01-02T01:00:١",
+	"2024-01-02T01:00:59.999999999999999",
+]) {
+	test(`refuses retained date text Core cannot convert (${retained})`, async ({
+		db,
+	}) => {
+		await expect(
+			sql`select public.nova_device_date_text(${retained})`.execute(db),
+		).rejects.toMatchObject({ code: "22007" });
+	});
+}
+
+test("reads the opaque case-id by its runtime value and keeps the restored owner distinct from Search", async ({
+	db,
+}) => {
+	const caseId = " record-7 ";
+	await db
+		.insertInto("cases")
+		.values(
+			makeCaseRow({
+				case_id: caseId,
+				app_id: APP,
+				project_id: PROJECT,
+				case_type: "visit",
+				owner_id: null,
+				modified_by: "former",
+				properties: JSON.stringify({ "case-id": 7, userid: " device-owner " }),
+			}),
+		)
+		.execute();
+	const read = async (
+		reading: CaseReading,
+		field: string,
+		dataType: CasePropertyDataType = "text",
+		decimalSource: "authored" | "stored" | "opening" = "authored",
+	) => {
+		const ctx = context(db, "UTC", reading);
+		const value = compileExpression(term(prop("visit", field)), {
+			...ctx,
+			...(decimalSource === "opening" && {
+				devicePropertyTypes: { visit: { userid: "decimal" } },
+			}),
+			caseTypeSchemas: new Map([
+				[
+					"visit",
+					{
+						name: "visit",
+						properties: [
+							{ name: "case-id", label: proseText("ID"), data_type: dataType },
+							...(decimalSource === "authored"
+								? [
+										{
+											name: "userid",
+											label: proseText("User"),
+											data_type: "decimal" as const,
+										},
+									]
+								: []),
+						],
+					},
+				],
+			]),
+		});
+		const row = await db
+			.selectFrom("cases as c")
+			.where("c.case_id", "=", caseId)
+			.select(value.as("value"))
+			.executeTakeFirstOrThrow();
+		return row.value;
+	};
+	expect(await read("casedb", "case-id")).toBe(caseId);
+	expect(await read("results", "case-id")).toBe("7");
+	for (const type of ["int", "decimal", "date", "time", "datetime"] as const)
+		expect(await read("casedb", "case-id", type)).toBeNull();
+	expect(await read("casedb", "case-id", "multi_select")).toEqual([
+		"",
+		"record-7",
+		"",
+	]);
+	expect(await read("casedb", "owner_id")).toBe("device-owner");
+	expect(await read("results", "owner_id")).toBe("former");
+	expect(await read("search", "owner_id")).toBeNull();
+	await db
+		.updateTable("cases")
+		.where("case_id", "=", caseId)
+		.set({ properties: JSON.stringify({ userid: 7 }) })
+		.execute();
+	expect(await read("casedb", "owner_id")).toBe("7.0");
+	expect(await read("results", "owner_id")).toBe("former");
+	await db
+		.insertInto("case_type_schemas")
+		.values({
+			app_id: APP,
+			case_type: "visit",
+			schema: JSON.stringify({
+				type: "object",
+				additionalProperties: false,
+				properties: { userid: { type: "number" } },
+			}),
+			linked_properties: ["userid"],
+		})
+		.execute();
+	expect(await read("casedb", "owner_id", "text", "stored")).toBe("7.0");
+	await db
+		.deleteFrom("case_type_schemas")
+		.where("app_id", "=", APP)
+		.where("case_type", "=", "visit")
+		.execute();
+	expect(await read("casedb", "owner_id", "text", "opening")).toBe("7.0");
+});
+
+test("reads retained values while a Decimal declaration becomes Whole number", async ({
+	db,
+}) => {
+	await seed(db);
+	await db
+		.insertInto("case_type_schemas")
+		.values({
+			app_id: APP,
+			case_type: "visit",
+			schema: JSON.stringify({
+				type: "object",
+				properties: { score: { type: "number" } },
+			}),
+			linked_properties: ["score"],
+		})
+		.execute();
+	const ctx = {
+		...context(db, "UTC"),
+		caseTypeSchemas: new Map<string, CaseType>([
+			[
+				"visit",
+				{
+					name: "visit",
+					properties: [
+						{ name: "score", label: proseText("Score"), data_type: "int" },
+					],
+				},
+			],
+		]),
+	};
+	const scoreProperty = prop("visit", "score");
+	const scoreReference = term(scoreProperty);
+	const value = compileExpression(scoreReference, ctx);
+	const direct = compilePredicate(gt(scoreReference, literal(7)), ctx);
+	const afterChoice = compilePredicate(
+		gt(coalesce(scoreReference, term(literal(0))), literal(7)),
+		ctx,
+	);
+	for (const [score, expected] of [
+		[7, 7],
+		["7.0", 7],
+		["007", 7],
+		["7.5", 7.5],
+		["7.000000000000001", 7.000000000000001],
+		["7.000000000000000001", 7],
+		["blue", null],
+		["2147483648", 2147483648],
+		[10_000_000, null],
+		["1.0E7", null],
+	] as const) {
+		await db
+			.updateTable("cases")
+			.set({ properties: JSON.stringify({ score }) })
+			.where("case_id", "=", CHILD)
+			.execute();
+		expect(
+			await db
+				.selectFrom("cases as c")
+				.where("c.case_id", "=", CHILD)
+				.select([
+					value.as("value"),
+					sql<boolean>`${direct}`.as("direct"),
+					sql<boolean>`${afterChoice}`.as("afterChoice"),
+				])
+				.executeTakeFirstOrThrow(),
+			JSON.stringify(score),
+		).toEqual({
+			value: expected,
+			direct: expected === null ? null : expected > 7,
+			afterChoice: expected === null ? null : expected > 7,
+		});
+	}
+});
 
 test("each reading gives the system dates the class its runtime holds them in, and closed_on only to search", async ({
 	db,

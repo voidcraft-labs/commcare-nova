@@ -14,7 +14,8 @@
 // `components/preview`, `lib/preview/app-tests` or the authoring evaluator
 // compares a platform value. The two helpers that hold a per-platform choice
 // a field cannot are `platformUnavailableSentence` here and
-// `engine/previewDevice.ts::serverPreviewDevice`.
+// `engine/previewDevice.ts`'s `serverPreviewDevice`, `withNavigationWidth`
+// and `atNavigationWidth`.
 //
 // Each field cites the CommCare reader it plays, read at the pins
 // `proof/pins.json` names. Three Android values no source reading settles
@@ -247,6 +248,19 @@ export interface PreviewPlatformRules {
 	 *  `Utils.getCurrentQueryInputs`); Android's session keeps the query a
 	 *  step ran (`CommCareSession.setQueryDatum`). */
 	readonly searchReplay: "latest-answers" | "own-answers";
+	/** Whether a form whose opening reads a Search runs that Search again on
+	 *  the server as it opens. Web Apps replays the whole address on every
+	 *  request, so Formplayer runs the query again: with the answers the
+	 *  worker last gave it where history gave the search back
+	 *  (`MenuSessionRunnerService.advanceSessionWithSelections`, kept as
+	 *  `caseDataBinding.ts::loadSearchResultsSnapshotAction`'s
+	 *  `replayedSearch`), and from the Search screen's starting values past a
+	 *  Register action's return, which cleared the answers
+	 *  (`registrationReturnSearch.ts::registrationReturnSearchesFromStart`).
+	 *  Android's session keeps the query a step ran
+	 *  (`CommCareSession.setQueryDatum`), so the form reads that response and
+	 *  no search runs again. */
+	readonly formSearchRerun: boolean;
 	/** What a history entry Back or Forward returns to shows its screen with
 	 *  (`lib/routing/previewSelectionsHistory.ts`). Web Apps'
 	 *  address holds the session's selections
@@ -662,6 +676,7 @@ export const PREVIEW_PLATFORM_RULES = {
 		searchOnClearMinWidth: 992,
 		searchActionAutoLaunch: true,
 		searchReplay: "latest-answers",
+		formSearchRerun: true,
 		poppedEntrySelections: "address",
 		hereValue: "lat-lon",
 		formScreens: "one-screen",
@@ -781,6 +796,7 @@ export const PREVIEW_PLATFORM_RULES = {
 		searchOnClearMinWidth: undefined,
 		searchActionAutoLaunch: false,
 		searchReplay: "own-answers",
+		formSearchRerun: false,
 		poppedEntrySelections: "session",
 		hereValue: "lat-lon-alt-acc",
 		formScreens: "field-list-or-question",

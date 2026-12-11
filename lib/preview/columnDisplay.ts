@@ -133,7 +133,7 @@ export function projectColumnDisplay(
 		case "link": {
 			// The cell: authored wording for a web link, the visible raw
 			// fallback otherwise, and nothing for blank data.
-			const value = columnDisplayText(column, row, context.reading);
+			const value = columnRawText(column, row, context.reading);
 			/* The column's display expression: blank in, blank out, else
 			 * `[text](value)` (`linkColumnDisplayXpath`). */
 			if (context.linkColumnInList === "raw-text")
@@ -297,7 +297,7 @@ function caseListDisplaySourceValue(
 	field: string,
 	reading: Extract<CaseReading, "casedb" | "results"> = "casedb",
 ) {
-	const source = caseRowDisplaySourceValue(row, field);
+	const source = caseRowDisplaySourceValue(row, field, reading);
 	if (!isCalendarCaseProperty(field) || source === null || source === undefined)
 		return source;
 	const date = source instanceof Date ? source : new Date(String(source));
@@ -342,7 +342,8 @@ function caseListDisplayValue(
 	field: string,
 	reading?: Extract<CaseReading, "casedb" | "results">,
 ): string {
-	if (!isCalendarCaseProperty(field)) return caseRowDisplayValue(row, field);
+	if (!isCalendarCaseProperty(field))
+		return caseRowDisplayValue(row, field, reading ?? "casedb");
 	const source = caseListDisplaySourceValue(row, field, reading);
 	return source === null || source === undefined ? "" : String(source);
 }

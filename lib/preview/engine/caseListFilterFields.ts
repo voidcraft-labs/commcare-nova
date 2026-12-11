@@ -16,7 +16,7 @@
 //
 // The order's ties are read from the same values: two rows tie on a rule where
 // the rule's key text compares equal under its comparator, as the case store
-// compares it (`lib/case-store/postgres/store.ts::compileSortKey`), which is
+// compares it (`lib/case-store/postgres/sortKeys.ts::compileSortKey`), which is
 // held to Core's `cases/entity/EntitySorter`.
 
 import {
@@ -468,7 +468,7 @@ const SORT_NUMBER = /^-?[0-9]+(\.[0-9]+)?$/;
 
 /**
  * Whether two rows' order terms compare equal on every term, as the case
- * store compares them (`store.ts::compileSortKey`): a blank only with a blank;
+ * store compares them (`sortKeys.ts::compileSortKey`): a blank only with a blank;
  * `text` by the lower-cased text; `integer` and `decimal` with every text that
  * is no number alike, and numbers by their value, truncated toward zero for
  * `integer`, which also tells a negative fraction from zero.

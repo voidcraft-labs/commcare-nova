@@ -39,6 +39,7 @@ import { useUserProperties } from "@/lib/doc/hooks/useUserCollections";
 import {
 	type AvailableCasesOptionsSource,
 	availableCasePropertyMatchSchema,
+	availableCasesOptionsSourceSchema,
 	type InlineOptionsSource,
 	type LookupOptionsSource,
 	type LookupTableId,
@@ -46,6 +47,7 @@ import {
 	type SelectOptionsSource,
 	type SingleSelectField,
 } from "@/lib/domain";
+import { authoredCasePropertyNameSchema } from "@/lib/domain/casePropertyName";
 import type { Expression } from "@/lib/domain/expression";
 import type { FieldEditorComponentProps } from "@/lib/domain/kinds";
 import { useSelectedFormContext } from "@/lib/routing/hooks";
@@ -342,7 +344,7 @@ export function OptionsSourceEditor<
 				<div className="space-y-3">
 					<p className="text-sm text-nova-text-secondary">
 						Choose from cases restored for the worker across all case types.
-						Choices show case names and save case IDs.
+						Each choice saves the case ID.
 					</p>
 					<div className="space-y-2">
 						<Label htmlFor={caseStatusId}>Cases to offer</Label>
@@ -360,10 +362,9 @@ export function OptionsSourceEditor<
 									selection !== "closed"
 								)
 									return;
-								const next: typeof active = {
-									...active,
-									status: selection === "all" ? undefined : selection,
-								};
+								const next = { ...active };
+								if (selection === "all") delete next.status;
+								else next.status = selection;
 								if (draft?.kind === "available-cases") setDraft(next);
 								else commit(next);
 							}}
@@ -378,12 +379,46 @@ export function OptionsSourceEditor<
 							</SelectContent>
 						</Select>
 					</div>
+					{(["labelProperty", "sortProperty"] as const).map((key) => {
+						const id = modeId + key;
+						const value = active[key] ?? "";
+						return (
+							<div key={key} className="space-y-2">
+								<Label htmlFor={id}>
+									{key === "labelProperty"
+										? "Choice label property"
+										: "Sort property"}
+								</Label>
+								<Input
+									id={id}
+									value={value}
+									placeholder={
+										key === "labelProperty" ? "case_name" : "Device order"
+									}
+									disabled={!canEdit}
+									aria-invalid={
+										value !== "" &&
+										!authoredCasePropertyNameSchema.safeParse(value).success
+									}
+									onChange={(event) => {
+										const next = { ...active };
+										const property = event.currentTarget.value;
+										if (property === "") delete next[key];
+										else next[key] = property;
+										setDraft(next);
+									}}
+								/>
+							</div>
+						);
+					})}
 					<AvailableCasePropertyMatchEditor
 						key={JSON.stringify(active.propertyMatch ?? null)}
 						value={active.propertyMatch}
 						canEdit={canEdit}
 						onChange={(propertyMatch) => {
-							const next: typeof active = { ...active, propertyMatch };
+							const next = { ...active };
+							if (propertyMatch === undefined) delete next.propertyMatch;
+							else next.propertyMatch = propertyMatch;
 							if (draft?.kind === "available-cases") setDraft(next);
 							else commit(next);
 						}}
@@ -402,7 +437,10 @@ export function OptionsSourceEditor<
 							</Button>
 							<Button
 								type="button"
-								disabled={!canEdit}
+								disabled={
+									!canEdit ||
+									!availableCasesOptionsSourceSchema.safeParse(active).success
+								}
 								onClick={() => commit(active)}
 							>
 								Use these cases

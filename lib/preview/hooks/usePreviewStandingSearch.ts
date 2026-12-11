@@ -14,7 +14,10 @@ import {
 	usePreviewSessionId,
 	useSetPreviewSearchState,
 } from "@/lib/session/hooks";
-import { useBuilderSessionApi } from "@/lib/session/provider";
+import {
+	useBuilderSession,
+	useBuilderSessionApi,
+} from "@/lib/session/provider";
 import type { PreviewSearchState } from "@/lib/session/types";
 import { previewStandingSearch } from "../searchStanding";
 
@@ -39,6 +42,24 @@ export function usePreviewStandingSearchState(
 		);
 		return previewStandingSearch(held[moduleUuid], standing);
 	}, [contexts, moduleUuid, standing, state]);
+}
+
+/** The full query history that an entry can inherit, including the
+ * historical response restored by Back and Forward. */
+export function usePreviewStandingSearchesForEntry() {
+	const current = useBuilderSession((state) => state.previewSearchStates);
+	const standing = usePreviewStandingSearches();
+	const session = usePreviewSessionId();
+	const contexts = usePreviewSearchContexts(session);
+	return useMemo(() => {
+		const held = previewSearchesOnEntry(current, standing, contexts);
+		return Object.fromEntries(
+			Object.entries(held).map(([module, search]) => [
+				module,
+				previewStandingSearch(search, standing),
+			]),
+		);
+	}, [contexts, current, standing]);
 }
 
 /** Set or clear a module's search. A search begun here stands on the

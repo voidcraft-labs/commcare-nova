@@ -33,6 +33,7 @@ import { READER_CANONICAL_CHOICES } from "../assemble";
 import { columnsOfAMenuThatListsNoCases } from "../caseList/details";
 import { tileColumnsShownNowhereAsRead } from "../caseList/tile";
 import { updateBesideBareOwnAsOwnArm } from "../caseManagement/saveToCase";
+import { heldAppOf } from "../held";
 import {
 	type ExternalKey,
 	externalKey,
@@ -41,7 +42,7 @@ import {
 	mintEntityUuid,
 } from "../identity";
 import { externalIdentityMap } from "../identityMap";
-import { knownCaseTypesOf, readHqApp } from "../index";
+import { readHqApp } from "../index";
 import { exportedBody, inputFor } from "./novaExport";
 
 const id = (key: string) => testUuid(`re-read-uuids-${key}`);
@@ -56,7 +57,7 @@ async function readWhole(doc: BlueprintDoc): Promise<BlueprintDoc> {
 				externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
 			),
 			recordDialect: recordDialectRoundTrip,
-			knownCaseTypes: knownCaseTypesOf(doc),
+			held: heldAppOf(doc),
 			saveOnlyEditedApplied: true,
 		}),
 	);

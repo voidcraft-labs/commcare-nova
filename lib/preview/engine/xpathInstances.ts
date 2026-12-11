@@ -1,4 +1,5 @@
 import type { CaseIndexRow } from "@/lib/case-store";
+import { restoredCasePropertyText } from "@/lib/case-store/restoredCaseValue";
 import { workerFixtureRow } from "@/lib/commcare/lookup/row";
 import { INLINE_SEARCH_RESULTS_INSTANCE } from "@/lib/commcare/session";
 import { COMMCARE_SESSION_CONTEXT_FIELDS } from "@/lib/commcare/sessionContext";
@@ -12,6 +13,7 @@ import {
 } from "@/lib/commcare/xpath/wire/instances";
 import { formExpressionSlotValues } from "@/lib/doc/fieldWalk";
 import {
+	afterEmptySearchRegistrationFormOf,
 	type BlueprintDoc,
 	type CasePropertyDataType,
 	type CaseType,
@@ -21,17 +23,18 @@ import {
 	orderedOrganizationLevels,
 	type Uuid,
 } from "@/lib/domain";
+import { normalizeCaseScalarTextValue } from "@/lib/domain/caseScalarText";
 import {
 	entryDatumSupplies,
 	loadedSearchModules,
 } from "@/lib/domain/entryDatumSupplies";
-import { openJdk17DoubleToString } from "@/lib/domain/expression/openJdk17DoubleString";
 import type { Expression } from "@/lib/domain/expression/types";
 import {
 	walkExpressionNodes,
 	walkInputRefs,
 	walkPropertyRefs,
 } from "@/lib/domain/expression/walk";
+import { formContentUuid } from "@/lib/domain/formEntryCases";
 import type { LocationFixtureRow } from "@/lib/organization/footprint";
 import { javaTrim } from "@/lib/preview/xpath/javaString";
 import type {
@@ -87,12 +90,43 @@ export interface SearchResultRow {
 /** What a completed search returned to the forms of its module: the primary
  * matches the server returned within its cap, before the detail filters them. */
 export interface SearchResultsSnapshot {
+	/** Server matches used to choose cases. Related cases can be read but not selected. */
+	readonly primaryIds?: readonly string[];
+	/** A history replay's confirmed choice: exactly the cases the worker chose
+	 * on the list of the response it replayed, which the form must open on. */
+	readonly confirmedSelectionIds?: readonly string[];
 	readonly rows: readonly SearchResultRow[];
 	readonly totalMatches: number;
+	/** The case declarations that supplied this response. Older receipts may not have them. */
+	readonly propertyTypes?: Readonly<
+		Record<string, Readonly<Record<string, CasePropertyDataType>>>
+	>;
+	/** The submitted prompt values as the form's Search instance reads them. */
+	readonly formSearchAnswers?: readonly [string, string][];
+	/** The Search Web Apps runs again from its starting values past a
+	 * registration's return: an opening holds its answers to those values. */
+	readonly fromStart?: true;
+}
+
+/** The cases a worker can choose from a served response's list: the server's
+ * primary matches, never a related case it returned beside them. */
+export function searchSnapshotSelectableIds(
+	snapshot: SearchResultsSnapshot,
+): readonly string[] {
+	return (
+		snapshot.primaryIds ??
+		snapshot.rows
+			.filter((row) => !row.properties.commcare_is_related_case)
+			.map((row) => row.case_id)
+	);
 }
 
 export type LoadSearchResultsSnapshotResult =
-	| { readonly kind: "data"; readonly snapshot: SearchResultsSnapshot }
+	| {
+			readonly kind: "data";
+			readonly snapshot: SearchResultsSnapshot;
+			readonly keptFrame?: import("./formOpeningSnapshot").FormSearchFrameReference;
+	  }
 	| {
 			readonly kind: "invalid-search";
 			readonly message: string;
@@ -110,7 +144,13 @@ export type LoadSearchResultsSnapshotResult =
 			readonly message: string;
 	  }
 	| { readonly kind: "unauthenticated" }
-	| { readonly kind: "error"; readonly message: string };
+	| {
+			readonly kind: "error";
+			readonly message: string;
+			/** The time zone the worker's browser reported, where the server
+			 *  cannot read it (`caseDataBindingTypes.ts::ReadErrorResult`). */
+			readonly timeZone?: string;
+	  };
 
 export type LoadCaseDatabaseSnapshotResult =
 	| { readonly kind: "data"; readonly snapshot: CaseDatabaseSnapshot }
@@ -362,22 +402,6 @@ class StaticXPathNode implements XPathNode {
 	}
 }
 
-function jsonXPathValue(
-	value: JsonValue,
-	dataType: CasePropertyDataType | undefined,
-): XPathValue {
-	if (value === null) return "";
-	if (Array.isArray(value)) return value.map(String).join(" ");
-	if (typeof value === "object") return JSON.stringify(value);
-	/* Case XML stores custom properties as lexical element text. JSONB keeps
-	 * Nova's authored scalar type, but casedb is the post-serialization device
-	 * instance: numbers and booleans therefore arrive as strings just like
-	 * values parsed from an XML restore. */
-	return dataType === "decimal" && typeof value === "number"
-		? openJdk17DoubleToString(value)
-		: String(value);
-}
-
 function caseDateValue(value: Date | string | null): XPathValue {
 	if (value === null) return "";
 	const parsed = value instanceof Date ? value : new Date(value);
@@ -443,8 +467,27 @@ function caseElement(
 	const properties = Object.entries(row.properties).map(
 		([name, value]): ElementSpec => ({
 			name,
-			value: jsonXPathValue(value, propertyTypes.get(name)),
+			// CaseChildElement enumerates the stored keys, then calls Case.getProperty.
+			// The hyphenated key reads the real ID only when the key exists.
+			value:
+				name === "case-id"
+					? row.case_id
+					: normalizeCaseScalarTextValue(
+							restoredCasePropertyText(value, propertyTypes.get(name)),
+						),
 		}),
+	);
+	// Core stores the restored owner under Case.USER_ID_KEY. A later
+	// <update><userid> writes that same entry in the device case map.
+	const hasStoredUserId = Object.hasOwn(row.properties, "userid");
+	const restoreOwner = row.owner_id || row.modified_by;
+	const deviceOwner = normalizeCaseScalarTextValue(
+		hasStoredUserId
+			? restoredCasePropertyText(
+					row.properties.userid,
+					propertyTypes.get("userid"),
+				)
+			: (restoreOwner ?? ""),
 	);
 	return {
 		name: "case",
@@ -455,31 +498,46 @@ function caseElement(
 		attributes: {
 			case_id: row.case_id,
 			case_type: row.case_type,
-			owner_id: row.owner_id ?? "",
+			owner_id: deviceOwner,
 			status: row.status ?? "open",
-			...(row.external_id === null ? {} : { external_id: row.external_id }),
+			...(row.external_id === null
+				? {}
+				: { external_id: normalizeCaseScalarTextValue(row.external_id) }),
 			// Core also carries category/state as separate case metadata. Nova's
 			// case row has no corresponding persisted values, so their template
 			// attributes remain valid while live rows honestly leave them absent.
 		},
 		attributeTemplates: CASE_ATTRIBUTE_TEMPLATES,
 		children: [
-			{ name: "case_name", value: row.case_name },
+			{ name: "case_name", value: normalizeCaseScalarTextValue(row.case_name) },
 			{ name: "date_opened", value: caseDateValue(row.opened_on) },
 			{
 				name: "last_modified",
 				value: caseDateValue(row.modified_on),
 			},
+			...(!hasStoredUserId && restoreOwner != null
+				? [{ name: "userid", value: deviceOwner }]
+				: []),
 			// Core also copies external_id from Case.data into a child element.
 			...(row.external_id === null
 				? []
-				: [{ name: "external_id", value: row.external_id }]),
+				: [
+						{
+							name: "external_id",
+							value: normalizeCaseScalarTextValue(row.external_id),
+						},
+					]),
 			// The case's own location column, which CommCare HQ's restore
 			// writes as a `location_id` element where it holds text
 			// (`V2CaseXMLGenerator.add_custom_properties`) and a device's own
 			// write keeps as a property of that name (`CaseXmlParser.updateCase`).
 			...(typeof row.location_id === "string" && row.location_id !== ""
-				? [{ name: "location_id", value: row.location_id }]
+				? [
+						{
+							name: "location_id",
+							value: normalizeCaseScalarTextValue(row.location_id),
+						},
+					]
 				: []),
 			...properties,
 			{
@@ -806,7 +864,7 @@ function searchResultPropertyText(
 		const text = hqDatetimeText(value);
 		if (text !== "") return text;
 	}
-	return jsonXPathValue(value, dataType);
+	return restoredCasePropertyText(value, dataType);
 }
 
 /**
@@ -831,6 +889,7 @@ export function searchResultsXPathInstance(
 	rows: readonly SearchResultRow[],
 	catalog: readonly CaseType[],
 	instanceId: string = INLINE_SEARCH_RESULTS_INSTANCE,
+	snapshotTypes?: SearchResultsSnapshot["propertyTypes"],
 ): XPathInstance {
 	const propertyTypes = new Map(
 		catalog.map((caseType) => [
@@ -882,7 +941,12 @@ export function searchResultsXPathInstance(
 					...Object.entries(row.properties).map(
 						([name, value]): ElementSpec => ({
 							name,
-							value: searchResultPropertyText(value, types?.get(name)),
+							value: searchResultPropertyText(
+								value,
+								snapshotTypes === undefined
+									? types?.get(name)
+									: snapshotTypes[row.case_type]?.[name],
+							),
 						}),
 					),
 					...(indices.length === 0
@@ -914,7 +978,12 @@ export interface CompletedFormSearch {
 	readonly menu: Uuid;
 	readonly submission: string;
 	readonly answers: readonly [string, string][];
+	/** The response is a rerun from the Search's starting values
+	 * (`SearchResultsSnapshot.fromStart`). */
+	readonly fromStart?: true;
 	readonly results?: SearchResultsSnapshot;
+	/** The server-held completed Search used to construct this frame. */
+	readonly resultReceipt?: string;
 }
 
 export function formSearchReads(doc: BlueprintDoc, formUuid: Uuid, menu: Uuid) {
@@ -934,7 +1003,7 @@ export function formSearchReads(doc: BlueprintDoc, formUuid: Uuid, menu: Uuid) {
 		entryDatumSupplies(doc, { kind: "form", module: menu, form: formUuid }),
 	);
 	const lastQuery = loaded.at(-1) ?? menu;
-	for (const { expression } of formExpressionSlotValues(doc, formUuid)) {
+	for (const { expression } of entryExpressionSlots(doc, formUuid)) {
 		walkInputRefs(expression, (input) => {
 			need(input.supplier ?? menu).readsAnswers = true;
 		});
@@ -954,6 +1023,32 @@ export function formSearchReads(doc: BlueprintDoc, formUuid: Uuid, menu: Uuid) {
 	return ordered;
 }
 
+/** The Searches a form's opening stands on, by the menu that runs each: the
+ * ones it reads (`formSearchReads`) and, for the registration its menu offers
+ * only after its Search found nothing, that Search, read or not. Only that
+ * empty Search offers the form, and no link or entry point opens it. */
+export function formOpeningSearches(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	menu: Uuid,
+) {
+	const reads = formSearchReads(doc, formUuid, menu);
+	if (
+		afterEmptySearchRegistrationFormOf(doc, menu) === formUuid &&
+		!reads.has(menu)
+	)
+		reads.set(menu, { readsResults: false, readsAnswers: false });
+	return reads;
+}
+
+function entryExpressionSlots(doc: BlueprintDoc, entry: Uuid) {
+	const content = formContentUuid(doc, entry);
+	const own = formExpressionSlotValues(doc, entry);
+	return content === entry
+		? own
+		: [...own, ...formExpressionSlotValues(doc, content)];
+}
+
 /** Whether any path in this expression reads the results of a query. */
 function readsSearchResults(expression: Expression): boolean {
 	let found = false;
@@ -967,7 +1062,7 @@ export function formReadsSearchResults(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 ): boolean {
-	return formExpressionSlotValues(doc, formUuid).some(({ expression }) =>
+	return entryExpressionSlots(doc, formUuid).some(({ expression }) =>
 		readsSearchResults(expression),
 	);
 }
@@ -978,7 +1073,7 @@ export function formReadsSearchScore(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 ): boolean {
-	return formExpressionSlotValues(doc, formUuid).some(({ expression }) => {
+	return entryExpressionSlots(doc, formUuid).some(({ expression }) => {
 		let found = false;
 		const scoreIn = (where: Expression) =>
 			walkPropertyRefs(where, (ref) => {
@@ -1065,6 +1160,7 @@ export function secondaryXPathInstances(args: {
 							args.searchResults.rows,
 							args.caseTypes ?? [],
 							ownResults,
+							args.searchResults.propertyTypes,
 						),
 					] as const,
 				]),
@@ -1083,6 +1179,7 @@ export function secondaryXPathInstances(args: {
 						search.results.rows,
 						args.caseTypes ?? [],
 						result,
+						search.results.propertyTypes,
 					),
 				]);
 			return instances;

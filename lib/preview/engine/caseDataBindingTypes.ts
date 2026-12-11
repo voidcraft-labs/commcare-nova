@@ -104,6 +104,9 @@ export type LoadCasesResult =
 			/** Primary matches before the device filters or groups them. */
 			searchMatchCount?: number;
 			resultReceipt?: string;
+			/** The document a form response's `resultReceipt` was kept for
+			 *  (`searchResultReceipt.ts::searchDocumentDigest`). */
+			resultDocument?: string;
 			/** Empty with a nonzero count when automatic selection exceeds its maximum. */
 			rows: ReadonlyArray<CaseRowWithCalculated>;
 			/** Full ROW population matching the authored + worker query, in
@@ -159,6 +162,9 @@ export type LoadCasesResult =
 			kind: "empty";
 			searchMatchCount?: number;
 			resultReceipt?: string;
+			/** The document a form response's `resultReceipt` was kept for
+			 *  (`searchResultReceipt.ts::searchDocumentDigest`). */
+			resultDocument?: string;
 			/** When a worker Search and authored availability are both active,
 			 * this count isolates the authored-only population. Zero proves that
 			 * clearing Search cannot reveal a case; a positive value proves that
@@ -183,7 +189,19 @@ export type LoadCasesResult =
 	| PreviewUnavailableResult
 	| PreviewDataRefusedResult
 	| { kind: "unauthenticated" }
-	| { kind: "error"; message: string };
+	| ReadErrorResult;
+
+/**
+ * A read that failed. `timeZone` is set where it failed because the server
+ * cannot read the time zone the worker's browser reported
+ * (`ViewerTimeZoneUnreadableError`): reading it again finds the same, so a
+ * screen shows `message` in place of what it reads, with no Try again.
+ */
+export type ReadErrorResult = {
+	kind: "error";
+	message: string;
+	timeZone?: string;
+};
 
 /** A read a phone stops on because it reads data the worker's device lacks
  *  (`dataRefusal.ts`): a worker-data key such as the place of a worker
@@ -229,7 +247,7 @@ export function isPreviewUnavailable<T extends { readonly kind: string }>(
 export type LoadCaseCountResult =
 	| { kind: "count"; count: number }
 	| { kind: "unauthenticated" }
-	| { kind: "error"; message: string };
+	| ReadErrorResult;
 
 export type LoadPersonaOwnedCaseCountResult =
 	| LoadCaseCountResult
@@ -278,7 +296,7 @@ export type CountClaimedCasesResult =
 export type ConversionImpactResult =
 	| ({ kind: "impact" } & ConversionImpact)
 	| { kind: "unauthenticated" }
-	| { kind: "error"; message: string };
+	| ReadErrorResult;
 
 /**
  * One kept value as it crosses the Server Action wire —
@@ -308,19 +326,19 @@ export type { CasePropertyDataType, ParkedValueStanding };
 export type LoadParkedValuesResult =
 	| { kind: "entries"; entries: ParkedValueEntryWire[] }
 	| { kind: "unauthenticated" }
-	| { kind: "error"; message: string };
+	| ReadErrorResult;
 
 /** Result of the review surface's explicit restore. `kept` counts entries that stayed parked (blocked, vanished, dismissed, or foreign) — the client re-lists to show why. `displaced` counts occupying values the put back archived under Dismissed instead of destroying. */
 export type RestoreParkedValuesResult =
 	| { kind: "restored"; restored: number; kept: number; displaced: number }
 	| { kind: "unauthenticated" }
-	| { kind: "error"; message: string };
+	| ReadErrorResult;
 
 /** Result of toggling the soft archive on kept entries. */
 export type SetParkedValuesDismissedResult =
 	| { kind: "toggled"; count: number }
 	| { kind: "unauthenticated" }
-	| { kind: "error"; message: string };
+	| ReadErrorResult;
 
 /**
  * Result of the Replace path (write a replacement value to the case,
@@ -334,7 +352,7 @@ export type ReplaceParkedValueResult =
 	| { kind: "invalid-value"; failures: readonly CasePropertyFailure[] }
 	| { kind: "not-found" }
 	| { kind: "unauthenticated" }
-	| { kind: "error"; message: string };
+	| ReadErrorResult;
 
 /**
  * Result of loading the Filters-section live-preview rows + count.
@@ -385,7 +403,7 @@ export type LoadFilterPreviewResult =
 	 */
 	| { kind: "invalid-blueprint"; message: string }
 	| { kind: "unauthenticated" }
-	| { kind: "error"; message: string };
+	| ReadErrorResult;
 
 /**
  * Result of loading a single case by id (the case-loading form
@@ -418,7 +436,7 @@ export type LoadCaseDataResult =
 	| PreviewUnavailableResult
 	| PreviewDataRefusedResult
 	| { kind: "unauthenticated" }
-	| { kind: "error"; message: string };
+	| ReadErrorResult;
 
 /**
  * Result of seeding sample cases. `inserted` surfaces the actual
@@ -447,7 +465,7 @@ export type PopulateSampleCasesResult =
 	  }
 	| PreviewUnavailableResult
 	| { kind: "unauthenticated" }
-	| { kind: "error"; message: string };
+	| ReadErrorResult;
 
 /**
  * One submission, derived from a completed form. `kind` mirrors `FormType`
@@ -471,6 +489,8 @@ export type PopulateSampleCasesResult =
 export interface SubmissionAnswerEntry {
 	readonly fieldUuid: string;
 	readonly value: string | readonly string[];
+	/** The runtime class the calculation actually held in this repeat row. */
+	readonly calculatedClass?: "number" | "string";
 	/** The question does not take part in the submission (it, or a group or
 	 *  repeat around it, is not relevant). Its value reads blank; a write that
 	 *  saves its answer as it is to a case the form updates saves nothing. */
@@ -492,9 +512,12 @@ export interface SubmissionAnswerEntry {
  */
 export interface SubmissionOperationAnswers {
 	readonly root: ReadonlyArray<SubmissionAnswerEntry>;
+	readonly workerHistory?: import("./formWorkerHistory").FormWorkerHistory;
 	readonly repeats: ReadonlyArray<{
 		readonly repeat: string;
 		readonly iterations: ReadonlyArray<ReadonlyArray<SubmissionAnswerEntry>>;
+		/** Physical worker row positions before irrelevant rows are omitted. */
+		readonly instancePositions?: readonly number[];
 		/** For each nested row, the zero-based live row of its enclosing repeat. */
 		readonly parentIterations?: readonly number[];
 	}>;

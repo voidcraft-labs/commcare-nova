@@ -24,6 +24,7 @@ import {
 import { proseText } from "@/lib/domain/prose";
 import { compileExpression } from "../compileExpression";
 import { compileTerm, type TermCompileContext } from "../compileTerm";
+import { JAVA_TRIMMED_CHARACTERS } from "../coreSortNumber";
 import type { Database } from "../database";
 
 const db = new Kysely<Database>({
@@ -168,6 +169,10 @@ it("binds the case chosen in a menu, and reads its property from that case's row
 		.compile();
 	expect(compiled.parameters).toEqual([
 		chosenId,
+		"village",
+		"app",
+		[],
+		JAVA_TRIMMED_CHARACTERS,
 		"app",
 		"project",
 		"household",

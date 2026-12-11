@@ -3,13 +3,20 @@
 import { z } from "zod";
 import { FlatClosePayloadTooLargeError } from "@/lib/case-store/flatCloseBudget";
 import { AppAccessError } from "@/lib/db/appAccess";
+import { entryPointRequirements } from "@/lib/doc/entryPointProjection";
 import {
 	hydratePersistedBlueprint,
 	toPersistableDoc,
 } from "@/lib/doc/fieldParent";
 import {
+	afterEmptySearchRegistrationFormOf,
 	type BlueprintDoc,
+	CASE_LOADING_FORM_TYPES,
 	caseSelectionMaximum,
+	creationLaunchSchema,
+	entryPointByUuid,
+	moduleFormsReadSearch,
+	suppliedCreationIssue,
 	type Uuid,
 } from "@/lib/domain";
 import {
@@ -17,12 +24,17 @@ import {
 	ownFormSelectionIndex,
 } from "@/lib/domain/advancedEntryDatums";
 import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
+import {
+	resolveDeviceTimeZone,
+	unknownDeviceTimeZoneMessage,
+} from "@/lib/domain/deviceTimeZone";
 import { formStructure } from "@/lib/domain/expression/formStructure";
 import {
 	entrySelectionSettings,
 	formContentUuid,
 } from "@/lib/domain/formEntryCases";
-import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
+import { effectivePostSubmit, moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import { uuidSchema } from "@/lib/domain/uuid";
 import { getLookupDefinitions } from "@/lib/lookup/service";
 import type { PreviewMenuCaseSelection } from "@/lib/session/types";
@@ -40,17 +52,29 @@ import {
 	entrySessionData,
 	entryWalksChoices,
 } from "./entrySessionData";
-import { appReadsPlaces } from "./expressionCaseReads";
+import { evaluateOpeningSearchAnswers } from "./evaluateForm";
+import {
+	appReadsPlaces,
+	appReadsWorkerGroups,
+	fieldReadsCaseOutsideExpression,
+} from "./expressionCaseReads";
 import { FormEvaluationInputError } from "./formEvaluationTypes";
+import {
+	FORM_RECORDS_CHANGED,
+	FORM_RECORDS_UNLOADED,
+} from "./formOpeningMessages";
 import {
 	type FormOpeningAudience,
 	type FormOpeningProjection,
+	formOpeningHoldsEntryInputs,
+	formSearchFrameReferencesSchema,
 	openingCaseData,
 	restoreOpeningCases,
 	restoreOpeningLookup,
 	type SignedFormOpening,
 	signedOpeningSchema,
 } from "./formOpeningSnapshot";
+import { formNeedsWorkerHistory } from "./formWorkerHistory";
 import { previewSessionValues } from "./identity";
 import { loadLookupFixtureDataAction } from "./lookupDataBinding";
 import { formLogicLookupExpressions } from "./lookupEvaluation";
@@ -58,8 +82,12 @@ import {
 	caseOperationProgramLookupTableIds,
 	collectConfigLookupTableIds,
 } from "./lookupTableReferences";
+import {
+	formNeedsStartingSearchAnswers,
+	holdsStartingSearchAnswers,
+} from "./openingSearchAnswers";
 import { resolveAuthorizedPreviewContext } from "./previewAuthorization";
-import type { PreviewDevice } from "./previewDevice";
+import { atNavigationWidth, type PreviewDevice } from "./previewDevice";
 import {
 	openingCarryScope,
 	signFormOpening,
@@ -67,11 +95,27 @@ import {
 	verifyFormOpening,
 } from "./signedFormOpening";
 import {
+	readSubmissionSearchFrames,
+	SearchFrameUnavailableError,
+} from "./submissionSearchFrames";
+import {
 	evaluateFormOpeningActions,
 	InvalidWebActivityWindowError,
 	recordWebActivityOpening,
 } from "./webFormActivityOpening";
 import { workerLocationFixture, workerPlaceIds } from "./workerLocationFixture";
+import { formOpeningSearches, formSearchReads } from "./xpathInstances";
+
+/** The browser's zone as the server evaluates it. An id the server cannot
+ * read stops the opening, before the worker answers anything. */
+function openingDeviceTimeZone(reported: string | undefined): string {
+	const zone = resolveDeviceTimeZone(reported);
+	if (zone === undefined)
+		throw new FormEvaluationInputError(
+			unknownDeviceTimeZoneMessage(reported ?? ""),
+		);
+	return zone;
+}
 
 const manualChoiceSchema = z.strictObject({
 	selection: uuidSchema,
@@ -86,9 +130,14 @@ const requestSchema = z.strictObject({
 	entry: z.uuid(),
 	blueprintDigest: z.string().regex(/^[0-9a-f]{64}$/),
 	persona: uuidSchema.optional(),
+	viewerTimeZone: z.string().max(128).optional(),
+	navigationWidth: z.number().int().min(1).max(100_000).optional(),
 	bound: z.array(z.string().min(1)).optional(),
 	boundedFlatClose: z.literal(true).optional(),
 	parentChoices: z.record(uuidSchema, z.array(z.string().min(1))).optional(),
+	calculationSearches: formSearchFrameReferencesSchema.optional(),
+	caseListSearchText: z.string().optional(),
+	entrySupplies: creationLaunchSchema.optional(),
 	previous: signedOpeningSchema.optional(),
 	restore: z.literal(true).optional(),
 	resumeInto: z.uuid().optional(),
@@ -120,6 +169,17 @@ function tablesForOpening(doc: BlueprintDoc, form: Uuid) {
 			formLogicLookupExpressions(doc, form),
 		),
 	]);
+	/* A Search's starting and hidden answers, which the form reads or which
+	 * the opening works out for a rerun from them, may read lookups. */
+	const menuId = moduleUuidOfForm(doc, form);
+	for (const supplier of menuId
+		? formSearchReads(doc, form, menuId).keys()
+		: []) {
+		const menu = menuWithInheritedCaseSettings(doc, supplier);
+		if (menu && moduleFormsReadSearch(menu))
+			for (const table of caseOperationProgramLookupTableIds(doc, [supplier]))
+				tables.add(table);
+	}
 	for (const { source } of formCaseSelections(doc, form)) {
 		if (source.kind === "table") tables.add(source.table);
 		if (source.kind === "choose")
@@ -139,7 +199,7 @@ export async function readFormOpeningAction(
 	if (result.kind === "receipt-run-ready")
 		return {
 			kind: "reopen",
-			message: "Open the form again to load its records.",
+			message: FORM_RECORDS_UNLOADED,
 		} as const;
 	return result;
 }
@@ -160,7 +220,7 @@ async function readOpening(
 	const parsed = requestSchema.safeParse(input);
 	const reopen = {
 		kind: "reopen",
-		message: "The opening records changed. Open the form again to load them.",
+		message: FORM_RECORDS_CHANGED,
 	} as const;
 	/* The record the form opens on is no longer one the worker's device
 	 * holds: the worker can choose another on its list. */
@@ -208,6 +268,36 @@ async function readOpening(
 		const previous =
 			args.previous &&
 			(await verifyFormOpening(secret, audience, args.previous));
+		if (
+			previous &&
+			(args.calculationSearches !== undefined ||
+				args.caseListSearchText !== undefined ||
+				args.entrySupplies !== undefined)
+		)
+			return reopen;
+		const entrySupplies = previous?.entrySupplies ?? args.entrySupplies;
+		const caseListSearchText =
+			previous?.caseListSearchText ?? args.caseListSearchText;
+		if (entrySupplies) {
+			const target = entryPointByUuid(
+				doc,
+				entrySupplies.entryPointUuid,
+			)?.target;
+			if (target?.kind !== "form" || target.formUuid !== args.form)
+				return reopen;
+			const requirements = entryPointRequirements(doc, target);
+			if (
+				!requirements.available ||
+				suppliedCreationIssue(
+					requirements.requiredCreations,
+					entrySupplies.creations,
+				)
+			)
+				return reopen;
+		}
+		const groupFixture = appReadsWorkerGroups(doc)
+			? { workerGroups: context.restoreScope.groups }
+			: undefined;
 		const profile = authoredBoundedFlatSelection(doc, args.module, args.form);
 		if (profile || args.boundedFlatClose || previous?.boundedFlatClose) {
 			if (
@@ -256,7 +346,7 @@ async function readOpening(
 			});
 			if (!cases) return unavailable;
 			const projection: FormOpeningProjection = previous ?? {
-				cases: openingCaseData(cases),
+				cases: openingCaseData({ ...cases, ...groupFixture }),
 				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
 				choices: [],
 				primaryCaseIds: caseIds,
@@ -264,6 +354,11 @@ async function readOpening(
 				resolvedEntries: {},
 				sessionData: {},
 				complete: true,
+				caseListSearchText,
+				entrySupplies,
+				...(formNeedsWorkerHistory(doc, args.form) && {
+					workerIdentity: context.identity,
+				}),
 				boundedFlatClose: { expiresAt },
 			};
 			return {
@@ -316,6 +411,13 @@ async function readOpening(
 				}))
 			)
 				return prior.primaryCaseIds.length ? unavailable : reopen;
+			if (prior.cases.workerGroups?.length) {
+				const current = new Set(
+					context.restoreScope.groups.map(({ id }) => id),
+				);
+				if (prior.cases.workerGroups.some(({ id }) => !current.has(id)))
+					return reopen;
+			}
 			if (prior.cases.locations?.length) {
 				const currentPlaces = new Set(
 					await workerPlaceIds(args.app, context.blueprint, args.persona),
@@ -374,10 +476,30 @@ async function readOpening(
 				doc.forms[formContentUuid(doc, args.form)]?.activityKeyText
 					? Date.now()
 					: undefined;
-			const restore = await readCaseDatabaseSnapshot(context.store, {
-				appId: args.app,
-				restoreScope: context.restoreScope,
-			});
+			const content = formContentUuid(doc, args.form);
+			const landing = effectivePostSubmit(doc, args.form);
+			const historyOnly =
+				formNeedsWorkerHistory(doc, args.form) &&
+				!CASE_LOADING_FORM_TYPES.has(doc.forms[args.form].type) &&
+				!formOpeningHoldsEntryInputs(doc, args.form) &&
+				![...(formStructure(doc, content)?.fields.keys() ?? [])].some((uuid) =>
+					fieldReadsCaseOutsideExpression(doc.fields[uuid], doc),
+				) &&
+				doc.forms[content].formLinks === undefined &&
+				landing !== "previous" &&
+				landing !== "parentMenu" &&
+				landing !== "module" &&
+				!args.bound?.length &&
+				!args.carried?.length &&
+				Object.keys(args.parentChoices ?? {}).length === 0 &&
+				!args.afterSubmission?.length &&
+				formSearchReads(doc, args.form, args.module).size === 0;
+			const restore = historyOnly
+				? { rows: [], indices: [] }
+				: await readCaseDatabaseSnapshot(context.store, {
+						appId: args.app,
+						restoreScope: context.restoreScope,
+					});
 			/* A device keeps what it submitted until it syncs, a case a
 			 * submission closed among it, so the form reads the restore with
 			 * each of those submissions' committed patches, read from this
@@ -408,7 +530,7 @@ async function readOpening(
 				...(webActivityRestoreStartedAt !== undefined && {
 					webActivityRestoreStartedAt,
 				}),
-				cases: openingCaseData(cases),
+				cases: openingCaseData({ ...cases, ...groupFixture }),
 				lookup: lookup.data,
 				choices: [],
 				primaryCaseIds: [],
@@ -421,7 +543,10 @@ async function readOpening(
 		const snapshot = restoreOpeningCases(prior.cases);
 		const rows = new Map(snapshot.rows.map((row) => [row.case_id, row]));
 		const lookupData = restoreOpeningLookup(prior.lookup);
-		const session = previewSessionValues(context.identity, context.device);
+		const session = previewSessionValues(
+			previous?.workerIdentity ?? context.identity,
+			context.device,
+		);
 		const menuSelections: Record<string, PreviewMenuCaseSelection> = {};
 		async function available(
 			module: Uuid,
@@ -554,6 +679,8 @@ async function readOpening(
 				})),
 				menuSelections,
 				heldEntryValues: prior.resolvedEntries,
+				entrySupplies,
+				caseListSearchText,
 				entryChoices: choices.map((choice) => ({
 					selectionUuid: choice.selection,
 					caseId: choice.caseId,
@@ -632,6 +759,81 @@ async function readOpening(
 		)
 			return reopen;
 		const primaryCaseIds = ownCaseId ? [ownCaseId] : bound;
+		const calculationSearches = previous
+			? previous.calculationSearches
+			: (args.calculationSearches ??
+				(formOpeningSearches(doc, args.form, args.module).size > 0
+					? []
+					: undefined));
+		/* The registration a menu offers only after its Search found nothing
+		 * opens on that empty Search alone, whatever the request names. */
+		const offeredOnEmpty =
+			!previous &&
+			afterEmptySearchRegistrationFormOf(doc, args.module) === args.form;
+		const openingSearches =
+			(calculationSearches?.length || offeredOnEmpty) && !args.restore
+				? await readSubmissionSearchFrames({
+						doc,
+						appId: args.app,
+						formUuid: args.form,
+						moduleUuid: args.module,
+						device,
+						personaUuid: args.persona,
+						references: calculationSearches,
+						openedCases: { ...parentChoices, [args.module]: primaryCaseIds },
+					})
+				: undefined;
+		const viewerTimeZone = () => openingDeviceTimeZone(args.viewerTimeZone);
+		const startingDevice = atNavigationWidth(device, args.navigationWidth);
+		/* A rerun past a registration's return runs the Search from its
+		 * starting values (`useRegistrationReturnSearch.ts`); its answers are
+		 * those the opening works out for that menu over its own records. */
+		for (const search of openingSearches ?? []) {
+			if (!search.fromStart) continue;
+			const starting = await evaluateOpeningSearchAnswers({
+				doc,
+				form: args.form,
+				module: args.module,
+				startingFor: search.menu,
+				device: startingDevice,
+				viewerTimeZone: viewerTimeZone(),
+				identity: context.identity,
+				lookup: lookupData,
+				cases: snapshot,
+				parentChoices,
+			});
+			if (
+				starting === undefined ||
+				!holdsStartingSearchAnswers(doc, search.menu, search.answers, starting)
+			)
+				return reopen;
+		}
+		const completedSearchAnswers = openingSearches
+			? Object.fromEntries(
+					openingSearches.map(({ menu, answers }) => [menu, answers]),
+				)
+			: prior.completedSearchAnswers;
+		const newStartingSearchAnswers =
+			!prior.complete &&
+			!reached.nextSelection &&
+			!calculationSearches?.length &&
+			formNeedsStartingSearchAnswers(doc, args.form, args.module)
+				? await evaluateOpeningSearchAnswers({
+						doc,
+						form: args.form,
+						module: args.module,
+						device: startingDevice,
+						viewerTimeZone: viewerTimeZone(),
+						identity: context.identity,
+						lookup: lookupData,
+						cases: snapshot,
+						parentChoices,
+					})
+				: undefined;
+		const startingSearchAnswers =
+			newStartingSearchAnswers === undefined
+				? prior.startingSearchAnswers
+				: [...newStartingSearchAnswers];
 		const actions =
 			!reached.nextSelection && !args.restore
 				? await evaluateFormOpeningActions({
@@ -643,6 +845,10 @@ async function readOpening(
 						caseIds: primaryCaseIds,
 						cases: snapshot,
 						lookup: lookupData,
+						searches: openingSearches,
+						startingSearchAnswers,
+						viewerTimeZone: viewerTimeZone(),
+						parentChoices,
 					})
 				: undefined;
 		const activity = actions?.activity;
@@ -652,6 +858,11 @@ async function readOpening(
 			carried: [...carried.values()],
 			...(Object.keys(parentChoices).length && { parentChoices }),
 			primaryCaseIds,
+			calculationSearches,
+			completedSearchAnswers,
+			startingSearchAnswers,
+			caseListSearchText,
+			entrySupplies,
 			...(activity && { webActivity: activity }),
 			...(actions?.caseCreateIds && { caseCreateIds: actions.caseCreateIds }),
 			...(submittedCaseIds.size > 0 && {
@@ -660,8 +871,19 @@ async function readOpening(
 			// The session keeps its records without a prototype; a Server
 			// Action answers only with plain objects, so each is copied into one.
 			sessionData: { ...reached.data },
+			...(reached.reachedCaseIds.size > 0 && {
+				reachedCaseIds: [...reached.reachedCaseIds],
+			}),
+			...(Object.keys(reached.selectedCases).length && {
+				selectedCases: { ...reached.selectedCases },
+			}),
 			datums: { ...reached.datumsByRef },
 			resolvedEntries: { ...reached.resolvedEntryValues },
+			...(!reached.nextSelection &&
+				!prior.complete &&
+				formNeedsWorkerHistory(doc, args.form) && {
+					workerIdentity: context.identity,
+				}),
 			complete: !reached.nextSelection,
 		};
 		const next = reached.nextSelection && {
@@ -701,6 +923,15 @@ async function readOpening(
 		const refusal = previewDataRefusalOf(error);
 		if (refusal)
 			return { kind: "data-refused", reason: refusal.reason } as const;
+		/* Reopening names the same Search again, so the worker is asked to run
+		 * it again, or to choose again from its results, instead. */
+		if (error instanceof SearchFrameUnavailableError)
+			return {
+				kind: "search-unavailable",
+				menu: error.menu,
+				reason: error.reason,
+				message: error.message,
+			} as const;
 		if (
 			error instanceof Error &&
 			error.name === "CaptureSubmissionRejectedError"

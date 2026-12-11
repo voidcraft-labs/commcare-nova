@@ -193,10 +193,10 @@ const zoneFormatters = new Map<string, Intl.DateTimeFormat>();
 function zoneFormatter(zone: string): Intl.DateTimeFormat {
 	const cached = zoneFormatters.get(zone);
 	if (cached !== undefined) return cached;
-	// An unrecognized zone falls back to UTC rather than throwing, matching
-	// `compileExpression.ts::resolveViewerTimeZone` — the value is
-	// client-supplied on the write path too, and a deterministic UTC read
-	// beats an exception thrown mid-submission.
+	// An unrecognized zone falls back to UTC rather than throwing, so the
+	// formatter is total for any zone a caller passes. The readers of a
+	// worker's reported zone refuse one Nova cannot read before they get
+	// here (`deviceTimeZone.ts::resolveDeviceTimeZone`).
 	let formatter: Intl.DateTimeFormat;
 	try {
 		formatter = new Intl.DateTimeFormat("en-US", {

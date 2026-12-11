@@ -45,7 +45,7 @@ public class StandardCaseReadsRuntimeTest {
    }
   });
   for (String type : new String[]{"visit", "household"}) {
-   for (String[] pair : new String[][]{{"case_id",type+"-1"},{"case_name",type+" name"},{"owner_id",type+"-owner"},{"external_id",type+"-external"},{"status","visit".equals(type)?"open":"closed"}}) {
+   for (String[] pair : new String[][]{{"case_id",type+"-1"},{"case_name",type+" name"},{"owner_id",type+"-owner"},{"userid",type+"-owner"},{"external_id",type+"-external"},{"status","visit".equals(type)?"open":"closed"}}) {
     assertEquals(type+"."+pair[0],pair[1],ExprEvalUtils.xpathEval(form.getEvaluationContext(),"string(/data/"+type+"_"+pair[0]+")"));
    }
    assertEquals("2026-04-17",((String)ExprEvalUtils.xpathEval(form.getEvaluationContext(),"string(/data/"+type+"_date_opened)")).substring(0,10));

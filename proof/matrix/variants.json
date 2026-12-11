@@ -26441,6 +26441,57 @@
 		]
 	},
 	{
+		"id": "hq-lookups/cross-type-case-choice-columns",
+		"base": "hq-lookups",
+		"entry": "questions/itemset-over-casedb-in-nova-s-case-choices-shape",
+		"change": {
+			"op": "named",
+			"name": "cross_type_case_choice_columns"
+		},
+		"holds": [
+			{
+				"key": [
+					"field",
+					{
+						"$xmlns": [0, 0]
+					},
+					["district"]
+				],
+				"pointer": "/optionsSource",
+				"value": {
+					"kind": "available-cases",
+					"propertyMatch": {
+						"property": "survey_ready",
+						"text": "yes"
+					},
+					"labelProperty": "survey_phase",
+					"sortProperty": "case_name"
+				}
+			}
+		]
+	},
+	{
+		"id": "hq-lookups/cross-type-case-choice-external-id-attributes",
+		"base": "hq-lookups",
+		"entry": "questions/itemset-over-casedb-in-nova-s-case-choices-shape",
+		"change": {
+			"op": "named",
+			"name": "cross_type_case_choice_external_id_attributes"
+		},
+		"holds": [
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["district"]],
+				"pointer": "/optionsSource",
+				"value": {
+					"kind": "available-cases",
+					"propertyMatch": { "property": "survey_ready", "text": "yes" },
+					"labelProperty": "external_id",
+					"sortProperty": "external_id"
+				}
+			}
+		]
+	},
+	{
 		"id": "hq-lookups/itemset-filters-available-cases-by-survey-readiness",
 		"base": "hq-lookups",
 		"entry": "questions/itemset-over-casedb-in-nova-s-case-choices-shape",

@@ -25,6 +25,7 @@ import {
 } from "../../__tests__/readerInput";
 import { readApplication } from "../../appShell";
 import type { DraftForm, ReadContext } from "../../context";
+import { heldAppOf } from "../../held";
 import { readStructure } from "../../structure";
 import type { ReaderInput, ReadOutcome } from "../../types";
 import {
@@ -38,7 +39,6 @@ import {
 	settleCaseManagement,
 	writeCaseOperations,
 } from "../index";
-import { knownCaseTypesOf } from "../knownCaseTypes";
 import { readHqApp as readHeld } from "./heldReading";
 
 export type AppJson = Record<string, unknown> & {
@@ -128,12 +128,14 @@ export async function readCases(
 		}),
 	) as AppJson;
 	options.edit?.(app);
-	// A read-back of a document Nova holds is told its case types' parents.
-	const known = knownCaseTypesOf(doc);
+	// A read-back of a document Nova holds is told all it holds that no export
+	// carries, its case types' parents and where it runs among them, as
+	// production's re-reads are.
+	const held = heldAppOf(doc);
 	return readCasesOfBody(app, {
 		...options,
 		input: (read) => {
-			const told = { ...read, knownCaseTypes: known };
+			const told = { ...read, held };
 			return options.input === undefined ? told : options.input(told);
 		},
 	});

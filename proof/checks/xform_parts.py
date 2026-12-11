@@ -605,10 +605,27 @@ def compare(before: str | None, after: str | None, languages=None):
                 or (at in first.text_orders and first.text_orders[at] == second.text_orders.get(at))
                 or (path.endswith("/:control/itemset/@nodeset")
                     and xpath_tree.fixture_itemset_ordinal_spelling(a[at][1], b[at][1], instances))
+                or _case_choice_projection_spelling(path, at, a, b, instances)
             ):
                 yield ("changed", f"{at}/{RESPELLED}", f"{path}/{RESPELLED}", a[at][1], b[at][1])
                 continue
             yield ("changed", at, path, a[at][1], b[at][1])
+
+
+ITEMSET_ROW_REFS = (
+    "/:control/itemset/label/@ref", "/:control/itemset/sort/@ref", "/:control/itemset/value/@ref",
+)
+
+
+def _case_choice_projection_spelling(path, at, a, b, instances):
+    if not path.endswith(ITEMSET_ROW_REFS):
+        return False
+    source = at.rsplit("/", 2)[0] + "/@nodeset"
+    if source not in a or source not in b:
+        return False
+    return xpath_tree.case_itemset_projection_spelling(
+        a[at][1], b[at][1], (a[source][1], b[source][1]), instances,
+    )
 
 
 # The step a slot's expression written another way stands under (the module's docstring).
@@ -653,6 +670,7 @@ EXPRESSION_ENDS = (
     ("/:bind/@readonly",),
     ("/:control/itemset/@nodeset",),
     ("/:control/itemset/label/@ref",),
+    ("/:control/itemset/sort/@ref",),
     ("/:control/itemset/value/@ref",),
 )
 
@@ -667,6 +685,10 @@ def _expression(path: str) -> bool:
 def _context(at: str, root_name=DATA):
     """The steps of the node a part at ``at`` is about (``/data/a/:bind/@calculate`` gives ``("data", "a")``), or
     None for a part that names no node."""
+    # Itemset projections execute in the candidate row, which can be in a
+    # different instance from the question that owns the itemset.
+    if at.endswith(ITEMSET_ROW_REFS):
+        return None
     steps = []
     for token in at.split("/")[1:]:
         if token.startswith(":"):

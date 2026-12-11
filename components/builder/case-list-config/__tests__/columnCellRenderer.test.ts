@@ -146,6 +146,39 @@ describe("case-list Preview cell formatting", () => {
 			expect(html).not.toContain("commcarehq.org<");
 		});
 
+		it("reads link targets from the case data the device holds", () => {
+			const context = { ...EMPTY_CONTEXT, reading: "casedb" } as const;
+			const actual = {
+				...makeRow({ "case-id": "https://example.test/stored" }),
+				case_id: "https://example.test/actual",
+			};
+			const opaque = linkColumn(COLUMN_UUID, "case-id", "Case", "Open case");
+			const owner = linkColumn(COLUMN_UUID, "userid", "Owner", "Open owner");
+
+			const link = renderToStaticMarkup(
+				renderColumnCell(opaque, actual, context),
+			);
+			expect(link).toContain('href="https://example.test/actual"');
+			expect(
+				renderToStaticMarkup(renderColumnCell(owner, actual, context)),
+			).toBe("owner-test");
+		});
+
+		it("uses the saved choice text for a case-property link", () => {
+			const column = linkColumn(COLUMN_UUID, "asset", "Asset", "View asset");
+			const row = makeRow({ asset: ["https://example.test/asset"] });
+			const context = { ...EMPTY_CONTEXT, reading: "casedb" } as const;
+			const html = renderToStaticMarkup(renderColumnCell(column, row, context));
+			expect(html).toContain('href="https://example.test/asset"');
+			expect(html).toContain(">View asset</a>");
+			expect(
+				projectColumnDisplay(column, row, {
+					...context,
+					linkColumnInList: "raw-text",
+				}),
+			).toMatchObject({ text: "[View asset](https://example.test/asset)" });
+		});
+
 		it("refuses to make a script URL clickable, and still shows it", () => {
 			// The value is whatever a worker submitted, so a case property
 			// can hold anything. `target="_blank"` and `rel="noopener"`
@@ -201,9 +234,13 @@ describe("case-list Preview cell formatting", () => {
 		});
 	});
 
-	it.each(["not an address", "javascript:alert(1)", "   "])(
+	it.each([
+		["not an address", true],
+		["javascript:alert(1)", true],
+		["   ", false],
+	] as const)(
 		"shows a link fallback as written and filters it by the markdown a device holds for %j",
-		(address) => {
+		(address, hasLinkLabel) => {
 			const column = linkColumn(
 				COLUMN_UUID,
 				"photo_url",
@@ -235,9 +272,9 @@ describe("case-list Preview cell formatting", () => {
 				text: address.trim(),
 			});
 			/* The device's field is the column's display expression,
-			 * `[View photo](<value>)`, whatever the cell draws. */
+			 * `[View photo](<value>)` for a nonempty restored leaf. */
 			expect(filterKeepsRow([column], row, "View photo", EMPTY_CONTEXT)).toBe(
-				true,
+				hasLinkLabel,
 			);
 			if (address.trim())
 				expect(

@@ -84,6 +84,7 @@ public class CaseOperationRuntimeTest {
                 record.setProperty("nickname", "visit".equals(seed[1]) ? "Visit 1" : "Old nickname");
                 if ("visit".equals(seed[1])) record.setIndex(new CaseIndex("parent", "patient", "patient-1"));
                 record.setProperty("source_id", "Old source");
+                if ("only-if-changed".equals(scenario)) record.setExternalId("007");
                 if ("retype".equals(scenario) && "patient-1".equals(seed[0])) {
                     record.setProperty("seen_on", "2026-04-17");
                 }
@@ -93,6 +94,13 @@ public class CaseOperationRuntimeTest {
                     // default runs on a preloaded writer.
                     record.setProperty("defaulted_at", "2026-04-17T16:53:41+05:30");
                     record.setProperty("visible_at", "2026-04-17T16:53:41+05:30");
+                }
+                if ("relation".equals(scenario) && "patient-1".equals(seed[0])) {
+                    record.setProperty("proof_decimal_text", "007");
+                    record.setProperty("proof_plain_number", "7");
+                    record.setProperty("proof_exponent", "1.0E7");
+                    record.setProperty("proof_precise", "7.000000000000001");
+                    record.setProperty("proof_unparsed", "blue");
                 }
                 sandbox.getCaseStorage().write(record);
             }
@@ -488,6 +496,39 @@ public class CaseOperationRuntimeTest {
             assertEquals("2026-04-17", record.getPropertyString("seen_on"));
         }
     }
+    @Test public void anEmptySubmittedChildKeepsItsKeyOnTheDevice() throws Exception {
+        MockUserDataSandbox sandbox = MockDataUtils.getStaticStorage();
+        Case known = new Case("Patient", "patient");
+        known.setCaseId(" record-7 ");
+        known.setUserId("7.0");
+        sandbox.getCaseStorage().write(known);
+        String prefix = "<data><case xmlns='" + CASE_NAMESPACE
+                + "' case_id=' record-7 ' date_modified='2026-04-17T00:00:00Z' user_id='worker'><update>";
+        for (boolean clear : new boolean[]{false, true}) {
+            String submitted = prefix + (clear ? "<userid/><case-id/>" : "<notes>Visit</notes>") + "</update></case></data>";
+            XmlFormRecordProcessor.process(sandbox, new ByteArrayInputStream(submitted.getBytes(StandardCharsets.UTF_8)));
+            Case saved = sandbox.getCaseStorage().getRecordForValue(Case.INDEX_CASE_ID, " record-7 ");
+            assertEquals(clear ? "" : "7.0", saved.getUserId());
+            assertEquals(clear, saved.getProperties().containsKey("case-id"));
+            assertEquals(" record-7 ", saved.getProperty("case-id"));
+        }
+    }
+    @Test public void parsedCaseTextTrimsPaddedInstantsAndBlankLinks() throws Exception {
+        MockUserDataSandbox sandbox = MockDataUtils.getStaticStorage();
+        String instant = "2026-01-02T04:30:00Z";
+        String xml = "<data><case xmlns='" + CASE_NAMESPACE
+                + "' case_id='padded' date_modified='2026-04-17T00:00:00Z' user_id='worker'>"
+                + "<create><case_type>visit</case_type><case_name>Visit</case_name><owner_id>worker</owner_id></create>"
+                + "<update><before> " + instant + "</before><after>" + instant + " </after>"
+                + "<nonbreaking>\u00a0" + instant + "</nonbreaking><photo_url>   </photo_url></update></case></data>";
+        XmlFormRecordProcessor.process(sandbox, new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)));
+        Case saved = sandbox.getCaseStorage().getRecordForValue(Case.INDEX_CASE_ID, "padded");
+        assertEquals(instant, saved.getPropertyString("before"));
+        assertEquals(instant, saved.getPropertyString("after"));
+        assertEquals("\u00a0" + instant, saved.getPropertyString("nonbreaking"));
+        assertEquals("", saved.getPropertyString("photo_url"));
+    }
+
     @Test public void submittedUnicodeIndexIdentifiersAreExact() throws Exception {
         MockUserDataSandbox sandbox = MockDataUtils.getStaticStorage();
         Case parent = new Case("Parent", "household");
@@ -732,6 +773,25 @@ public class CaseOperationRuntimeTest {
 		assertEquals("patient-1", run.record("household-1").getPropertyString("last_patient_id"));
         assertEquals("Old nickname", run.record("patient-2").getPropertyString("nickname"));
     }
+    @Test public void numericConsumersReadTheActualRestoredCaseText() throws Exception {
+        Run run = run("relation");
+        String row = "instance('casedb')/casedb/case[@case_id = 'patient-1']/";
+        String original = row + "proof_decimal_text";
+        String selected = "coalesce(" + original + ", 21)";
+        String exponent = row + "proof_exponent";
+        String precise = row + "proof_precise";
+        String unparsed = row + "proof_unparsed";
+        assertEquals("007", run.eval("string(" + selected + ")"));
+        assertEquals(Boolean.FALSE, run.eval(selected + " = " + row + "proof_plain_number"));
+        assertEquals(Boolean.TRUE, run.eval(selected + " = 7"));
+        assertEquals(Boolean.FALSE, run.eval(exponent + " > 0"));
+        assertEquals(Boolean.FALSE, run.eval("coalesce(" + unparsed + ", 21) > 0"));
+        assertEquals(Boolean.TRUE, run.eval("string-length(string(coalesce(" + unparsed + ", 21))) > 0"));
+        assertEquals(Boolean.TRUE, run.eval(precise + " > 7"));
+        assertEquals(Boolean.TRUE, run.eval("coalesce(" + precise + ", 21) > 7"));
+        assertEquals("Dose 1.0E-4", run.eval("concat('Dose ', coalesce(" + row + "proof_missing, 0.0001))"));
+    }
+
     @Test public void relationUsesCandidatePropertiesAndSelectedParent() throws Exception {
         Run run = run("relation");
         run.answer("/data/answer", "Visit 2");
@@ -784,15 +844,18 @@ public class CaseOperationRuntimeTest {
     @Test public void aSaveOnlyIfChangedWritesTheAnswerOnlyWhereItDiffersFromTheCase() throws Exception {
         Run unchanged = run("only-if-changed");
         assertEquals("Old nickname", unchanged.eval("/data/nickname"));
+        assertEquals(7.0, unchanged.eval("/data/decimal_code"));
         unchanged.answer("/data/note", "Seen");
-        assertEquals(Arrays.asList("note"), unchanged.submittedUpdates());
+        assertEquals(Arrays.asList("external_id", "note"), unchanged.submittedUpdates());
         unchanged.apply();
         assertEquals("Old nickname", unchanged.record("patient-1").getPropertyString("nickname"));
         assertEquals("Seen", unchanged.record("patient-1").getPropertyString("note"));
+        assertEquals("previous-owner", unchanged.record("patient-1").getUserId());
+        assertEquals("7", unchanged.record("patient-1").getExternalId());
         Run changed = run("only-if-changed");
         changed.answer("/data/nickname", "New nickname");
         changed.answer("/data/note", "Seen again");
-        assertEquals(Arrays.asList("nickname", "note"), changed.submittedUpdates());
+        assertEquals(Arrays.asList("external_id", "nickname", "note"), changed.submittedUpdates());
         changed.apply();
         assertEquals("New nickname", changed.record("patient-1").getPropertyString("nickname"));
         assertEquals("Seen again", changed.record("patient-1").getPropertyString("note"));

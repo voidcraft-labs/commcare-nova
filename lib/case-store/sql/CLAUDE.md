@@ -24,9 +24,9 @@ The generic AST also carries contextual case-operation leaves: `field { uuid }`,
 
 The stack emits no `sql.raw`. `sql` tagged templates appear only in `compilePredicate.ts`'s dynamic fuzzy-date helpers, where every interpolation is a typed-builder expression. Three Postgres features that look like they need raw emission are routed through typed-builder primitives instead:
 
-- `today` takes the date of `timezone(viewerTimeZone, now())`: the transaction-stable instant in the viewer's local calendar, matching form/device `today()`, with the same validated UTC fallback as `format-date`. The database session timezone cannot change overdue decisions. A CSQL slot arrives folded: the day there is the one Core's `today()` gives in the viewer's zone, which is the same day.
+- `today` takes the date of `timezone(viewerTimeZone, now())`: the transaction-stable instant in the viewer's local calendar, matching form/device `today()`, in the same viewer zone as `format-date`. The database session timezone cannot change overdue decisions. A CSQL slot arrives folded: the day there is the one Core's `today()` gives in the viewer's zone, which is the same day.
 - `interval` isn't in Kysely's castable types → `date-add` builds through `make_interval(...)`, which returns interval directly. Fixed-duration units multiply a one-unit interval by a `float8` quantity so fractions remain representable. Calendar units check `q = trunc(q)` before adapting to `make_interval`'s integer slot: integral decimal spellings such as `1.0` work, while `1.5` raises instead of Postgres silently rounding it. The compiler resolves the base through the canonical temporal type rules: date bases cast the shifted result back to `date`, while datetime bases remain `timestamptz`, matching CCHQ's distinct `date-add` / `datetime-add` results.
-- `datetime-coerce` must match CCHQ CSQL rather than Postgres's session defaults: every NAIVE value — a date-only string AND a zone-less datetime-with-time — resolves as UTC even when the connection `TimeZone` is not UTC (CCHQ parses naive values on its UTC servers). Offset-bearing values still use `timestamptz` parsing so an explicit `Z` or numeric offset wins. Naive `data_type: "datetime"` literals pin the same way, statically, in `compileLiteral`. A custom `datetime` property read is strict (`compileTerm.ts::compileStoredInstant`): its text names an instant only in the shape a writer stores (`yyyy-MM-ddTHH:mm:ss`, any fraction, then `Z`, `±HH`, `±HH:MM` or no offset) and where `pg_input_is_valid` reads it, a naive value as UTC; any other text, padded text included, is `NULL`, so it neither fails the query nor follows the session `TimeZone`. `today` and `format-date` use the viewer's local calendar; `format-date` it parses naive operands and renders wall-clock tokens in the viewer's timezone (`TermBindings.viewerTimeZone`, browser-supplied, UTC fallback) because the device formats in ITS local zone and the browser stands in for the device — this keeps calculated columns and client-side date columns showing the same wall time. Every such device reading of the viewer's zone goes through `javaZone.ts`, which reads it as `java.util.TimeZone` does rather than as Postgres's `timezone()` does: an instant's wall clock (`javaLocalTimestamp`), its `%Z` offset (`javaOffsetMinutes`, whole minutes truncated) and a wall clock's instant (`javaWallInstant`, a repeated clock at its later reading, a skipped one forward by the gap) all take the zone's standard offset before 1900-01-01T00:00Z, where the tzdb would give local mean time (`lib/domain/javaZoneOffset.ts`). HQ's readings stay at UTC, where the two agree. Keep the non-UTC Postgres harnesses for the coercion, the literal, the exact/range calendar-search lowerings, and the viewer-zone rendering.
+- `datetime-coerce` must match CCHQ CSQL rather than Postgres's session defaults: every NAIVE value — a date-only string AND a zone-less datetime-with-time — resolves as UTC even when the connection `TimeZone` is not UTC (CCHQ parses naive values on its UTC servers). Offset-bearing values still use `timestamptz` parsing so an explicit `Z` or numeric offset wins. Naive `data_type: "datetime"` literals pin the same way, statically, in `compileLiteral`. A custom `datetime` property read is strict (`compileTerm.ts::compileStoredInstant`): its text names an instant only in the shape a writer stores (`yyyy-MM-ddTHH:mm:ss`, any fraction, then `Z`, `±HH`, `±HH:MM` or no offset) and where `pg_input_is_valid` reads it, a naive value as UTC; any other text, padded text included, is `NULL`, so it neither fails the query nor follows the session `TimeZone`. `today` and `format-date` use the viewer's local calendar; `format-date` it parses naive operands and renders wall-clock tokens in the viewer's timezone (`TermBindings.viewerTimeZone`, browser-supplied, no id meaning UTC) because the device formats in ITS local zone and the browser stands in for the device — this keeps calculated columns and client-side date columns showing the same wall time. Every such device reading of the viewer's zone goes through `javaZone.ts`, which reads it as `java.util.TimeZone` does rather than as Postgres's `timezone()` does: an instant's wall clock (`javaLocalTimestamp`), its `%Z` offset (`javaOffsetMinutes`, whole minutes truncated) and a wall clock's instant (`javaWallInstant`, a repeated clock at its later reading, a skipped one forward by the gap) all take the zone's standard offset before 1900-01-01T00:00Z, where the tzdb would give local mean time (`lib/domain/javaZoneOffset.ts`). HQ's readings stay at UTC, where the two agree. Keep the non-UTC Postgres harnesses for the coercion, the literal, the exact/range calendar-search lowerings, and the viewer-zone rendering. The viewer's zone is read exactly as Preview reads it (`viewerTimeZone.ts::resolveViewerTimeZone` over `lib/domain/deviceTimeZone.ts::resolveDeviceTimeZone`): the server's `Intl` names an `Area/Location` zone, `UTC`, or a fixed offset (`+05:30`) for every id a browser reports, slashless names (`CET`, `EST5EDT`, `GMT`) and offsets included, and an id it cannot read refuses with Preview's own message (`ViewerTimeZoneUnreadableError`) instead of reading the worker's dates as UTC. SQL takes `sqlViewerTimeZone`, the same zone as Postgres spells it: a slashless name must never reach Postgres bare, because `timezone()` looks a name up in its abbreviation table first (a bare `CET` is a fixed +01:00 all summer), and a fixed offset is written as a POSIX zone, whose sign is the opposite of ISO 8601's (`+05:30` is `<+0530>-05:30`). A JavaScript reader of the same zone (the submission's numeric comparison, saved Search ranges) takes `resolveViewerTimeZone`. `__tests__/viewerTimeZone.postgres.test.ts` holds both against Preview at instants where each zone's offset changes the day.
 - `geography` isn't castable either → `within-distance` builds via `ST_GeogFromText('POINT(lon lat)')` (SRID 4326 default per postgis.net docs), with the WKT composed through `concat(...)` so numerics stay typed-builder arguments.
 - `concat` casts every part to `text` explicitly, which is already the AST's per-part coercion rule. Do not rely on Postgres's variadic `concat(any...)` overload to infer prepared-parameter types: the valid one-part editor draft `concat(literal(""))` otherwise fails with `42P18` before the live row sample or match count can run.
 
@@ -300,6 +300,59 @@ null condition as the else/fallback branch. Executing arithmetic on invalid
 numeric text still fails, as does division by zero; this is not a general
 null-on-error rule.
 
+A helper that reads its operand more than once binds it first (`bindOnce.ts`):
+the operand is projected once in a private one-row subquery with `OFFSET 0`, and
+the body reads the projection. Compiled operands are SQL text, so a helper that
+names its operand twice doubles it, and nested helpers multiply: before the
+binding, `format-date` over a stored date and time compiled to 350 KB and 4,194
+parameters. The Java zone helpers (`javaZone.ts`), `compilePinnedInstant`,
+`format-date`'s instant, wall clock and `%Z` offset, a stored instant's text,
+`coreSortNumber`'s trimmed text and day, a time-since column's text and elapsed
+days, text compared with a number (`compileTextAsNumberEquality`), a month or
+year quantity, and a case mapping's value each bind their operand. Bind only an
+operand the body reads on every path, so the subquery, which runs wherever the
+operand stood, evaluates nothing the inline form skipped; a value read only
+under a guard is bound inside that guard. `readOnce` skips a value that already
+is a bound reference.
+
+A predicate whose arms each read one operand (`in`'s equalities, `between`'s
+two bounds, the typed and both-blank arms of a two-operand `=`) compiles it
+once for all of them (`compilePredicate.ts::compileSharingOperands`,
+`bindOnce.ts::SharedOperandScope`): `compileExpression` hands each arm a
+reference and records what the operand compiled to, and the predicate binds it
+around the arms only where every arm compiled it to one same SQL at the same
+row; otherwise the arms compile again without it. An arm that reads an operand
+only under a guard (a search bound's `case when <uncertain>`) compiles it
+outside every sharing scope, so it is never bound: a binding would compute it
+where the guard skips it. A term is never shared: it reads a column, a stored
+property bare where its index applies, or a value decided before the query
+runs. A list's sort key's value is a hidden select-list column of the fully
+filtered read, so a value that reads the row, or a stable function such as
+`today()`, is computed once for each row the list holds and never for a row a
+join or filter removes (a held case, a case the restore leaves out) or for a
+list that holds none. A value Postgres folds while it plans (literals and bound
+inputs under immutable operators) is computed then, whatever the list holds,
+so one that fails fails every read of the list. The read is wrapped with
+`OFFSET 0` and the query around it orders, windows and pages by terms that read
+those columns (`postgres/sortKeys.ts::sortedBy`). A datum's own order, where a
+completed Search gives one, is the first such column, and creation time then
+the case ID are the last, so the order is total and pages of one list never
+show a row twice or skip one. A page of a list (`postgres/store.ts::readCasePage`
+with a limit or a positive offset, `readsAPage`, and every grouped read,
+`readCaseGroups`) chooses, orders, clusters and windows its rows with no
+display column, then computes the calculated, related-case, count, distance and
+held-on-device columns in a query around those rows alone, ordering them again
+there: a display column costs only what the page holds, and one that fails for
+a row outside the page cannot fail it. That outer statement declares the
+restore's CTEs; the reads beneath it name them (`withoutCtes`), so the closure
+is computed once.
+
+`__tests__/operandBinding.test.ts` holds every date operand, in every
+`format-date` token family, in each filter shape (compared with text and with a
+number, in a list, between two bounds), a column, and a list's whole order as
+the store composes it, to one property read, one embedding of the operand's
+SQL, and a size bound.
+
 Selected branch indices and preceding coalesce values use private one-row projections
 with `OFFSET 0` to prevent planner flattening. Guards refer to projected columns,
 so numeric fallback chains do not recursively duplicate parameters and a switch
@@ -344,8 +397,9 @@ Execute value semantics against Postgres: assert returned values and rows, and u
 `pg_typeof` when the SQL type is itself the contract. Parameter counts and SQL
 fragments cannot prove tenant filtering, relation direction, casts, or correlation.
 Keep compile-only tests for preconditions and parameter binding; the large restore
-plan test intentionally inspects the planner because it protects a measured query
-cost regression.
+plan test intentionally inspects the planner, and `operandBinding.test.ts` counts
+the property reads and bytes of compiled date operands, because each protects a
+measured query cost regression.
 
 Adversarial tenant fixtures may explicitly defer only `cases_project_app_tenant_fk`
 inside the rollback harness to test compiler filtering independently of storage
@@ -367,3 +421,5 @@ casts, including constant operands in untaken branches. A nonempty malformed
 operand still fails. Submission evaluation attributes SQL temporal format and
 range failures to the operation, property slot and source field identities,
 retaining the original database cause and rolling back all effects.
+
+Core trims restored property text through U+0020 at either end. Queries over the device case database and signed form openings apply that rule before comparing or copying a leaf. A saved property named `case-id` reads as the opaque case ID. The effective owner comes from the restored `userid` entry. Online Search still reads indexed values with their stored spelling.

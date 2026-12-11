@@ -64,7 +64,7 @@ export async function readSearchResultsSnapshot(
 }
 
 export function searchResultsSnapshotFromInstance(
-	{ rows, indices, primaryIds }: SearchResultInstance,
+	{ rows, indices, primaryIds, propertyTypes }: SearchResultInstance,
 	readsHitScore = false,
 ): SearchResultsSnapshot {
 	if (readsHitScore && primaryIds.length)
@@ -85,7 +85,7 @@ export function searchResultsSnapshotFromInstance(
 		rows: rows.map((row) => ({
 			case_id: row.case_id,
 			case_type: row.case_type,
-			owner_id: row.owner_id,
+			owner_id: row.owner_id || row.modified_by || null,
 			case_name: row.case_name,
 			opened_on: instantText(row.opened_on),
 			modified_on: instantText(row.modified_on),
@@ -100,6 +100,8 @@ export function searchResultsSnapshotFromInstance(
 			status: row.status === "closed" ? "closed" : "open",
 			indices: indicesByCase.get(row.case_id) ?? [],
 		})),
+		primaryIds,
 		totalMatches: primaryIds.length,
+		...(rows.length > 0 && propertyTypes !== undefined && { propertyTypes }),
 	};
 }

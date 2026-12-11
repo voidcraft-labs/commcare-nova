@@ -5,27 +5,52 @@ import { v4 as uuidv4 } from "uuid";
 import { Button } from "@/components/shadcn/button";
 import { useReconcilerContext } from "@/lib/collab/context";
 import { useBlueprintDocApi } from "@/lib/doc/hooks/useBlueprintDoc";
+import { toRscSerializableDoc } from "@/lib/doc/ownRecords";
 import { CASE_LOADING_FORM_TYPES } from "@/lib/domain";
 import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
 import type { ActivityFact } from "@/lib/domain/connectSubmissionFacts";
 import { entrySelectionSettings } from "@/lib/domain/formEntryCases";
 import { parentCaseConstraint } from "@/lib/preview/caseSelectionNavigation";
-import { blueprintRevisionDigest } from "@/lib/preview/engine/caseDataBindingClient";
+import { loadSearchResultsSnapshotAction } from "@/lib/preview/engine/caseDataBinding";
+import {
+	blueprintRevisionDigest,
+	viewerTimeZone,
+} from "@/lib/preview/engine/caseDataBindingClient";
 import { entryWalksChoices } from "@/lib/preview/engine/entrySessionData";
 import { readFormOpeningAction } from "@/lib/preview/engine/formOpeningAction";
+import {
+	FORM_RECORDS_UNLOADED,
+	FORM_SEARCH_UNRUN,
+} from "@/lib/preview/engine/formOpeningMessages";
 import {
 	type FormOpeningState,
 	formNeedsOpeningEvidence,
 } from "@/lib/preview/engine/formOpeningSnapshot";
+import { withNavigationWidth } from "@/lib/preview/engine/previewDevice";
 import type { PreviewScreen } from "@/lib/preview/engine/types";
 import { useCases } from "@/lib/preview/hooks/useCaseDataBinding";
+import { useCaseListRegistrationAdmission } from "@/lib/preview/hooks/useCaseListRegistrationAdmission";
 import { usePreviewMenuSource } from "@/lib/preview/hooks/usePreviewMenuSource";
+import {
+	usePreviewStandingSearchesForEntry,
+	useSetPreviewStandingSearchState,
+} from "@/lib/preview/hooks/usePreviewStandingSearch";
+import { useRegistrationReturnSearch } from "@/lib/preview/hooks/useRegistrationReturnSearch";
 import { useReloadableResource } from "@/lib/preview/hooks/useReloadableResource";
 import { useRestoreScopeKey } from "@/lib/preview/hooks/useRestoreScopeKey";
 import {
 	previewCaseListReturn,
 	previewMenuCaseContext,
+	previewSearchAgainReturn,
 } from "@/lib/preview/menuProjection";
+import { previewPlatformRules } from "@/lib/preview/platform";
+import {
+	formSearchFrames,
+	registrationReturnMenu,
+	startingSearchOutcome,
+	startingSearchRequest,
+} from "@/lib/preview/registrationReturnSearch";
+import { standingSearchResponseStatus } from "@/lib/preview/standingSearchRunAgain";
 import { useNavigate } from "@/lib/routing/hooks";
 import {
 	pushBuilderHistory,
@@ -37,6 +62,7 @@ import {
 	useEditMode,
 	usePreviewCaseTarget,
 	usePreviewDevice,
+	usePreviewEntryPointLaunch,
 	usePreviewMenuCaseSelections,
 	usePreviewPersonaUuid,
 	usePreviewResumedDraft,
@@ -44,9 +70,11 @@ import {
 	useSetPreviewCaseTarget,
 	useSetPreviewSelectedCase,
 } from "@/lib/session/hooks";
+import { manualSearch } from "@/lib/session/previewSearchState";
 import { useBuilderSessionApi } from "@/lib/session/provider";
 import type { PreviewCaseChoice } from "@/lib/session/types";
 import { PreviewDataRefusalPanel } from "../shared/PreviewDataRefusal";
+import { CaseListRegistrationRefusal } from "./CaseListRegistrationRefusal";
 import { CaseListScreen } from "./CaseListScreen";
 import { FormScreen } from "./FormScreen";
 import { FORM_PRIMARY_ACTION_CLS } from "./formActionButtonStyles";
@@ -84,6 +112,10 @@ export function FormEntryScreen({
 		target?.formUuid === screen.formUuid &&
 		target.entryChoices !== undefined &&
 		entryWalksChoices(doc, screen.formUuid);
+	const noMatchesAdmission = useCaseListRegistrationAdmission(
+		screen.moduleUuid,
+		screen.formUuid,
+	);
 	if (
 		mode === "preview" &&
 		resumed?.formUuid === screen.formUuid &&
@@ -125,6 +157,17 @@ export function FormEntryScreen({
 			/>
 		);
 	}
+	/* The registration a case list offers only after its search found
+	 * nothing, reached without that empty search, is refused before any
+	 * opening is asked for: there is no Search for the server to sign it
+	 * on, and the refusal says how to reach it. */
+	if (mode === "preview" && noMatchesAdmission.kind === "refused")
+		return (
+			<CaseListRegistrationRefusal
+				reason={noMatchesAdmission.reason}
+				moduleUuid={screen.moduleUuid}
+			/>
+		);
 	if (
 		mode !== "preview" ||
 		!(
@@ -163,6 +206,7 @@ function ConfiguredFormEntry({
 	const current = usePreviewCaseTarget();
 	const setTarget = useSetPreviewCaseTarget();
 	const setSelectedCase = useSetPreviewSelectedCase();
+	const setSearchState = useSetPreviewStandingSearchState();
 	/* The submissions this run's device holds, read when the opening is
 	 * asked for: a later submission changes no opening already loaded. */
 	const unsyncedEntries = () => {
@@ -172,6 +216,52 @@ function ConfiguredFormEntry({
 	const navigate = useNavigate();
 	const session = useBuilderSessionApi();
 	const target = current?.formUuid === screen.formUuid ? current : undefined;
+	const entrySupplies = target?.entrySupplies;
+	const caseListSearchText = target?.caseListSearchText;
+	const entryPoint = usePreviewEntryPointLaunch();
+	const standingSearches = usePreviewStandingSearchesForEntry();
+	const direct =
+		target?.openedByLink ||
+		entryPoint?.formTarget?.formUuid === screen.formUuid;
+	const returnMenu = useMemo(
+		() =>
+			registrationReturnMenu({
+				doc,
+				formUuid: screen.formUuid,
+				moduleUuid: screen.moduleUuid,
+				direct: direct === true,
+				standingSearches,
+			}),
+		[doc, direct, screen.formUuid, screen.moduleUuid, standingSearches],
+	);
+	const returnSearch =
+		returnMenu === undefined ? undefined : standingSearches[returnMenu];
+	const startingRun = useRegistrationReturnSearch({
+		doc,
+		moduleUuid: returnMenu,
+		submission: returnSearch?.submission,
+	});
+	const searchFrames = useMemo(
+		() =>
+			formSearchFrames({
+				doc,
+				formUuid: screen.formUuid,
+				moduleUuid: screen.moduleUuid,
+				direct: direct === true,
+				standingSearches,
+				returnMenu,
+				startingRun,
+			}),
+		[
+			doc,
+			direct,
+			screen.formUuid,
+			screen.moduleUuid,
+			standingSearches,
+			returnMenu,
+			startingRun,
+		],
+	);
 	const stored =
 		target?.opening?.binding.run === run &&
 		target.opening.binding.module === screen.moduleUuid
@@ -273,6 +363,9 @@ function ConfiguredFormEntry({
 			autoSettled,
 			parentChoices,
 			linkedChoices,
+			searchFrames,
+			caseListSearchText,
+			entrySupplies,
 		}),
 		[
 			app,
@@ -285,6 +378,9 @@ function ConfiguredFormEntry({
 			autoSettled,
 			parentChoices,
 			linkedChoices,
+			searchFrames,
+			caseListSearchText,
+			entrySupplies,
 		],
 	);
 	const initial = useReloadableResource<RequestResult>({
@@ -298,7 +394,7 @@ function ConfiguredFormEntry({
 		prepare: () => {
 			if (stored && issuedHere.current === stored.binding.evidence.signature)
 				return { notReady: { kind: "ready", opening: stored } };
-			if (!app || (!stored && !autoSettled))
+			if (!app || (!stored && (!autoSettled || searchFrames === null)))
 				return { notReady: { kind: "loading" } };
 			return {
 				fetch: async () => {
@@ -313,6 +409,144 @@ function ConfiguredFormEntry({
 								"Your latest edit hasn't saved yet, so the form can't open. Try again once it saves.",
 						};
 					const blueprintDigest = await blueprintRevisionDigest(doc);
+					/* A kept Search response is evidence only for the document it
+					 * ran on: after an edit the form waits while the Search it
+					 * stands on runs again for the edited app
+					 * (`StandingSearchKeeper`), and says so where it cannot. */
+					if (!stored && searchFrames) {
+						const runsAgain = previewPlatformRules(
+							device.platform,
+						).formSearchRerun;
+						for (const menu of [
+							...searchFrames.references.map((frame) => frame.menu),
+							...searchFrames.replays.map((replay) => replay.menu),
+						]) {
+							const status = standingSearchResponseStatus(
+								standingSearches[menu],
+								blueprintDigest,
+								runsAgain,
+							);
+							if (status.kind === "running-again") return { kind: "loading" };
+							if (status.kind === "refused")
+								return {
+									kind: "search-unavailable",
+									menu,
+									reason: "unavailable",
+									message: status.message,
+								};
+						}
+					}
+					const calculationSearches = searchFrames?.references.slice();
+					if (!stored && calculationSearches && searchFrames?.replays.length) {
+						const blueprint = toRscSerializableDoc(doc);
+						for (const { menu, search } of searchFrames.replays) {
+							const mod = doc.modules[menu];
+							/* The cases the worker chose on the list the earlier
+							 * response served, which Web Apps keeps confirmed. */
+							const chosen =
+								menu === screen.moduleUuid
+									? bound?.map((choice) => choice.caseId)
+									: parentChoices[menu];
+							if (
+								!mod?.caseType ||
+								search.previousResultReceipt === undefined ||
+								!chosen?.length
+							)
+								return { kind: "reopen", message: FORM_RECORDS_UNLOADED };
+							const replayed = await loadSearchResultsSnapshotAction({
+								appId: app,
+								moduleUuid: menu,
+								caseType: mod.caseType,
+								formUuid: screen.formUuid,
+								blueprint,
+								caseListConfig: mod.caseListConfig,
+								excludedOwnerIdsExpression:
+									mod.caseSearchConfig?.excludedOwnerIds,
+								inputValues: { ...search.answers },
+								csqlRuntime: search.deviceValues?.value,
+								parentCase: parentCaseConstraint(
+									doc,
+									menu,
+									previewMenuCaseContext(menuSource, menu, selections)
+										.parentCase,
+								),
+								viewerTimeZone: viewerTimeZone(),
+								personaUuid: persona,
+								device: withNavigationWidth(device),
+								replayedSearch: {
+									menu,
+									submission: search.submission,
+									resultReceipt: search.previousResultReceipt,
+								},
+								replayedSelection: chosen,
+							});
+							if (replayed.kind !== "data" || !replayed.keptFrame)
+								return replayed.kind === "data-refused"
+									? replayed
+									: {
+											kind: "error",
+											message:
+												replayed.kind === "invalid-search"
+													? replayed.message
+													: FORM_SEARCH_UNRUN,
+										};
+							calculationSearches.push(replayed.keptFrame);
+						}
+					}
+					if (!stored && calculationSearches && searchFrames?.returns.length) {
+						const blueprint = toRscSerializableDoc(doc);
+						for (const {
+							menu,
+							search,
+							run: starting,
+						} of searchFrames.returns) {
+							const mod = doc.modules[menu];
+							if (starting.kind === "refused")
+								return { kind: "data-refused", reason: starting.reason };
+							if (starting.kind === "unavailable")
+								return {
+									kind: "error",
+									message:
+										"The device's cases this form's search reads didn't load. You can reopen the form to load them again.",
+								};
+							if (!mod?.caseType || search.registeredCaseId === undefined)
+								return { kind: "reopen", message: FORM_RECORDS_UNLOADED };
+							const restarted = startingSearchOutcome(
+								await loadSearchResultsSnapshotAction({
+									appId: app,
+									moduleUuid: menu,
+									caseType: mod.caseType,
+									formUuid: screen.formUuid,
+									blueprint,
+									caseListConfig: mod.caseListConfig,
+									excludedOwnerIdsExpression:
+										mod.caseSearchConfig?.excludedOwnerIds,
+									...startingSearchRequest(doc, menu, starting),
+									parentCase: parentCaseConstraint(
+										doc,
+										menu,
+										previewMenuCaseContext(menuSource, menu, selections)
+											.parentCase,
+									),
+									viewerTimeZone: viewerTimeZone(),
+									personaUuid: persona,
+									device: withNavigationWidth(device),
+								}),
+								search.registeredCaseId,
+							);
+							if (restarted.kind !== "data" || !restarted.keptFrame)
+								return restarted.kind === "data-refused"
+									? restarted
+									: {
+											kind: "error",
+											message:
+												restarted.kind === "invalid-search"
+													? restarted.message
+													: FORM_SEARCH_UNRUN,
+										};
+							calculationSearches.push(restarted.keptFrame);
+						}
+					}
 					const result = await readFormOpeningAction(
 						{
 							app,
@@ -322,11 +556,19 @@ function ConfiguredFormEntry({
 							entry: stored?.entry ?? entry,
 							blueprintDigest,
 							persona,
+							viewerTimeZone: viewerTimeZone(),
+							navigationWidth: withNavigationWidth(device).windowWidth,
 							...(stored
 								? { previous: stored.binding.evidence, restore: true as const }
 								: {
 										bound: bound?.map((choice) => choice.caseId),
 										parentChoices,
+										calculationSearches,
+										caseListSearchText,
+										entrySupplies: entrySupplies && {
+											...entrySupplies,
+											creations: [...entrySupplies.creations],
+										},
 										carried: linkedChoices?.map((row) => ({
 											selection: row.selectionUuid,
 											caseId: row.caseId,
@@ -437,6 +679,37 @@ function ConfiguredFormEntry({
 				</button>
 			</div>
 		);
+	/* The Search the form stood on cannot supply it. Where it is gone, ran on
+	 * an app it could not run again for, or is not the Search the form names,
+	 * reopening would name it again, so the worker runs that menu's Search
+	 * again, from its Search screen as Search again on Results does. Where it
+	 * ran again for the edited app and its results no longer hold the case
+	 * the worker chose, or now find cases where the form was offered on
+	 * finding none, the worker goes back to those results, which still
+	 * stand. */
+	if (failure?.kind === "search-unavailable") {
+		const searchAgain = failure.reason === "unavailable";
+		return (
+			<div className="space-y-3 p-4">
+				<p role="status">{failure.message}</p>
+				<Button
+					onClick={() => {
+						if (searchAgain) setSearchState(failure.menu, manualSearch());
+						setSelectedCase(undefined);
+						const back = previewSearchAgainReturn(
+							session.getState().previewCaseTarget,
+							{ moduleUuid: screen.moduleUuid, formUuid: screen.formUuid },
+							failure.menu,
+						);
+						setTarget(back.target);
+						navigate.replace({ kind: "cases", moduleUuid: back.moduleUuid });
+					}}
+				>
+					{searchAgain ? "Search again" : "Back to results"}
+				</Button>
+			</div>
+		);
+	}
 	if (failure?.kind === "data-refused")
 		return (
 			<PreviewDataRefusalPanel
@@ -483,6 +756,8 @@ function ConfiguredFormEntry({
 						entry: opening.entry,
 						blueprintDigest: opening.blueprintDigest,
 						persona,
+						viewerTimeZone: viewerTimeZone(),
+						navigationWidth: withNavigationWidth(device).windowWidth,
 						previous: opening.binding.evidence,
 						choice: { selection: next.selectionUuid, caseId: row.caseId },
 					},

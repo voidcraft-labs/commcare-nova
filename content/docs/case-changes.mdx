@@ -196,6 +196,19 @@ or starting value. If the form hides the label, it leaves the previous value alo
 If a separate case change closes the same record, Nova uses a separate Save to
 Case block for that close and keeps the label's previously published placement.
 
+## Copying a saved value
+
+A Hidden Value can copy a property from a case the worker can read. If that
+property contains `007` or `blue` from an earlier workflow, a direct copy
+keeps the saved text even when the case type declares the destination as a
+number. A new answer to a Whole Number or Decimal question still needs a
+valid number.
+
+Use `date()` when the calculation should read saved text as a date. A value
+such as `2024-01-02T01:00:00Z` gives January 2 as its calendar date.
+CommCare requires valid date text and rejects relative phrases such as
+`tomorrow`.
+
 ## Where CommCare HQ keeps each change
 
 CommCare HQ keeps a case change in one of three places: the form's Case

@@ -14,6 +14,7 @@ import type {
 	LookupColumnId,
 	LookupTableId,
 	MediaKind,
+	Platform,
 	TranslationUnitId,
 	Uuid,
 	WireStringSource,
@@ -105,38 +106,48 @@ export interface ReaderInput {
 	readonly saveOnlyEditedApplied?: boolean;
 	/** Authenticated source setting for case-list action conditions and parent follow-ups. */
 	readonly caseListActionsApplied?: boolean;
-	/** What Nova already holds about this app's case types that no export carries: the case type
-	 *  each index of a type reaches, consulted only where the app itself fixes none (no child
-	 *  link, no parent selection, no open action's index), and the type its catalog declares for
-	 *  each property, which every property the reading holds takes unless a question that writes
-	 *  it gives values that type cannot hold. Absent for an app Nova has never held. */
-	readonly knownCaseTypes?: ReaderKnownCaseTypes;
-	/** The Nova id of a positioned operation, whose HQ wrapper is named by the field. */
-	readonly knownPositionedCaseOperationIds?: ReadonlyMap<
-		Uuid,
-		ReadonlyMap<Uuid, string>
-	>;
+	/** What Nova already holds about the app it re-reads that no export carries, every part of
+	 *  it from the one document Nova holds (`held.ts::heldAppOf`). Absent for an app Nova has
+	 *  never held: a first reading is told none of it. */
+	readonly held?: ReaderHeldApp;
 	/** The opening assignments Nova already holds and the baseline's raw loads
 	 *  they came from, so a load an earlier read folded into a field default
 	 *  keeps that representation while its source and stages are unchanged
 	 *  (`openingAssignments.ts::knownFormOpenings`). */
 	readonly knownOpenings?: import("./caseManagement/openingAssignments").KnownFormOpenings;
+}
+
+/** What Nova holds about an app it re-reads that no export carries (`held.ts::heldAppOf`). Every
+ *  part is required: a re-read is told all of what the held document says or nothing of it. */
+export interface ReaderHeldApp {
+	/** The case type each index of a type reaches, consulted only where the app itself fixes
+	 *  none (no child link, no parent selection, no open action's index), and the type its
+	 *  catalog declares for each property, which every property the reading holds takes unless a
+	 *  question that writes it gives values that type cannot hold. */
+	readonly caseTypes: ReaderKnownCaseTypes;
+	/** The Nova id of a positioned operation, whose HQ wrapper is named by the field. */
+	readonly positionedCaseOperationIds: ReadonlyMap<
+		Uuid,
+		ReadonlyMap<Uuid, string>
+	>;
 	/** Names chosen in Nova, which HQ holds only as record tags. The presence
 	 * of a form here also retains an intentionally empty set of choices. */
-	readonly knownFormEntryChoices?: ReadonlyMap<
-		Uuid,
-		ReadonlyMap<string, string>
-	>;
+	readonly formEntryChoices: ReadonlyMap<Uuid, ReadonlyMap<string, string>>;
 	/** Editor names of parent Search fields identified by the native request key. */
-	readonly knownParentPathSearchNames?: ReadonlyMap<Uuid, string>;
+	readonly parentPathSearchNames: ReadonlyMap<Uuid, string>;
 	/** Names people gave their logical searches. HQ carries only the destination id. */
-	readonly knownProjectSearchNames?: BlueprintDoc["appSettings"]["projectSearches"];
-	/** What Nova already holds about this app's languages that no export carries: the language
-	 *  each CommCare HQ code it published names, from the held document's `localization.wireCodes`
-	 *  (`languages.ts::knownLanguageCodesOf`). A code it holds is read as that language whatever
-	 *  the app names it, since the code is the language's identity on CommCare HQ; any other code
-	 *  is read by `languageIdentityForHqCode`. Absent for an app Nova has never held. */
-	readonly knownLanguageCodes?: ReaderKnownLanguageCodes;
+	readonly projectSearchNames: BlueprintDoc["appSettings"]["projectSearches"];
+	/** The language each CommCare HQ code it published names, from the held document's
+	 *  `localization.wireCodes` (`languages.ts::knownLanguageCodesOf`). A code it holds is read as
+	 *  that language whatever the app names it, since the code is the language's identity on
+	 *  CommCare HQ; any other code is read by `languageIdentityForHqCode`. */
+	readonly languageCodes: ReaderKnownLanguageCodes;
+	/** Where the app runs, from the held document's `appSettings.runsOnlyOn`, which no export
+	 *  carries: HQ's Web Apps setting is on for an app on Web Apps alone and for one on both
+	 *  platforms alike. Where it is `web-apps`, the reading judges what each platform does with
+	 *  the first menu's chosen case as Web Apps does, and offers Web Apps alone where Android
+	 *  would refuse it (`firstMenuCaseOnAndroid.ts`). Undefined for an app held for both. */
+	readonly runsOnlyOn: Platform | undefined;
 }
 
 /** The language each CommCare HQ code of an app Nova holds names, by the code. */

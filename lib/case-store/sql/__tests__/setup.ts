@@ -16,12 +16,9 @@
 //
 // ## Why one connection, not two
 //
-// Kysely's `startTransaction().execute()` allocates from the pool
-// internally — no handle on the underlying pg client, no working
-// `pgClient` escape hatch. We check out a `pg.PoolClient`
-// ourselves, run BEGIN on it, and wrap it in a Kysely instance
-// via a single-connection adapter so both fixtures see the same
-// transaction.
+// We check out the client and pass Kysely a one-connection adapter.
+// Kysely owns the transaction so the store can join it. Raw queries use
+// that same checked-out client.
 
 import {
 	type Insertable,
@@ -76,8 +73,7 @@ afterAll(async () => {
 /**
  * Wrap a single `pg.PoolClient` as a one-connection
  * `PostgresPool` so every Kysely query routes through the same
- * connection (and the BEGIN that ran before constructing the
- * wrapper is visible to every query). `release()` is a no-op so
+ * connection inside the fixture’s transaction. `release()` is a no-op so
  * Kysely's per-query release doesn't return the connection to the
  * real pool before the fixture's ROLLBACK runs.
  */
@@ -122,48 +118,50 @@ export interface CaseStoreFixtures {
  * fires. Without it a failing test would leak writes into the
  * next test's view.
  */
-export const test = baseTest.extend<CaseStoreFixtures>({
-	// biome-ignore lint/correctness/noEmptyPattern: Vitest requires an object destructuring pattern as the fixture's first argument; an empty `{}` is the documented form when the fixture takes no upstream dependencies.
-	pgClient: async ({}, use) => {
-		const client = await pool.connect();
-		try {
-			await client.query("BEGIN");
-			await client.query("SET CONSTRAINTS ALL IMMEDIATE");
-			await client.query(
-				`
-					INSERT INTO apps (id, owner, project_id, app_name, app_name_lower)
-					SELECT app_id, project_id, project_id, app_id, lower(app_id)
-					FROM unnest($1::text[], $2::text[]) AS fixture(app_id, project_id)
-				`,
-				[
-					HARNESS_APP_PROJECTS.map(([appId]) => appId),
-					HARNESS_APP_PROJECTS.map(([, projectId]) => projectId),
-				],
-			);
-			try {
-				await use(client);
-			} finally {
-				await client.query("ROLLBACK");
-			}
-		} finally {
-			client.release();
-		}
-	},
-
-	db: async ({ pgClient }, use) => {
+export const test = baseTest.extend<
+	CaseStoreFixtures & { caseStoreTransaction: CaseStoreFixtures }
+>({
+	// biome-ignore lint/correctness/noEmptyPattern: Vitest requires a destructuring pattern for fixtures.
+	caseStoreTransaction: async ({}, use) => {
+		const pgClient = await pool.connect();
 		const driver = new Kysely<Database>({
 			dialect: new PostgresDialect({
 				pool: singleConnectionPool(pgClient),
 			}),
 		});
-
 		try {
-			await use(driver);
+			const trx = await driver.startTransaction().execute();
+			try {
+				await pgClient.query("SET CONSTRAINTS ALL IMMEDIATE");
+				await pgClient.query(
+					`
+						INSERT INTO apps (id, owner, project_id, app_name, app_name_lower)
+						SELECT app_id, project_id, project_id, app_id, lower(app_id)
+						FROM unnest($1::text[], $2::text[]) AS fixture(app_id, project_id)
+					`,
+					[
+						HARNESS_APP_PROJECTS.map(([appId]) => appId),
+						HARNESS_APP_PROJECTS.map(([, projectId]) => projectId),
+					],
+				);
+				await use({ db: trx, pgClient });
+			} finally {
+				await trx.rollback().execute();
+			}
 		} finally {
-			// `pgClient` owns connection release; this destroys
-			// the wrapper Kysely instance only.
-			await driver.destroy();
+			try {
+				await driver.destroy();
+			} finally {
+				pgClient.release();
+			}
 		}
+	},
+
+	db: async ({ caseStoreTransaction }, use) => {
+		await use(caseStoreTransaction.db);
+	},
+	pgClient: async ({ caseStoreTransaction }, use) => {
+		await use(caseStoreTransaction.pgClient);
 	},
 });
 

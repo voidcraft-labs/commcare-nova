@@ -739,6 +739,19 @@ Each choice says what workers see:
 In Preview, **Search again** returns to the search fields. Choosing a field
 keeps your typing there, even while the screen finishes opening.
 
+When the app changes while a worker in Preview stands on a search whose forms
+read it, whether you made the change or a teammate saved it, Preview runs that
+search again for the changed app with the worker's same answers. Results show
+what it finds, and a form opens on
+those results without searching again. If the case the worker chose is no
+longer in them, the form says so and offers **Back to results**. If a search
+that found nothing now finds cases, its **Register** form says so and offers
+the same. Where the search can't run again as it was, because a search field
+the worker answered is gone, the menu's forms no longer read the search, the
+change alters a value the search worked out on the device (a search filter's
+value, or a worker property it reads), or the changed search refuses the
+answers, the form says so and offers **Search again**.
+
 [Where workers use your app](./where-workers-use-your-app.mdx) lists what each
 platform runs.
 
@@ -813,7 +826,24 @@ the worker typed: a default value of `#search/patient_name` seeds the name from
 the name search field, and a hidden search field's value, such as a search
 time, can be saved to a case property as a record that the search happened.
 After submit, choose **Continue with the new case** to open the menu’s forms
-with that case selected, or return to Results. Web Apps shows those Results
+with that case selected, or return to Results. In Web Apps, a form opened
+after **Continue with the new case** runs the search again with each search
+field's starting value, not what the worker searched for, and opens only when
+that search finds the new case. Preview does the same and says when it
+doesn't, with one difference: where Web Apps still holds results for that
+same search, it reads them instead of searching again. That happens in a menu
+that skips to Results when the worker searched again before registering, and
+in a menu that opens on Search when the worker earlier searched with its
+starting values. Those results don't include the new case, so Web Apps shows
+"Could not select case" and opens no form, while Preview runs the search again
+and opens it. In a menu that skips to Results, that search runs as the Results
+the menu opens on do: no search field's answer is sent on its own, and a
+required field left empty doesn't stop it. A field's starting value still
+narrows the search wherever Nova matches that field itself, which is every
+field except an exact match on the property it's named after, and wherever a
+hidden field or a search filter reads it. A form there that reads a search answer, such as
+`#search/patient_name`, reads the starting value, and stops when no search
+field has a starting value. Web Apps shows those Results
 with no record and no **Register**. Search again to find the registered case.
 Both returns need the form to create the record every time. If creating the
 case is optional, choose **First menu** after submit. A menu with no forms of

@@ -210,7 +210,7 @@ let evaluationZone: string | undefined;
 /** A server rendering a worker's expression uses the worker's calendar for
  * the whole synchronous XPath calculation, including today, date arithmetic
  * and formatting. The evaluation must finish within the synchronous scope. */
-export function evaluateInDeviceZone<T extends string | boolean>(
+export function evaluateInDeviceZone<T>(
 	zone: string | undefined,
 	evaluate: () => T,
 ): T {
@@ -219,6 +219,21 @@ export function evaluateInDeviceZone<T extends string | boolean>(
 	evaluationZone = zone;
 	try {
 		return evaluate();
+	} finally {
+		evaluationZone = previous;
+	}
+}
+
+/** The single request in a dedicated worker owns its realm until it settles.
+ * Model updates and lazy node reads after await still use the device clock. */
+export async function evaluateInIsolatedDeviceZone<T>(
+	zone: string,
+	evaluate: () => Promise<T>,
+): Promise<T> {
+	const previous = evaluationZone;
+	evaluationZone = zone;
+	try {
+		return await evaluate();
 	} finally {
 		evaluationZone = previous;
 	}

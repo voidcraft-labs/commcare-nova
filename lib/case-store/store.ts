@@ -117,8 +117,13 @@ export interface SearchClaimSelection {
  */
 export type CaseRow = Omit<
 	Selectable<CasesTable>,
-	PrivateCaseColumn | "location_id"
-> & { readonly location_id?: string | null };
+	PrivateCaseColumn | "location_id" | "modified_by"
+> & {
+	readonly location_id?: string | null;
+	readonly modified_by?: string | null;
+	/** Properties holding numeric JSON that the device renders as Java decimals. */
+	readonly decimalProperties?: readonly string[];
+};
 
 /** One direct case-index edge whose source and ancestor both belong to the
  * bound app and Project. The target type is persisted on the edge because
@@ -154,7 +159,7 @@ export interface DeviceCaseDatabase {
  */
 export type CaseInsert = Omit<
 	Insertable<CasesTable>,
-	"app_id" | PrivateCaseColumn | "owner_id" | "properties"
+	"app_id" | PrivateCaseColumn | "owner_id" | "modified_by" | "properties"
 > & {
 	properties: JsonObject | string;
 };
@@ -548,8 +553,13 @@ export interface GroupedQueryResult {
  * reinterprets one pair of numbers for both meanings; Nova does not,
  * because a caller that mixed them up would silently return the wrong
  * page rather than fail.
+ *
+ * A datum's own order has no place here: it is the order an automatic
+ * selection reads a Search's results in, where no list is drawn, and a
+ * grouped list is always one a worker sees.
  */
-export interface GroupedQueryArgs extends Omit<QueryArgs, "limit" | "offset"> {
+export interface GroupedQueryArgs
+	extends Omit<QueryArgs, "limit" | "offset" | "datumOrder"> {
 	/**
 	 * The case-index identifier whose target is the group key — the
 	 * storage-side reading of the wire's `string(./index/<id>)`.
@@ -1192,7 +1202,9 @@ export interface CaseStore extends SchemaCaseStore {
 	}): Promise<DeviceCaseDatabase>;
 
 	/** A completed search's primary rows, in server order, with the direct
-	 * indices those rows held in the same authorized database snapshot. */
+	 * indices those rows held in the same authorized database snapshot.
+	 * `grouping` is refused with `args.datumOrder`, as `GroupedQueryArgs`
+	 * leaves a datum's order out. */
 	querySearchResults(
 		args: QueryArgs,
 		grouping?: Pick<GroupedQueryArgs, "indexIdentifier" | "indexGroupKey">,

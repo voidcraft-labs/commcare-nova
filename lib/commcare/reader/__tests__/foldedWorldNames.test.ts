@@ -43,8 +43,9 @@ import { term } from "@/lib/domain/expression";
 import { translationSourceFingerprintsEqual } from "@/lib/domain/localization";
 import { expandDoc } from "../../expander";
 import type { HqLocationType } from "../../hq/locations";
+import { heldAppOf } from "../held";
 import { claimsUnder, mintingResolver } from "../identity";
-import { knownCaseTypesOf, knownLanguageCodesOf, readHqApp } from "../index";
+import { readHqApp } from "../index";
 import {
 	levelsFromHq,
 	namedWorkerReadsAreProperties,
@@ -120,7 +121,7 @@ async function readSurvey(
 						`calculate="${second}"`,
 					),
 			}),
-			{ knownCaseTypes: knownCaseTypesOf(doc), ...input },
+			{ held: heldAppOf(doc), ...input },
 		),
 	);
 }
@@ -434,7 +435,7 @@ describe("Nova's own document reading a property and its slug in other letters b
 		expect(gateFindings(canonical)).toEqual([]);
 		const outcome = readHqApp(
 			await inputFor(exportedBody(doc), {
-				knownCaseTypes: knownCaseTypesOf(doc),
+				held: heldAppOf(doc),
 			}),
 		);
 		expect(outcome.defects).toEqual([]);
@@ -533,8 +534,7 @@ describe("Nova's own document reading a property and its slug in other letters b
 
 		const outcome = readHqApp(
 			await inputFor(exportedBody(doc), {
-				knownCaseTypes: knownCaseTypesOf(doc),
-				knownLanguageCodes: knownLanguageCodesOf(doc),
+				held: heldAppOf(doc),
 			}),
 		);
 		expect(outcome.defects).toEqual([]);
@@ -589,7 +589,7 @@ describe("Nova's own document reading a property and its slug in other letters b
 		expect(gateFindings(canonical)).toEqual([]);
 		const outcome = readHqApp(
 			await inputFor(exportedBody(doc), {
-				knownCaseTypes: knownCaseTypesOf(doc),
+				held: heldAppOf(doc),
 			}),
 		);
 		expect(outcome.defects).toEqual([]);

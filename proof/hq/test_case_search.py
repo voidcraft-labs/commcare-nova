@@ -399,6 +399,37 @@ def test_search_expansion_below_the_result_cap_depends_on_hqs_index(hq):
             _built_search(state, [("alias", needle), ("alias", "another")])
 
 
+def test_a_case_submission_assigns_an_unassigned_dependency_to_its_worker(hq):
+    from casexml.apps.case.mock import CaseBlock
+    from corehq.apps.hqcase.utils import submit_case_blocks
+    from corehq.form_processor.models import CommCareCase
+    from proof.hq import redis as hq_redis
+
+    with hq_check(Configuration()) as (state, _):
+        with hq_redis.shared(None), state.committing(), state.operation("unassigned dependency", b"unassigned dependency"):
+            def send(blocks):
+                submit_case_blocks([block.as_text() for block in blocks], state.domain, user_id="current-worker", device_id="proof")
+
+            send([
+                CaseBlock(case_id="parent", create=True, case_type="household", case_name="Parent", owner_id="former-worker"),
+                CaseBlock(case_id="child", create=True, case_type="patient", case_name="Child", owner_id="current-worker",
+                          index={"parent": ("household", "parent")}),
+            ])
+            parent = CommCareCase.objects.get_case("parent", state.domain)
+            parent.owner_id, parent.modified_by = "", "former-worker"
+            parent.save(update_fields=["owner_id", "modified_by"])
+            send([CaseBlock(case_id="parent", update={"notes": "Visited"}), CaseBlock(case_id="child", close=True)])
+            parent = CommCareCase.objects.get_case("parent", state.domain)
+            assert (parent.owner_id, parent.modified_by, parent.closed) == ("current-worker", "current-worker", False)
+            child = CommCareCase.objects.get_case("child", state.domain)
+            assert child.closed
+            child.owner_id, child.modified_by = "", "former-worker"
+            child.save(update_fields=["owner_id", "modified_by"])
+            send([CaseBlock(case_id="child", close=True)])
+            closed = CommCareCase.objects.get_case("child", state.domain)
+            assert (closed.closed, closed.owner_id, closed.modified_by) == (True, "current-worker", "current-worker")
+
+
 def test_native_filters_distinguish_missing_cleared_and_current_values(hq):
     """An update clears a previously indexed parent on the real case receiver.
     The blank reverse-index criterion and the blank ordinary property in a

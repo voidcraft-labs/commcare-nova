@@ -38,14 +38,20 @@ import {
 	CaseTypeNotInBlueprintError,
 	SchemaNotSyncedError,
 	SubmissionRejectedError,
+	ViewerTimeZoneUnreadableError,
 } from "@/lib/case-store/errors";
 // Leaf module for the same client-bundle reason as `errors` above: the
 // canonical scalar-name map is pure data, while the case-store barrel would
 // pull connection code into this client boundary.
+import {
+	restoredCasePropertyText,
+	restoredCaseValue,
+} from "@/lib/case-store/restoredCaseValue";
 import { RESERVED_SCALAR_COLUMN_BY_PROPERTY } from "@/lib/case-store/sql/dataTypeTokens";
 import type { BlueprintDoc } from "@/lib/domain";
 import { pickByKeys } from "@/lib/domain";
 import { blueprintDocSchema } from "@/lib/domain/blueprint";
+import { unreadableViewerTimeZoneMessage } from "@/lib/domain/deviceTimeZone";
 import { canonicalJsonText } from "@/lib/utils/canonicalJsonText";
 import type {
 	CaseRow,
@@ -146,25 +152,22 @@ export async function blueprintRevisionDigest(
  */
 export function caseRowToFormPreload(row: CaseRow): Map<string, string> {
 	const preload = new Map<string, string>();
-	for (const [key, value] of Object.entries(row.properties)) {
-		// Arrays are multi_select values, and the FORM value convention is
-		// space-separated tokens (`SelectMultiField` splits on " ";
-		// `coerceValueForProperty` splits on /\s+/ at submit) — a
-		// JSON.stringify'd array would match no option and round-trip back
-		// into the JSONB document as one garbage token. Non-array values
-		// keep the display coercion.
-		preload.set(
-			key,
-			Array.isArray(value)
-				? value.map(jsonValueToString).join(" ")
-				: jsonValueToString(value),
-		);
+	for (const key of new Set([...Object.keys(row.properties), "userid"])) {
+		const value = restoredCaseValue(row, key, row.properties[key]);
+		if (value !== undefined && !(value instanceof Date)) {
+			preload.set(
+				key,
+				Array.isArray(value)
+					? value.map(jsonValueToString).join(" ")
+					: jsonValueToString(value),
+			);
+		}
 	}
 	// Written LAST so the scalar columns shadow impossible same-named JSONB
 	// keys. CommCare-private output spellings never enter Preview's accepted
 	// or evaluated vocabulary.
 	for (const property of RESERVED_SCALAR_COLUMN_BY_PROPERTY.keys()) {
-		preload.set(property, caseRowDisplayValue(row, property));
+		preload.set(property, caseRowDisplayValue(row, property, "casedb"));
 	}
 	return preload;
 }
@@ -289,6 +292,21 @@ function timestampDisplayValue(value: Date | string | null): string {
 export function caseRowDisplaySourceValue(
 	row: CaseRow,
 	field: string,
+	reading?: "casedb" | "results",
+): JsonValue | Date | string | null | undefined {
+	const raw = rawCaseRowValue(row, field);
+	if (reading === "casedb") return restoredCaseValue(row, field, raw);
+	if (reading === "results") {
+		if (field === "owner_id") return row.owner_id || row.modified_by || "";
+		if (typeof raw === "number" && row.decimalProperties?.includes(field))
+			return restoredCasePropertyText(raw, "decimal");
+	}
+	return raw;
+}
+
+function rawCaseRowValue(
+	row: CaseRow,
+	field: string,
 ): JsonValue | Date | string | null | undefined {
 	switch (field) {
 		case "case_name":
@@ -314,8 +332,12 @@ export function caseRowDisplaySourceValue(
 	}
 }
 
-export function caseRowDisplayValue(row: CaseRow, field: string): string {
-	const value = caseRowDisplaySourceValue(row, field);
+export function caseRowDisplayValue(
+	row: CaseRow,
+	field: string,
+	reading?: "results" | "casedb",
+): string {
+	const value = caseRowDisplaySourceValue(row, field, reading);
 	if (value instanceof Date) return timestampDisplayValue(value);
 	if (value === undefined) return "";
 	return jsonValueToString(value);
@@ -378,6 +400,12 @@ export function mapFilterPreviewError(err: unknown): LoadFilterPreviewResult {
 	if (err instanceof SchemaNotSyncedError) {
 		return { kind: "schema-not-synced", caseType: err.caseType };
 	}
+	if (err instanceof ViewerTimeZoneUnreadableError) {
+		return {
+			kind: "error",
+			message: unreadableViewerTimeZoneMessage(err.reported),
+		};
+	}
 	return {
 		kind: "error",
 		message: "We couldn't load the preview. Try again.",
@@ -416,6 +444,9 @@ export function mapSubmitFormError(err: unknown): SubmissionResult {
 	if (err instanceof SchemaNotSyncedError) {
 		return { kind: "schema-not-synced", caseType: err.caseType };
 	}
+	if (err instanceof ViewerTimeZoneUnreadableError) {
+		return { kind: "error", message: err.message };
+	}
 	return {
 		kind: "error",
 		message: "We couldn't submit this form. Try again.",
@@ -426,7 +457,9 @@ export function mapSubmitFormError(err: unknown): SubmissionResult {
  * The browser's IANA timezone, sent with case-data reads so calculated
  * columns' `format-date` renders wall time the way the device would —
  * in Preview the author's browser stands in for the device. The server
- * validates the name and falls back to UTC.
+ * reads it as Preview does (`lib/domain/deviceTimeZone.ts`), and refuses a
+ * read whose dates depend on an id it cannot read
+ * (`ViewerTimeZoneUnreadableError`).
  */
 export function viewerTimeZone(): string {
 	return Intl.DateTimeFormat().resolvedOptions().timeZone;

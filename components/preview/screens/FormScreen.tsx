@@ -97,8 +97,6 @@ import {
 import {
 	caseListActionCreatedDatum,
 	caseListActionReturn,
-	caseListRegistrationAdmission,
-	caseListRegistrationRefusalCopy,
 	formOpensSearchScreen,
 	readFormSearchAnswers,
 	registeredCaseOnDevice,
@@ -170,6 +168,7 @@ import {
 	useDeviceCaseDatabaseLoad,
 	useNavigationDeviceCases,
 } from "@/lib/preview/engine/useNavigationDeviceCases";
+import { packSubmissionWorkerHistory } from "@/lib/preview/engine/workerHistoryTransport";
 import {
 	type CaseDatabaseSnapshot,
 	type CompletedFormSearch,
@@ -181,6 +180,7 @@ import {
 } from "@/lib/preview/hooks/caseDataInvalidation";
 import { showFrameFirstMenu } from "@/lib/preview/hooks/showFrameFirstMenu";
 import { useCaseData, useCases } from "@/lib/preview/hooks/useCaseDataBinding";
+import { useCaseListRegistrationAdmission } from "@/lib/preview/hooks/useCaseListRegistrationAdmission";
 import { useEngineEntry } from "@/lib/preview/hooks/useEngineEntry";
 import { useFormEngine } from "@/lib/preview/hooks/useFormEngine";
 import {
@@ -268,6 +268,7 @@ import { SectionPage } from "../form/sections/SectionPage";
 import { SectionStepper } from "../form/sections/SectionPagerControls";
 import { useFormPaging } from "../form/sections/useFormPaging";
 import { useScrolledSection } from "../form/sections/useScrolledSection";
+import { CaseListRegistrationRefusal } from "./CaseListRegistrationRefusal";
 import {
 	FORM_PRIMARY_ACTION_CLS,
 	FORM_QUIET_ACTION_CLS,
@@ -601,12 +602,17 @@ function SearchBeforeForm({
 		menu,
 		previewMenuCaseContext(source, menu, selections).parentCase,
 	);
+	const heldAnswers = props.projection?.completedSearchAnswers?.[menu];
+	const keptFrame = props.projection?.calculationSearches?.find(
+		(frame) => frame.menu === menu,
+	);
 	const result = useSearchResultsSnapshot({
 		enabled: read.readsResults,
 		appId,
 		doc: source.doc,
 		moduleUuid: menu,
 		searchState: search,
+		keptFrame,
 		parentCase,
 		caseTypes,
 		language,
@@ -620,17 +626,31 @@ function SearchBeforeForm({
 						...completed,
 						{
 							menu,
-							submission: search.submission,
-							answers: [
-								...searchInputInstanceValues(
-									source.doc.modules[menu]?.caseListConfig?.searchInputs ?? [],
-									new Map(Object.entries(search.answers)),
-								),
-							],
+							submission: keptFrame?.submission ?? search.submission,
+							resultReceipt: keptFrame?.resultReceipt ?? search.resultReceipt,
+							answers: Array.from(
+								heldAnswers ??
+									rows?.formSearchAnswers ??
+									searchInputInstanceValues(
+										source.doc.modules[menu]?.caseListConfig?.searchInputs ??
+											[],
+										new Map(Object.entries(search.answers)),
+									),
+								([name, answer]): [string, string] => [name, answer],
+							),
 							...(rows && { results: rows }),
 						},
 					],
-		[completed, menu, read.readsResults, rows, search, source.doc],
+		[
+			completed,
+			heldAnswers,
+			keptFrame,
+			menu,
+			read.readsResults,
+			rows,
+			search,
+			source.doc,
+		],
 	);
 	if (!frames) {
 		const waiting =
@@ -648,22 +668,27 @@ function SearchBeforeForm({
 						? runtimeMessage(language, "searchResultsLoading")
 						: (error ?? runtimeMessage(language, "searchResultsRefusalBody"))}
 				</p>
-				{!waiting && (
-					<button
-						type="button"
-						className={FORM_PRIMARY_ACTION_CLS}
-						onClick={
-							result.state.kind === "error"
-								? result.retry
-								: () => navigate.openCaseList(menu)
-						}
-					>
-						{runtimeMessage(
-							language,
-							result.state.kind === "error" ? "tryAgain" : "goToSearch",
-						)}
-					</button>
-				)}
+				{/* A time zone the server cannot read: the message says what to
+				 * change, and trying again finds the same. */}
+				{!waiting &&
+					!(
+						result.state.kind === "error" && result.state.reason === "time-zone"
+					) && (
+						<button
+							type="button"
+							className={FORM_PRIMARY_ACTION_CLS}
+							onClick={
+								result.state.kind === "error"
+									? result.retry
+									: () => navigate.openCaseList(menu)
+							}
+						>
+							{runtimeMessage(
+								language,
+								result.state.kind === "error" ? "tryAgain" : "goToSearch",
+							)}
+						</button>
+					)}
 			</section>
 		);
 	}
@@ -839,32 +864,13 @@ function ReadyFormScreen({
 	 * keyed to a case writes that search afresh, and carries it on
 	 * (`lib/routing/previewSearchHistory.ts`). */
 	const letSubmittedSearchesGo = endPreviewStandingSearches;
-	const searchLaunch =
-		previewCaseTarget?.formUuid === formUuid
-			? previewCaseTarget.searchLaunch
-			: undefined;
-	/* The case list whose Register action opened this entry of this form,
-	 * which decides where it returns (`caseListActionReturn`). The
-	 * launch names the form it opened and ends at any location off its path,
-	 * so this form reached any other way reads none. */
-	const noMatchesAdmission = useMemo(
-		() =>
-			caseListRegistrationAdmission({
-				doc: menuSource.doc,
-				formUuid,
-				moduleUuid,
-				launch: searchLaunch,
-				actionHost: caseListRegistrationLaunch?.hostModuleUuid,
-				searchState,
-			}),
-		[
-			menuSource.doc,
-			formUuid,
-			moduleUuid,
-			searchLaunch,
-			caseListRegistrationLaunch?.hostModuleUuid,
-			searchState,
-		],
+	/* Whether the Register action on an empty search opened this entry
+	 * (`useCaseListRegistrationAdmission`). The launch names the form it
+	 * opened and ends at any location off its path, so this form reached any
+	 * other way is refused. */
+	const noMatchesAdmission = useCaseListRegistrationAdmission(
+		moduleUuid,
+		formUuid,
 	);
 	/* The search context keeps the screen's answers (a date range as its
 	 * two bounds); the engine's search-input instance holds one field per
@@ -922,6 +928,22 @@ function ReadyFormScreen({
 	 * leaving the render. */
 	const searchAnswersRead = useMemo(() => {
 		if (mode !== "preview") return undefined;
+		const heldAnswers =
+			moduleUuid && projection?.completedSearchAnswers?.[moduleUuid];
+		if (
+			heldAnswers &&
+			noMatchesAdmission.kind !== "other-list" &&
+			noMatchesAdmission.kind !== "refused"
+		)
+			return { kind: "read" as const, value: new Map(heldAnswers) };
+		if (
+			opening?.projection.startingSearchAnswers &&
+			noMatchesAdmission.kind === "not-applicable"
+		)
+			return {
+				kind: "read" as const,
+				value: new Map(opening.projection.startingSearchAnswers),
+			};
 		return readFormSearchAnswers({
 			searchInputs: hostSearchInputs ?? [],
 			admission: noMatchesAdmission,
@@ -946,6 +968,7 @@ function ReadyFormScreen({
 		});
 	}, [
 		mode,
+		opening?.projection.startingSearchAnswers,
 		noMatchesAdmission,
 		hostSearchInputs,
 		formsReadSearch,
@@ -958,6 +981,7 @@ function ReadyFormScreen({
 		searchDefaultsLookup,
 		searchDefaultsStep.data,
 		searchDefaultsCases.snapshot,
+		projection?.completedSearchAnswers,
 	]);
 	const searchAnswers =
 		searchAnswersRead?.kind === "read" ? searchAnswersRead.value : undefined;
@@ -1001,6 +1025,9 @@ function ReadyFormScreen({
 		...(searchParentCase === undefined ? {} : { parentCase: searchParentCase }),
 		caseTypes,
 		language: language.language,
+		keptFrame: projection?.calculationSearches?.find(
+			(frame) => frame.menu === moduleUuid,
+		),
 	});
 	const searchResultsSnapshot =
 		searchResults.state.kind === "data"
@@ -1269,16 +1296,18 @@ function ReadyFormScreen({
 	/* What the worker typed into the case list's filter before choosing the
 	 * case, which the entry's session holds as `stringquery`. */
 	const caseListSearchText =
-		previewCaseTarget?.formUuid === formUuid
+		opening?.projection.caseListSearchText ??
+		(previewCaseTarget?.formUuid === formUuid
 			? previewCaseTarget.caseListSearchText
-			: undefined;
+			: undefined);
 	/* The running session the entry starts from: its bound cases and the
 	 * menu's choices. The controller builds the entry's session map, which
 	 * the form reads as `session/data` and its links read after submit. */
 	const entrySupplies =
-		previewCaseTarget?.formUuid === formUuid
+		opening?.projection.entrySupplies ??
+		(previewCaseTarget?.formUuid === formUuid
 			? previewCaseTarget.entrySupplies
-			: undefined;
+			: undefined);
 	const entryChoices =
 		previewCaseTarget?.formUuid === formUuid
 			? previewCaseTarget.entryChoices
@@ -1301,6 +1330,7 @@ function ReadyFormScreen({
 							boundCases: effectiveCases ?? [],
 							heldEntryValues,
 							openedEntryKey: opening?.entry,
+							openingIdentity: opening?.projection.workerIdentity,
 							openingLookup: openedLookup,
 							searches,
 							entryChoices,
@@ -1319,6 +1349,7 @@ function ReadyFormScreen({
 			effectiveCases,
 			heldEntryValues,
 			opening?.entry,
+			opening?.projection.workerIdentity,
 			draft,
 			resumedOpening,
 			openedLookup,
@@ -1994,6 +2025,7 @@ function ReadyFormScreen({
 		/* The searches as the submission found them, which a landing that
 		 * keys a menu's search to the registered case carries on. */
 		const searchesAtSubmit = session.getState().previewSearchStates;
+		const submittedPlatform = previewDevice.platform;
 		/* The write has landed, so the Register launch that opened this
 		 * entry is spent: whatever opens next, this form again included, is
 		 * no longer that launch. The submitted snapshot keeps it for the
@@ -2128,8 +2160,10 @@ function ReadyFormScreen({
 			/* Where the frame runs a menu's search again keyed to the
 			 * registered case (a host whose forms read the search), that
 			 * search now holds that case alone: its Results list it, or
-			 * nothing where the form created no case, and its forms read it
-			 * as what the search found. */
+			 * nothing where the form created no case. In Web Apps a form the
+			 * worker opens past it runs the search again from its starting
+			 * values and looks the case up in what it finds
+			 * (`searchesFromStart`). */
 			if (registeredCaseId !== undefined)
 				for (const moduleUuid of registrationLanding.newCaseSearchModuleUuids)
 					setPreviewSearchState(
@@ -2139,6 +2173,7 @@ function ReadyFormScreen({
 							registeredCaseId,
 							createdCase !== undefined,
 							registrationLanding.endsOnSearchOf !== moduleUuid,
+							submittedPlatform,
 						),
 					);
 			setPreviewSelectedCase(undefined);
@@ -3227,6 +3262,7 @@ function ReadyFormScreen({
 					const saved = await controller.snapshotAndroidSave(
 						submittedEntryKey,
 						"completed",
+						validation,
 					);
 					if (!saved || !isCurrent()) return "stale";
 					savedDescriptor = saved.descriptor;
@@ -3257,9 +3293,12 @@ function ReadyFormScreen({
 						} as const;
 					receiptTransition = resumed;
 				}
+				const packed = await packSubmissionWorkerHistory(mutation);
+				if (!isCurrent() || !controller.isValidationCurrent(validation))
+					return "stale";
 				return await submitFormAction(
 					{
-						...mutation,
+						...packed.mutation,
 						...(entrySupplies && { entrySupplies }),
 						...(opening && { formOpening: opening.binding }),
 						...(recordFix && { locationFix: sensor.fix }),
@@ -3277,6 +3316,7 @@ function ReadyFormScreen({
 						: undefined,
 					submitted.run,
 					receiptTransition,
+					packed.historyData,
 				);
 			};
 			const result = await runFormAttachmentBarrier(
@@ -3719,36 +3759,13 @@ function ReadyFormScreen({
 	 * arrive through the Register action on an empty search: the device has
 	 * no other door to it (`<menu relevant="false()">`), so neither does
 	 * Preview. Edit mode keeps the authoring surface. */
-	if (mode === "preview" && noMatchesAdmission.kind === "refused") {
-		const copy = caseListRegistrationRefusalCopy(noMatchesAdmission.reason);
+	if (mode === "preview" && noMatchesAdmission.kind === "refused")
 		return (
-			<div className="flex h-full items-center justify-center px-6 py-10">
-				<div
-					role="status"
-					data-no-matches-refusal={noMatchesAdmission.reason}
-					className="flex max-w-md flex-col items-start gap-4 rounded-2xl border border-pv-input-border bg-pv-surface p-6 shadow-sm"
-				>
-					<div className="space-y-2">
-						<h2 className="text-lg font-semibold text-nova-text">
-							{copy.title}
-						</h2>
-						<p className="text-sm leading-relaxed text-nova-text-secondary">
-							{copy.description}
-						</p>
-					</div>
-					<button
-						type="button"
-						onClick={() => {
-							if (moduleUuid !== undefined) navigate.openCaseList(moduleUuid);
-						}}
-						className={FORM_PRIMARY_ACTION_CLS}
-					>
-						Go to Search
-					</button>
-				</div>
-			</div>
+			<CaseListRegistrationRefusal
+				reason={noMatchesAdmission.reason}
+				moduleUuid={moduleUuid}
+			/>
 		);
-	}
 
 	/* A device reaches this form only through its search, so with no
 	 * completed search the engine does not activate and the form offers the
@@ -4138,7 +4155,17 @@ function ReadyFormScreen({
 					{runtimeMessage(language.language, "searchResultsLoading")}
 				</div>
 			) : null}
-			{readsSearchResults && searchResults.state.kind === "error" ? (
+			{readsSearchResults &&
+			searchResults.state.kind === "error" &&
+			searchResults.state.reason === "time-zone" ? (
+				<div
+					role="alert"
+					data-time-zone-unreadable
+					className="mx-6 mt-4 rounded-lg border border-nova-amber/30 bg-nova-amber/[0.06] px-3 py-2 text-sm leading-relaxed text-nova-text-secondary"
+				>
+					{searchResults.state.message}
+				</div>
+			) : readsSearchResults && searchResults.state.kind === "error" ? (
 				<div
 					role="alert"
 					className="mx-6 mt-4 flex items-center justify-between gap-3 rounded-lg border border-nova-amber/30 bg-nova-amber/[0.06] px-3 py-2 text-sm leading-relaxed text-nova-text-secondary"

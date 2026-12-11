@@ -14,6 +14,7 @@ import {
 	type CaseStore,
 	type JsonObject,
 	SchemaNotSyncedError,
+	ViewerTimeZoneUnreadableError,
 } from "@/lib/case-store";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import {
@@ -31,6 +32,7 @@ import {
 	USERCASE_CASE_TYPE,
 	type Uuid,
 } from "@/lib/domain";
+import { unreadableViewerTimeZoneMessage } from "@/lib/domain/deviceTimeZone";
 import type { Expression } from "@/lib/domain/expression";
 import {
 	dateAdd,
@@ -2410,6 +2412,71 @@ describe("loadCasesAction", () => {
 		},
 	);
 
+	/* A search's response can be kept under its document's digest as what
+	 * that menu's settings find, so a search runs on all of them: one left
+	 * out (the shared owner exclusion, or the list's settings) is refused,
+	 * not read as absent, by the list read and by a form's rerun alike. */
+	it.each([
+		["the owner exclusion", "list"],
+		["the list settings", "list"],
+		["the owner exclusion", "rerun"],
+		["the list settings", "rerun"],
+	] as const)(
+		"refuses a search that leaves out %s of its menu (%s)",
+		async (omitted, read) => {
+			const { getSession } = await import("@/lib/auth-utils");
+			const { withProjectContext } = await import("@/lib/case-store");
+			vi.mocked(getSession).mockResolvedValueOnce({
+				user: { id: OWNER_A },
+				session: { id: "preview-session" },
+			} as unknown as Awaited<ReturnType<typeof getSession>>);
+			const store = actionStore({ query: appCaseQuery() });
+			vi.mocked(withProjectContext).mockResolvedValueOnce(store);
+			const candidate = caseListCandidate(
+				makeCaseListConfig({
+					columns: [plainColumn(NAME_COLUMN_UUID, "case_name", "Name")],
+				}),
+				undefined,
+				term(literal("excluded-owner")),
+			);
+			const sent = {
+				appId: APP_ID,
+				caseType: "patient",
+				blueprint: candidate.blueprint,
+				moduleUuid: candidate.moduleUuid,
+				...(omitted === "the owner exclusion"
+					? { caseListConfig: candidate.caseListConfig }
+					: {
+							excludedOwnerIdsExpression: candidate.excludedOwnerIdsExpression,
+						}),
+			};
+
+			const { loadCasesAction, loadSearchResultsSnapshotAction } = await import(
+				"../caseDataBinding"
+			);
+			const result =
+				read === "list"
+					? await loadCasesAction({
+							...sent,
+							search: true,
+							searchSubmission: testUuid("omitted-setting-search"),
+						})
+					: await loadSearchResultsSnapshotAction({
+							...sent,
+							startingSearch: { menu: candidate.moduleUuid },
+						});
+
+			expect(result).toMatchObject({
+				kind: "invalid-search",
+				...(read === "list" && { repair: "settings" }),
+			});
+			expect(result).not.toHaveProperty("resultReceipt");
+			expect(appCaseQueryArg(vi.mocked(store.query))).toBeUndefined();
+			expect(store.querySearchResults).not.toHaveBeenCalled();
+			expect(store.readSearchResultInstance).not.toHaveBeenCalled();
+		},
+	);
+
 	it("shows the message of an obligation the browser found broken, before querying", async () => {
 		const { getSession } = await import("@/lib/auth-utils");
 		const { withProjectContext } = await import("@/lib/case-store");
@@ -2684,6 +2751,48 @@ describe("loadCasesAction", () => {
 		expect(appCaseQueryArg(stubStore.query)?.bindings).toBe(
 			stubStore.count.mock.calls[0]?.[0].bindings,
 		);
+	});
+
+	/* The action's answer only: the screens render it through
+	 * `searchResultsLoadState` and `CaseListScreen`, which Playwright holds. */
+	it("answers a list read in a time zone the server cannot read with that zone, unreported", async () => {
+		const { getSession } = await import("@/lib/auth-utils");
+		const { withProjectContext } = await import("@/lib/case-store");
+		const { log } = await import("@/lib/logger");
+		vi.mocked(getSession).mockResolvedValueOnce({
+			user: { id: OWNER_A },
+			session: { id: "preview-session" },
+		} as unknown as Awaited<ReturnType<typeof getSession>>);
+		const query = vi.fn<CaseQuery>(async (args) => {
+			if (args.caseType === USERCASE_CASE_TYPE) return [];
+			// The store compiles the read in the worker's zone and refuses one
+			// it cannot read (`viewerTimeZone.ts::resolveViewerTimeZone`).
+			throw new ViewerTimeZoneUnreadableError("Nowhere/Land");
+		});
+		vi.mocked(withProjectContext).mockResolvedValueOnce({
+			...actionStore(),
+			query,
+			count: vi.fn().mockResolvedValue(1),
+			applySubmission: vi.fn(),
+		} satisfies CaseStore);
+		const reported = vi.spyOn(log, "error");
+		try {
+			const { loadCasesAction } = await import("../caseDataBinding");
+			expect(
+				await loadCasesAction({
+					appId: APP_ID,
+					caseType: "patient",
+					viewerTimeZone: "Nowhere/Land",
+				}),
+			).toEqual({
+				kind: "error",
+				message: unreadableViewerTimeZoneMessage("Nowhere/Land"),
+				timeZone: "Nowhere/Land",
+			});
+			expect(reported).not.toHaveBeenCalled();
+		} finally {
+			reported.mockRestore();
+		}
 	});
 
 	it("rejects an invalid calendar quantity before querying cases", async () => {

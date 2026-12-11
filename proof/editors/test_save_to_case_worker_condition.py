@@ -7,7 +7,7 @@ from proof.core.artifacts import TEMPLATE_RESTORE, XFORMS
 from proof.core.client import load_answer_table
 from proof.core.test_session import form_step
 from proof.editors import compare, vellum
-from proof.editors.conftest import TWO_LANGUAGE_APP, publish_hq_app
+from proof.editors.conftest import TWO_LANGUAGE_APP, corpus_document, publish_hq_app, write_evidence
 from proof.hq import operations
 from proof.hq.check import hq_check
 from proof.hq.configuration import Configuration
@@ -132,8 +132,11 @@ def _repeated_worker_form_source(xmlns, counted, last_answer, guarded):
     count_bind = '<bind nodeset="/data/count" type="xsd:int"/>' if counted else ""
     count_input = '''<input ref="/data/count"><label ref="jr:itext('count-label')"/></input>''' if counted else ""
     count_attributes = ' jr:count="/data/count" jr:noAddRemove="true()"' if counted else ""
+    total_node = "<total/>" if last_answer == "created-total" else ""
+    total_bind = '<bind nodeset="/data/total" calculate="count(/data/members)"/>' if total_node else ""
     member_calculate = (
-        "if(position(..) = 0, 'member-0', '')" if last_answer == "empty"
+        "/data/total" if total_node
+        else "if(position(..) = 0, 'member-0', '')" if last_answer == "empty"
         else "concat('member-', position(..))"
     )
     member_relevance = ' relevant="position(..) = 0"' if last_answer == "irrelevant" else ""
@@ -142,7 +145,7 @@ def _repeated_worker_form_source(xmlns, counted, last_answer, guarded):
       xmlns:xsd="http://www.w3.org/2001/XMLSchema">
       <h:head><h:title>Members</h:title><model>
         <instance><data xmlns="{xmlns}" name="Members" version="1" uiVersion="1">
-          {gate_node}{count_node}<members jr:template=""><note/><member_name/>
+          {gate_node}{count_node}{total_node}<members jr:template=""><note/><member_name/>
             <nova_operations>{start}<worker vellum:role="SaveToCase" vellum:case_type="commcare-user">
               <case xmlns="{CASE}" case_id="" date_modified="" user_id=""><update><visits/></update></case>
             </worker>{end}</nova_operations>
@@ -150,7 +153,7 @@ def _repeated_worker_form_source(xmlns, counted, last_answer, guarded):
         </data></instance>
         <instance src="jr://instance/casedb" id="casedb"/>
         <instance src="jr://instance/session" id="commcaresession"/>
-        {gate_bind}{count_bind}<bind nodeset="/data/members/note" type="xsd:string"/>
+        {gate_bind}{count_bind}{total_bind}<bind nodeset="/data/members/note" type="xsd:string"/>
         <bind nodeset="/data/members/member_name" calculate="{member_calculate}"{member_relevance}/>
         <bind nodeset="{worker}/@date_modified" type="xsd:dateTime" calculate="/data/meta/timeEnd"/>
         <bind nodeset="{worker}/@user_id" calculate="/data/meta/userID"/>
@@ -259,6 +262,73 @@ def test_vellum_and_native_workers_apply_one_worker_update_per_repeat_row(
                     assert applied.touched[WORKER_CASE].case.case_json["visits"] == final[0]
                 else:
                     assert not applied.touched
+
+
+
+@pytest.mark.reader("android")
+@pytest.mark.parametrize("counted", [False, True], ids=["user-controlled", "count-bound"])
+def test_android_sends_the_total_each_repeat_row_saw_when_created(hq, editor_driver, monkeypatch, counted):
+    from corehq.form_processor.models import CommCareCase
+
+    from proof.android import observe
+    from proof.android.hq import DevicePeer
+    from proof.formplayer import hq as formplayer
+    from proof.observe.record import Blobs
+
+    document = corpus_document("hq-questions")
+    with hq_check(Configuration(privileges={"VELLUM_SAVE_TO_CASE", "USERCASE"})) as (state, _):
+        app_id = publish_hq_app(state, TWO_LANGUAGE_APP)
+        with state.committing():
+            app = operations.held_app(state, app_id)
+            app.build_spec.version = "2.57.0"
+            # The legacy HQ fixture references an image in another app's form.
+            # This synthetic release exercises only the authored repeat form.
+            app.get_module(0).forms = app.get_module(0).forms[:1]
+            app.multimedia_map = {}
+            app.save()
+        form = operations.held_app(state, app_id).modules[0].forms[0]
+        source = _repeated_worker_form_source(form.xmlns, counted, "created-total", False)
+        _patched(state, app_id, form.unique_id, source, "repeat values retained when added")
+        saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+        assert saved.loaded and saved.saved, (saved.load_error, saved.save_refusal, saved.form_errors)
+        with formplayer.serve(state, document, app_id, platforms={"android"}) as served:
+            case_id = served.usercase_id
+            read_receipts = DevicePeer._stored
+
+            def capture_worker_case(peer, submissions):
+                receipts = read_receipts(peer, submissions)
+                for receipt in receipts:
+                    receipt["workerProperties"] = dict(CommCareCase.objects.get_case(case_id, state.domain).case_json)
+                return receipts
+
+            monkeypatch.setattr(DevicePeer, "_stored", capture_worker_case)
+            blobs, sent, stored = Blobs(), [], []
+            answer = observe.app(
+                served, blobs, label="repeat-retained-totals",
+                archive=observe.release_archive(served), delivered=True,
+                commands=["m0-f0"], installation_languages=("en",),
+                questions={"/data/count": ["3"]} if counted else {},
+                repeat_additions=0 if counted else 3, sent=sent, stored=stored, controls=True,
+            )
+            proof_name = f"android-repeat-retained-totals-{'count' if counted else 'manual'}"
+            evidence = {"counted": counted, "caseId": served.usercase_id, "walk": blobs.get_json(answer["answer"]),
+                        "requests": blobs.get_json(answer["hq"]), "sent": len(sent), "stored": len(stored)}
+            write_evidence(proof_name, evidence)
+            assert len(sent) == len(stored) == 1, evidence
+            (xml,), (kept,) = sent, stored
+            instance = etree.fromstring(xml)
+            values = instance.xpath("./*[local-name()='members']/*[local-name()='member_name']/text()")
+            writes = [
+                (block.get("case_id"), block.findtext(f"{{{CASE}}}update/{{{CASE}}}visits"))
+                for block in instance.iter(f"{{{CASE}}}case")
+            ]
+            final = kept["workerProperties"]
+            evidence.update(values=values, writes=writes, caseAfter=final, normal=kept["form"]["normal"])
+            write_evidence(proof_name, evidence)
+            assert case_id and kept["form"]["normal"], evidence
+            assert values == ["1", "2", "3"], evidence
+            assert writes == [(case_id, value) for value in values], evidence
+            assert final["visits"] == "3", evidence
 
 
 def test_basic_worker_record_update_follows_the_saved_fixed_text_update(hq, core_runner, editor_driver, tmp_path):

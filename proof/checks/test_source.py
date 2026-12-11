@@ -400,6 +400,58 @@ def test_a_row_filter_reading_current_is_no_respelling_of_one_reading_every_entr
     assert _parts(a, b) == [("changed", "/data/*/:bind/@calculate", "/data/visits/total/:bind/@calculate")]
 
 
+def test_only_case_choice_projections_share_self_steps_and_external_id_spelling():
+    def form(ref, *, carrier="sort", instance="jr://instance/casedb"):
+        return _form(
+            model=f'<instance id="rows" src="{instance}"/>',
+            body=f"""<select1 ref="/data/q">
+                <itemset nodeset="instance('rows')/casedb/case">
+                    <{carrier} ref="{ref}"/>
+                </itemset>
+            </select1>""",
+        )
+
+    for carrier in ("label", "sort", "value"):
+        pattern = f"/data/*/:control/itemset/{carrier}/@ref"
+        address = f"/data/q/:control/itemset/{carrier}/@ref"
+        assert _parts(form("current()/survey_phase", carrier=carrier),
+                      form("/data/q/survey_phase", carrier=carrier)) == [("changed", pattern, address)]
+
+    for carrier in ("label", "sort"):
+        pattern = f"/data/*/:control/itemset/{carrier}/@ref"
+        address = f"/data/q/:control/itemset/{carrier}/@ref"
+        assert _parts(form("@external_id", carrier=carrier), form("external_id", carrier=carrier)) == [
+            ("changed", pattern + "/:respelled", address + "/:respelled"),
+        ]
+        table = "jr://fixture/item-list:records"
+        assert _parts(form("@external_id", carrier=carrier, instance=table),
+                      form("external_id", carrier=carrier, instance=table)) == [("changed", pattern, address)]
+        assert _parts(form("@state", carrier=carrier), form("state", carrier=carrier)) == [
+            ("changed", pattern, address),
+        ]
+        assert _parts(form("./child::survey_phase", carrier=carrier), form("survey_phase", carrier=carrier)) == [
+            ("changed", pattern + "/:respelled", address + "/:respelled"),
+        ]
+        assert _parts(form("current()/child::survey_phase", carrier=carrier), form("survey_phase", carrier=carrier)) == [
+            ("changed", pattern + "/:respelled", address + "/:respelled"),
+        ]
+        assert _parts(form("./survey_phase", carrier=carrier, instance=table),
+                      form("survey_phase", carrier=carrier, instance=table)) == [("changed", pattern, address)]
+    pattern, address = "/data/*/:control/itemset/value/@ref", "/data/q/:control/itemset/value/@ref"
+    assert _parts(form("././attribute::case_id", carrier="value"), form("@case_id", carrier="value")) == [
+        ("changed", pattern + "/:respelled", address + "/:respelled"),
+    ]
+    assert _parts(form("current()/@case_id", carrier="value"), form("@case_id", carrier="value")) == [
+        ("changed", pattern + "/:respelled", address + "/:respelled"),
+    ]
+    assert _parts(form("(current())/@case_id", carrier="value"), form("@case_id", carrier="value")) == [
+        ("changed", pattern + "/:respelled", address + "/:respelled"),
+    ]
+    assert _parts(form("./case-id", carrier="value"), form("@case_id", carrier="value")) == [
+        ("changed", pattern, address),
+    ]
+
+
 def test_only_a_single_declared_fixture_ordinal_is_its_explicit_position_spelling():
     itemset = '<select1 ref="/data/q"><itemset nodeset="{}"><label ref="name"/><value ref="id"/></itemset></select1>'
 

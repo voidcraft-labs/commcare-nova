@@ -375,15 +375,16 @@ The reader is told what no export carries, in `ReaderInput`
 reading, `matchingResolver` with the identities of the document Nova holds for
 a re-read), the source project space's lookup tables, organization levels and
 media files, whether that project space applies "save only if changed", and,
-for an app Nova already holds, `knownCaseTypes`, the case type each index of a
-type reaches, consulted only where the app itself fixes none (no child link,
-no parent selection, no open action's index), and the type its catalog
-declares for each property, which no print carries and every read of the
-property lowers by. For a positioned case change, the field's name is the
-submitted wrapper. The matched operation's Nova id comes from
-`knownPositionedCaseOperationIds`. The reader also takes `knownLanguageCodes`, the
-language each wire code it stored names, which a re-read takes before
-`languageIdentityForHqCode`. The app's first language (HQ's `langs[0]`) is its default. The
+for an app Nova already holds, `held`: everything the held document says that
+no export carries, built whole by `reader/held.ts::heldAppOf` so a re-read is
+told all of it or none. It holds the case type each index of a type reaches,
+consulted only where the app itself fixes none (no child link, no parent
+selection, no open action's index), and the type its catalog declares for each
+property, which no print carries and every read of the property lowers by. For
+a positioned case change, the field's name is the submitted wrapper; the
+matched operation's Nova id comes from `held`. It also holds the language each
+wire code it stored names, which a re-read takes before
+`languageIdentityForHqCode`, and where the app runs. The app's first language (HQ's `langs[0]`) is its default. The
 reading's source language, whose text the document's own slots hold, is the
 first language, in `langs` order, that a reading with it as the source prints
 back at every place Nova's emitter writes a source text apart from a
@@ -2908,7 +2909,7 @@ reads local case storage. A single-select `available-cases` source uses the
 worker casedb with an optional `@status` predicate and an exact comparison on
 one stored property. A second comparison can offer either value or require both
 values on distinct properties of the same candidate. The itemset keeps exact
-case IDs and names. The native case-choice family checks CCZ and HQ-regenerated
+case IDs. Its label and optional sort read separate properties relative to each candidate. The native case-choice family checks CCZ and HQ-regenerated
 forms with duplicate names, changed earlier answers and final-only attendance effects.
 
 Vellum's `src/itemset.js::Itemset.itemsetData.validationFunc` requires the

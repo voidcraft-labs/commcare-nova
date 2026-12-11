@@ -64,6 +64,7 @@ import {
 	deriveAuthoredCaseId,
 	isFacetWriteThroughIndex,
 	isParentUserWritePath,
+	normalizeCaseScalarTextValue,
 	prepareCaseScalarTextValue,
 	RESERVED_CASE_OPERATION_TYPES,
 	type TargetedCaseOperation,
@@ -114,8 +115,15 @@ import {
 	FLAT_CLOSE_SELECTED_RECORDS,
 } from "../flatCloseBudget";
 import {
+	restoredCasePropertyText,
+	restoredCaseValue,
+	schemaDecimalFields,
+	withDeviceDecimals,
+} from "../restoredCaseValue";
+import {
 	compileExpression,
 	compilePredicate,
+	compileSubmittedDecimalValue,
 	compileSubmittedTextValue,
 	expressionContextFor,
 	type PredicateCompileContext,
@@ -167,6 +175,7 @@ export interface SubmissionEnvelopeHost {
 	validateProperties(
 		trx: Transaction<Database>,
 		args: { appId: string; caseType: string; properties: JsonObject },
+		copiedCaseLeaves?: ReadonlySet<string>,
 	): Promise<void>;
 	/** The schema row's declared property names — the retype shed's
 	 * source-side orphan proof. */
@@ -175,6 +184,12 @@ export interface SubmissionEnvelopeHost {
 		appId: string,
 		caseType: string,
 	): Promise<ReadonlySet<string>>;
+	/** The schema row's data type for each declared property. */
+	declaredTypes(
+		trx: Transaction<Database>,
+		appId: string,
+		caseType: string,
+	): Promise<ReadonlyMap<string, CasePropertyDataType>>;
 	/** Single-row insert core: validation, creation stamps, parent
 	 * edge — with the envelope's explicit id and owner override. */
 	insertCase(
@@ -197,6 +212,7 @@ export interface SubmissionEnvelopeHost {
 			 * itself; a taken id writes nothing and calls this, which throws. */
 			caseIdTaken?: () => never;
 		},
+		copiedCaseLeaves?: ReadonlySet<string>,
 	): Promise<string>;
 	/** The merge + orphan-shed + validate + stamp update core. */
 	updateCase(
@@ -208,6 +224,7 @@ export interface SubmissionEnvelopeHost {
 			preserveExistingProperties?: boolean;
 			allowBlankName?: true;
 		},
+		copiedCaseLeaves?: ReadonlySet<string>,
 	): Promise<void>;
 	checkFlatCloseSelection(
 		trx: Transaction<Database>,
@@ -357,6 +374,7 @@ interface PhysicalInstance {
 	readonly perSelectedCase: boolean;
 	readonly sessionCaseId: string | undefined;
 	readonly formFields: ReadonlyMap<Uuid, FormFieldBindingValue>;
+	readonly calculatedClasses?: OperationIterationBindings["calculatedClasses"];
 	readonly absentFields?: ReadonlySet<Uuid>;
 }
 
@@ -489,6 +507,7 @@ function planPhysicalInstances(
 					scopeRepeat: repeat,
 					iteration,
 					formFields: bindings.formFields,
+					calculatedClasses: bindings.calculatedClasses,
 					absentFields: bindings.absentFields,
 				};
 				for (const envelope of once)
@@ -801,6 +820,7 @@ interface EvalRequest {
 	/** A value saved to a text property, whose number reads back as a
 	 * double (`compileSubmittedTextValue`). */
 	readonly savedAsText?: true;
+	readonly savedAsDecimal?: true;
 }
 
 /** Execute the normal expression compiler against the signed entry's device rows.
@@ -819,7 +839,7 @@ async function readOpeningValues(
 		WITH cases AS (
 			SELECT opening_case.*, ${projectId}::text AS project_id
 			FROM jsonb_to_recordset(${JSON.stringify(opening.cases.rows)}::jsonb) AS opening_case(
-				case_id text, app_id text, case_type text, owner_id text, status text,
+				case_id text, app_id text, case_type text, owner_id text, modified_by text, status text,
 				opened_on timestamptz, modified_on timestamptz, closed_on timestamptz,
 				case_name text, external_id text, location_id text, parent_case_id text,
 				properties jsonb)
@@ -861,6 +881,13 @@ async function evaluateBatch(
 		const selections = subset.map((request, offset) => {
 			const alias = `e${offset}`;
 			const session = sessionFor(request.instance);
+			const bindings = bindingsFor(request.instance);
+			const formFieldHeld = bindings.calculatedFieldClasses
+				? new Map([
+						...(program.formFieldHeld ?? []),
+						...bindings.calculatedFieldClasses,
+					])
+				: program.formFieldHeld;
 			const ctx: PredicateCompileContext = {
 				// An operation's values and conditions are the form's, which a
 				// device evaluates over its casedb.
@@ -871,10 +898,11 @@ async function evaluateBatch(
 				anchorAlias: "c",
 				...(session === undefined ? {} : { currentCaseType: session.caseType }),
 				caseTypeSchemas: program.caseTypeSchemas,
+				...(program.openingReads && {
+					devicePropertyTypes: program.openingReads.cases.propertyTypes ?? {},
+				}),
 				formFieldTypes: program.formFieldTypes,
-				...(program.formFieldHeld === undefined
-					? {}
-					: { formFieldHeld: program.formFieldHeld }),
+				...(formFieldHeld === undefined ? {} : { formFieldHeld }),
 				...(program.organizationLevels === undefined
 					? {}
 					: { organizationLevels: program.organizationLevels }),
@@ -888,7 +916,7 @@ async function evaluateBatch(
 					? {}
 					: { lookupTableSchemas: program.lookupTableSchemas }),
 				...(lookup && { workerLookupRowsSource: lookup.source }),
-				bindings: bindingsFor(request.instance),
+				bindings,
 			};
 			const mixedSum =
 				request.savedAsText === true && request.expression !== undefined
@@ -933,10 +961,15 @@ async function evaluateBatch(
 										request.expression,
 										expressionContextFor(ctx),
 									)
-								: compileExpression(
-										request.expression,
-										expressionContextFor(ctx),
-									)
+								: request.savedAsDecimal
+									? compileSubmittedDecimalValue(
+											request.expression,
+											expressionContextFor(ctx),
+										)
+									: compileExpression(
+											request.expression,
+											expressionContextFor(ctx),
+										)
 							: undefined;
 			if (projection === undefined) {
 				throw new Error(
@@ -1270,6 +1303,7 @@ interface ResolvedInstance {
 	readonly writes: ReadonlyArray<{
 		property: string;
 		value: JsonValue | undefined;
+		copiedCaseLeaf?: true;
 	}>;
 	readonly links: ReadonlyArray<ResolvedLink>;
 	/** Executing writes that save through an index to a case above, each
@@ -1290,6 +1324,7 @@ interface ResolvedViaWrite {
 	readonly linkedCaseType?: string;
 	readonly property: string;
 	readonly value: JsonValue | undefined;
+	readonly copiedCaseLeaf?: true;
 }
 
 export interface ResolvedLink {
@@ -1541,6 +1576,12 @@ export function prepareSubmissionEnvelope(args: ApplySubmissionArgs) {
 	};
 }
 
+export interface DeviceOwner {
+	readonly value: string | null;
+	/** The device's custom property representation before the submission, if unchanged. */
+	readonly storedUser?: JsonValue;
+}
+
 export async function executeSubmissionEnvelope(
 	trx: Transaction<Database>,
 	host: SubmissionEnvelopeHost,
@@ -1549,10 +1590,14 @@ export async function executeSubmissionEnvelope(
 ): Promise<
 	SubmissionEnvelopeResult & {
 		readonly deviceExternalIds: DeviceExternalIds;
+		readonly deviceOwners: ReadonlyMap<string, DeviceOwner>;
+		readonly deviceCaseIdLeaves: ReadonlySet<string>;
 		readonly reachedWriteCaseIds: readonly string[];
 	}
 > {
 	const deviceExternalIds: DeviceExternalIds = new Map();
+	const deviceOwners = new Map<string, DeviceOwner>();
+	const deviceCaseIdLeaves = new Set<string>();
 	const { selectedCaseIds, operations } = prepared;
 	const opening = args.operations?.openingReads;
 	const currentAccess =
@@ -1602,6 +1647,56 @@ export async function executeSubmissionEnvelope(
 				...(entry.childlessBlock && { childlessBlock: true }),
 			});
 		}
+		const affected = new Set([
+			...reachedWriteCaseIds,
+			...program.resolved
+				.filter((entry) => entry.executed || entry.childlessBlock)
+				.map((entry) => entry.caseId),
+		]);
+		// A signed opening includes any previous unsynced owner. Legacy callers
+		// read the pre-update owner for rows where HQ and the device can diverge.
+		if (affected.size) {
+			const rows = opening
+				? opening.cases.rows
+				: await trx
+						.selectFrom("cases as c")
+						.select([
+							"c.case_id",
+							"c.case_type",
+							"c.owner_id",
+							"c.modified_by",
+							"c.properties",
+						])
+						.where("c.app_id", "=", args.appId)
+						.where("c.project_id", "=", host.projectId)
+						.where("c.case_id", "in", [...affected])
+						.where((eb) =>
+							eb.or([
+								eb("c.owner_id", "is", null),
+								eb("c.owner_id", "=", ""),
+								sql<boolean>`jsonb_exists(c.properties, 'userid')`,
+							]),
+						)
+						.execute();
+			for (const row of rows) {
+				if (!affected.has(row.case_id)) continue;
+				if (Object.hasOwn(row.properties, "case-id"))
+					deviceCaseIdLeaves.add(row.case_id);
+				const prior = restoredCaseValue(row, "owner_id", row.owner_id);
+				const userType = operations.program.caseTypeSchemas
+					.get(row.case_type)
+					?.properties?.find(
+						(property) => property.name === "userid",
+					)?.data_type;
+				deviceOwners.set(row.case_id, {
+					value:
+						prior == null ? null : restoredCasePropertyText(prior, userType),
+					...(Object.hasOwn(row.properties, "userid") && {
+						storedUser: row.properties.userid,
+					}),
+				});
+			}
+		}
 		await applyOperationEffects(
 			trx,
 			host,
@@ -1609,6 +1704,8 @@ export async function executeSubmissionEnvelope(
 			program.resolved,
 			args.ordinary,
 			deviceExternalIds,
+			deviceOwners,
+			deviceCaseIdLeaves,
 		);
 	}
 
@@ -1624,6 +1721,8 @@ export async function executeSubmissionEnvelope(
 		operations: operationRecords,
 		reachedWriteCaseIds: [...reachedWriteCaseIds],
 		deviceExternalIds,
+		deviceOwners,
+		deviceCaseIdLeaves,
 	};
 }
 
@@ -1744,6 +1843,7 @@ async function resolveOperationProgram(
 		}
 		return {
 			formFields: instance.formFields,
+			calculatedFieldClasses: instance.calculatedClasses,
 			operationIds: operationIdsFor(instances, allocations, index),
 			actingUserId: host.actingUserId,
 			...(program.entryDatums && { entryDatums: program.entryDatums }),
@@ -2098,15 +2198,18 @@ async function resolveOperationProgram(
 		}
 		for (const [writeIndex, write] of (operation.writes ?? []).entries()) {
 			if (skippedWrites.get(index)?.has(writeIndex)) continue;
+			const dataType = writeDataType(program, instance.envelope, writeIndex);
 			request(
 				index,
 				{ write: writeIndex },
 				{
 					expression: write.value,
-					...(!write.fromLinkedRecord &&
-						!isScalarColumnWrite(write.property) &&
-						writeDataType(program, instance.envelope, writeIndex) ===
-							"text" && { savedAsText: true as const }),
+					...(!isScalarColumnWrite(write.property) &&
+						(write.fromLinkedRecord || dataType === "decimal"
+							? { savedAsDecimal: true as const }
+							: dataType === "text"
+								? { savedAsText: true as const }
+								: {})),
 				},
 			);
 		}
@@ -2728,8 +2831,7 @@ async function resolveOperationProgram(
 		// `retype ?? caseType` and the wire applies the writes and the
 		// type change in one block. A write with `via` is converted against
 		// the type its chain reaches and saves to that case instead.
-		const writes: Array<{ property: string; value: JsonValue | undefined }> =
-			[];
+		const writes: Array<ResolvedInstance["writes"][number]> = [];
 		const viaWrites: ResolvedViaWrite[] = [];
 		const requiredTypes = instance.envelope.parentUserCaseTypes;
 		if (
@@ -2755,24 +2857,19 @@ async function resolveOperationProgram(
 		const storedValuesOf = async (
 			caseId: string,
 		): Promise<StoredCaseValues | undefined> => {
-			if (program.openingReads) {
-				const row = program.openingReads.cases.rows.find(
-					(row) => row.case_id === caseId,
-				);
-				return (
-					row && {
-						caseName: row.case_name,
-						externalId: row.external_id,
-						locationId: row.location_id ?? null,
-						properties: row.properties,
-					}
-				);
-			}
 			if (!snapshots.has(caseId)) {
-				snapshots.set(
-					caseId,
-					await readStoredCaseValues(trx, host, appId, caseId),
-				);
+				const captured = program.openingReads?.cases;
+				const row = captured
+					? captured.rows.find((row) => row.case_id === caseId)
+					: await readStoredCaseValues(trx, host, appId, caseId);
+				const storedTypes = row && captured?.propertyTypes?.[row.case_type];
+				const decimals = storedTypes
+					? Object.keys(storedTypes).filter(
+							(key) => storedTypes[key] === "decimal",
+						)
+					: row &&
+						schemaDecimalFields(program.caseTypeSchemas.get(row.case_type));
+				snapshots.set(caseId, row && withDeviceDecimals(row, decimals ?? []));
 			}
 			return snapshots.get(caseId);
 		};
@@ -2782,7 +2879,9 @@ async function resolveOperationProgram(
 		if (
 			operation.renameOnlyIfChanged === true &&
 			preparedRename !== undefined &&
-			(await storedValuesOf(target.caseId))?.caseName === preparedRename
+			normalizeCaseScalarTextValue(
+				(await storedValuesOf(target.caseId))?.case_name ?? "",
+			) === preparedRename
 		)
 			preparedRename = undefined;
 		const linkedTargets = new Map<
@@ -2917,11 +3016,26 @@ async function resolveOperationProgram(
 			// Bound form answers can arrive as lexical strings. Core holds a numeric
 			// question as a number before comparing it with the case's text or
 			// printing its value into the untyped update leaf.
-			const evaluated = bag?.writes.get(writeIndex);
+			const result = bag?.writes.get(writeIndex);
+			const copied =
+				result !== null && typeof result === "object" && "caseLeaf" in result;
+			const evaluated = copied ? result.caseLeaf : result;
+			const source = caseWriteValueField(write.value);
+			const sourceType =
+				source && !source.link
+					? program.formFieldTypes?.get(source.field)
+					: undefined;
+			const held =
+				source && !source.link
+					? (instance.calculatedClasses?.get(source.field) ??
+						program.formFieldHeld?.get(source.field))
+					: undefined;
+			const isNumericAnswer =
+				held === undefined
+					? sourceType === "int" || sourceType === "decimal"
+					: held === "number";
 			const numericAnswer =
-				linkedType === "text" &&
-				(linkedWrite?.answerType === "int" ||
-					linkedWrite?.answerType === "decimal") &&
+				isNumericAnswer &&
 				typeof evaluated === "string" &&
 				evaluated.trim() !== ""
 					? Number(evaluated)
@@ -2958,11 +3072,23 @@ async function resolveOperationProgram(
 			} else {
 				const dataType =
 					linkedType ?? writeDataType(program, instance.envelope, writeIndex);
-				value = storageValueFromEvaluation(
-					numericAnswer,
-					dataType,
-					program.viewerTimeZone ?? "UTC",
-				);
+				value =
+					typeof evaluated === "string" &&
+					(copied || (dataType === "text" && evaluated !== ""))
+						? evaluated
+						: storageValueFromEvaluation(
+								numericAnswer,
+								dataType,
+								program.viewerTimeZone ?? "UTC",
+							);
+				// Core writes the calculated number into an untyped case leaf.
+				// Keep the spelling it will return on the next restore.
+				if (
+					dataType === "decimal" &&
+					typeof value === "number" &&
+					Number.isFinite(value)
+				)
+					value = numericAnswerText(value);
 				if (
 					value === undefined &&
 					((dataType === "text" &&
@@ -2999,27 +3125,33 @@ async function resolveOperationProgram(
 				// empty node set unpacks to "" (`XPathNodeset.unpack`). So a case
 				// the opening never held, or a leaf it never saved, compares as
 				// "", and a non-blank answer is saved, as on a device.
-				const before =
-					write.property === "case_name"
-						? (stored?.caseName ?? "")
+				const storedValue =
+					stored &&
+					(write.property === "case_name"
+						? stored.case_name
 						: write.property === "external_id"
-							? (stored?.externalId ?? "")
+							? stored.external_id
 							: write.property === "location_id"
-								? (stored?.locationId ?? "")
-								: storedText(stored?.properties[write.property]);
-				const source = caseWriteValueField(write.value);
+								? stored.location_id
+								: stored.properties[write.property]);
+				const before = storedText(
+					// HQ compares the update element's child name, including
+					// owner_id. Only @owner_id reads the restored case owner.
+					stored &&
+						(write.property === "owner_id"
+							? storedValue
+							: restoredCaseValue(stored, write.property, storedValue)),
+				);
 
-				// HQ compares the casedb's untyped text with the question's
-				// typed node before its untyped case leaf renders the answer.
-				const numericTextWrite =
+				// Ordinary numeric questions compare as typed nodes. The case
+				// name, owner, external ID and location guards instead give
+				// Case Management a trimmed text sibling to compare and save.
+				const numericComparison =
 					!isScalarColumnWrite(write.property) &&
 					!isFacetWriteThroughIndex(write) &&
-					(linkedType ??
-						writeDataType(program, instance.envelope, writeIndex)) === "text" &&
-					source?.link === false &&
-					program.formFieldHeld?.get(source.field) === "number" &&
+					(source === undefined || (!source.link && held === "number")) &&
 					typeof numericAnswer === "number";
-				if (numericTextWrite) {
+				if (numericComparison) {
 					numericComparisonZone ??= resolveViewerTimeZone(
 						program.viewerTimeZone,
 					);
@@ -3045,6 +3177,7 @@ async function resolveOperationProgram(
 				);
 			if (write.via !== undefined) {
 				viaWrites.push({
+					...(copied && { copiedCaseLeaf: true }),
 					path: write.via.map((step) => step.identifier).join("/"),
 					caseId: destinationCaseId,
 					...(write.fromLinkedRecord && { linkedCaseType: actualType }),
@@ -3052,7 +3185,11 @@ async function resolveOperationProgram(
 					value,
 				});
 			} else {
-				writes.push({ property: write.property, value });
+				writes.push({
+					property: write.property,
+					value,
+					...(copied && { copiedCaseLeaf: true }),
+				});
 			}
 		}
 
@@ -3328,6 +3465,8 @@ async function applyOperationEffects(
 	resolved: readonly ResolvedInstance[],
 	ordinary: ApplySubmissionArgs["ordinary"],
 	device: DeviceExternalIds,
+	deviceOwners: Map<string, DeviceOwner>,
+	deviceCaseIdLeaves: Set<string>,
 ): Promise<void> {
 	// Ids this envelope has already created: a later duplicate-key
 	// create of the SAME submission (duplicate repeat values) merges
@@ -3345,6 +3484,23 @@ async function applyOperationEffects(
 			continue;
 		}
 		const operation = entry.instance.envelope.operation;
+
+		// The device applies create's owner, then update's facets and custom
+		// leaves in wire order. A late owner binding runs after those leaves.
+		const ownerAfterWrites =
+			operation.ownerAfterCreate?.keepOwnerTextAfterWrites;
+		const earlyOwner =
+			(!ownerAfterWrites ? entry.preparedLaterOwner : undefined) ??
+			entry.preparedOwner;
+		if (earlyOwner !== undefined)
+			deviceOwners.set(entry.caseId, { value: earlyOwner });
+		for (const write of entry.writes) {
+			if (write.property === "case-id") deviceCaseIdLeaves.add(entry.caseId);
+			if (write.property === "userid")
+				deviceOwners.set(entry.caseId, { value: storedText(write.value) });
+		}
+		if (ownerAfterWrites && entry.preparedLaterOwner !== undefined)
+			deviceOwners.set(entry.caseId, { value: entry.preparedLaterOwner });
 
 		if (operation.action === "create") {
 			await applyCreateEffect(
@@ -3432,6 +3588,11 @@ async function applyOperationEffects(
 			a < b ? -1 : a > b ? 1 : 0,
 		)) {
 			const caseId = writes[0].caseId;
+			for (const write of writes) {
+				if (write.property === "case-id") deviceCaseIdLeaves.add(caseId);
+				if (write.property === "owner_id" || write.property === "userid")
+					deviceOwners.set(caseId, { value: storedText(write.value) });
+			}
 			const named = writes.findLast((write) => write.property === "case_name");
 			const owned = writes.findLast((write) => write.property === "owner_id");
 			const part = partitionWrites(
@@ -3440,7 +3601,11 @@ async function applyOperationEffects(
 						(write) =>
 							write.property !== "case_name" && write.property !== "owner_id",
 					)
-					.map((write) => ({ property: write.property, value: write.value })),
+					.map(({ property, value, copiedCaseLeaf }) => ({
+						property,
+						value,
+						copiedCaseLeaf,
+					})),
 			);
 			const { patch, removals, scalars } = part;
 			await noteDeviceExternalId(trx, host, appId, caseId, part, device);
@@ -3449,20 +3614,24 @@ async function applyOperationEffects(
 				Object.keys(scalars).length > 0 ||
 				named !== undefined
 			) {
-				await host.updateCase(trx, {
-					appId,
-					caseId,
-					preserveExistingProperties: writes.some(
-						(write) => write.linkedCaseType !== undefined,
-					),
-					patch: {
-						...(named !== undefined && {
-							case_name: storedText(named.value),
-						}),
-						...scalars,
-						...(Object.keys(patch).length > 0 ? { properties: patch } : {}),
+				await host.updateCase(
+					trx,
+					{
+						appId,
+						caseId,
+						preserveExistingProperties: writes.some(
+							(write) => write.linkedCaseType !== undefined,
+						),
+						patch: {
+							...(named !== undefined && {
+								case_name: storedText(named.value),
+							}),
+							...scalars,
+							...(Object.keys(patch).length > 0 ? { properties: patch } : {}),
+						},
 					},
-				});
+					part.copiedCaseLeaves,
+				);
 			}
 			if (removals.length > 0)
 				await removeProperties(trx, host, appId, caseId, removals);
@@ -3490,11 +3659,13 @@ async function applyOperationEffects(
 function partitionWrites(writes: ResolvedInstance["writes"]): {
 	patch: JsonObject;
 	removals: string[];
+	copiedCaseLeaves: ReadonlySet<string>;
 	scalars: { external_id?: string; location_id?: string };
 	deviceExternalId?: "kept" | { readonly explicit: string };
 } {
 	const patch: JsonObject = {};
 	const removals: string[] = [];
+	const copiedCaseLeaves = new Set<string>();
 	const scalars: { external_id?: string; location_id?: string } = {};
 	let copied: string | undefined;
 	for (const write of writes) {
@@ -3513,15 +3684,19 @@ function partitionWrites(writes: ResolvedInstance["writes"]): {
 			continue;
 		}
 		if (write.property === "hq_user_id") copied = storedText(write.value);
+		if (write.copiedCaseLeaf) copiedCaseLeaves.add(write.property);
+		else copiedCaseLeaves.delete(write.property);
 		if (write.value === undefined) removals.push(write.property);
 		else patch[write.property] = write.value;
 	}
 	const explicit = scalars.external_id;
-	if (copied === undefined) return { patch, removals, scalars };
+	if (copied === undefined)
+		return { patch, removals, scalars, copiedCaseLeaves };
 	scalars.external_id = copied;
 	return {
 		patch,
 		removals,
+		copiedCaseLeaves,
 		scalars,
 		deviceExternalId: explicit === undefined ? "kept" : { explicit },
 	};
@@ -3605,17 +3780,21 @@ async function applyCreateEffect(
 			Object.keys(scalars).length > 0 ||
 			Object.keys(patch).length > 0
 		) {
-			await host.updateCase(trx, {
-				appId,
-				caseId: entry.caseId,
-				patch: {
-					...(entry.preparedName === undefined
-						? {}
-						: { case_name: entry.preparedName }),
-					...scalars,
-					...(Object.keys(patch).length > 0 ? { properties: patch } : {}),
+			await host.updateCase(
+				trx,
+				{
+					appId,
+					caseId: entry.caseId,
+					patch: {
+						...(entry.preparedName === undefined
+							? {}
+							: { case_name: entry.preparedName }),
+						...scalars,
+						...(Object.keys(patch).length > 0 ? { properties: patch } : {}),
+					},
 				},
-			});
+				part.copiedCaseLeaves,
+			);
 		}
 		if (removals.length > 0) {
 			await removeProperties(trx, host, appId, entry.caseId, removals);
@@ -3643,44 +3822,48 @@ async function applyCreateEffect(
 			entry.caseId,
 			part.deviceExternalId === "kept" ? null : part.deviceExternalId.explicit,
 		);
-	await host.insertCase(trx, {
-		appId,
-		seed: {
-			caseType: operation.caseType,
-			caseName: entry.preparedName,
-			...(scalars.external_id === undefined
+	await host.insertCase(
+		trx,
+		{
+			appId,
+			seed: {
+				caseType: operation.caseType,
+				caseName: entry.preparedName,
+				...(scalars.external_id === undefined
+					? {}
+					: { externalId: scalars.external_id }),
+				...(scalars.location_id === undefined
+					? {}
+					: { locationId: scalars.location_id }),
+				properties: patch,
+			},
+			...(operation.action === "create" &&
+				operation.keepNameText && { allowEmptyName: true as const }),
+			caseId: entry.caseId,
+			...(entry.preparedOwner === undefined
 				? {}
-				: { externalId: scalars.external_id }),
-			...(scalars.location_id === undefined
-				? {}
-				: { locationId: scalars.location_id }),
-			properties: patch,
+				: { ownerId: entry.preparedOwner }),
+			// A case the entry's session names is created with the id the form
+			// read. A row already holding it, in any tenant, refuses the whole
+			// submission inside this transaction rather than merging; an exact
+			// retry of a saved entry replays its receipt before reaching here.
+			...(entry.entryNamed || entry.exactCreateId
+				? {
+						caseIdTaken: () => {
+							if (entry.exactCreateId)
+								throw new SubmissionRejectedError({
+									kind: "target",
+									operationUuid: operation.uuid,
+									slot: "target",
+									reason: "not-found-or-out-of-scope",
+								});
+							rejectTakenCaseId(entry.caseId);
+						},
+					}
+				: {}),
 		},
-		...(operation.action === "create" &&
-			operation.keepNameText && { allowEmptyName: true as const }),
-		caseId: entry.caseId,
-		...(entry.preparedOwner === undefined
-			? {}
-			: { ownerId: entry.preparedOwner }),
-		// A case the entry's session names is created with the id the form
-		// read. A row already holding it, in any tenant, refuses the whole
-		// submission inside this transaction rather than merging; an exact
-		// retry of a saved entry replays its receipt before reaching here.
-		...(entry.entryNamed || entry.exactCreateId
-			? {
-					caseIdTaken: () => {
-						if (entry.exactCreateId)
-							throw new SubmissionRejectedError({
-								kind: "target",
-								operationUuid: operation.uuid,
-								slot: "target",
-								reason: "not-found-or-out-of-scope",
-							});
-						rejectTakenCaseId(entry.caseId);
-					},
-				}
-			: {}),
-	});
+		part.copiedCaseLeaves,
+	);
 	createdInEnvelope.add(entry.caseId);
 }
 
@@ -3710,20 +3893,24 @@ async function applyMutationEffect(
 			entry.preparedRename !== undefined ||
 			Object.keys(scalars).length > 0
 		) {
-			await host.updateCase(trx, {
-				appId,
-				caseId: entry.caseId,
-				...(entry.instance.envelope.basicOwnNameDay && {
-					allowBlankName: true,
-				}),
-				patch: {
-					...(entry.preparedRename === undefined
-						? {}
-						: { case_name: entry.preparedRename }),
-					...scalars,
-					...(Object.keys(patch).length > 0 ? { properties: patch } : {}),
+			await host.updateCase(
+				trx,
+				{
+					appId,
+					caseId: entry.caseId,
+					...(entry.instance.envelope.basicOwnNameDay && {
+						allowBlankName: true,
+					}),
+					patch: {
+						...(entry.preparedRename === undefined
+							? {}
+							: { case_name: entry.preparedRename }),
+						...scalars,
+						...(Object.keys(patch).length > 0 ? { properties: patch } : {}),
+					},
 				},
-			});
+				part.copiedCaseLeaves,
+			);
 		}
 		if (removals.length > 0) {
 			await removeProperties(trx, host, appId, entry.caseId, removals);
@@ -3801,16 +3988,39 @@ async function applyRetypeEffect(
 			],
 		});
 	}
+	// CommCare's case block changes only the case type, so the case keeps
+	// each property as the text a worker read under the old declaration
+	// (`Case.getPropertyString`). A number Nova stored for a whole-number or
+	// decimal property keeps that text where the new declaration would read
+	// the stored number differently: a whole number's `7` under a decimal
+	// declaration would read `7.0`, a decimal's `7` under a whole-number one
+	// `7`. Text a number declaration held stays the text it was.
+	const sourceTypes = await host.declaredTypes(trx, appId, row.case_type);
+	const destinationTypes = await host.declaredTypes(trx, appId, toCaseType);
 	const retained: JsonObject = {};
+	const retainedNumbers = new Set<string>();
 	for (const [key, value] of Object.entries(row.properties)) {
-		if (key !== overwritten && sourceDeclared.has(key)) retained[key] = value;
+		if (key === overwritten || !sourceDeclared.has(key)) continue;
+		const sourceType = sourceTypes.get(key);
+		const numeric = sourceType === "int" || sourceType === "decimal";
+		retained[key] =
+			numeric &&
+			typeof value === "number" &&
+			destinationTypes.get(key) !== sourceType
+				? restoredCasePropertyText(value, sourceType)
+				: value;
+		if (numeric) retainedNumbers.add(key);
 	}
 	try {
-		await host.validateProperties(trx, {
-			appId,
-			caseType: toCaseType,
-			properties: retained,
-		});
+		await host.validateProperties(
+			trx,
+			{
+				appId,
+				caseType: toCaseType,
+				properties: retained,
+			},
+			retainedNumbers,
+		);
 	} catch (err) {
 		if (err instanceof CasePropertiesValidationError) {
 			throw new SubmissionRejectedError({
@@ -3828,11 +4038,17 @@ async function applyRetypeEffect(
 	const finalDocument: JsonObject = { ...retained, ...patch };
 	for (const key of removals) delete finalDocument[key];
 	if (Object.keys(patch).length > 0) {
-		await host.validateProperties(trx, {
-			appId,
-			caseType: toCaseType,
-			properties: finalDocument,
-		});
+		for (const property of Object.keys(patch)) retainedNumbers.delete(property);
+		for (const property of part.copiedCaseLeaves) retainedNumbers.add(property);
+		await host.validateProperties(
+			trx,
+			{
+				appId,
+				caseType: toCaseType,
+				properties: finalDocument,
+			},
+			retainedNumbers,
+		);
 	}
 	await trx
 		.updateTable("cases as c")
@@ -3843,7 +4059,7 @@ async function applyRetypeEffect(
 				? {}
 				: { case_name: entry.preparedRename }),
 			...scalars,
-			modified_on: sql<Date>`now()`,
+			...submittedCaseStamp(host.actingUserId),
 		})
 		.where("c.app_id", "=", appId)
 		.where("c.case_id", "=", entry.caseId)
@@ -3876,12 +4092,21 @@ async function removeProperties(
 		.updateTable("cases as c")
 		.set({
 			properties: expression as unknown as string,
-			modified_on: sql<Date>`now()`,
+			...submittedCaseStamp(host.actingUserId),
 		})
 		.where("c.app_id", "=", appId)
 		.where("c.case_id", "=", caseId)
 		.where("c.project_id", "=", host.projectId)
 		.execute();
+}
+
+/** HQ fills a missing real owner only after processing a submitted block. */
+export function submittedCaseStamp(worker: string) {
+	return {
+		owner_id: sql<string>`coalesce(nullif(c.owner_id, ''), ${worker})`,
+		modified_by: worker,
+		modified_on: sql<Date>`now()`,
+	};
 }
 
 async function stampModified(
@@ -3892,7 +4117,7 @@ async function stampModified(
 ): Promise<void> {
 	await trx
 		.updateTable("cases as c")
-		.set({ modified_on: sql<Date>`now()` })
+		.set(submittedCaseStamp(host.actingUserId))
 		.where("c.app_id", "=", appId)
 		.where("c.case_id", "=", caseId)
 		.where("c.project_id", "=", host.projectId)
@@ -3908,7 +4133,10 @@ async function setOwner(
 ): Promise<void> {
 	await trx
 		.updateTable("cases as c")
-		.set({ owner_id: ownerId, modified_on: sql<Date>`now()` })
+		.set({
+			...submittedCaseStamp(host.actingUserId),
+			owner_id: ownerId || host.actingUserId,
+		})
 		.where("c.app_id", "=", appId)
 		.where("c.case_id", "=", caseId)
 		.where("c.project_id", "=", host.projectId)
@@ -3975,17 +4203,22 @@ function blankText(value: string): boolean {
 function storedText(value: JsonValue | undefined): string {
 	if (value === undefined || value === null) return "";
 	if (typeof value === "string") return value;
-	if (typeof value === "number" || typeof value === "boolean")
-		return String(value);
+	if (typeof value === "number") return submittedNumberText(value) ?? "";
+	if (typeof value === "boolean") return String(value);
 	if (Array.isArray(value))
 		return value.map((entry) => storedText(entry)).join(" ");
 	return JSON.stringify(value);
 }
 
 interface StoredCaseValues {
-	readonly caseName: string;
-	readonly externalId: string | null;
-	readonly locationId: string | null;
+	readonly case_type: string;
+	readonly decimalProperties?: readonly string[];
+	readonly case_id: string;
+	readonly owner_id: string | null;
+	readonly modified_by?: string | null;
+	readonly case_name: string;
+	readonly external_id: string | null;
+	readonly location_id?: string | null;
 	readonly properties: JsonObject;
 }
 
@@ -3998,18 +4231,21 @@ async function readStoredCaseValues(
 ): Promise<StoredCaseValues | undefined> {
 	const row = await trx
 		.selectFrom("cases as c")
-		.select(["c.case_name", "c.external_id", "c.location_id", "c.properties"])
+		.select([
+			"c.case_id",
+			"c.case_type",
+			"c.owner_id",
+			"c.modified_by",
+			"c.case_name",
+			"c.external_id",
+			"c.location_id",
+			"c.properties",
+		])
 		.where("c.app_id", "=", appId)
 		.where("c.project_id", "=", host.projectId)
 		.where("c.case_id", "=", caseId)
 		.executeTakeFirst();
-	if (row === undefined) return undefined;
-	return {
-		caseName: row.case_name,
-		externalId: row.external_id,
-		locationId: row.location_id,
-		properties: row.properties,
-	};
+	return row;
 }
 
 /**

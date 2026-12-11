@@ -14,7 +14,10 @@ export type ScalarJavaRosaFunction = (
 	epoch: DayNumberEpoch,
 ) => XPathRuntimeValue;
 
-function javaInt32(value: XPathRuntimeValue, epoch: DayNumberEpoch): number {
+export function javaInt32(
+	value: XPathRuntimeValue,
+	epoch: DayNumberEpoch,
+): number {
 	const number = toNumber(value, epoch);
 	if (Number.isNaN(number)) return 0;
 	if (number >= 2_147_483_647) return 2_147_483_647;

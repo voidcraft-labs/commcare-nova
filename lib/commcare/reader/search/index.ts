@@ -917,7 +917,7 @@ function readProjectSearch(
 		if (searchUuid !== undefined) {
 			const uuid = searchUuid;
 			const name =
-				ctx.input.knownProjectSearchNames?.[uuid]?.name ??
+				ctx.input.held?.projectSearchNames?.[uuid]?.name ??
 				`${module.module.name || "Project"} search`;
 			ctx.writeDraft(() => {
 				ctx.draft.projectSearches.set(endpointId, uuid);
@@ -1129,7 +1129,7 @@ export function readSearches(ctx: ReadContext, app: DraftApp): void {
 		if (related && app.caseTypes != null)
 			ctx.writeDraft(() => {
 				app.caseTypes = produce(app.caseTypes ?? [], (draft) => {
-					const told = ctx.input.knownCaseTypes;
+					const told = ctx.input.held?.caseTypes;
 					for (const name of filters.requestTypes) {
 						if (
 							!draft.some((type) => type.name === name) &&

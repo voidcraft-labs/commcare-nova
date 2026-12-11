@@ -36,6 +36,9 @@ export interface SearchInputRunState {
 	readonly defaults: SearchInputValues;
 	readonly openingMessage?: string;
 	readonly retryOpening?: () => void;
+	/** The starting values cannot open, and trying again finds the same
+	 *  (a time zone the server cannot read): `openingMessage` says why. */
+	readonly openingStopped?: boolean;
 	readonly draft: SearchInputValues;
 	/** Every value the last Search carried: the worker's answers plus the
 	 *  hidden inputs' system-generated values, exactly as CommCare's
@@ -197,6 +200,7 @@ export function useSearchInputRunState(args: {
 	return {
 		retryOpening: ranges.retry,
 		openingMessage: ranges.message,
+		openingStopped: ranges.stopped,
 		defaults: current.defaults,
 		draft: current.draft,
 		submitted,

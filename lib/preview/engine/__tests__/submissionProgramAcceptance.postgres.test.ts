@@ -2,6 +2,7 @@ import {
 	linkedExamples,
 	readLinkedExample,
 } from "@/lib/commcare/reader/caseManagement/__tests__/linkedRecordExamples";
+import { runValidation } from "@/lib/commcare/validator/runner";
 import { proseText } from "@/lib/domain/prose";
 import { findCaseTypeSchemaRetirementFindings } from "../../../../scripts/lib/caseTypeSchemaRetirement";
 import { computeSchemaDrift } from "../../../../scripts/lib/schemaDrift";
@@ -16,7 +17,7 @@ import { computeSchemaDrift } from "../../../../scripts/lib/schemaDrift";
 // repeat expansion).
 
 import { type Kysely, sql } from "kysely";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { parentUserWriteFixture } from "@/lib/__tests__/parentUserWriteFixture";
@@ -43,19 +44,33 @@ import { planPlacements } from "@/lib/commcare/placement";
 import type { AppDatabase } from "@/lib/db/pg";
 import { addCaseOperationMutations } from "@/lib/doc/caseOperationMutations";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
+import { parseFormExpressionForSlot } from "@/lib/doc/expressionText";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import type { BlueprintDoc, CaseOperation, Uuid } from "@/lib/domain";
-import { formCaseSelections } from "@/lib/domain/advancedEntryDatums";
+import { createBlueprintDocStore } from "@/lib/doc/store";
+import {
+	type BlueprintDoc,
+	type CaseOperation,
+	caseSelectionCardinality,
+	reachableCaseTypes,
+	type Uuid,
+} from "@/lib/domain";
+import {
+	formCaseSelections,
+	formEntryRecord,
+} from "@/lib/domain/advancedEntryDatums";
 import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
 import {
 	and,
 	arith,
+	count,
 	dateCoerce,
 	eq,
 	formatDate,
 	formField,
+	ifExpr,
 	literal,
+	matchesPattern,
 	matchNone,
 	or,
 	tableColumn,
@@ -71,15 +86,20 @@ import {
 	androidDevice,
 	webAppsDevice,
 } from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
+import { createInProcessXPathWorkerFactory } from "@/lib/preview/xpath/inProcessWorkerClient";
+import { XPathRuntime } from "@/lib/preview/xpath/workerClient";
 import { sharedVisitEntries } from "../../../../proof/targeted/documents/sharedVisitEntries";
 import { validateCaptureSubmissionProjection } from "../captureSubmissionValidation";
+import { caseDatabaseToFormPreloads } from "../caseDataBindingClient";
 import {
 	buildCaseOperationProgramFromDoc,
+	buildCaseOperationProgramWithRuntime,
 	buildSubmissionReceiptIdentity,
 	submissionEnvelopeArgs,
 } from "../caseDataBindingHelpers";
+import { EngineController } from "../engineController";
 import { buildEngineInput } from "../engineInput";
-import { entrySessionData } from "../entrySessionData";
+import { type EntrySessionInput, entrySessionData } from "../entrySessionData";
 import { FormEngine } from "../formEngine";
 import {
 	type FormOpeningProjection,
@@ -88,7 +108,9 @@ import {
 } from "../formOpeningSnapshot";
 import type { ResolvedPreviewIdentity } from "../identity";
 import { openingCaseAssignments } from "../openingCaseAssignments";
+import type { PreviewDevice } from "../previewDevice";
 import { signFormOpening, verifyFormOpening } from "../signedFormOpening";
+import type { CaseDatabaseSnapshot } from "../xpathInstances";
 import {
 	acceptanceDoc,
 	conditionalCloseDoc,
@@ -227,6 +249,69 @@ async function submit(
 			},
 		}),
 	);
+}
+
+/** Run one entry through the Preview controller, which records the worker
+ * history submission replays, and return the submission it prepares. */
+async function recordWorkerSubmission(args: {
+	readonly doc: BlueprintDoc;
+	readonly form: Uuid;
+	readonly entry: string;
+	readonly device: PreviewDevice;
+	readonly caseDatabase: CaseDatabaseSnapshot;
+	readonly caseId: string;
+	readonly entryChoices: EntrySessionInput["entryChoices"];
+	readonly heldEntryValues: EntrySessionInput["heldEntryValues"];
+}) {
+	const record = formEntryRecord(args.doc, args.form);
+	const caseData =
+		caseSelectionCardinality(record.menu ?? {}) === "single"
+			? caseDatabaseToFormPreloads(
+					args.caseDatabase,
+					args.caseId,
+					reachableCaseTypes(record.contentCaseType, args.doc.caseTypes ?? []),
+				)
+			: undefined;
+	const docStore = createBlueprintDocStore();
+	docStore.getState().load(args.doc);
+	docStore.getState().startTracking();
+	const controller = new EngineController(
+		new XPathRuntime({ workerFactory: createInProcessXPathWorkerFactory() }),
+	);
+	try {
+		controller.setDocStore(docStore);
+		controller.setPreviewDevice(args.device);
+		controller.setPreviewIdentity(IDENTITY);
+		expect(
+			await controller.activateFormAsync(
+				args.form,
+				caseData,
+				args.caseDatabase,
+				undefined,
+				{
+					appId: APP_ID,
+					boundCases: [],
+					menuSelections: {},
+					entryChoices: args.entryChoices,
+					openedEntryKey: args.entry,
+					heldEntryValues: args.heldEntryValues,
+				},
+			),
+		).toBe(true);
+		const checked = await controller.validateAllAsync();
+		expect(checked.kind).toBe("valid");
+		const submitted = await controller.computeSubmissionMutationAsync(
+			{ caseIds: [args.caseId] },
+			args.entry,
+			checked,
+		);
+		if (!submitted?.mutation.operationAnswers?.workerHistory)
+			throw new Error("The entry did not record the worker's history.");
+		return submitted.mutation;
+	} finally {
+		controller.dispose();
+		await controller.awaitSettled();
+	}
 }
 
 async function loadCase(store: CaseStore, caseId: string) {
@@ -1056,6 +1141,39 @@ describe("engine → builder → executor acceptance", () => {
 					})
 					.execute();
 			};
+			const linkedDecimalSourceTypes = () => {
+				const household = catalog.get("household");
+				if (!household) throw new Error("Expected the imported household");
+				const members = {
+					name: "members",
+					label: proseText("Members"),
+					data_type: "decimal" as const,
+				};
+				return [
+					...(doc.caseTypes ?? []).filter(
+						(type) => type.name !== household.name,
+					),
+					{
+						...household,
+						properties: [
+							...household.properties.filter(
+								(field) => field.name !== members.name,
+							),
+							members,
+							{
+								name: "retained_weight",
+								label: proseText("Retained weight"),
+								data_type: "decimal" as const,
+							},
+							{
+								name: "use_reference_weight",
+								label: proseText("Use reference weight"),
+								data_type: "text" as const,
+							},
+						],
+					},
+				];
+			};
 			const submit = async (
 				label: string,
 				change?: () => Promise<void>,
@@ -1064,6 +1182,14 @@ describe("engine → builder → executor acceptance", () => {
 					types?: string[];
 					declaredType?: string;
 					propertyType?: "time" | "text";
+					decimalAnswer?: string;
+					copySavedDecimal?: true;
+					selectCaseWithQuery?: true;
+					selectUsingPattern?: true;
+					selectUsingVolatile?: true;
+					forgedCalculatedText?: string;
+					forgedCalculatedClass?: "number" | "string";
+					omitCalculatedPrerequisite?: true;
 					edited?: boolean;
 				} = {},
 			) => {
@@ -1082,12 +1208,38 @@ describe("engine → builder → executor acceptance", () => {
 						"Expected the retained text, integer or date question",
 					);
 				const { types } = options;
+				const { androidApp: _androidApp, ...convertedField } = sourceField;
 				const scopedDoc: BlueprintDoc = {
 					...doc,
-					...(options.omit && {
+					...((options.omit ||
+						options.decimalAnswer !== undefined ||
+						options.copySavedDecimal) && {
 						fields: {
 							...doc.fields,
-							[sourceField.uuid]: { ...sourceField, relevant: matchNone() },
+							[sourceField.uuid]: options.copySavedDecimal
+								? {
+										...convertedField,
+										kind: "hidden",
+										calculate: ifExpr(
+											eq(
+												term({
+													kind: "form-case",
+													caseType: "household",
+													property: "use_reference_weight",
+												}),
+												term(literal("yes")),
+											),
+											term(literal(21.5)),
+											term({
+												kind: "form-case",
+												caseType: "household",
+												property: "retained_weight",
+											}),
+										),
+									}
+								: options.decimalAnswer === undefined
+									? { ...sourceField, relevant: matchNone() }
+									: { ...convertedField, kind: "decimal" },
 						},
 					}),
 					...(types && {
@@ -1123,6 +1275,8 @@ describe("engine → builder → executor acceptance", () => {
 							})),
 						},
 					};
+				if (options.decimalAnswer !== undefined || options.copySavedDecimal)
+					scopedDoc.caseTypes = linkedDecimalSourceTypes();
 				if (options.declaredType)
 					scopedDoc.caseTypes = [
 						...(scopedDoc.caseTypes ?? []),
@@ -1137,6 +1291,107 @@ describe("engine → builder → executor acceptance", () => {
 							],
 						},
 					];
+				if (options.selectCaseWithQuery) {
+					const field = scopedDoc.fields[sourceField.uuid];
+					if (field?.kind !== "hidden")
+						throw new Error("Expected a Hidden Value for the saved case copy.");
+					const parsed = parseFormExpressionForSlot(
+						scopedDoc,
+						{ entity: "field", uuid: field.uuid, slot: "calculate" },
+						"if(#household/use_reference_weight = 'yes', 21.5, instance('casedb')/casedb/case[@case_type = 'household'][@case_id = #household/case_id]/retained_weight)",
+						"unavailable",
+					);
+					if (!parsed.ok || !parsed.expression)
+						throw new Error(JSON.stringify(parsed));
+					scopedDoc.fields = {
+						...scopedDoc.fields,
+						[field.uuid]: { ...field, calculate: parsed.expression },
+					};
+				}
+				if (options.selectUsingPattern) {
+					const field = scopedDoc.fields[sourceField.uuid];
+					if (field?.kind !== "hidden") throw new Error("Expected a case copy");
+					scopedDoc.fields = {
+						...scopedDoc.fields,
+						[field.uuid]: {
+							...field,
+							calculate: ifExpr(
+								matchesPattern(
+									term({
+										kind: "form-case",
+										caseType: "household",
+										property: "use_reference_weight",
+									}),
+									"^y(?:es)$",
+								),
+								term(literal(21.5)),
+								term({
+									kind: "form-case",
+									caseType: "household",
+									property: "retained_weight",
+								}),
+							),
+						},
+					};
+				}
+				if (options.selectUsingVolatile) {
+					const field = scopedDoc.fields[sourceField.uuid];
+					if (field?.kind !== "hidden") throw new Error("Expected a case copy");
+					const parsed = parseFormExpressionForSlot(
+						scopedDoc,
+						{ entity: "field", uuid: field.uuid, slot: "calculate" },
+						"if(format-date(now(), '%Y') = '2046' and random() >= 0 and string-length(uuid(4)) = 4 and starts-with(encrypt-string('proof', 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=', 'AES'), 'D'), 21.5, #household/retained_weight)",
+						"unavailable",
+					);
+					if (!parsed.ok || !parsed.expression)
+						throw new Error(JSON.stringify(parsed));
+					scopedDoc.fields = {
+						...scopedDoc.fields,
+						[field.uuid]: { ...field, calculate: parsed.expression },
+					};
+				}
+				const prerequisite = testUuid("case-copy-reference-prerequisite");
+				if (options.omitCalculatedPrerequisite) {
+					const field = scopedDoc.fields[sourceField.uuid];
+					if (field?.kind !== "hidden") throw new Error("Expected a case copy");
+					scopedDoc.fields = {
+						...scopedDoc.fields,
+						[prerequisite]: {
+							uuid: prerequisite,
+							id: "reference_choice",
+							kind: "hidden",
+							calculate: term({
+								kind: "form-case",
+								caseType: "household",
+								property: "use_reference_weight",
+							}),
+						},
+						[field.uuid]: {
+							...field,
+							calculate: ifExpr(
+								eq(term(formField(prerequisite)), term(literal("yes"))),
+								term(literal(21.5)),
+								term({
+									kind: "form-case",
+									caseType: "household",
+									property: "retained_weight",
+								}),
+							),
+						},
+					};
+					scopedDoc.fieldParent = {
+						...scopedDoc.fieldParent,
+						[prerequisite]: form,
+					};
+					scopedDoc.fieldOrder = {
+						...scopedDoc.fieldOrder,
+						[form]: [...(scopedDoc.fieldOrder[form] ?? []), prerequisite],
+					};
+				}
+				if (options.copySavedDecimal)
+					expect(runValidation(scopedDoc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual(
+						[],
+					);
 				const entry = testUuid(id + label);
 				const snapshot = await store.readDeviceCaseDatabase({
 					appId: APP_ID,
@@ -1186,24 +1441,95 @@ describe("engine → builder → executor acceptance", () => {
 					complete: true,
 				});
 				if (change) await change();
-				const input = buildEngineInput(scopedDoc, form, null);
-				if (!input) throw new Error("Missing imported form");
-				const engine = new FormEngine(
-					input,
-					doc.modules[moduleUuid].caseType,
-					undefined,
-					IDENTITY,
-					null,
-					snapshot,
-					{ device, sessionData: ready.data },
-				);
-				if (!options.omit) engine.setValue(path, String(answer));
-				const mutation = engine.computeSubmissionMutation({
-					caseIds: [selected],
-					entryKey: entry,
-				});
+				let submitted: ReturnType<FormEngine["computeSubmissionMutation"]>;
+				if (options.copySavedDecimal) {
+					/* A copied numeric Hidden Value is checked only by replaying
+					 * the worker history the running entry recorded. */
+					const clock =
+						options.selectUsingVolatile &&
+						vi.spyOn(Date, "now").mockReturnValue(Date.UTC(2046, 5, 1));
+					try {
+						submitted = await recordWorkerSubmission({
+							doc: scopedDoc,
+							form,
+							entry,
+							device,
+							caseDatabase: snapshot,
+							caseId: selected,
+							entryChoices: choices.map((row) => ({
+								selectionUuid: row.selection,
+								caseId: row.caseId,
+								caseName: row.caseId,
+							})),
+							heldEntryValues: ready.resolvedEntryValues,
+						});
+					} finally {
+						if (clock) clock.mockRestore();
+					}
+				} else {
+					const input = buildEngineInput(scopedDoc, form, null);
+					if (!input) throw new Error("Missing imported form");
+					const engine = new FormEngine(
+						input,
+						doc.modules[moduleUuid].caseType,
+						undefined,
+						IDENTITY,
+						null,
+						snapshot,
+						{ device, sessionData: ready.data },
+					);
+					if (!options.omit)
+						engine.setValue(path, options.decimalAnswer ?? String(answer));
+					submitted = engine.computeSubmissionMutation({
+						caseIds: [selected],
+						entryKey: entry,
+					});
+				}
+				if (options.selectUsingVolatile) {
+					const names =
+						submitted.operationAnswers?.workerHistory?.reads.flatMap(
+							({ values }) => values.map(({ name }) => name),
+						) ?? [];
+					expect(names.slice(0, 4)).toEqual([
+						"now",
+						"random",
+						"uuid",
+						"encrypt-iv",
+					]);
+					expect(new Set(names)).toEqual(
+						new Set(["now", "random", "uuid", "encrypt-iv"]),
+					);
+				}
+				const mutation =
+					options.forgedCalculatedText === undefined ||
+					!submitted.operationAnswers
+						? submitted
+						: {
+								...submitted,
+								operationAnswers: {
+									...submitted.operationAnswers,
+									root: submitted.operationAnswers.root.map((entry) =>
+										entry.fieldUuid === sourceField.uuid
+											? {
+													...entry,
+													value: options.forgedCalculatedText ?? "",
+													calculatedClass:
+														options.forgedCalculatedClass ??
+														("string" as const),
+												}
+											: options.omitCalculatedPrerequisite &&
+													entry.fieldUuid === prerequisite
+												? {
+														fieldUuid: prerequisite,
+														value: "",
+														absent: true as const,
+													}
+												: entry,
+									),
+								},
+							};
 				const projection = validateCaptureSubmissionProjection(mutation);
-				const built = buildCaseOperationProgramFromDoc({
+				const built = await buildCaseOperationProgramWithRuntime({
 					device,
 					blueprint: scopedDoc,
 					mutation,
@@ -1410,8 +1736,124 @@ describe("engine → builder → executor acceptance", () => {
 						)?.properties[property],
 					).toBe(edited ? "07" : "7");
 				}
+				const decimalCaseTypes = linkedDecimalSourceTypes();
+				await store.applySchemaChange({
+					appId: APP_ID,
+					caseType: "household",
+					caseTypeSchemas: buildCaseTypeMap({
+						...doc,
+						caseTypes: decimalCaseTypes,
+					}),
+				});
+				const decimalTarget = "decimal-district";
+				await sql`insert into cases(app_id,project_id,case_id,case_type,case_name,status,opened_on,modified_on,owner_id,properties)
+					values(${APP_ID},${PROJECT},${decimalTarget},'district_decimal','District','open',now(),now(),${ACTOR},'{"contact":"keep"}'::jsonb)`.execute(
+					db,
+				);
+				await connect(decimalTarget, "district_decimal");
+				for (const decimal of ["7.5", "8.25"]) {
+					const applied = await submit(`decimal-${decimal}`, undefined, {
+						decimalAnswer: decimal,
+					});
+					expect(
+						applied.caseDatabasePatch?.rows.find(
+							(row) => row.case_id === decimalTarget,
+						)?.properties[property],
+					).toBe(decimal);
+				}
+				const copyTarget = "copied-decimal";
+				await sql`insert into cases(app_id,project_id,case_id,case_type,case_name,status,opened_on,modified_on,owner_id,properties)
+					values(${APP_ID},${PROJECT},${copyTarget},'copied_decimal','District','open',now(),now(),${ACTOR},'{"contact":"keep"}'::jsonb)`.execute(
+					db,
+				);
+				await connect(copyTarget, "copied_decimal");
+				for (const [saved, useReference, expected] of [
+					["007", "no", "007"],
+					["blue", "no", "blue"],
+					["blue", "yes", "21.5"],
+				]) {
+					await sql`update cases set properties = properties || ${JSON.stringify({ retained_weight: saved, use_reference_weight: useReference })}::jsonb
+						where app_id = ${APP_ID} and case_id = ${household}`.execute(db);
+					await submit(`copied-decimal-${saved}-${useReference}`, undefined, {
+						copySavedDecimal: true,
+					});
+					await submit(`queried-decimal-${saved}-${useReference}`, undefined, {
+						copySavedDecimal: true,
+						selectCaseWithQuery: true,
+					});
+					await submit(`pattern-decimal-${saved}-${useReference}`, undefined, {
+						copySavedDecimal: true,
+						selectUsingPattern: true,
+					});
+					const persisted = await db
+						.selectFrom("cases")
+						.select("properties")
+						.where("case_id", "=", copyTarget)
+						.executeTakeFirstOrThrow();
+					expect(persisted.properties).toEqual({
+						contact: "keep",
+						[property]: expected,
+					});
+				}
+				await submit("worker-held-clock-and-entropy", undefined, {
+					copySavedDecimal: true,
+					selectUsingVolatile: true,
+				});
+				expect(
+					(
+						await db
+							.selectFrom("cases")
+							.select("properties")
+							.where("case_id", "=", copyTarget)
+							.executeTakeFirstOrThrow()
+					).properties[property],
+				).toBe("21.5");
+				// The saved copy exists in this same signed record, but the
+				// committed guard selected the 21.5 branch.
+				await expect(
+					submit("forged-copy-from-untaken-branch", undefined, {
+						copySavedDecimal: true,
+						forgedCalculatedText: "blue",
+					}),
+				).rejects.toThrow(
+					"This form’s earlier answers or calculated values no longer match.",
+				);
+				await expect(
+					submit("forged-absence-of-calculated-prerequisite", undefined, {
+						copySavedDecimal: true,
+						forgedCalculatedText: "blue",
+						omitCalculatedPrerequisite: true,
+					}),
+				).rejects.toThrow(
+					"This form’s earlier answers or calculated values no longer match.",
+				);
+				await sql`update cases set properties = properties || ${JSON.stringify({
+					retained_weight: "007",
+					use_reference_weight: "no",
+				})}::jsonb where app_id = ${APP_ID} and case_id = ${household}`.execute(
+					db,
+				);
+				await expect(
+					submit("forged-number-for-saved-text", undefined, {
+						copySavedDecimal: true,
+						forgedCalculatedText: "007",
+						forgedCalculatedClass: "number",
+					}),
+				).rejects.toThrow(
+					"This form’s earlier answers or calculated values no longer match.",
+				);
+				expect(
+					(
+						await db
+							.selectFrom("cases")
+							.select("properties")
+							.where("case_id", "=", copyTarget)
+							.executeTakeFirstOrThrow()
+					).properties,
+				).toEqual({ contact: "keep", [property]: "21.5" });
 			}
 		},
+		20_000,
 	);
 	it("keeps the signed parent user block with omitted and present blank answers", async () => {
 		const { doc, form } = parentUserWriteFixture(APP_ID);
@@ -2473,7 +2915,8 @@ describe("engine → builder → executor acceptance", () => {
 			expect(row?.properties).toEqual({
 				quotient,
 				remainder,
-				mixed: 10 / Number(denominator),
+				mixed:
+					denominator === "3" ? "3.3333333333333335" : "-3.3333333333333335",
 				large: 715827882,
 			});
 		},
@@ -3341,3 +3784,395 @@ describe("engine → builder → executor acceptance", () => {
 		expect("op_status" in (row?.properties ?? {})).toBe(false);
 	});
 });
+
+it.each([
+	"user-controlled",
+	"count-bound",
+	"query-model",
+	"query-count",
+	"resumed",
+] as const)(
+	"verifies the calculations retained when the worker added each %s Android repeat row",
+	async (repeatKind) => {
+		const form = testUuid("historical-repeat-form");
+		const repeat = testUuid("historical-repeat");
+		const value = testUuid("historical-repeat-value");
+		const total = testUuid("historical-repeat-total");
+		const countQuestion = testUuid("historical-repeat-count");
+		const resumed = repeatKind === "resumed";
+		const meter = testUuid("repeat-history-android-app");
+		const reading = testUuid("repeat-history-android-app-reading");
+		const clock = testUuid("repeat-history-widget-clock");
+		const observedDay = testUuid("repeat-history-observed-day");
+		const repeatSchedule =
+			repeatKind === "user-controlled" || resumed
+				? { repeat_mode: "user_controlled" as const }
+				: repeatKind === "count-bound"
+					? {
+							repeat_mode: "count_bound" as const,
+							repeat_count: term(formField(countQuestion)),
+						}
+					: {
+							repeat_mode: "query_bound" as const,
+							placement:
+								repeatKind === "query-model"
+									? ("model-iteration" as const)
+									: ("count" as const),
+							data_source: {
+								ids_query:
+									repeatKind === "query-model"
+										? term(literal("a b c"))
+										: ifExpr(
+												eq(term(formField(countQuestion)), term(literal(3))),
+												term(literal("a b c")),
+												term(literal("")),
+											),
+							},
+						};
+		const doc = buildDoc(
+			{
+				appId: APP_ID,
+				...(resumed && {
+					appSettings: {
+						showSavedForms: true,
+						showIncompleteForms: true,
+						runsOnlyOn: "android" as const,
+					},
+				}),
+				caseTypes: [
+					{
+						name: "patient",
+						properties: [
+							{
+								name: "row_when_added",
+								label: proseText("Row when added"),
+								data_type: "int",
+							},
+						],
+					},
+				],
+				modules: [
+					{
+						name: "Visits",
+						forms: [
+							{
+								uuid: form,
+								name: "Count visits",
+								type: "survey",
+								fields: [
+									...(resumed
+										? [
+												f({ kind: "datetime", uuid: clock, id: "observed" }),
+												f({
+													kind: "hidden",
+													uuid: observedDay,
+													id: "observed_day",
+													calculate: term(formField(clock)),
+												}),
+												f({
+													kind: "text",
+													uuid: meter,
+													id: "meter",
+													androidApp: {
+														kind: "open-app",
+														action: "org.example.READING",
+														send: [],
+														receive: [{ name: "reading", question: reading }],
+													},
+												}),
+												f({ kind: "int", uuid: reading, id: "reading" }),
+											]
+										: []),
+									f({
+										kind: "int",
+										uuid: countQuestion,
+										id: "ordinary_answer",
+									}),
+									f({
+										kind: "repeat",
+										uuid: repeat,
+										id: "visits",
+										...repeatSchedule,
+
+										children: [
+											f({ kind: "text", id: "note" }),
+											f({
+												kind: "hidden",
+												uuid: value,
+												id: "when_added",
+												calculate: resumed
+													? {
+															kind: "arith",
+															op: "+",
+															left: term(formField(total)),
+															right: {
+																kind: "call",
+																fn: "round",
+																args: [
+																	{ kind: "call", fn: "random", args: [] },
+																],
+															},
+														}
+													: term(formField(total)),
+											}),
+										],
+									}),
+									f({
+										kind: "hidden",
+										uuid: total,
+										id: "total",
+										calculate: count(term(formField(repeat))),
+									}),
+								],
+							},
+						],
+					},
+				],
+			},
+			(draft) => {
+				draft.forms[form].caseOperations = [
+					{
+						uuid: OP_REPEAT,
+						id: "new_visit",
+						action: "create",
+						caseType: "patient",
+						target: { kind: "new" },
+						forEach: { repeat },
+						name: term(literal("Visit")),
+						writes: [
+							{ property: "row_when_added", value: term(formField(value)) },
+						],
+					},
+				];
+			},
+		);
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		const store = makeStore(true);
+		await store.applySchemaChange({
+			appId: APP_ID,
+			caseType: "patient",
+			caseTypeSchemas: buildCaseTypeMap(doc),
+		});
+		const cases = await store.readDeviceCaseDatabase({
+			appId: APP_ID,
+			restoreScope: { ownerIds: [ACTOR] },
+		});
+		const opening = {
+			cases: openingCaseData(cases),
+			lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
+			choices: [],
+			primaryCaseIds: [],
+			datums: {},
+			resolvedEntries: {},
+			sessionData: {},
+			complete: true,
+		} satisfies FormOpeningProjection;
+		const docStore = createBlueprintDocStore();
+		docStore.getState().load(doc);
+		docStore.getState().startTracking();
+		const device = androidDevice();
+		const controller = new EngineController(
+			new XPathRuntime({
+				workerFactory: createInProcessXPathWorkerFactory(),
+			}),
+		);
+		const originalZone = process.env.TZ;
+		if (resumed) process.env.TZ = "America/Los_Angeles";
+		const deviceClock = resumed
+			? vi.spyOn(Date, "now").mockReturnValue(Date.UTC(2046, 5, 2, 6, 30))
+			: undefined;
+		try {
+			controller.setDocStore(docStore);
+			controller.setPreviewDevice(device);
+			controller.setPreviewIdentity(IDENTITY);
+			await controller.activateFormAsync(form);
+			const entry = controller.entryKey;
+			if (!entry) throw new Error("The form did not open.");
+			if (resumed) {
+				expect(await controller.leaveScreenAsync("/data/observed")).toBe(true);
+				expect(await controller.enterScreenAsync("/data/meter")).toBe(true);
+				const scope = new AbortController();
+				const openedApp = await controller.openAndroidApp(
+					entry,
+					"/data/meter",
+					scope.signal,
+				);
+				if (!openedApp) throw new Error("The Android meter did not open.");
+				expect(
+					await controller.commitAndroidAppResult(
+						entry,
+						"/data/meter",
+						openedApp.signature,
+						{
+							primary: "device meter",
+							extras: new Map([["reading", { value: "007" }]]),
+						},
+						new Map(),
+						() => undefined,
+					),
+				).toBe(true);
+				expect(await controller.enterScreenAsync("/data/ordinary_answer")).toBe(
+					true,
+				);
+			}
+			if (repeatKind === "user-controlled" || resumed) {
+				for (let index = 0; index < 3; index++) {
+					await controller.addRepeatAsync(repeat);
+					await controller.enterScreenAsync(`/data/visits[${index}]/note`);
+				}
+			} else if (repeatKind !== "query-model") {
+				await controller.onValueChangeAsync(countQuestion, "3");
+			}
+			expect(controller.getRepeatCount(repeat)).toBe(3);
+			if (resumed) {
+				const save = await controller.snapshotAndroidSave(entry, "incomplete");
+				if (!save) throw new Error("The Android entry was not saved.");
+				deviceClock?.mockReturnValue(Date.UTC(2046, 5, 2, 6, 35));
+				controller.deactivate();
+				expect(
+					await controller.activateFormAsync(
+						form,
+						undefined,
+						cases,
+						undefined,
+						{
+							appId: APP_ID,
+							boundCases: [],
+							menuSelections: {},
+							openedEntryKey: entry,
+							resumedCheckpoint: save.checkpoint,
+						},
+					),
+				).toBe(true);
+			}
+			const complete = await controller.validateAllAsync();
+			expect(complete.kind).toBe("valid");
+			const authored = await controller.computeSubmissionMutationAsync(
+				{},
+				entry,
+				complete,
+			);
+			const submitted = authored?.mutation;
+			if (!submitted?.operationAnswers)
+				throw new Error("Expected the worker's answers.");
+			const rows = submitted.operationAnswers.repeats[0].iterations;
+			const retained = rows.map(
+				(row) => row.find((answer) => answer.fieldUuid === value)?.value,
+			);
+			if (resumed) {
+				expect(
+					submitted.operationAnswers.workerHistory?.actions.some(
+						(action) => action.kind === "resumed",
+					),
+				).toBe(true);
+				expect(retained).toHaveLength(3);
+				expect(
+					submitted.operationAnswers.root.find(
+						(answer) => answer.fieldUuid === clock,
+					)?.value,
+				).toBe("2046-06-01T23:30:00.000-07:00");
+				expect(
+					submitted.operationAnswers.root.find(
+						(answer) => answer.fieldUuid === observedDay,
+					)?.value,
+				).toBe("2046-06-01");
+				expect(
+					submitted.operationAnswers.root.find(
+						(answer) => answer.fieldUuid === meter,
+					)?.value,
+				).toBe("device meter");
+			} else {
+				expect(retained).toEqual(["1", "2", "3"]);
+			}
+			const projection = validateCaptureSubmissionProjection(submitted);
+			const audience = {
+				app: APP_ID,
+				project: PROJECT,
+				actor: ACTOR,
+				worker: ACTOR,
+				session: "worker-history-test",
+				persona: null,
+				device,
+				module: doc.moduleOrder[0],
+				form,
+				entry,
+				run: ENTRY_KEY,
+				revision: 0,
+				blueprintDigest: "a".repeat(64),
+			};
+			const secret = "synthetic repeat history";
+			const signedOpening = await verifyFormOpening(
+				secret,
+				audience,
+				await signFormOpening(secret, audience, opening),
+			);
+			if (resumed) process.env.TZ = "UTC";
+			const built = await buildCaseOperationProgramWithRuntime({
+				mutation: submitted,
+				projection,
+				device,
+				blueprint: doc,
+				identity: IDENTITY,
+				opening: signedOpening,
+				...(resumed && { viewerTimeZone: "America/Los_Angeles" }),
+			});
+			const forged = {
+				...submitted,
+				operationAnswers: {
+					...submitted.operationAnswers,
+					repeats: submitted.operationAnswers.repeats.map((scope) => ({
+						...scope,
+						iterations: scope.iterations.map((row) =>
+							row.map((answer) =>
+								answer.fieldUuid === value
+									? { ...answer, value: "99" }
+									: answer,
+							),
+						),
+					})),
+				},
+			};
+			await expect(
+				buildCaseOperationProgramWithRuntime({
+					mutation: forged,
+					projection: validateCaptureSubmissionProjection(forged),
+					device,
+					blueprint: doc,
+					identity: IDENTITY,
+					opening: signedOpening,
+				}),
+			).rejects.toMatchObject({ name: "CaptureSubmissionRejectedError" });
+			await store.applySubmission(
+				submissionEnvelopeArgs(submitted, APP_ID, {
+					...built,
+					submissionReceipt: {
+						...buildSubmissionReceiptIdentity({
+							appId: APP_ID,
+							identity: IDENTITY,
+							mutation: submitted,
+							projection,
+						}),
+						expectedAppMutationSeq: 0,
+						blueprintDigest: audience.blueprintDigest,
+					},
+				}),
+			);
+			const created = await store.query({
+				reading: SEARCH_READING,
+				appId: APP_ID,
+				caseType: "patient",
+			});
+			expect(
+				created.map((row) => row.properties.row_when_added).sort(),
+			).toEqual(retained.map(Number).sort());
+		} finally {
+			deviceClock?.mockRestore();
+			if (resumed) {
+				if (originalZone === undefined) delete process.env.TZ;
+				else process.env.TZ = originalZone;
+			}
+			controller.dispose();
+			await controller.awaitSettled();
+		}
+	},
+);
