@@ -472,7 +472,7 @@ describe("a case list that calls sleep()", () => {
 	it.each([
 		["-1", number(-1)],
 		["-2.5", number(-2.5)],
-		["a wait read from the case", arith("sub", code, number(20))],
+		["a wait read from the case", arith("-", code, number(20))],
 	] satisfies [string, Expression][])(
 		"fails a read that reaches a case with a negative wait of %s, and only then",
 		async (_shape, wait) => {
