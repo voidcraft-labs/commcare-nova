@@ -246,7 +246,10 @@ describe("a check naming a guard sentence on a field Nova guards", () => {
 	const ownTest = `${pattern(name)} and ${longEnough(name)}`;
 
 	it("reads Nova's own join as the field's rule and message, the guard Nova's", async () => {
-		const { doc } = await readsBack(checked(body(false), at, guarded, joined), name);
+		const { doc } = await readsBack(
+			checked(body(false), at, guarded, joined),
+			name,
+		);
 		const input = inputNamed(doc, name);
 		expect(input).toMatchObject({
 			validation: { rule: { kind: "matches-pattern" }, message: OWN.en },
@@ -259,7 +262,8 @@ describe("a check naming a guard sentence on a field Nova guards", () => {
 
 	it.each([
 		{
-			check: "a rule of its own in place of the guard, under the guard's own sentence",
+			check:
+				"a rule of its own in place of the guard, under the guard's own sentence",
 			test: ownTest,
 			text: joined,
 			validation: {
@@ -277,30 +281,32 @@ describe("a check naming a guard sentence on a field Nova guards", () => {
 				keepMessage: true,
 			},
 		},
-	])("holds $check whole, the guard joined at the first publish", async ({
-		test,
-		text,
-		validation,
-	}) => {
-		const { doc, facts } = await readsBack(
-			checked(body(false), at, test, text),
-			name,
-		);
-		expect(inputNamed(doc, name)).toMatchObject({ validation });
-		expect(promptsOf(published(doc))[at]?.validations).toEqual([
-			{ test: `${test} and ${quoteGuard(name)}`, text },
-		]);
-		expect(
-			facts.rewrites.filter((row) => row.id === "search-value-guards"),
-		).toEqual([expect.objectContaining({ pointer: checkAt(at) })]);
-	});
+	])(
+		"holds $check whole, the guard joined at the first publish",
+		async ({ test, text, validation }) => {
+			const { doc, facts } = await readsBack(
+				checked(body(false), at, test, text),
+				name,
+			);
+			expect(inputNamed(doc, name)).toMatchObject({ validation });
+			expect(promptsOf(published(doc))[at]?.validations).toEqual([
+				{ test: `${test} and ${quoteGuard(name)}`, text },
+			]);
+			expect(
+				facts.rewrites.filter((row) => row.id === "search-value-guards"),
+			).toEqual([expect.objectContaining({ pointer: checkAt(at) })]);
+		},
+	);
 
 	it("holds the guard under another guard's sentence after the field's own, as stored", async () => {
 		const text = {
 			en: `${OWN.en} ${WHOLE_NUMBER.en}`,
 			es: `${OWN.es} ${WHOLE_NUMBER.es}`,
 		};
-		const { doc } = await readsBack(checked(body(false), at, guarded, text), name);
+		const { doc } = await readsBack(
+			checked(body(false), at, guarded, text),
+			name,
+		);
 		expect(inputNamed(doc, name)).toMatchObject({
 			validation: {
 				rule: { kind: "matches-pattern" },

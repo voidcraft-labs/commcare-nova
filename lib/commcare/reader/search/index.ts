@@ -123,6 +123,7 @@ import {
 	holdsText,
 	hqAutoSelects,
 	ownersWithoutClauseRegistration,
+	partOfGuard,
 	projectedRuntimeGuards,
 	readAdditionalSearchRecordTypes,
 	readSearchResultsName,
@@ -1886,7 +1887,8 @@ function toldGuardAsRead(ctx: ReadContext, prompt: PromptReading): void {
  * A check whose message names a guard's sentence (`prompts.ts::PromptReading.toldGuard`) is
  * Nova's guard, alone or after the field's rule, only where it is the guard Nova's publish joins
  * to that field (`settings.ts::projectedRuntimeGuards`): the stored test ends with that guard's
- * clauses and the sentence is that guard's. Nova guards no field of a project search, whose
+ * clauses and the sentence is that guard's, or the guard read alone holds part of its clauses,
+ * which the first publish completes (`settings.ts::partOfGuard`). Nova guards no field of a project search, whose
  * answers HQ sends as they are, and no field of a menu's own Search whose answer the search's
  * query never quotes; a field it does guard may hold a check whose clauses or sentence are
  * another's. Wherever the message's word is not borne out, the guard's clauses and sentence are
@@ -1939,7 +1941,12 @@ function settleToldChecks(
 				(ending !== undefined &&
 					named &&
 					ending.guardPositions === undefined &&
-					ending.whole === (index === undefined))
+					ending.whole === (index === undefined)) ||
+				// Part of the guard alone, whose first publish adds the rest (`search-value-guards`).
+				(guard !== undefined &&
+					named &&
+					index === undefined &&
+					partOfGuard(stored, guard.test))
 			) {
 				toldGuardAsRead(ctx, prompt);
 				continue;

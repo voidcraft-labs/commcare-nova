@@ -769,7 +769,8 @@ guard is read on its own, its refusal standing beside the message's where Nova c
 either (`search/index.ts::untoldRuleRefusal`). Where a message does name a guard's sentence, alone
 or after the field's own, the split holds only where it is the guard Nova's publish joins to that
 field (`search/settings.ts::projectedRuntimeGuards`): the stored test ends with that guard's
-clauses and the sentence is that guard's. The rule's claims, and the record of the message's text,
+clauses and the sentence is that guard's, or the guard read alone holds part of its clauses, which
+the first publish completes (`search/settings.ts::partOfGuard`). The rule's claims, and the record of the message's text,
 wait for the settle (`PendingExpression.deferClaims`, `PromptReading.toldGuard.recordText`).
 Elsewhere the check is the field's own, as the same check with a message of its own reads
 (`search/index.ts::settleToldChecks`): on a field Nova guards nowhere (every field of a project

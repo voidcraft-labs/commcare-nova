@@ -2063,6 +2063,20 @@ export function projectedRuntimeGuards(
 	return guards;
 }
 
+/** Whether every top-level condition of `stored` is one of `guard`'s and `guard` has more: a
+ *  field holding part of Nova's guard, whose first publish adds the rest (`searchDifference`). */
+export function partOfGuard(stored: string, guard: string): boolean {
+	const held = readFormSyntax(stored);
+	const generated = readFormSyntax(guard);
+	if (!held.ok || !held.node || !generated.ok || !generated.node) return false;
+	const old = clauses(held.node, "and");
+	const runtime = clauses(generated.node, "and");
+	return (
+		old.length < runtime.length &&
+		old.every((clause) => runtime.some((one) => sameSyntax(clause, one)))
+	);
+}
+
 /** Match each transport clause against a distinct top-level condition. */
 export function guardEnding(
 	stored: string,
