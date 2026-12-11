@@ -3,6 +3,7 @@
  * Keep a saved leaf at its own path, and report an unsupported block structure
  * at the precise XML node that caused the finding.
  */
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
@@ -15,6 +16,7 @@ import {
 } from "@/lib/domain";
 import { formField, term } from "@/lib/domain/expression";
 import { FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES } from "@/lib/domain/standardCaseProperties";
+import { USERCASE_CASE_TYPE } from "@/lib/domain/workerRecordTarget";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import type { ClaimRecord } from "../../accounting";
@@ -295,6 +297,92 @@ describe("claims for Save to Case blocks", () => {
 						claim.key === "xform:model/bind" && claim.where.includes("/bind["),
 				),
 			).toBe(true);
+		},
+	);
+
+	// Which case a block saves to is the case it reaches, whatever type label
+	// it was saved with (neither runtime reads the label), so a saved
+	// reserved leaf of a block labelled as the worker's record that updates
+	// the form's own case is held under the reserved-key entry, as the same
+	// block with its own label is.
+	it.each(["patient", USERCASE_CASE_TYPE])(
+		"claims a saved status leaf of a block labelled %s that updates the form's own case under the reserved-key entry",
+		async (label) => {
+			const base = app();
+			const create = base.forms[FORM]?.caseOperations?.[0];
+			if (create === undefined) throw new Error("The app holds no create.");
+			const doc = produce(base, (draft) => {
+				const form = draft.forms[FORM];
+				if (form === undefined) return;
+				form.caseOperations = [
+					{ ...create, writes: [] } as CaseOperation,
+					{
+						uuid: testUuid("block-keys-touch"),
+						id: "touch",
+						action: "update",
+						caseType: "patient",
+						target: { kind: "session" },
+						writes: [{ property: WRITTEN, value: term(formField(NOTE)) }],
+					} as CaseOperation,
+				];
+			});
+			const from =
+				'<touch vellum:role="SaveToCase" vellum:case_type="patient">';
+			const body = exportedBody(doc, {
+				xml: (xml) => {
+					if (!xml.includes(from)) return xml;
+					return xml
+						.replace(
+							from,
+							`<touch vellum:role="SaveToCase" vellum:case_type="${label}">`,
+						)
+						.replaceAll(WRITTEN, "status");
+				},
+				// HQ's save map beside the source holds the block's label as well.
+				modules: (modules) => {
+					const edited = JSON.parse(
+						JSON.stringify(modules).replaceAll(WRITTEN, "status"),
+					) as Array<{
+						forms: Array<{
+							case_references_data: {
+								save: Record<string, { case_type?: string }>;
+							};
+						}>;
+					}>;
+					const rows = Object.entries(
+						edited[0]?.forms[0]?.case_references_data.save ?? {},
+					).filter(([path]) => path.endsWith("/touch"));
+					expect(rows).toHaveLength(1);
+					for (const [, row] of rows) row.case_type = label;
+					return edited as unknown as Record<string, unknown>[];
+				},
+			});
+			expect(
+				Object.values(body._attachments as Record<string, string>).some((xml) =>
+					xml.includes(`vellum:case_type="${label}">`),
+				),
+			).toBe(true);
+			const outcome = readHqApp(
+				await inputFor(body, {
+					resolver: matchingResolver(
+						"app-1",
+						externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
+					),
+					held: heldAppOf(doc),
+				}),
+				{ claims: "full" },
+			);
+			expect(outcome.defects).toEqual([]);
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
+			expect(
+				[...outcome.claims.records()].filter(
+					(one) =>
+						one.entry === RESERVED &&
+						one.key === "xform:model/instance//*" &&
+						one.where.endsWith("}status[1]"),
+				),
+			).toHaveLength(1);
 		},
 	);
 

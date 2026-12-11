@@ -144,8 +144,10 @@ export type SearchRowReading =
 			/** The types the row's comparisons give properties its catalog
 			 *  holds untyped, which the predicate is read and checked under. */
 			readonly types?: readonly ComparedType[];
-			/** The row names a selection by a spelling HQ's search reads as the one Nova
-			 *  prints (`hqSelectionSpelling`), which the first publish writes in its place. */
+			/** The row is read only in a spelling HQ's search reads as the one Nova prints,
+			 *  which the first publish writes in its place: a selection named by
+			 *  `hqSelectionSpelling`, or a choice between fixed pieces of the row moved
+			 *  around its whole clause (`expandFiniteSearchChoice`). */
 			readonly respelled?: true;
 	  }
 	| {
@@ -2974,10 +2976,13 @@ export function readSearchFilterRow(
 	const finite = expandFiniteSearchChoice(read.node);
 	if (finite === undefined) return reading;
 	const expanded = readParsedSearchFilterRow(text, finite, context, env);
+	// The row reads only with its choice moved around each whole clause,
+	// which is how Nova prints it: the first publish writes that print in
+	// place of the stored text, so the reading says it respelled the row.
+	if (expanded.ok) return { ...expanded, respelled: true };
 	// Once the clauses have fixed syntax, name any narrower cause we find
 	// in them. This also lets early discovery learn about new worker fields.
-	return expanded.ok ||
-		("claim" in expanded && expanded.claim.entryId !== RUNTIME_NAMES)
+	return "claim" in expanded && expanded.claim.entryId !== RUNTIME_NAMES
 		? expanded
 		: reading;
 }

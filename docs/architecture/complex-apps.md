@@ -2937,6 +2937,10 @@ the session instance for it. A calculated Results column that reads the
 worker's username is one way the command can acquire the instance. The reader
 uses the working application's built suite to diagnose lists whose evaluated
 argument necessarily reads the session and whose opening routes all lack it.
+The commit gate asks the same question of the suite Nova's own build gives
+(`validator/rules/case-list/caseListDeviceLookupSession.ts`, through the shared
+`hq/lookupArgumentSession.ts`), so Nova refuses to save the list a bring-in
+would refuse.
 The pinned Android proof keeps both builds and checks the actual companion
 argument after a same-app publish and an HQ editor save.
 

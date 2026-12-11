@@ -238,7 +238,9 @@ namespace, then tries the worker's account language and the build's default
 language. Missing and blank text fall through to the ordinary receipt. The
 app's language picker and the account language can differ. HQ keeps a saved
 receipt for an account language after removing that language from the app.
-Nova keeps the saved text and emits it under the same external code. Preview
+Nova keeps the saved text and emits it under the same external code, including
+a code outside the app languages' code grammar, which a worker's account
+language can still name. Preview
 uses its selected language as the account language and shows the custom
 receipt only after the authorized submission commits. Android uses its own
 receipt.

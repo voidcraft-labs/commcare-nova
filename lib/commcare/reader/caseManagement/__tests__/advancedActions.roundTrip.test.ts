@@ -13,6 +13,8 @@
 import fc from "fast-check";
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
+import { testUuid } from "@/__tests__/helpers/uuid";
+import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import type { BlueprintDoc, CaseOperation, Uuid } from "@/lib/domain";
 import { matchAll } from "@/lib/domain/expression/builders";
 import { projectedModulePreorder } from "@/lib/domain/moduleHierarchy";
@@ -330,6 +332,80 @@ describe("an advanced form read back from Nova's own emission", () => {
 			),
 		).toBe(true);
 	});
+
+	// Whether a leaf menu's forms take its chain from the menus above it is a
+	// fact of the source, never of the order the reading meets the menus in:
+	// the same app with its leaf menu ahead of its middle menu reads the same.
+	it.each([
+		["its menus in chain order", false],
+		["its leaf menu ahead of its middle menu", true],
+	])(
+		"reads a three-menu chain from its forms' loads with %s",
+		async (_name, leafFirst) => {
+			const columns = () =>
+				caseListConfig([{ field: "case_name", header: "Name" }]);
+			const followup = (name: string) => ({
+				name,
+				type: "followup" as const,
+				fields: [f({ kind: "text", id: "remark" })],
+			});
+			const menus = [
+				{
+					uuid: "chain-households",
+					name: "Households",
+					caseType: "household",
+					caseListConfig: columns(),
+					forms: [followup("Visit")],
+				},
+				{
+					uuid: "chain-members",
+					name: "Members",
+					caseType: "member",
+					parentCaseModuleUuid: "chain-households",
+					caseListConfig: columns(),
+					forms: [followup("Check in")],
+				},
+				{
+					uuid: "chain-checks",
+					name: "Checks",
+					caseType: "check",
+					parentCaseModuleUuid: "chain-members",
+					caseListConfig: columns(),
+					forms: [followup("Review")],
+				},
+			];
+			const remark = { name: "remark", label: "Remark" };
+			const doc = buildDoc({
+				caseTypes: [
+					{ name: "household", properties: [remark] },
+					{ name: "member", parent_type: "household", properties: [remark] },
+					{ name: "check", parent_type: "member", properties: [remark] },
+				],
+				modules: leafFirst ? [menus[0], menus[2], menus[1]] : menus,
+			});
+			for (const key of ["chain-members", "chain-checks"])
+				doc.modules[testUuid(key)] = {
+					...doc.modules[testUuid(key)],
+					heldKind: "advanced",
+				};
+			const reading = await readCases(doc);
+			expect(
+				reading.findings.filter((one) =>
+					one.code.startsWith("forms-and-case-writes/"),
+				),
+			).toEqual([]);
+			const byName = (name: string) =>
+				reading.ctx.draft.modules.find((module) => module.module.name === name);
+			expect(byName("Checks")?.module.parentCaseModuleUuid).toBe(
+				byName("Members")?.uuid,
+			);
+			expect(byName("Members")?.module.parentCaseModuleUuid).toBe(
+				byName("Households")?.uuid,
+			);
+			const review = reading.forms.find((one) => one.form.name === "Review");
+			expect(review?.form.caseSelections).toBeUndefined();
+		},
+	);
 
 	it("reads the menu's parent selection from the chain its forms' loads agree on", async () => {
 		const { doc } = advancedFixture({

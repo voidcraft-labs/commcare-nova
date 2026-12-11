@@ -134,6 +134,10 @@ import {
 	withReadCaseImageFiles,
 } from "./caseList/imageOverrides";
 import {
+	lookupResultFormulasAsKeys,
+	lookupValueSpellingsNovaPrints,
+} from "./caseList/index";
+import {
 	implicitOrderRuleIsAbsent,
 	orderPrioritiesAsRead,
 	rulesOnTheColumnsTheyLandOn,
@@ -1292,6 +1296,26 @@ export const READER_CANONICAL_CHOICES: readonly ReaderCanonicalChoice[] = [
 		id: "flag-interval-thresholds-as-read",
 		kind: "one-wire",
 		apply: flagIntervalThresholdsAsRead,
+	},
+	{
+		/** An Android lookup's result key written as a formula whose print is a compact key (the
+		 *  case's id, or one text property of the row, either between fixed texts), and that
+		 *  compact key: Nova writes such a formula in the key's own print
+		 *  (`suite/case-list/deviceLookup.ts::deviceLookupResultWire`), so both print one
+		 *  `lookup_field_template`, and the reader returns the compact key
+		 *  (`caseList/index.ts::lookupResultFormulasAsKeys`). */
+		id: "lookup-result-formulas-are-their-keys",
+		kind: "one-wire",
+		apply: lookupResultFormulasAsKeys,
+	},
+	{
+		/** A calculated Android lookup value holding a saved spelling that is Nova's print byte for
+		 *  byte, or no spelling of it, and the same value with none: Nova writes its print in both,
+		 *  so both print one `lookup_extras` row, and the reader returns the value with none
+		 *  (`caseList/index.ts::lookupValueSpellingsNovaPrints`). */
+		id: "lookup-value-spellings-nova-prints",
+		kind: "one-wire",
+		apply: lookupValueSpellingsNovaPrints,
 	},
 	{
 		/** A list whose short detail's fields join other columns of the long detail than their own,

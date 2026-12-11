@@ -2028,6 +2028,35 @@ describe("a Save to Case create's calculated type", () => {
 		expect(exported.modules).toEqual(original.modules);
 	});
 
+	// HQ's form builder opens a bare quoted type as the block's named type
+	// whatever label the block was saved with, and refuses a create of the
+	// worker's record (`saveToCase.js::case_type.validationFunc`): neither
+	// runtime reads the label, so a blank and a saved label read alike.
+	it.each([
+		["a blank label", ""],
+		["another saved label", "visit"],
+	])(
+		"refuses a bare quoted worker's record type beside %s as the builder does",
+		async (_name, label) => {
+			const outcome = await readBack(doc, {
+				...source("&apos;commcare-user&apos;"),
+				...(label !== "" && {
+					xml: (xml: string) =>
+						replaceOnce(
+							xml,
+							'nodeset="/data/nova_operations/mk/case/create/case_type" calculate="&apos;visit&apos;"',
+							'nodeset="/data/nova_operations/mk/case/create/case_type" calculate="&apos;commcare-user&apos;"',
+						),
+				}),
+			});
+			if (outcome.kind !== "account")
+				throw new Error("The create was read, not refused.");
+			expect(outcome.findings.map((one) => one.code)).toEqual([
+				"questions/savetocase-create-close-or-link-of-commcare-user-or-type-user",
+			]);
+		},
+	);
+
 	it("writes a quoted type expression grouped, which the builder keeps in its expression mode", () => {
 		const grouped = produce(doc, (draft) => {
 			const create = draft.forms[FORM].caseOperations?.[0];

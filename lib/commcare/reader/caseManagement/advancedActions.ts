@@ -1569,6 +1569,50 @@ function sourceListMenu(
 	return [...menus.values()].find(sameType);
 }
 
+/**
+ * The app's menus in the order the Case Management reading takes them: the
+ * app's own order, but each menu after every other menu its forms choose a
+ * case from (`sourceListMenu`). A form shares its menu's chain only where
+ * each middle menu's forms were read to that chain
+ * (`sharesEarlierManualSequence`), so a menu read before its middle menu
+ * would read as if no form of that menu held it. A cycle keeps the app's
+ * order among the menus in it.
+ */
+export function caseManagementReadingOrder(
+	ctx: ReadContext,
+	modules: readonly DraftModule[],
+): DraftModule[] {
+	const menus = menusById(ctx);
+	const sources = (own: DraftModule): DraftModule[] => {
+		const found: DraftModule[] = [];
+		for (const form of own.forms) {
+			const loads = object(form.json.peek("actions")).load_update_cases;
+			if (!Array.isArray(loads)) continue;
+			for (const load of loads) {
+				if (!isJsonObject(load) || load.auto_select) continue;
+				const menu = sourceListMenu(menus, own, load);
+				if (menu !== undefined && menu !== own && !found.includes(menu))
+					found.push(menu);
+			}
+		}
+		return found;
+	};
+	const ordered: DraftModule[] = [];
+	const placed = new Set<DraftModule>();
+	const entered = new Set<DraftModule>();
+	const visit = (module: DraftModule): void => {
+		if (placed.has(module) || entered.has(module)) return;
+		entered.add(module);
+		if (module.docType === "AdvancedModule")
+			for (const source of sources(module))
+				if (modules.includes(source)) visit(source);
+		placed.add(module);
+		ordered.push(module);
+	};
+	for (const module of modules) visit(module);
+	return ordered;
+}
+
 const manualSequences = new WeakMap<DraftModule, ReadonlySet<string>>();
 
 /** A menu has an implicit sequence only if its case-loading entries agree.

@@ -183,6 +183,9 @@ function surveyCreate(
 		readonly conditional?: boolean;
 		readonly computed?: boolean;
 		readonly hidden?: boolean;
+		/** The create changes its case's type in its own block, under a
+		 *  condition. */
+		readonly retyped?: boolean;
 	} = {},
 ) {
 	const doc = ownArm(
@@ -215,6 +218,10 @@ function surveyCreate(
 				}),
 				...(options.conditional === true && {
 					condition: eq(formField(id("flag")), literal("y")),
+				}),
+				...(options.retyped === true && {
+					retype: "patient",
+					retypeCondition: eq(formField(id("flag")), literal("y")),
 				}),
 			} as CaseOperation,
 		];
@@ -369,6 +376,15 @@ const UPDATES_BESIDE_A_BARE_OWN: Record<string, () => BlueprintDoc> = {
 		updateBesideBareOwn({
 			writes: [{ ...computedScore, condition: conditionalNote.condition }],
 		}),
+	// The own arm of a follow-up in a block that closes is a close form's.
+	"closing its case": () =>
+		updateBesideBareOwn({ writes: [computedScore], closeAfter: true }),
+	"closing its case under a condition": () =>
+		updateBesideBareOwn({
+			writes: [computedScore],
+			closeAfter: true,
+			closeCondition: eq(formField(id("flag")), literal("y")),
+		}),
 };
 
 /** A targeted document as Nova's load boundary hydrates it. */
@@ -405,6 +421,10 @@ const DOCUMENTS: Record<string, () => BlueprintDoc> = {
 		surveyCreate({ computed: true }),
 	"a survey's create of its menu's case type, named by a Hidden Value, for a fixed write":
 		() => surveyCreate({ hidden: true }),
+	// A type change in the create's own block, which the registration's own
+	// arm does not hold: the block is the create.
+	"a survey's create of its menu's case type, changing its type under a condition":
+		() => surveyCreate({ retyped: true }),
 	"every Save to Case shape": saveToCaseShapesApp,
 	"an advanced menu": () => hydrated(advancedModule()),
 	"an extension a link carries": () => hydrated(extensionCarried()),
@@ -546,6 +566,39 @@ describe("every place Nova keeps a case operation in", () => {
 			expect(own.forms[id("form")]?.caseOperations).toHaveLength(1);
 			expect(exportedBody(own)).toEqual(exportedBody(doc));
 			expect(updateBesideBareOwnAsOwnArm(own)).toBe(own);
+		},
+	);
+
+	// A fact an update can state that the own arm cannot hold (here a rename's
+	// condition, which the arm's guards do not tell apart): the update is no
+	// member of the row, so the canonical document keeps it whole, and a
+	// reading of its export gives that document back.
+	const KEEPING_UPDATES: Record<string, () => BlueprintDoc> = {
+		"a rename under a condition, beside a fixed text write": () =>
+			updateBesideBareOwn({
+				rename: answer("name"),
+				renameCondition: eq(formField(id("flag")), literal("y")),
+				writes: [
+					{ property: "external_id", value: term(literal("intake-01")) },
+				],
+			}),
+	};
+
+	it.each(Object.keys(KEEPING_UPDATES))(
+		"keeps an update beside a bare own arm stating %s",
+		async (name) => {
+			const doc = (KEEPING_UPDATES[name] as () => BlueprintDoc)();
+			expect(updateBesideBareOwnAsOwnArm(doc)).toBe(doc);
+			const outcome = await readBack(doc);
+			expect(outcome.kind === "account" ? outcome.findings : []).toEqual([]);
+			if (outcome.kind !== "read") throw new Error("The export did not read.");
+			const want = READER_CANONICAL_CHOICES.reduce(
+				(current, choice) => choice.apply(current),
+				doc,
+			);
+			expect(caseFacts(outcome.draft.doc)).toEqual(
+				caseFacts(withPublishedKeyOrigins(want)),
+			);
 		},
 	);
 

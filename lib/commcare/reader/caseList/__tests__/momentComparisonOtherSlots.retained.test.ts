@@ -27,6 +27,7 @@ import { describe, expect, it } from "vitest";
 import { laneInputOf, retainedBase } from "@/__tests__/helpers/retainedHqApps";
 import type { BlueprintDoc } from "@/lib/domain";
 import { readForLane } from "@/proof/reader/laneReading";
+import { expandDoc } from "../../../expander";
 
 type Json = Record<string, unknown>;
 type App = { modules: Json[] };
@@ -318,7 +319,7 @@ describe("a moment ordered against a moment in the other record slots", () => {
 			}, 180_000);
 	}
 
-	it("keeps Nova's print of a calculated lookup value as its saved spelling", async () => {
+	it("holds a calculated lookup value the publish writes in Nova's print with no saved spelling", async () => {
 		const value = `if(${MOMENT}, 'a', 'b')`;
 		const reading = expectRead(
 			await readWith("hq-case-lists", (app) => {
@@ -334,16 +335,27 @@ describe("a moment ordered against a moment in the other record slots", () => {
 				});
 			}),
 		);
-		const saved = pick(
+		const extra = pick(
 			moduleAt(reading.doc, 0)?.caseListConfig,
 			"deviceLookup",
 			"extras",
 			0,
-			"savedSpelling",
 		);
-		// Nova's publish writes the two moments in microseconds there.
-		expect(typeof saved).toBe("string");
-		expect(saved).not.toBe(value);
-		expect(saved as string).toContain("format-date(coalesce(now(), '')");
+		// Nova's publish writes its own print there, which a saved spelling
+		// equal to it would only repeat.
+		expect(extra).toMatchObject({ name: "mode" });
+		expect(extra).not.toHaveProperty("savedSpelling");
+		// That print writes the two moments in microseconds.
+		const written = pick(
+			expandDoc(reading.doc).modules[0],
+			"case_details",
+			"short",
+			"lookup_extras",
+			0,
+			"value",
+		);
+		expect(typeof written).toBe("string");
+		expect(written).not.toBe(value);
+		expect(written as string).toContain("format-date(coalesce(now(), '')");
 	}, 180_000);
 });
