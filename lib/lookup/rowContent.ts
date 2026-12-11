@@ -1,6 +1,10 @@
 import { lookupColumnIdSchema } from "@/lib/domain/lookupIds";
 import { LookupError } from "./errors";
-import { lookupRowContentSchema, storedLookupRowContentSchema } from "./schema";
+import {
+	lookupEchoedRowContentSchema,
+	lookupRowContentSchema,
+	storedLookupRowContentSchema,
+} from "./schema";
 import type {
 	LookupColumn,
 	LookupDormantRowData,
@@ -11,17 +15,22 @@ import type {
 
 /** Validate the whole authored row against the locked, current definition,
  * including members currently hidden in the editor. Scalar values have
- * already gone through the existing typed cell validator. */
+ * already gone through the existing typed cell validator. `echoed` admits the
+ * restored details a row editor hands back on its values; `source` admits
+ * everything a source row stores. */
 export function checkedRowContent(
 	columns: readonly LookupColumn[],
 	attributes: readonly LookupMember[],
 	values: LookupRowValues,
 	input: unknown,
-	preserveSourceProperties = false,
+	accepts: "authored" | "echoed" | "source" = "authored",
 ): LookupRowContent {
-	const schema = preserveSourceProperties
-		? storedLookupRowContentSchema
-		: lookupRowContentSchema;
+	const schema =
+		accepts === "source"
+			? storedLookupRowContentSchema
+			: accepts === "echoed"
+				? lookupEchoedRowContentSchema
+				: lookupRowContentSchema;
 	const parsed = schema.safeParse(input);
 	if (!parsed.success)
 		throw new LookupError(
@@ -157,6 +166,6 @@ export function resolveNamedRowContent(
 				}),
 			),
 		},
-		preserveSourceProperties,
+		preserveSourceProperties ? "source" : "authored",
 	);
 }

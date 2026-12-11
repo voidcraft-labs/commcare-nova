@@ -1839,6 +1839,7 @@ export async function updateLookupRow(
 							parsed.content === undefined ? [] : (members.get(null) ?? []),
 							values,
 							parsed.content ?? {},
+							"echoed",
 						);
 						const updated = await replaceLookupRowInTransaction(
 							tx,
@@ -1847,6 +1848,7 @@ export async function updateLookupRow(
 							parsed.rowId,
 							values,
 							parsed.content === undefined ? undefined : content,
+							"echoed",
 						);
 						if (!updated.changed) return receiptOf(table, state.revision);
 						delta = updated.delta;

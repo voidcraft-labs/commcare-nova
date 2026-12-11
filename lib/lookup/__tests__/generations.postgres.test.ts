@@ -50,6 +50,7 @@ import {
 	getLookupFixtureData,
 	getLookupImportDefinition,
 	getLookupTableWindow,
+	updateLookupRow,
 } from "../service";
 import { authorizeLookupWriteInTransaction } from "../writerTransaction";
 
@@ -1044,6 +1045,30 @@ it("reconciles a changed definition at promotion, holds its stable identities an
 		]),
 	);
 	expect(stored.rows).toHaveLength(5);
+
+	/* A whole-row replacement drops the row's large text, so it is refused
+	 * while a value keeps a large detail CommCare HQ restored on it. */
+	const listed = await getLookupTableWindow(admin, access.tableId);
+	const [heldRow] = listed.rows;
+	await expect(
+		updateLookupRow(admin, {
+			tableId: access.tableId,
+			expectedTableRevision: listed.tableRevision,
+			rowId: heldRow.id,
+			values: heldRow.values,
+			content: { occurrences: heldRow.occurrences },
+		}),
+	).rejects.toMatchObject({
+		code: "invalid_input",
+		message: expect.stringContaining("keep large details from CommCare HQ"),
+	});
+	expect(
+		(
+			await sql`SELECT 1 FROM lookup_cell_value_refs WHERE project_id=${scope.projectId} AND table_id=${access.tableId} AND slot[1]='source-property'`.execute(
+				h.db(),
+			)
+		).rows,
+	).toHaveLength(1);
 
 	const tableBefore = await getLookupTableWindow(admin, access.tableId);
 	await h.withTransaction(async (tx) =>

@@ -2163,3 +2163,172 @@ describe("the lookup write contract", () => {
 		);
 	});
 });
+
+describe("a row whose values keep details CommCare HQ restored", () => {
+	const content: ManagedLookupContent = {
+		fields: ["code", "name"],
+		fieldDetails: {
+			name: { repeated: true, index: "off", properties: ["lang"] },
+		},
+		rows: [{ code: "001" }],
+		rowDetails: [
+			{
+				remoteId: "native-row",
+				sortKey: 0,
+				occurrences: {
+					name: [
+						{ text: "Mbeya", properties: { lang: "en", zone: "valley" } },
+						{ text: "Iringa", properties: { lang: "sw", zone: "highland" } },
+					],
+				},
+			},
+		],
+	};
+
+	/** The taken-over table and its one row, as the row editor reads them. */
+	async function ownedRow() {
+		const managed = await createManaged("restored_villages", content);
+		await takeOver(managed.id);
+		const table = await getLookupTableWindow(SCOPE, managed.id);
+		const [row] = table.rows;
+		const name = columnId(table, "name");
+		const list = row.occurrences?.[name];
+		if (!list) throw new Error("The row lost its repeated values.");
+		expect(list.map((item) => item.restoredAttributes)).toEqual([
+			{ zone: "valley" },
+			{ zone: "highland" },
+		]);
+		return { table, row, name, list };
+	}
+
+	async function storedOccurrences(tableId: LookupTableId, name: string) {
+		const stored = await h
+			.db()
+			.selectFrom("lookup_rows")
+			.select("content")
+			.where("project_id", "=", SCOPE.projectId)
+			.where("table_id", "=", tableId)
+			.executeTakeFirstOrThrow();
+		return (
+			stored.content as {
+				occurrences: Record<
+					string,
+					{ text: string; restoredAttributes?: unknown }[]
+				>;
+			}
+		).occurrences[name];
+	}
+
+	it("keeps each value's details through the row editor's text change, move and removal", async () => {
+		const { table, row, name, list } = await ownedRow();
+		const [mbeya, iringa] = list;
+		await updateLookupRow(SCOPE, {
+			tableId: table.id,
+			expectedTableRevision: table.tableRevision,
+			rowId: row.id,
+			values: row.values,
+			content: {
+				occurrences: {
+					[name]: [{ ...iringa, text: "Iringa town" }, mbeya],
+				},
+			},
+		});
+		expect(await storedOccurrences(table.id, name)).toEqual([
+			{
+				text: "Iringa town",
+				properties: iringa.properties,
+				restoredAttributes: { zone: "highland" },
+			},
+			{
+				text: "Mbeya",
+				properties: mbeya.properties,
+				restoredAttributes: { zone: "valley" },
+			},
+		]);
+		const moved = await getLookupTable(SCOPE, table.id);
+		await updateLookupRow(SCOPE, {
+			tableId: table.id,
+			expectedTableRevision: moved.tableRevision,
+			rowId: row.id,
+			values: row.values,
+			content: { occurrences: { [name]: [mbeya] } },
+		});
+		expect(await storedOccurrences(table.id, name)).toEqual([
+			{
+				text: "Mbeya",
+				properties: mbeya.properties,
+				restoredAttributes: { zone: "valley" },
+			},
+		]);
+	});
+
+	it("refuses details the stored row does not hold", async () => {
+		const { table, row, name, list } = await ownedRow();
+		const forged = await caught(
+			updateLookupRow(SCOPE, {
+				tableId: table.id,
+				expectedTableRevision: table.tableRevision,
+				rowId: row.id,
+				values: row.values,
+				content: {
+					occurrences: {
+						[name]: [
+							list[0],
+							{ ...list[1], restoredAttributes: { zone: "valley" } },
+						],
+					},
+				},
+			}),
+		);
+		expect(forged).toMatchObject({
+			code: "invalid_input",
+			message: expect.stringContaining("no longer match this row"),
+		});
+		expect(await storedOccurrences(table.id, name)).toHaveLength(2);
+	});
+
+	it("refuses a whole-row change that cannot carry them, and keeps them through a value patch", async () => {
+		const { table, row, name } = await ownedRow();
+		const replace = inBatch({
+			rowOperations: [
+				{
+					kind: "update",
+					rowId: row.id,
+					cells: [],
+					content: {
+						occurrences: {
+							name: [
+								{ text: "Mbeya", properties: { lang: "en" } },
+								{ text: "Iringa", properties: { lang: "sw" } },
+							],
+						},
+					},
+				},
+			],
+		});
+		expect(await caught(replace(table))).toMatchObject({
+			code: "invalid_input",
+			message: expect.stringContaining("one at a time"),
+		});
+		await inBatch({
+			rowOperations: [
+				{
+					kind: "patch",
+					rowId: row.id,
+					changes: [
+						{
+							kind: "occurrence",
+							columnId: name,
+							index: 0,
+							text: "Mbeya town",
+						},
+					],
+				},
+			],
+		})(table);
+		expect(await storedOccurrences(table.id, name)).toMatchObject([
+			{ text: "Mbeya town", restoredAttributes: { zone: "valley" } },
+			{ text: "Iringa", restoredAttributes: { zone: "highland" } },
+		]);
+	});
+});

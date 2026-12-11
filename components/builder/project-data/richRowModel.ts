@@ -55,6 +55,11 @@ export function reconcileRichRow(
 								propertyIds.has(id),
 							),
 						),
+						// Details CommCare HQ restored on this value travel with it;
+						// the server keeps only those the stored row still holds.
+						...(item.restoredAttributes && {
+							restoredAttributes: item.restoredAttributes,
+						}),
 					})),
 				],
 			];

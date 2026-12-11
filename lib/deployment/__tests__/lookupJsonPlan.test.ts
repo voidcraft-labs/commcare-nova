@@ -15,6 +15,7 @@ import {
 	lookupJsonRowDigest,
 	planLookupJsonPublish,
 	RANK_STEP,
+	retainedLookupIndexDiffers,
 } from "../lookupJsonPlan";
 
 const DEFINITION = {
@@ -527,5 +528,61 @@ describe("lookupJsonRanks", () => {
 		expect(ranks.every((rank) => rank >= 0 && rank <= 2_147_483_647)).toBe(
 			true,
 		);
+	});
+});
+
+describe("a retained table's index, as the author set it in Nova", () => {
+	/* CommCare HQ indexes `name`, the second of the two fields. */
+	const recorded = ["name"];
+	const field = (name: string, indexed = false) => ({ name, indexed });
+
+	it("is the same where the fields stand as CommCare HQ holds them", () => {
+		expect(
+			retainedLookupIndexDiffers(
+				[field("code"), field("name", true)],
+				recorded,
+			),
+		).toBe(false);
+	});
+
+	it("is the same where a field ahead of the indexed one was removed or moved", () => {
+		expect(retainedLookupIndexDiffers([field("name", true)], recorded)).toBe(
+			false,
+		);
+		expect(
+			retainedLookupIndexDiffers(
+				[field("name", true), field("code")],
+				recorded,
+			),
+		).toBe(false);
+	});
+
+	it("leaves an indexed field Nova no longer declares to the field list", () => {
+		expect(retainedLookupIndexDiffers([field("code")], recorded)).toBe(false);
+	});
+
+	it("differs where the author turned an index on or off", () => {
+		expect(
+			retainedLookupIndexDiffers(
+				[field("code", true), field("name", true)],
+				recorded,
+			),
+		).toBe(true);
+		expect(
+			retainedLookupIndexDiffers([field("code"), field("name")], recorded),
+		).toBe(true);
+	});
+
+	it("counts each declaration of a field CommCare HQ declares twice", () => {
+		const twice = ["name", "name"];
+		expect(
+			retainedLookupIndexDiffers(
+				[field("name", true), field("name", true)],
+				twice,
+			),
+		).toBe(false);
+		expect(
+			retainedLookupIndexDiffers([field("name", true), field("name")], twice),
+		).toBe(true);
 	});
 });

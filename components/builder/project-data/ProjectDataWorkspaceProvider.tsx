@@ -1297,9 +1297,9 @@ function ActiveHost({
 				...conflictSaveAsNewInput({
 					tableId: conflict.tableId,
 					draft: values,
+					content: conflict.rich?.draft,
 					resolution: conflict.resolution,
 				}),
-				content: conflict.rich?.draft,
 			});
 			if (result.success) {
 				clearSavedRowState(projectId, conflict.tableId, conflict.rowId);

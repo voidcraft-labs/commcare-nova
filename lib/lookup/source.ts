@@ -215,6 +215,13 @@ export function lookupPhysicalDeclarations(table: DefinitionShape): {
 		};
 	const { fields, rowAttributes } = table.fixtureLayout;
 	const columns = new Map(table.columns.map((column) => [column.id, column]));
+	// The column's index is the author's; the layout keeps only which of a
+	// field's several declarations carries it. A column indexed since the
+	// layout was bound, so that no declaration of it is stored indexed, indexes
+	// every declaration of its field.
+	const chosen = new Set(
+		fields?.flatMap(({ columnId, indexed }) => (indexed ? [columnId] : [])),
+	);
 	const fieldDeclarations = fields?.flatMap(
 		({ columnId, properties, indexed }) => {
 			const column = columns.get(columnId);
@@ -225,7 +232,9 @@ export function lookupPhysicalDeclarations(table: DefinitionShape): {
 			return [
 				{
 					name: column.wireName,
-					indexed: column.index === "indexed" ? indexed : false,
+					indexed:
+						column.index === "indexed" &&
+						(!chosen.has(columnId) || indexed === true),
 					properties: properties.flatMap((propertyId) => {
 						const name = names.get(propertyId);
 						return name === undefined ? [] : [name];
@@ -249,7 +258,7 @@ export function lookupPhysicalDeclarations(table: DefinitionShape): {
 			else
 				fieldDeclarations.push({
 					name: column.wireName,
-					indexed: undefined,
+					indexed: column.index === "indexed",
 					properties: names,
 				});
 		}

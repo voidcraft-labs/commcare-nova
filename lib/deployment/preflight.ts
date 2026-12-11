@@ -189,7 +189,11 @@ import {
 	readLookupJsonDestinationTableIds,
 	readRetainedLookupDestinationTableIds,
 } from "./lookupJsonLedger";
-import { type LookupJsonLocalRow, remoteMatchesLedger } from "./lookupJsonPlan";
+import {
+	type LookupJsonLocalRow,
+	remoteMatchesLedger,
+	retainedLookupIndexDiffers,
+} from "./lookupJsonPlan";
 import {
 	retainedLookupOwnerDigest,
 	retainedWorkbookAssignmentDigest,
@@ -1696,9 +1700,6 @@ export async function runDeploymentPreflight(
 					{ isolationLevel: "repeatable read" },
 				));
 			if (retainedPolicy) {
-				const indexes = lookupCarrierDeclarations(table).fields.flatMap(
-					(field, i) => (field.indexed ? [i] : []),
-				);
 				if (
 					!there ||
 					there.id !== ledger?.remoteTableId ||
@@ -1709,12 +1710,23 @@ export async function runDeploymentPreflight(
 						)) ||
 					(desiredGlobal !== retainedPolicy.global &&
 						!retainedPolicy.assignmentEvidence) ||
-					JSON.stringify(indexes) !==
-						JSON.stringify(retainedPolicy.indexedDeclarations) ||
 					!owners
 				) {
 					unsupported.push(
-						`“${name}” changed its native index settings, assignments or table identity. You can review its source table in Project data.`,
+						`“${name}” changed its assignments or table identity. You can review its source table in Project data.`,
+					);
+					continue;
+				}
+				/* The recorded fields are the index CommCare HQ's table has; the
+				 * declarations Nova marks indexed are the one the author set. */
+				if (
+					retainedLookupIndexDiffers(
+						lookupCarrierDeclarations(table).fields,
+						retainedPolicy.indexedFieldSequence,
+					)
+				) {
+					unsupported.push(
+						`“${name}” has a different index in Nova than the table CommCare HQ holds. You can set its index back as it was in Project data.`,
 					);
 					continue;
 				}

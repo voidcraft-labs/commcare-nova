@@ -18,7 +18,11 @@ import {
 import type { LookupColumn } from "@/lib/lookup/types";
 import { planLookupAssignmentWorkbook } from "../assignmentWorkbook";
 import { lookupJsonRowContent, lookupJsonRowDigest } from "../jsonRows";
-import type { LookupTableWireNaming } from "../naming";
+import {
+	type LookupTableWireNaming,
+	lookupCarrierDeclarations,
+	lookupWireNaming,
+} from "../naming";
 import { expectedLookupData, intendedHqRow } from "../workbookReceipt";
 import {
 	lookupWorkbookDataHeader,
@@ -156,6 +160,95 @@ it("writes each physical definition and the same logical row field once", () => 
 	});
 	observeLookupWorkbookRow(scalarShape, lastIsScalar, row);
 	expect(scalarShape.issue).toContain("cannot read both declarations");
+});
+
+describe("a table Nova manages with the declaration layout it took over", () => {
+	const code = column(1, "code", false);
+	const name = column(2, "name", true);
+	const added = column(3, "district", false);
+	const definition = (
+		indexed: readonly LookupColumn[],
+		stored: readonly [boolean, boolean, boolean],
+	) => {
+		const on = new Set(indexed.map(({ id }) => id));
+		const columns = [code, name, added].map((item) => ({
+			...item,
+			...(on.has(item.id) && { index: "indexed" as const }),
+		}));
+		const naming = lookupWireNaming([
+			{
+				id: lookupTableIdSchema.parse(id(1)),
+				tag: "villages",
+				columns,
+				fixtureLayout: {
+					fields: [
+						{ columnId: code.id, indexed: stored[0], properties: [] },
+						{ columnId: name.id, indexed: stored[1], properties: [] },
+						{
+							columnId: name.id,
+							indexed: stored[2],
+							properties: name.properties?.map(({ id }) => id) ?? [],
+						},
+					],
+				},
+			},
+		]);
+		const [table] = naming.tables;
+		const [headers, values] = lookupWorkbookTypesRows([table]);
+		return {
+			declared: lookupCarrierDeclarations(table).fields.map(
+				({ name, indexed }) => [name, indexed],
+			),
+			sheet: Object.fromEntries(
+				headers.flatMap((header, i) =>
+					header.endsWith(": is_indexed?") ? [[header, values[i]]] : [],
+				),
+			),
+		};
+	};
+
+	it("publishes an index the author turned on after the takeover", () => {
+		expect(definition([code, name], [false, true, false])).toEqual({
+			declared: [
+				["code", true],
+				["name", true],
+				["name", false],
+				["district", false],
+			],
+			sheet: {
+				"field 1: is_indexed?": "yes",
+				"field 2: is_indexed?": "yes",
+			},
+		});
+	});
+
+	it("indexes every declaration of a field no declaration carried the index for", () => {
+		expect(definition([name, added], [false, false, false])).toEqual({
+			declared: [
+				["code", false],
+				["name", true],
+				["name", true],
+				["district", true],
+			],
+			sheet: {
+				"field 2: is_indexed?": "yes",
+				"field 3: is_indexed?": "yes",
+				"field 4: is_indexed?": "yes",
+			},
+		});
+	});
+
+	it("publishes no index on a field the author turned it off for", () => {
+		expect(definition([], [true, true, false])).toEqual({
+			declared: [
+				["code", false],
+				["name", false],
+				["name", false],
+				["district", false],
+			],
+			sheet: {},
+		});
+	});
 });
 
 describe("changing assignments without replacing an existing HQ lookup row", () => {
