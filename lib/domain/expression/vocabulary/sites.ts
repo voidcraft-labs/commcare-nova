@@ -124,9 +124,9 @@ export interface SiteFacts {
 	/** `random()` and `uuid()` as tests of each device case row: the device
 	 *  draws once per case it tests (Core's `XPathRandomFunc` and
 	 *  `XPathUuidFunc`, which nothing caches), and the case store draws once
-	 *  per listed row (`compileExpression.ts::compileCaseRowDraw`;
-	 *  `gen_random_uuid()` for `uuid()` and `randomBase36`, which reads the
-	 *  listed row, for `uuid(n)`). */
+	 *  per listed row (`compileExpression.ts::compileCaseRowDraw`,
+	 *  `compileCaseRowUuid` and `randomBase36`, each of which reads the listed
+	 *  row). */
 	readonly caseRowDraw: boolean;
 	/** `random()` and `uuid()` as the value of each device case row: the
 	 *  device draws once per entity as the list loads and sorts by what it
