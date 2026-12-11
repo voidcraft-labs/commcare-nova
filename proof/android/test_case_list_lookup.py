@@ -1125,7 +1125,8 @@ def test_lookup_worker_argument_uses_the_opening_command_instances(hq, editor_dr
                 found = reread["held"][0]["found"]
                 listed = found["modules"][found["moduleOrder"][0]]["caseListConfig"]
                 assert not [column for column in listed["columns"] if column["kind"] == "calculated"], listed
-                assert len(listed["listColumnOrder"]) == 1, listed
+                on_list = [column for column in listed["columns"] if not column.get("notOnList")]
+                assert [(column["kind"], column["field"]) for column in on_list] == [("plain", "case_name")], listed
         else:
             assert read["kind"] == "account", read
             assert [finding["code"] for finding in read["findings"]] == [
