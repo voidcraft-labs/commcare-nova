@@ -2177,7 +2177,7 @@ function* reviewOf(input: {
 	readonly plan: ReadingMediaPlan;
 	readonly judgedPlan: HqMediaPlan;
 	readonly playsOn: readonly Platform[];
-	readonly excludedTables: ReadonlyMap<Platform, ReadonlySet<string>>;
+	readonly excludedTables: ReadonlyMap<Platform, readonly Finding[]>;
 	readonly searchFindings: ReadonlyMap<Platform, readonly Finding[]>;
 	readonly permissionTables: ReadonlyMap<Platform, ReadonlySet<string>>;
 	readonly choices: Extract<DeclarationChoices, { kind: "choices" }>;
@@ -2278,8 +2278,8 @@ function* reviewOf(input: {
 					...(input.permissionTables.get(platform) ?? []),
 				].sort(),
 			}),
-			...(input.excludedTables.get(platform)?.size && {
-				lookupTables: [...(input.excludedTables.get(platform) ?? [])].sort(),
+			...(input.excludedTables.get(platform)?.length && {
+				tableFindings: input.excludedTables.get(platform),
 			}),
 		};
 	});

@@ -174,7 +174,7 @@ export async function readingLookupDeclarations(
 ) {
 	const snapshot = readingLookupSnapshot(data, reads);
 	const byChoice = new Map<string, readonly Finding[]>();
-	const excludedTables = new Map<Platform, Set<string>>();
+	const excludedTables = new Map<Platform, Finding[]>();
 	const searchFindings = new Map<Platform, Finding[]>();
 	const permissionTables = new Map<Platform, Set<string>>();
 	if (snapshot.definitions.length) {
@@ -184,8 +184,7 @@ export async function readingLookupDeclarations(
 			const issues = readingChoiceFindings(data, doc, snapshot);
 			byChoice.set(candidateKey(choice), issues);
 			if (choice.runsOnlyOn && issues.length) {
-				const tables =
-					excludedTables.get(choice.runsOnlyOn) ?? new Set<string>();
+				const tables = excludedTables.get(choice.runsOnlyOn) ?? [];
 				for (const issue of issues)
 					if (issue.place.kind === "lookup-table") {
 						if (issue.code === "cannot-read-worker-data") {
@@ -193,7 +192,16 @@ export async function readingLookupDeclarations(
 								permissionTables.get(choice.runsOnlyOn) ?? new Set<string>();
 							denied.add(issue.place.tag);
 							permissionTables.set(choice.runsOnlyOn, denied);
-						} else tables.add(issue.place.tag);
+						} else if (
+							!tables.some(
+								(existing) =>
+									JSON.stringify(existing) === JSON.stringify(issue),
+							)
+						)
+							/* Each table's own finding, so the review says what
+							 * keeps the platform out as the finding does, never
+							 * one sentence for every finding on a table. */
+							tables.push(issue);
 					} else if (issue.place.kind === "search") {
 						const reasons = searchFindings.get(choice.runsOnlyOn) ?? [];
 						if (
