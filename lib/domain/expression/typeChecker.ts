@@ -633,22 +633,27 @@ function inferAt(
 	childTypes.get(errors)?.set(pathKey(path), outcome.type);
 	return outcome.type;
 }
+/** An operand of a condition's operator: a value, or, where the condition
+ * tests each device case row, part of that row's test (`case-node-test`). */
+type OperandPosition = "value" | "case-node-test";
 function inferScalar(
 	expression: Expression,
 	ctx: TypingContext,
 	errors: CheckError[],
 	path: CheckPath,
+	position: OperandPosition = "value",
 ): ScalarType | undefined {
-	return scalarDataType(inferAt(expression, ctx, errors, path, "value")?.data);
+	return scalarDataType(inferAt(expression, ctx, errors, path, position)?.data);
 }
 function inferOperand(
 	operand: Expression | Term,
 	ctx: TypingContext,
 	errors: CheckError[],
 	path: CheckPath,
+	position: OperandPosition = "value",
 ): ScalarType | undefined {
 	return isExpression(operand)
-		? inferScalar(operand, ctx, errors, path)
+		? inferScalar(operand, ctx, errors, path, position)
 		: scalarDataType(inferTerm(operand, ctx, errors, path)?.data);
 }
 function inferCondition(
@@ -4311,6 +4316,10 @@ function checkConditionNode(
 		position === "case-node-test"
 			? inferAt(clause, ctx, errors, at, position)
 			: inferCondition(clause, ctx, errors, at);
+	// Every operator's operands stand where the condition does: in a test of
+	// each device case row, they are part of that row's test.
+	const operands: OperandPosition =
+		position === "case-node-test" ? position : "value";
 	switch (expression.kind) {
 		case "eq":
 		case "neq":
@@ -4351,7 +4360,7 @@ function checkConditionNode(
 				ctx,
 				errors,
 				[],
-				position === "case-node-test" ? position : "value",
+				operands,
 			);
 			return;
 		case "and":
@@ -4373,26 +4382,26 @@ function checkConditionNode(
 			]);
 			return;
 		case "in":
-			checkIn(expression, ctx, errors, []);
+			checkIn(expression, ctx, errors, [], operands);
 			return;
 		case "within-distance":
-			checkWithinDistance(expression, ctx, errors, []);
+			checkWithinDistance(expression, ctx, errors, [], operands);
 			return;
 		case "match":
-			checkMatch(expression, ctx, errors, []);
+			checkMatch(expression, ctx, errors, [], operands);
 			return;
 		case "multi-select-contains":
-			checkMultiSelectContains(expression, ctx, errors, []);
+			checkMultiSelectContains(expression, ctx, errors, [], operands);
 			return;
 		case "matches-pattern":
-			checkPatternMatch(expression, ctx, errors, []);
+			checkPatternMatch(expression, ctx, errors, [], operands);
 			return;
 		case "between":
-			checkBetween(expression, ctx, errors, []);
+			checkBetween(expression, ctx, errors, [], operands);
 			return;
 		case "is-blank": {
 			const path = ["left"];
-			const operand = inferAt(expression.left, ctx, errors, path, "value");
+			const operand = inferAt(expression.left, ctx, errors, path, operands);
 			if (
 				expression.spelling === "present-and-not-empty" &&
 				operand !== undefined &&
@@ -6975,9 +6984,16 @@ function checkIn(
 	ctx: TypingContext,
 	errors: CheckError[],
 	path: CheckPath,
+	position: OperandPosition = "value",
 ): void {
 	const before = errors.length;
-	const leftType = inferScalar(p.left, ctx, errors, [...path, "left"]);
+	const leftType = inferScalar(
+		p.left,
+		ctx,
+		errors,
+		[...path, "left"],
+		position,
+	);
 	if (leftType === undefined) return;
 	for (let i = 0; i < p.values.length; i++) {
 		const value = p.values[i];
@@ -6996,11 +7012,13 @@ function checkIn(
 			});
 			continue;
 		}
-		const valType = inferOperand(p.values[i], ctx, errors, [
-			...path,
-			"values",
-			i,
-		]);
+		const valType = inferOperand(
+			p.values[i],
+			ctx,
+			errors,
+			[...path, "values", i],
+			position,
+		);
 		if (valType === undefined) continue;
 		if (
 			"profile" in ctx &&
@@ -7050,6 +7068,7 @@ function checkWithinDistance(
 	ctx: TypingContext,
 	errors: CheckError[],
 	path: CheckPath,
+	position: OperandPosition = "value",
 ): void {
 	const serverOnly =
 		searchesOnServer(ctx) && onDeviceContext(ctx) === undefined;
@@ -7068,10 +7087,13 @@ function checkWithinDistance(
 	// A value in place of the radius or the unit: HQ reads the
 	// radius with `float()` and the unit as one of its nine names.
 	if (typeof p.distance !== "number") {
-		const distance = inferScalar(p.distance, ctx, errors, [
-			...path,
-			"distance",
-		]);
+		const distance = inferScalar(
+			p.distance,
+			ctx,
+			errors,
+			[...path, "distance"],
+			position,
+		);
 		const acceptsText =
 			p.radiusSpelling === "as-written" &&
 			serverOnly &&
@@ -7084,7 +7106,7 @@ function checkWithinDistance(
 			});
 	}
 	if (typeof p.unit !== "string") {
-		const unit = inferScalar(p.unit, ctx, errors, [...path, "unit"]);
+		const unit = inferScalar(p.unit, ctx, errors, [...path, "unit"], position);
 		if (isKnown(unit) && unit !== "text" && unit !== "single_select")
 			errors.push({
 				path: [...path, "unit"],
@@ -7096,7 +7118,13 @@ function checkWithinDistance(
 		p.property.searchIndexKey !== undefined &&
 		searchesOnServer(ctx) &&
 		onDeviceContext(ctx) === undefined;
-	const propType = inferOperand(p.property, ctx, errors, [...path, "property"]);
+	const propType = inferOperand(
+		p.property,
+		ctx,
+		errors,
+		[...path, "property"],
+		position,
+	);
 	if (!literalSearchKey && propType !== undefined && propType !== "geopoint") {
 		errors.push({
 			path: [...path, "property"],
@@ -7104,7 +7132,13 @@ function checkWithinDistance(
 			message: `within-distance requires a geopoint property; got '${describe(propType)}'.`,
 		});
 	}
-	const centerType = inferScalar(p.center, ctx, errors, [...path, "center"]);
+	const centerType = inferScalar(
+		p.center,
+		ctx,
+		errors,
+		[...path, "center"],
+		position,
+	);
 	if (
 		centerType !== undefined &&
 		centerType !== "geopoint" &&
@@ -7123,10 +7157,17 @@ function checkMatch(
 	ctx: TypingContext,
 	errors: CheckError[],
 	path: CheckPath,
+	position: OperandPosition = "value",
 ): void {
 	const searchOnly =
 		searchesOnServer(ctx) && onDeviceContext(ctx) === undefined;
-	const propType = inferOperand(p.property, ctx, errors, [...path, "property"]);
+	const propType = inferOperand(
+		p.property,
+		ctx,
+		errors,
+		[...path, "property"],
+		position,
+	);
 	const allowList = MATCH_PROPERTY_TYPES_BY_MODE[p.mode];
 	if (
 		!searchOnly &&
@@ -7156,7 +7197,13 @@ function checkMatch(
 			message: `match value cannot be the empty string or null. Every match mode collapses an empty value to a non-match (see matchSchema JSDoc). Use is-blank(prop) for absent-or-empty.`,
 		});
 	}
-	const valueType = inferScalar(p.value, ctx, errors, [...path, "value"]);
+	const valueType = inferScalar(
+		p.value,
+		ctx,
+		errors,
+		[...path, "value"],
+		position,
+	);
 	const valueTypes = matchValueTypes(p.mode, searchOnly);
 	if (
 		valueType !== undefined &&
@@ -7177,6 +7224,7 @@ function checkMultiSelectContains(
 	ctx: TypingContext,
 	errors: CheckError[],
 	path: CheckPath,
+	position: OperandPosition = "value",
 ): void {
 	const searchOnly =
 		searchesOnServer(ctx) && onDeviceContext(ctx) === undefined;
@@ -7187,7 +7235,13 @@ function checkMultiSelectContains(
 			message:
 				"One indexed value can match all of these words in a server Search condition.",
 		});
-	const propType = inferOperand(p.property, ctx, errors, [...path, "property"]);
+	const propType = inferOperand(
+		p.property,
+		ctx,
+		errors,
+		[...path, "property"],
+		position,
+	);
 	if (
 		propType !== undefined &&
 		propType !== ANY_TYPE &&
@@ -7204,7 +7258,13 @@ function checkMultiSelectContains(
 	if (propType === undefined) return;
 	for (let i = 0; i < p.values.length; i++) {
 		const value = p.values[i];
-		const valType = inferOperand(value, ctx, errors, [...path, "values", i]);
+		const valType = inferOperand(
+			value,
+			ctx,
+			errors,
+			[...path, "values", i],
+			position,
+		);
 		if (valType === undefined) continue;
 		if (isExpression(value)) {
 			runtimeSelectedValue(valType, ctx, errors, [...path, "values", i]);
@@ -7268,9 +7328,10 @@ function checkPatternMatch(
 	ctx: TypingContext,
 	errors: CheckError[],
 	path: CheckPath,
+	position: OperandPosition = "value",
 ): void {
 	if (typeof p.pattern !== "string")
-		inferScalar(p.pattern, ctx, errors, [...path, "pattern"]);
+		inferScalar(p.pattern, ctx, errors, [...path, "pattern"], position);
 	if (!("profile" in ctx && held(patternCell(ctx.slot.slot, ctx.ruleSet)))) {
 		errors.push({
 			path,
@@ -7279,7 +7340,7 @@ function checkPatternMatch(
 				"Operator 'matches-pattern' can only run where the device evaluates the rule with its Java Pattern engine: a Search field's required condition or check. This setting is evaluated elsewhere (the server's search language, the case store, or a device surface without a pattern engine), so use a comparison or a text match instead.",
 		});
 	}
-	inferScalar(p.left, ctx, errors, [...path, "left"]);
+	inferScalar(p.left, ctx, errors, [...path, "left"], position);
 }
 
 function checkBetween(
@@ -7287,6 +7348,7 @@ function checkBetween(
 	ctx: TypingContext,
 	errors: CheckError[],
 	path: CheckPath,
+	position: OperandPosition = "value",
 ): void {
 	if (
 		"profile" in ctx &&
@@ -7301,7 +7363,7 @@ function checkBetween(
 				// Both bounds are independent comparisons in the server's
 				// query. Their values can address different native indexes.
 				const boundErrors: CheckError[] = [];
-				checkComparison(kind, p.left, value, ctx, boundErrors, path);
+				checkComparison(kind, p.left, value, ctx, boundErrors, path, position);
 				for (const error of boundErrors)
 					errors.push({
 						...error,
@@ -7314,7 +7376,13 @@ function checkBetween(
 		return;
 	}
 	const before = errors.length;
-	const leftType = inferScalar(p.left, ctx, errors, [...path, "left"]);
+	const leftType = inferScalar(
+		p.left,
+		ctx,
+		errors,
+		[...path, "left"],
+		position,
+	);
 	if (leftType === undefined) return;
 	if (isCaseRowType(p.left)) {
 		errors.push(caseTypeOrderingError(path));
@@ -7337,7 +7405,13 @@ function checkBetween(
 		return;
 	}
 	if (p.lower !== undefined) {
-		const lowerType = inferScalar(p.lower, ctx, errors, [...path, "lower"]);
+		const lowerType = inferScalar(
+			p.lower,
+			ctx,
+			errors,
+			[...path, "lower"],
+			position,
+		);
 		if (lowerType !== undefined && !typesCompatible(leftType, lowerType)) {
 			errors.push({
 				path: [...path, "lower"],
@@ -7348,7 +7422,13 @@ function checkBetween(
 		}
 	}
 	if (p.upper !== undefined) {
-		const upperType = inferScalar(p.upper, ctx, errors, [...path, "upper"]);
+		const upperType = inferScalar(
+			p.upper,
+			ctx,
+			errors,
+			[...path, "upper"],
+			position,
+		);
 		if (upperType !== undefined && !typesCompatible(leftType, upperType)) {
 			errors.push({
 				path: [...path, "upper"],

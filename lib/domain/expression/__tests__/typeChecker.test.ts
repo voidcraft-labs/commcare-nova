@@ -4823,3 +4823,34 @@ describe("the reads a form and a menu make of the session and the search", () =>
 		});
 	});
 });
+
+// ── A call testing each case row of a list the device filters ────────
+//
+// Core evaluates a case list filter once per case, so a numeric call over the
+// case's own value stands as part of that case's test wherever an operator
+// reads it: the left of `=` and of every other operator a filter writes.
+
+describe("a call in a case list filter the device evaluates", () => {
+	const FILTER: ExpressionSlotRef = {
+		entity: "module",
+		uuid: RULES.module,
+		slot: "case_list_filter",
+	};
+	const visits = term(prop("patient", "visits"));
+	const absVisits: Expression = { kind: "call", fn: "abs", args: [visits] };
+	const filterErrors = (expression: Expression) =>
+		slotOutcome(rulesDoc(), FILTER, expression).errors;
+
+	it.each([
+		["=", eq(absVisits, term(literal(3)))],
+		["in", isIn(absVisits, literal(3), literal(4))],
+		[
+			"between",
+			between(absVisits, { lower: term(literal(1)), upper: term(literal(5)) }),
+		],
+		["is-blank", isBlank(absVisits)],
+		["not is-blank", not(isBlank(absVisits))],
+	])("holds the call as each case's test under %s", (_operator, expression) => {
+		expect(codes(filterErrors(expression))).toEqual([]);
+	});
+});
