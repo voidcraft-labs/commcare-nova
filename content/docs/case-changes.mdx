@@ -584,6 +584,9 @@ question, a new case leaves the property empty and an existing case clears its
 previous value. To keep the previous value instead, give that saved value a
 condition. Zero remains a value.
 
+Arithmetic with decimals saves the value CommCare computes, so `0.1 + 0.11`
+saves `0.21000000000000002`. Preview saves the same value.
+
 A calculation can count related cases, such as visits belonging to the selected
 patient. A condition can also check whether related cases exist or are missing.
 These rules travel with the exported form, including when no other question
