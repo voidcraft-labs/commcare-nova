@@ -140,6 +140,10 @@ import { wireBuildProfiles } from "./installationProfiles";
 import { hqMenuBadges, projectMenuBadge } from "./menuBadge";
 import { emittedModuleKind } from "./moduleKind";
 import { placedMediaRef, withPlacedMediaFiles } from "./multimedia/placedFiles";
+import {
+	lookupSessionColumnModules,
+	withLookupSessionColumns,
+} from "./suite/case-list/lookupSessionColumn";
 import { requiredProjectSearchId } from "./suite/case-search/projectSearch";
 import { buildXFormSource } from "./xform/builder";
 import { serializeWire } from "./xpath/wire/serialize";
@@ -208,6 +212,11 @@ export function toHqFormLink(
 export interface ExpandOptions {
 	/** Suite inspection uses the same HQ entry shells without XForm bodies. */
 	readonly entryMetadataOnly?: true;
+	/** Leave out the hidden column Nova writes where a list's lookup sends a
+	 *  session read nothing else loads
+	 *  (`suite/case-list/lookupSessionColumn.ts`): the build that decides
+	 *  where it goes. */
+	readonly withoutLookupSessionColumns?: true;
 	/** Compare the partly read form while the reader accounts for its receiver actions and platform choices. */
 	readonly readingComparison?: true;
 	/** Device builds may install an ordered subset of the app languages. */
@@ -443,6 +452,12 @@ export function* expandDocSteps(
 		linkContext,
 		opts,
 	);
+	// The case lists' document: each list that holds the hidden column
+	// loading the session its lookup sends holds it here
+	// (`suite/case-list/lookupSessionColumn.ts`).
+	const listDoc = opts.withoutLookupSessionColumns
+		? doc
+		: withLookupSessionColumns(doc, lookupSessionColumnModules(authoredDoc));
 	yield;
 
 	const moduleShellOf = (moduleUuid: Uuid, mIdx: number) => {
@@ -679,8 +694,8 @@ export function* expandDocSteps(
 		// stays at the shell defaults regardless of authored content.
 		const search = projectSearchOf(mod);
 		const projection = projectCaseListForHq(
-			mod,
-			doc,
+			listDoc.modules[moduleUuid] ?? mod,
+			listDoc,
 			assets,
 			opts.lookupNaming,
 			undefined,

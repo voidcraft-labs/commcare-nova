@@ -348,7 +348,7 @@ export function* structuralValidationSteps(
 		if (inModuleScope) {
 			errors.push(
 				...validateQueriedSearchChoiceSources(doc, moduleUuid, naming),
-				...validateCaseListDeviceLookupSession(doc, moduleUuid, naming),
+				...validateCaseListDeviceLookupSession(doc, moduleUuid),
 			);
 			for (const rule of MODULE_RULES) {
 				errors.push(...rule(mod, moduleUuid, doc, lookupTables));

@@ -151,11 +151,13 @@ and an opening value in a form that keeps one named `fingerprintquery` can't
 read the counts yet.
 
 Values sent to a lookup can include fixed text, worker details and calculations.
-A value that reads the worker's details needs something else on the list to
-read them too, such as a Results column showing the worker's username:
 CommCare loads the worker's details for a list only when the list itself reads
-them, and Android can't open the list otherwise. Nova points this out before it
-saves the lookup. Android sends calculated results as text. Devices using the legacy reporting-domain
+them, so when a value reads the worker's details and nothing else on the list
+does, Nova adds a hidden field that loads them. Workers never see it, and it
+doesn't change what a search matches. A list with a tile layout can't hold that
+field, so on Android it can send the worker's details only when a tile cell
+shows them too. Nova points this out before it saves the lookup. Web Apps
+opens the list without the lookup either way. Android sends calculated results as text. Devices using the legacy reporting-domain
 setting send the calculation as written, such as `1 + 2`. Choose **Evaluate the
 values before sending them** to send the result on those devices too.
 Nova keeps saved legacy text from HQ. Android sends that text in the legacy

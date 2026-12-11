@@ -150,6 +150,10 @@ import {
 } from "@/lib/commcare/session";
 import { buildLongDetail } from "@/lib/commcare/suite/case-list/longDetail";
 import {
+	lookupSessionColumnModules,
+	withLookupSessionColumns,
+} from "@/lib/commcare/suite/case-list/lookupSessionColumn";
+import {
 	buildShortDetail,
 	type RegisterActionContext,
 } from "@/lib/commcare/suite/case-list/shortDetail";
@@ -375,6 +379,11 @@ function emittedNavigationMedia(
  */
 export type CompilePartsOptions = Omit<CompileOptions, "lookup"> & {
 	readonly streamMedia?: boolean;
+	/** Leave out the hidden column Nova writes where a list's lookup sends a
+	 *  session read nothing else loads
+	 *  (`suite/case-list/lookupSessionColumn.ts`): the build that decides
+	 *  where it goes. */
+	readonly withoutLookupSessionColumns?: true;
 	readonly lookupNaming?: LookupWireNaming;
 	readonly lookupFixtures?: CompiledLookupFixtureSet;
 };
@@ -761,6 +770,12 @@ function compileArchive(
 	// `hqModules[mIdx]` is `sortedModuleUuids[mIdx]`; per-module forms align
 	// the same way.
 	const sortedModuleUuids = workerModuleOrder(doc);
+	// The case lists' document: each list that holds the hidden column
+	// loading the session its lookup sends holds it here
+	// (`suite/case-list/lookupSessionColumn.ts`).
+	const listDoc = opts.withoutLookupSessionColumns
+		? doc
+		: withLookupSessionColumns(doc, lookupSessionColumnModules(authoredDoc));
 
 	// The after-submit link projection and each form's `previous` frame read
 	// every form's expanded actions. The expander already built them, so the
@@ -944,13 +959,17 @@ function compileArchive(
 		// Register action, and HQ regenerates no detail for a module whose
 		// forms never select a case.
 		if (caseType && synthetic === undefined) {
+			// The list with the hidden column that loads the session its
+			// lookup sends, where Nova writes one (`listDoc`): HQ copies the
+			// short detail into the Search results list, so both carry it.
+			const listMod = listDoc.modules[moduleUuid] ?? mod;
 			const searchShort =
 				caseSearchConfig !== undefined && !formsReadSearch
 					? buildShortDetail({
-							module: mod,
+							module: listMod,
 							moduleIndex: mIdx,
 							imageMappingLocales,
-							doc,
+							doc: listDoc,
 							target: "search",
 							emptyCaseListText,
 							...(assets && { assets }),
@@ -1025,10 +1044,10 @@ function compileArchive(
 			if (inlineSearch !== undefined) mergeLocalizedStrings(inlineSearch);
 
 			const shortEmission = buildShortDetail({
-				module: mod,
+				module: listMod,
 				moduleIndex: mIdx,
 				imageMappingLocales,
-				doc,
+				doc: listDoc,
 				...(caseSource !== undefined && { caseSource }),
 				...(assets && { assets }),
 				...(lookupNaming && { lookupNaming }),

@@ -20,8 +20,10 @@ import {
  * when an argument it evaluates reads an instance the opening command does
  * not declare (`proof/android/test_case_list_lookup.py::
  * test_lookup_worker_argument_uses_the_opening_command_instances`). The
- * reader asks this of HQ's built suite and the commit gate of the suite
- * Nova's own build gives, so both refuse the same lists.
+ * reader asks this of HQ's built suite, and Nova's emission of the suite its
+ * own build gives without the hidden column it writes to load the session
+ * (`suite/case-list/lookupSessionColumn.ts`), so the commit gate refuses only
+ * a list that column cannot reach.
  */
 
 /** Each argument name's last row: an earlier row of the name is shadowed. */
