@@ -25,7 +25,9 @@ It exposes the production data store inside a caller-owned transaction and a
 generated isolated namespace, with a complete table-resolution and column-shape
 guard. The migration's constrained definer routines create/drop only that
 namespace; runtime has no general schema-creation privilege. Internal foreign
-keys are rebuilt against cloned tables. No live rows, external foreign keys or
+keys are rebuilt against cloned tables. A clone carries its source's primary
+and unique keys, and the edge table also its two keys by `ancestor_id`, which
+the restore closure reads every round; no other index is copied. No live rows, external foreign keys or
 live triggers are copied. Source authorization occurs before changing the local
 search path. Submission effects and the test-step receipt share one transaction.
 Lookup table definitions and rows both live in that namespace, so submission
@@ -692,29 +694,44 @@ population is refused).
 
 **The restore closure walks round by round, reading each round's edges by
 key.** `sql/compileRestoreScope.ts` walks the graph as HQ's own `livequery`
-does: each round holds the cases it reached in an array, reads all of their
-edges at once, and adds what it reaches to an object whose keys no later round
-reaches again. A live case's edges are read in two directions, UP by its own
+does. The walk's rows are the cases it reached, one each, and `UNION` keeps a
+row only the first time a round reaches it, so each round's rows are the cases
+new to it and the walk ends on any graph. A round reads the edges of all of the
+previous round's cases at once, from one array (a window over the round's
+rows, since a recursive term may not aggregate its own rows), and the walk
+starts from one array too, which keeps Postgres's estimate of each round
+small. A live case's edges are read in two directions, UP by its own
 `case_id` and DOWN to its extensions by `ancestor_id`, each an equality an
 index leads with, as HQ's `get_related_indices` splits the same walk; the
 down read has its own index of extension edges
-(`migrations/20261211033000_case_extension_hosts.ts`). Two shapes were measured
-and rejected. A walk that looked up each reached case's edges with one OR
-across `case_id` and `ancestor_id` gave Postgres no key: where one household
-held every edge it estimated each lookup as the whole table and scanned the
-edge table once per live case (9 million rows and 1.3 s for a 3,000-case
-household). The same walk with a forced keyed lookup per case is planned from
-Postgres's estimate of a recursive query, ten times its first round at each
-level, and its estimated cost crossed the JIT thresholds of a 60-case restore,
-which then spent 400 ms compiling. A round reads its frontier's edges by index,
-or, where Postgres estimates the frontier reaches most of the table, scans the
-table once for the round; never once per case.
+(`migrations/20261211033000_case_extension_hosts.ts`), so a household that
+holds most edges as children does not make Postgres scan the edge table once a
+round. Three shapes were measured and rejected. A walk that looked up each
+reached case's edges with one OR across `case_id` and `ancestor_id` gave
+Postgres no key: where one household held every edge it estimated each lookup
+as the whole table and scanned the edge table once per live case (9 million
+rows and 1.3 s for a 3,000-case household). The same walk with a forced keyed
+lookup per case is planned from Postgres's estimate of a recursive query, ten
+times its first round at each level, and its estimated cost crossed the JIT
+thresholds of a 60-case restore, which then spent 400 ms compiling. A walk of
+one row per round that carried every case reached so far in that row cost the
+square of a chain's length, one round per link (73 MB of temporary files and
+1.7 s for 3,000 links). A round reads its frontier's edges by index, or, where
+Postgres estimates a scan cheaper (a small edge table, or a frontier that
+reaches most of it), scans the table once for the round; never once per case.
 `postgres/__tests__/deviceRestorePlan.postgres.test.ts` holds restores linear
 in the tenant and the patch: over the device overlay, a list over a device
 holding 300 unsynced rows and a parent column over it; over the plain tables,
 linked parents, hosts and extensions, a household with 3,000 children and one
-with 3,000 extensions, a Search's related cases over such a household, and a
-60-case restore planned under the JIT thresholds.
+with 3,000 extensions, a Search's related cases over such a household, chains
+of 3,000 children and of 3,000 extensions (no temporary files), a 300-case
+chain beside a 3,000-child household with and without the index of extension
+edges, and a 60-case restore planned under the JIT thresholds. An App Test's
+copy of the edge table carries the same two keys by `ancestor_id`
+(`nova_create_app_test_namespace`), and
+`__tests__/appTestNamespace.postgres.test.ts` holds a 1,000-case chain there
+beside a 5,000-child household (a copy without the keys read 5 million rows
+for a 1,000-case chain alone).
 `sql/__tests__/compileRestoreScope.generated.postgres.test.ts` holds the
 closure's membership to the rule, written out in TypeScript, on generated
 graphs over the plain tables, Search seeds and the device overlay.

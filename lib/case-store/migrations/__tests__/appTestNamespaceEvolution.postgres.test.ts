@@ -9,6 +9,7 @@ import { caseStoreMigrations } from "..";
 import * as disposalConstraints from "../20260930020000_app_test_disposal_constraints";
 import * as lookupDefinitions from "../20261004000000_app_test_lookup_definitions";
 import * as savedCaseProperties from "../20261210100000_saved_case_properties";
+import * as caseExtensionHosts from "../20261211033000_case_extension_hosts";
 
 function predecessorDatabase(before: string, poolMax = 1) {
 	return setupPerTestDatabase({
@@ -253,6 +254,100 @@ describe("saved case properties alongside metadata", () => {
 				result = (await migration)?.[0];
 			}
 			expect(result?.status).toBe("fulfilled");
+		} finally {
+			blocker.release();
+		}
+	});
+});
+
+describe("the edge table's keys by ancestor in App Tests", () => {
+	const fixture = predecessorDatabase("20261211033000_case_extension_hosts", 3);
+	/** The indexes of `schema`'s edge table, by name, with what each holds. */
+	async function edgeKeys(schema: string) {
+		return (
+			await sql<{ name: string; definition: string }>`
+				SELECT indexname AS name,
+					regexp_replace(indexdef, '^.* USING ', '') AS definition
+				FROM pg_indexes
+				WHERE schemaname = ${schema} AND tablename = 'case_indices'
+				ORDER BY indexname
+			`.execute(fixture.db)
+		).rows;
+	}
+	const keyed = [
+		{
+			name: "case_indices_ancestor_id_identifier_idx",
+			definition: "btree (ancestor_id, identifier)",
+		},
+		{
+			name: "case_indices_extension_host_idx",
+			definition:
+				"btree (ancestor_id) WHERE ((relationship = 'extension'::text) AND (depth = 1))",
+		},
+	];
+
+	it("gives running and new App Tests the live table's keys without changing definer privileges", async () => {
+		const routine = "nova_create_app_test_namespace";
+		const original = await preserveAcl(fixture.db, routine);
+		const before = appTestNamespace(await createNamespace(fixture.db));
+		expect(
+			(await edgeKeys(before)).filter((key) =>
+				key.definition.startsWith("btree (ancestor_id"),
+			),
+		).toEqual([]);
+		await fixture.db.transaction().execute(caseExtensionHosts.up);
+		expect(await definition(fixture.db, routine)).toEqual(original);
+		const after = appTestNamespace(await createNamespace(fixture.db));
+		for (const schema of ["public", before, after])
+			expect(await edgeKeys(schema), schema).toEqual(
+				expect.arrayContaining(
+					keyed.map((key) => expect.objectContaining(key)),
+				),
+			);
+	});
+
+	it("passes over an App Test that ends while the migration waits for another", async () => {
+		const [first, second] = [
+			await createNamespace(fixture.db),
+			await createNamespace(fixture.db),
+		].sort();
+		const held = appTestNamespace(first);
+		const blocker = await fixture.pool.connect();
+		try {
+			await blocker.query("BEGIN");
+			let migration: Promise<PromiseSettledResult<void>[]> | undefined;
+			let result: PromiseSettledResult<void> | undefined;
+			try {
+				await blocker.query(
+					`LOCK TABLE "${held}".case_indices IN ROW EXCLUSIVE MODE`,
+				);
+				migration = Promise.allSettled([
+					fixture.db.transaction().execute(caseExtensionHosts.up),
+				]);
+				await expect
+					.poll(async () => {
+						const result = await sql<{ waiting: boolean }>`
+						SELECT exists(
+							SELECT 1 FROM pg_locks WHERE NOT granted
+							AND relation = ${`${held}.case_indices`}::regclass
+							AND mode = 'ShareLock'
+						) AS waiting`.execute(fixture.db);
+						return result.rows[0]?.waiting;
+					})
+					.toBe(true);
+				await sql`SELECT public.nova_drop_app_test_namespace(${second}::uuid)`.execute(
+					fixture.db,
+				);
+			} finally {
+				await blocker.query("ROLLBACK");
+				result = (await migration)?.[0];
+			}
+			expect(result?.status).toBe("fulfilled");
+			expect(await edgeKeys(held)).toEqual(
+				expect.arrayContaining(
+					keyed.map((key) => expect.objectContaining(key)),
+				),
+			);
 		} finally {
 			blocker.release();
 		}

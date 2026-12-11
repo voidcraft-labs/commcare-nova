@@ -404,11 +404,15 @@ describe("isolated app-test submissions", () => {
 		timeout: 120_000,
 	}, async () => {
 		// An App Test's tables are copies of the live ones, made when the test
-		// starts. A copy without the edge table's index by ancestor reads the
+		// starts. A copy without the edge table's keys by ancestor reads the
 		// whole table for each round of the closure's walk down to
-		// extensions, and a chain takes one round per case.
+		// extensions, and a chain takes one round per case. The session also
+		// holds a household of 5,000 children, so a scan of its edge table
+		// costs more than a round's lookups by key, and its tables carry the
+		// statistics autovacuum gives a running session.
 		const testId = await createNamespace();
 		const length = 1000;
+		const household = 5000;
 		const statements: CompiledQuery[] = [];
 		const logged = new Kysely<Database>({
 			dialect: new PostgresDialect({
@@ -427,10 +431,23 @@ describe("isolated app-test submissions", () => {
 						SELECT 'link-' || n, ${appId}, ${projectId},
 							CASE WHEN n = ${length}::integer THEN ${ownerId} ELSE 'someone-else' END,
 							'equipment', 'Link', 'open', '{}'::jsonb
-						FROM generate_series(1, ${length}::integer) AS n`.execute(isolated);
+						FROM generate_series(1, ${length}::integer) AS n
+						UNION ALL
+						SELECT 'member-' || n, ${appId}, ${projectId}, 'someone-else',
+							'equipment', 'Member', 'open', '{}'::jsonb
+						FROM generate_series(0, ${household}::integer) AS n`.execute(
+						isolated,
+					);
 					await sql`INSERT INTO case_indices (case_id, ancestor_id, target_case_type, identifier, relationship, depth)
 						SELECT 'link-' || n, 'link-' || (n - 1), 'equipment', 'host', 'extension', 1
-						FROM generate_series(2, ${length}::integer) AS n`.execute(isolated);
+						FROM generate_series(2, ${length}::integer) AS n
+						UNION ALL
+						SELECT 'member-' || n, 'member-0', 'equipment', 'parent', 'child', 1
+						FROM generate_series(1, ${household}::integer) AS n`.execute(
+						isolated,
+					);
+					await sql`ANALYZE cases`.execute(isolated);
+					await sql`ANALYZE case_indices`.execute(isolated);
 					statements.length = 0;
 					const restored = await store.readDeviceCaseDatabase({
 						appId,
