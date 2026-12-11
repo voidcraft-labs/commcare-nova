@@ -140,6 +140,7 @@ ensure_service_account "$AUDIT_ACCOUNT" "nova-audit" "Nova canonical identity au
 ensure_service_account "$CAPTURE_SCHEDULER_ACCOUNT" "nova-capture-scheduler" "Nova capture cleanup scheduler"
 
 for role in \
+	roles/cloudbuild.workerPoolUser \
 	roles/cloudscheduler.viewer \
 	roles/developerconnect.readTokenAccessor \
 	roles/logging.logWriter \

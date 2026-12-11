@@ -186,6 +186,8 @@ substitutions:
   _DEPLOY_SCALING: automatic
 options:
   logging: CLOUD_LOGGING_ONLY
+  pool:
+    name: projects/commcare-nova/locations/us-central1/workerPools/nova-build
 
 availableSecrets:
   secretManager:
