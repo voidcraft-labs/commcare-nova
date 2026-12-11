@@ -99,6 +99,9 @@ export type PreparedEntryPointLaunch =
 	| {
 			readonly kind: "refused";
 			readonly message: string;
+			/** The several-case arguments' server draft no longer answers for
+			 *  this app, run or worker, so the cases listed for it are gone. */
+			readonly reason?: "arguments-changed";
 			/** The Web Apps claim posted before a destination stopped the launch. */
 			readonly claimCaseIds?: readonly string[];
 	  };

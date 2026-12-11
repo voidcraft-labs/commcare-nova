@@ -130,6 +130,19 @@ const entryCaseArgumentsChanged = {
 	message: "These case arguments changed. Open the link again to choose cases.",
 } as const;
 
+/** The several-case arguments' server draft no longer answers for this app,
+ *  run or worker: the panel forgets the cases it lists for it. */
+const endpointDraftChanged = {
+	...entryCaseArgumentsChanged,
+	reason: "arguments-changed",
+} as const;
+
+/** The edit did not reach the draft: the panel keeps the cases it lists. */
+const endpointEditFailed = {
+	kind: "refused",
+	message: "We could not update these cases. Try again.",
+} as const;
+
 function caseArgumentAudience(
 	context: Extract<AuthorizedPreviewContext, { kind: "ready" }>,
 	doc: BlueprintDoc,
@@ -153,7 +166,9 @@ export async function updateEndpointCaseArgumentsAction(
 	input: z.input<typeof endpointArgumentEdit>,
 ) {
 	const parsed = endpointArgumentEdit.safeParse(input);
-	if (!parsed.success) return entryCaseArgumentsChanged;
+	/* A request this panel cannot have sent says nothing about the draft: the
+	 * cases it lists stay. */
+	if (!parsed.success) return endpointEditFailed;
 	const args = parsed.data;
 	try {
 		const context = await resolveAuthorizedPreviewContext({
@@ -163,19 +178,25 @@ export async function updateEndpointCaseArgumentsAction(
 			loadBlueprint: true,
 			device: args.device,
 		});
+		if (context.kind === "unauthenticated")
+			return {
+				kind: "refused",
+				message: "Sign in to choose cases for this entry point.",
+			} as const;
+		if (context.kind !== "ready")
+			return { kind: "refused", message: context.message } as const;
 		if (
-			context.kind !== "ready" ||
 			!context.blueprint ||
 			!context.sessionId ||
 			context.baseSeq !== args.expectedSeq ||
 			!previewPlatformRules(context.device.platform).severalCaseSelection
 		)
-			return entryCaseArgumentsChanged;
+			return endpointDraftChanged;
 		const doc = hydratePersistedBlueprint(context.blueprint);
 		const endpoint = entryPointInventory(doc).find(
 			(item) => item.entryPoint.uuid === args.entryPointUuid,
 		);
-		if (!endpoint) return entryCaseArgumentsChanged;
+		if (!endpoint) return endpointDraftChanged;
 		const requirements = entryPointRequirements(doc, endpoint.target);
 		const menu = menuWithInheritedCaseSettings(doc, args.moduleUuid);
 		if (
@@ -186,9 +207,9 @@ export async function updateEndpointCaseArgumentsAction(
 					row.moduleUuid === args.moduleUuid && row.cardinality === "multiple",
 			)
 		)
-			return entryCaseArgumentsChanged;
+			return endpointDraftChanged;
 		const audience = caseArgumentAudience(context, doc, args);
-		if (!audience) return entryCaseArgumentsChanged;
+		if (!audience) return endpointDraftChanged;
 		const db = await getCaseStoreDatabase();
 		const edit = args.edit;
 		const saved =
@@ -206,13 +227,19 @@ export async function updateEndpointCaseArgumentsAction(
 					kind: "argument-selection" as const,
 					selection: { appendedAt: undefined, ...saved },
 				}
-			: entryCaseArgumentsChanged;
+			: endpointDraftChanged;
 	} catch (error) {
-		if (!(error instanceof AppAccessError))
-			reportUnexpectedActionError("updateEndpointCaseArguments", error, {
-				appId: args.appId,
-			});
-		return entryCaseArgumentsChanged;
+		/* A failure that rolled the edit back leaves the draft as the panel
+		 * holds it, so the listed cases stay and the edit can be tried again. */
+		if (error instanceof AppAccessError)
+			return {
+				kind: "refused",
+				message: "App not found.",
+			} as const;
+		reportUnexpectedActionError("updateEndpointCaseArguments", error, {
+			appId: args.appId,
+		});
+		return endpointEditFailed;
 	}
 }
 
@@ -394,14 +421,18 @@ export async function launchEntryPointAction(input: {
 				}
 				continue;
 			}
+			const draftChanged = () => ({
+				...argumentsChanged(),
+				reason: endpointDraftChanged.reason,
+			});
 			if (!args.argumentRun || icon || !rules.severalCaseSelection)
-				return argumentsChanged();
+				return draftChanged();
 			const audience = caseArgumentAudience(context, doc, {
 				...args,
 				moduleUuid: selection.moduleUuid,
 				run: args.argumentRun,
 			});
-			if (!audience) return argumentsChanged();
+			if (!audience) return draftChanged();
 			const db = await getCaseStoreDatabase();
 			const rows = await db.transaction().execute((tx) =>
 				readEndpointCaseArguments(
@@ -414,7 +445,7 @@ export async function launchEntryPointAction(input: {
 					"draft",
 				),
 			);
-			if (!rows) return argumentsChanged();
+			if (!rows) return draftChanged();
 			selections.push({
 				moduleUuid: selection.moduleUuid,
 				selectionUuid: selection.selectionUuid,

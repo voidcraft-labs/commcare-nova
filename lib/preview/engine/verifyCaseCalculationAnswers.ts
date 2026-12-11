@@ -16,6 +16,7 @@ import {
 } from "@/lib/domain/deviceTimeZone";
 import { formExpressionFacts } from "@/lib/domain/expression/context";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
+import type { DeviceLocation } from "@/lib/domain/locationCapture";
 import { evaluateRuntimeAsync } from "../xpath/asyncEvaluator";
 import { xpathToString } from "../xpath/coerce";
 import { evaluateInIsolatedDeviceZone } from "../xpath/coreDays";
@@ -65,6 +66,9 @@ export interface CaseCalculationVerification {
 	readonly opening: FormOpeningProjection;
 	readonly searchFrames?: readonly CompletedFormSearch[];
 	readonly device: PreviewDevice;
+	/** The phone's fix the submission carries; the replay's form reads it as
+	 *  the worker's form did. */
+	readonly locationFix?: DeviceLocation;
 	readonly identity: ResolvedPreviewIdentity;
 	readonly viewerTimeZone?: string;
 }
@@ -133,7 +137,7 @@ function buildCaseCalculationEngine(
 		if (!knownSearches.has(frame.menu)) knownSearches.set(frame.menu, frame);
 	const search = module && knownSearches.get(module);
 	const lookup = restoreOpeningLookup(opening.lookup);
-	const caseDatabase = restoreOpeningCases(opening.cases, doc.caseTypes);
+	const caseDatabase = restoreOpeningCases(opening.cases);
 	const menu = module && menuWithInheritedCaseSettings(doc, module);
 	let searchAnswers: ReadonlyMap<string, string> | undefined;
 	if (search) {
@@ -202,6 +206,7 @@ function buildCaseCalculationEngine(
 			viewerTimeZone: zone,
 			workerWidgetClock,
 			device,
+			...(args.locationFix !== undefined && { locationFix: args.locationFix }),
 			sessionData: opening.sessionData,
 			selectedCases:
 				opening.selectedCases ??

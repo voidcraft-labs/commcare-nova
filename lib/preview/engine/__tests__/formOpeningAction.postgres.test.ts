@@ -262,7 +262,7 @@ it.each([
 			await controller.activateFormAsync(
 				form,
 				undefined,
-				restoreOpeningCases(opening.projection.cases, doc.caseTypes),
+				restoreOpeningCases(opening.projection.cases),
 				undefined,
 				{
 					appId: app,
@@ -496,10 +496,7 @@ it.each([false, true])(
 			engine.setDocStore(docs);
 			engine.setPreviewDevice(device);
 			engine.setPreviewIdentity(context.identity);
-			const restore = restoreOpeningCases(
-				opening.projection.cases,
-				edited.nextDoc.caseTypes,
-			);
+			const restore = restoreOpeningCases(opening.projection.cases);
 			await engine.activateFormAsync(form, undefined, restore, undefined, {
 				appId: app,
 				boundCases: [],
@@ -973,9 +970,7 @@ it("runs the HQ-authored mixed case list filter after a Nova edit in signed Prev
 		device,
 	);
 	if (opening.kind !== "opening") throw new Error(JSON.stringify(opening));
-	expect(
-		restoreOpeningCases(opening.projection.cases, doc.caseTypes).rows,
-	).toEqual(
+	expect(restoreOpeningCases(opening.projection.cases).rows).toEqual(
 		expect.arrayContaining([
 			expect.objectContaining({
 				case_id: baraka.case_id,
@@ -1151,7 +1146,7 @@ it.each([
 			await engine.activateFormAsync(
 				form,
 				undefined,
-				restoreOpeningCases(opened.projection.cases, saved.caseTypes),
+				restoreOpeningCases(opened.projection.cases),
 				undefined,
 				{
 					appId: app,
@@ -1393,10 +1388,7 @@ it.each([
 			const opened = await readFormOpeningAction(opening, device);
 			if (opened.kind !== "opening" || !opened.projection.complete)
 				throw Error(JSON.stringify(opened));
-			const snapshot = restoreOpeningCases(
-				opened.projection.cases,
-				committed.caseTypes,
-			);
+			const snapshot = restoreOpeningCases(opened.projection.cases);
 			const row = snapshot.rows.find(
 				(candidate) => candidate.case_id === caseId,
 			);
@@ -1568,7 +1560,7 @@ it.each([
 			const opened = await readFormOpeningAction(request, device);
 			if (opened.kind !== "opening" || !opened.projection.complete)
 				throw new Error(JSON.stringify(opened));
-			const cases = restoreOpeningCases(opened.projection.cases, doc.caseTypes);
+			const cases = restoreOpeningCases(opened.projection.cases);
 			const row = cases.rows.find(({ case_id }) => case_id === selected);
 			if (!row)
 				throw new Error("The device did not restore its selected household.");
@@ -1794,7 +1786,7 @@ it.each([
 			await engine.activateFormAsync(
 				form,
 				undefined,
-				restoreOpeningCases(opened.projection.cases, doc.caseTypes),
+				restoreOpeningCases(opened.projection.cases),
 				undefined,
 				{
 					appId: app,
@@ -1979,7 +1971,7 @@ async function checkRepeatedCaseBlockOrder(makeDevice: typeof androidDevice) {
 		await engine.activateFormAsync(
 			form,
 			undefined,
-			restoreOpeningCases(opened.projection.cases, saved.caseTypes),
+			restoreOpeningCases(opened.projection.cases),
 			undefined,
 			{
 				appId: app,
@@ -2162,10 +2154,7 @@ it.each(["family", "member"])(
 			engine.setDocStore(docs);
 			engine.setPreviewDevice(device);
 			engine.setPreviewIdentity(context.identity);
-			const restored = restoreOpeningCases(
-				opened.projection.cases,
-				saved.caseTypes,
-			);
+			const restored = restoreOpeningCases(opened.projection.cases);
 			await engine.activateFormAsync(form, undefined, restored, undefined, {
 				appId: app,
 				boundCases: [],
@@ -2341,10 +2330,7 @@ it.each([
 		const opening = await readFormOpeningAction(request, device);
 		if (opening.kind !== "opening" || !opening.projection.complete)
 			throw new Error(JSON.stringify(opening));
-		const cases = restoreOpeningCases(
-			opening.projection.cases,
-			saved.caseTypes,
-		);
+		const cases = restoreOpeningCases(opening.projection.cases);
 		const household = cases.rows.find(
 			({ case_id }) => case_id === "visited-household",
 		);
@@ -2577,10 +2563,7 @@ it.each([
 		const opening = await readFormOpeningAction(request, device);
 		if (opening.kind !== "opening" || !opening.projection.complete)
 			throw new Error(JSON.stringify(opening));
-		const cases = restoreOpeningCases(
-			opening.projection.cases,
-			saved.caseTypes,
-		);
+		const cases = restoreOpeningCases(opening.projection.cases);
 		const person = cases.rows.find(
 			({ case_id }) => case_id === "visited-person",
 		);
@@ -3220,7 +3203,7 @@ it.each([
 			await engine.activateFormAsync(
 				form,
 				undefined,
-				restoreOpeningCases(projection.cases, saved.caseTypes),
+				restoreOpeningCases(projection.cases),
 				undefined,
 				{
 					appId: app,
@@ -3423,7 +3406,7 @@ it.each(typeFormulaCases)(
 		expect(before).toMatchObject([
 			{ case_type: "commcare-user", case_name: member.email, category: null },
 		]);
-		const restored = restoreOpeningCases(projection.cases, savedDoc.caseTypes);
+		const restored = restoreOpeningCases(projection.cases);
 		const boundCases = restored.rows
 			.filter((row) => bound.includes(row.case_id))
 			.map((row) => previewCaseChoiceOf(row));
@@ -3805,7 +3788,7 @@ async function runMixedWriterForm(
 		if (opened.kind !== "opening" || !opened.projection.complete)
 			throw new Error(JSON.stringify(opened));
 		const { projection, evidence } = opened;
-		const rows = restoreOpeningCases(projection.cases, savedDoc.caseTypes);
+		const rows = restoreOpeningCases(projection.cases);
 		const row = rows.rows.find((one) => one.case_id === caseId);
 		if (!row)
 			throw new Error("The signed opening omitted the selected household");
@@ -3987,7 +3970,7 @@ it.each([
 		if (opened.kind !== "opening" || !opened.projection.complete)
 			throw new Error(JSON.stringify(opened));
 		const { projection, evidence } = opened;
-		const snapshot = restoreOpeningCases(projection.cases, doc.caseTypes);
+		const snapshot = restoreOpeningCases(projection.cases);
 		const selected = snapshot.rows.find(({ case_id }) => case_id === caseId);
 		if (!selected)
 			throw new Error("Expected the selected case in the signed restore.");
@@ -5101,7 +5084,20 @@ it.each([
 				},
 				device,
 			),
-		).toMatchObject({ kind: authored ? "reopen" : "record-unavailable" });
+		).toEqual(
+			/* HQ's replacement parent list keeps only Cedar
+			 * (`case_name = 'Cedar'`): Web Apps walks the chosen parent again
+			 * and answers "Could not select case" for Maple. The other lists
+			 * keep it, and Maple holds no chosen member. */
+			authored
+				? {
+						kind: "record-not-selectable",
+						filterDraws: false,
+						refused: "parent",
+						menu: chosenParent,
+					}
+				: { kind: "record-unavailable" },
+		);
 		const reached = await readFormOpeningAction(request, device);
 		if (reached.kind !== "opening" || !reached.projection.complete)
 			throw new Error(
@@ -5448,7 +5444,7 @@ async function checkGuardedCountVisit(
 	if (opening.kind !== "opening" || !opening.projection.complete)
 		throw Error(JSON.stringify(opening));
 	expect(opening.projection.primaryCaseIds).toEqual([household]);
-	const restored = restoreOpeningCases(opening.projection.cases, doc.caseTypes);
+	const restored = restoreOpeningCases(opening.projection.cases);
 	const selected = restored.rows.find((row) => row.case_id === household);
 	if (!selected)
 		throw Error("The signed opening omitted the selected household.");
@@ -6287,6 +6283,47 @@ async function openPracticeForm(
 	return { app, pool, device, doc, module, request, first, next: first.next };
 }
 
+it("answers a case chosen on one of the form's own steps that the step's list filter now refuses as Web Apps does", async () => {
+	/* The worker chose Member 1 on the step's People list, and the list's
+	 * filter now refuses it (as after its name changed): Web Apps walks the
+	 * choice again and answers "Could not select case", naming the step's
+	 * list as where the worker chooses again. Another member opens. */
+	const { request, device, first } = await openPracticeForm(2, (blueprint) => {
+		const people = blueprint.modules[blueprint.moduleOrder[0]];
+		if (!people.caseListConfig) throw new Error("People needs its list.");
+		people.caseListConfig.filter = neq(
+			prop("person", "case_name"),
+			literal("Member 1"),
+		);
+	});
+	if (!first.next) throw new Error("The visit needs its first choice.");
+	expect(
+		await readFormOpeningAction(
+			{
+				...request,
+				previous: first.evidence,
+				choice: { selection: first.next.selectionUuid, caseId: "training-1" },
+			},
+			device,
+		),
+	).toEqual({
+		kind: "record-not-selectable",
+		filterDraws: false,
+		refused: "form-step",
+		menu: first.next.moduleUuid,
+	});
+	expect(
+		await readFormOpeningAction(
+			{
+				...request,
+				previous: first.evidence,
+				choice: { selection: first.next.selectionUuid, caseId: "training-2" },
+			},
+			device,
+		),
+	).toMatchObject({ kind: "opening" });
+});
+
 it("matches the native Android results for an HQ case-list lookup whose mapping was cleared", async () => {
 	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic cleared Android lookup");
 	const input = JSON.parse(
@@ -6905,10 +6942,7 @@ it.each([
 		expect(opening.projection.caseListLookupCounts).toEqual(
 			childResult ? [2, 1] : [2],
 		);
-		const cases = restoreOpeningCases(
-			opening.projection.cases,
-			saved.caseTypes,
-		);
+		const cases = restoreOpeningCases(opening.projection.cases);
 		const chosen = cases.rows.find(
 			({ case_id }) => case_id === "companion-child",
 		);
@@ -10038,10 +10072,7 @@ it.each([false, true])(
 		);
 		expect(deviceCase?.deviceLocalOpenedOn).toBeUndefined();
 		expect(carried.projection.cases.legacyTimeTagsKnown).toBe(true);
-		const restored = restoreOpeningCases(
-			carried.projection.cases,
-			doc.caseTypes,
-		);
+		const restored = restoreOpeningCases(carried.projection.cases);
 		const clocks = restored.rows.find((row) => row.case_id === caseId);
 		if (!clocks)
 			throw new Error("The next form should keep its worker's case.");
@@ -10988,10 +11019,7 @@ it.each(submittedMixedValues)(
 			);
 			if (opened.kind !== "opening" || !opened.projection.complete)
 				throw new Error(`Could not open ${field}: ${opened.kind}`);
-			const snapshot = restoreOpeningCases(
-				opened.projection.cases,
-				doc.caseTypes,
-			);
+			const snapshot = restoreOpeningCases(opened.projection.cases);
 			const row = snapshot.rows.find((one) => one.case_id === caseId);
 			if (!row)
 				throw new Error("The signed restore must contain the original case.");
@@ -11196,10 +11224,7 @@ it.each([
 		const opening = await readFormOpeningAction(request, device);
 		if (opening.kind !== "opening" || !opening.projection.complete)
 			throw new Error(JSON.stringify(opening));
-		const snapshot = restoreOpeningCases(
-			opening.projection.cases,
-			doc.caseTypes,
-		);
+		const snapshot = restoreOpeningCases(opening.projection.cases);
 		const selected = snapshot.rows.find((row) => row.case_id === "ada");
 		if (!selected) throw new Error("The group card case was not restored.");
 		await pool.query(
@@ -11403,10 +11428,7 @@ it.each([
 		const opened = await readFormOpeningAction(request, device);
 		if (opened.kind !== "opening" || !opened.projection.complete)
 			throw new Error(JSON.stringify(opened));
-		const restored = restoreOpeningCases(
-			opened.projection.cases,
-			doc.caseTypes,
-		);
+		const restored = restoreOpeningCases(opened.projection.cases);
 		const row = restored.rows.find((one) => one.case_id === caseId);
 		if (!row) throw new Error("Preview did not restore the selected record.");
 
@@ -11584,10 +11606,7 @@ it.each([
 		const opening = await readFormOpeningAction(request, device);
 		if (opening.kind !== "opening" || !opening.projection.complete)
 			throw Error(JSON.stringify(opening));
-		const restored = restoreOpeningCases(
-			opening.projection.cases,
-			doc.caseTypes,
-		);
+		const restored = restoreOpeningCases(opening.projection.cases);
 		expect(restored.rows.map(({ case_id }) => case_id)).toEqual([
 			"worker-actual-case-id",
 		]);
@@ -11668,7 +11687,7 @@ it.each([
 			);
 			if (reopened.kind !== "opening") throw Error(JSON.stringify(reopened));
 			expect(
-				restoreOpeningCases(reopened.projection.cases, doc.caseTypes).rows.map(
+				restoreOpeningCases(reopened.projection.cases).rows.map(
 					({ case_id }) => case_id,
 				),
 			).toEqual(
@@ -11684,10 +11703,7 @@ it.each([
 				};
 				const next = await readFormOpeningAction(following, device);
 				if (next.kind !== "opening") throw Error(JSON.stringify(next));
-				const deviceCases = restoreOpeningCases(
-					next.projection.cases,
-					doc.caseTypes,
-				);
+				const deviceCases = restoreOpeningCases(next.projection.cases);
 				expect(deviceCases.rows).toMatchObject([
 					{
 						case_id: "worker-actual-case-id",
@@ -11895,7 +11911,7 @@ it.each(
 		const opening = await readFormOpeningAction(request, device);
 		if (opening.kind !== "opening" || !opening.projection.complete)
 			throw Error(JSON.stringify(opening));
-		const cases = restoreOpeningCases(opening.projection.cases, doc.caseTypes);
+		const cases = restoreOpeningCases(opening.projection.cases);
 		expect(cases.rows.map((row) => row.case_id)).toEqual(["worker"]);
 		const store = createBlueprintDocStore();
 		store.getState().load(doc);
@@ -12161,7 +12177,7 @@ it.each([
 		const opening = await readFormOpeningAction(request, device);
 		if (opening.kind !== "opening" || !opening.projection.complete)
 			throw Error(JSON.stringify(opening));
-		const cases = restoreOpeningCases(opening.projection.cases, doc.caseTypes);
+		const cases = restoreOpeningCases(opening.projection.cases);
 		const household = cases.rows.find(({ case_id }) => case_id === "household");
 		if (!household) throw Error("The visit lost its household.");
 		expect(
@@ -12452,7 +12468,7 @@ it.each([
 			throw Error(JSON.stringify(opening));
 		const { projection, evidence } = opening;
 		expect(projection.primaryCaseIds).toEqual(["member"]);
-		const cases = restoreOpeningCases(projection.cases, doc.caseTypes);
+		const cases = restoreOpeningCases(projection.cases);
 		const held = (id: string) => {
 			const row = cases.rows.find((candidate) => candidate.case_id === id);
 			if (!row) throw Error(`The signed opening did not include ${id}.`);
@@ -12673,10 +12689,7 @@ it.each([
 		const opening = await readFormOpeningAction(request, device);
 		if (opening.kind !== "opening" || !opening.projection.complete)
 			throw Error(JSON.stringify(opening));
-		const restored = restoreOpeningCases(
-			opening.projection.cases,
-			doc.caseTypes,
-		);
+		const restored = restoreOpeningCases(opening.projection.cases);
 		const selected = restored.rows.find((row) => row.case_id === household);
 		const worker = restored.rows.find(
 			(row) => row.properties.hq_user_id === member.id,
@@ -12850,10 +12863,7 @@ it.each([
 		const opening = await readFormOpeningAction(request, device);
 		if (opening.kind !== "opening" || !opening.projection.complete)
 			throw Error(JSON.stringify(opening));
-		const restored = restoreOpeningCases(
-			opening.projection.cases,
-			doc.caseTypes,
-		);
+		const restored = restoreOpeningCases(opening.projection.cases);
 		expect(restored.rows.map(({ case_id }) => case_id)).toEqual([
 			"signed-worker",
 		]);
@@ -13013,7 +13023,7 @@ it.each([
 		const opening = await readFormOpeningAction(request, device);
 		if (opening.kind !== "opening" || !opening.projection.complete)
 			throw Error(JSON.stringify(opening));
-		const cases = restoreOpeningCases(opening.projection.cases, doc.caseTypes);
+		const cases = restoreOpeningCases(opening.projection.cases);
 		const row = cases.rows.find((row) => row.case_id === caseId);
 		if (!row) throw Error("The signed opening did not restore the patient.");
 		const store = createBlueprintDocStore();
@@ -13206,7 +13216,7 @@ it.each([
 			controller.setDocStore(store);
 			controller.setPreviewDevice(device);
 			controller.setPreviewIdentity(authorization.identity);
-			const cases = restoreOpeningCases(opened.projection.cases, doc.caseTypes);
+			const cases = restoreOpeningCases(opened.projection.cases);
 			const choices = opened.projection.primaryCaseIds.map((id) => {
 				const row = cases.rows.find(({ case_id }) => case_id === id);
 				if (!row) throw new Error(`Preview did not restore ${id}.`);
@@ -13490,6 +13500,54 @@ it.each(["form", "linked", "menu"] as const)(
 		});
 		if (removeLast.kind !== "argument-selection")
 			throw new Error(removeLast.message);
+		/* A revision the server no longer holds names a draft the deep link
+		 * panel forgets, on an edit and on a launch alike. */
+		const draftChanged = { kind: "refused", reason: "arguments-changed" };
+		expect(
+			await updateEndpointCaseArgumentsAction({
+				...args,
+				edit: { kind: "remove", id, editRevision, ordinal: "1" },
+			}),
+		).toMatchObject(draftChanged);
+		expect(
+			await launchEntryPointAction({
+				appId: app,
+				entryPointUuid: endpoint,
+				expectedSeq: args.expectedSeq,
+				device,
+				argumentRun: run,
+				selections: [{ moduleUuid, argumentDraft: { id, editRevision } }],
+			}),
+		).toMatchObject(draftChanged);
+		/* A failure that says nothing about the draft keeps the listed
+		 * cases: a request the panel cannot send, and an app this member
+		 * cannot read, answer without the reason. */
+		expect(
+			await updateEndpointCaseArgumentsAction({
+				...args,
+				edit: {
+					kind: "remove",
+					id,
+					editRevision: removeLast.selection.editRevision,
+					ordinal: "0",
+				},
+			}),
+		).toEqual({
+			kind: "refused",
+			message: "We could not update these cases. Try again.",
+		});
+		expect(
+			await updateEndpointCaseArgumentsAction({
+				...args,
+				appId: `${app}-missing`,
+				edit: {
+					kind: "remove",
+					id,
+					editRevision: removeLast.selection.editRevision,
+					ordinal: "1",
+				},
+			}),
+		).toEqual({ kind: "refused", message: "App not found." });
 		const launchRequest = {
 			appId: app,
 			entryPointUuid: endpoint,
@@ -13954,7 +14012,7 @@ it.each([
 				}),
 			]),
 		);
-		const cases = restoreOpeningCases(opened.projection.cases, doc.caseTypes);
+		const cases = restoreOpeningCases(opened.projection.cases);
 		expect(cases.rows).toEqual(
 			expect.arrayContaining([
 				expect.objectContaining({
@@ -14302,10 +14360,7 @@ it.each([
 		const opening = await readFormOpeningAction(request, device);
 		if (opening.kind !== "opening" || !opening.projection.complete)
 			throw Error(JSON.stringify(opening));
-		const restored = restoreOpeningCases(
-			opening.projection.cases,
-			doc.caseTypes,
-		);
+		const restored = restoreOpeningCases(opening.projection.cases);
 		const selected = restored.rows.find((row) => row.case_id === household);
 		if (!selected) throw Error("The original household is missing.");
 		const store = createBlueprintDocStore();
@@ -14515,7 +14570,7 @@ it("searches and saves through both routes of the same HQ-authored visit", async
 		);
 		if (opening.kind !== "opening" || !opening.projection.complete)
 			throw Error(JSON.stringify(opening));
-		const cases = restoreOpeningCases(opening.projection.cases, doc.caseTypes);
+		const cases = restoreOpeningCases(opening.projection.cases);
 		const choose = (id: string) => {
 			const found = cases.rows.find((row) => row.case_id === id);
 			if (!found) throw Error(`The signed restore omitted ${id}.`);
@@ -14655,7 +14710,7 @@ it("reaches the new household through both authored registration blocks in signe
 		await engine.activateFormAsync(
 			form,
 			undefined,
-			restoreOpeningCases(opening.projection.cases, doc.caseTypes),
+			restoreOpeningCases(opening.projection.cases),
 			undefined,
 			{
 				appId: app,

@@ -40,6 +40,9 @@ interface ChosenArgument {
 	readonly ordinal: string;
 }
 
+const CASES_CLEARED =
+	"The app or its cases changed since these cases were chosen, so we cleared them. You can choose them again.";
+
 interface ArgumentDraft {
 	readonly id: Uuid;
 	readonly editRevision: Uuid;
@@ -70,6 +73,24 @@ export function EntryPointPreviewLaunch({
 		persona === "me" ? undefined : persona,
 	);
 
+	/** Forget the cases listed for several-case arguments whose server draft
+	 *  no longer answers, so the next case chosen begins a new draft. */
+	function forgetDrafts(keys: readonly string[]) {
+		const forgotten = new Set(keys);
+		const remaining = Object.keys(drafts).filter((key) => !forgotten.has(key));
+		if (remaining.length === 0) argumentRun.current = undefined;
+		setDrafts((previous) =>
+			Object.fromEntries(
+				Object.entries(previous).filter(([key]) => !forgotten.has(key)),
+			),
+		);
+		setSelections((previous) =>
+			Object.fromEntries(
+				Object.entries(previous).filter(([key]) => !forgotten.has(key)),
+			),
+		);
+	}
+
 	async function editSelection(
 		requirement: { moduleUuid: Uuid; selectionUuid?: Uuid },
 		multiple: boolean,
@@ -98,6 +119,7 @@ export function EntryPointPreviewLaunch({
 			if (!draft) {
 				const started = await editArguments(moduleUuid, run, { kind: "begin" });
 				if (started.kind === "refused") {
+					if ("reason" in started) forgetDrafts([key]);
 					setMessage(started.message);
 					return;
 				}
@@ -121,7 +143,10 @@ export function EntryPointPreviewLaunch({
 					: { ...draft, kind: "remove", ordinal: edit.ordinal },
 			);
 			if (saved.kind === "refused") {
-				setMessage(saved.message);
+				if ("reason" in saved) {
+					forgetDrafts([key]);
+					setMessage(CASES_CLEARED);
+				} else setMessage(saved.message);
 				return;
 			}
 			const ordinal = saved.selection.appendedAt;
@@ -144,7 +169,12 @@ export function EntryPointPreviewLaunch({
 							: [...(previous[key] ?? []), { caseId: edit.caseId, ordinal }],
 			}));
 		} catch {
-			setMessage("We could not update these cases. Try again.");
+			/* The change may have reached the server before its answer was
+			 * lost: the draft's revision is no longer one this panel holds. */
+			forgetDrafts([key]);
+			setMessage(
+				"We could not update these cases, so we cleared them. You can choose them again.",
+			);
 		} finally {
 			editing.current = false;
 			setPending(false);
@@ -292,7 +322,15 @@ export function EntryPointPreviewLaunch({
 							undefined,
 							argumentRun.current,
 						);
-						if (result.kind === "refused") setMessage(result.message);
+						if (result.kind === "refused") {
+							if (
+								result.reason === "arguments-changed" &&
+								Object.keys(drafts).length > 0
+							) {
+								forgetDrafts(Object.keys(drafts));
+								setMessage(CASES_CLEARED);
+							} else setMessage(result.message);
+						}
 					} catch {
 						setMessage("We could not open this entry point. Try again.");
 					} finally {

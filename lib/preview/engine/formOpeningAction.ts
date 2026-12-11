@@ -8,7 +8,6 @@ import {
 	type PreviewSelectionAudience,
 	readSealedPreviewSelection,
 } from "@/lib/case-store/postgres/previewCaseSelections";
-import { restoreRetainedCaseClocks } from "@/lib/case-store/restoredCaseValue";
 import { firstMenuSuppliesForm } from "@/lib/commcare/formLinkProjection";
 import { readAndroidPreviewCallout } from "@/lib/db/androidPreviewCallouts";
 import { AppAccessError } from "@/lib/db/appAccess";
@@ -280,9 +279,15 @@ async function readOpening(
 	/* Web Apps tests the chosen case against its list's filter again and the
 	 * case no longer passes: Web Apps shows "Could not select case".
 	 * `filterDraws` says whether the filter draws anew on each check, the
-	 * one cause that refuses a case the list just showed. */
-	const notSelectable = (filterDraws: boolean) =>
-		({ kind: "record-not-selectable", filterDraws }) as const;
+	 * one cause that refuses a case the list just showed. `refused` says
+	 * which choice it was, on the list of `menu`: a parent chosen on an
+	 * earlier list, the case the form opens on, or a case chosen on one of
+	 * the form's own steps, so the worker is sent back to that list. */
+	const notSelectable = (
+		{ filterDraws }: { readonly filterDraws: boolean },
+		refused: "parent" | "own" | "form-step",
+		menu: Uuid,
+	) => ({ kind: "record-not-selectable", filterDraws, refused, menu }) as const;
 	if (!parsed.success) return reopen;
 	const args = parsed.data;
 	try {
@@ -876,8 +881,7 @@ async function readOpening(
 						? submitted.rows.map((row) => row.case_id)
 						: submitted.unchangedCaseIds,
 				);
-				const retained = restoreRetainedCaseClocks(submitted, doc.caseTypes);
-				let patch = retained;
+				let patch = submitted;
 				if (unchanged.size > 0) {
 					const visible =
 						visibleCaseIds ?? new Set(restore.rows.map((row) => row.case_id));
@@ -886,9 +890,9 @@ async function readOpening(
 						[...unchanged].filter((caseId) => !visible.has(caseId)),
 					);
 					patch = {
-						...retained,
-						rows: retained.rows.filter((row) => !excluded.has(row.case_id)),
-						indices: retained.indices.filter(
+						...submitted,
+						rows: submitted.rows.filter((row) => !excluded.has(row.case_id)),
+						indices: submitted.indices.filter(
 							(edge) => !excluded.has(edge.case_id),
 						),
 					};
@@ -945,7 +949,7 @@ async function readOpening(
 				complete: false,
 			};
 		}
-		const snapshot = restoreOpeningCases(prior.cases, doc.caseTypes);
+		const snapshot = restoreOpeningCases(prior.cases);
 		const rows = new Map(snapshot.rows.map((row) => [row.case_id, row]));
 		function restoredTypeOf(id: string): string | undefined {
 			const row = rows.get(id);
@@ -960,12 +964,12 @@ async function readOpening(
 		async function available(
 			module: Uuid,
 			ids: readonly string[],
-			parentCase?: ParentCaseSelection,
-			explicit = false,
-			chosenCaseIds?: Readonly<Record<string, string>>,
-			boundAfterSubmit = false,
-			selectionSourceUuid?: Uuid,
-			listFilter: "live" | "left-out" = "live",
+			parentCase: ParentCaseSelection | undefined,
+			explicit: boolean,
+			chosenCaseIds: Readonly<Record<string, string>> | undefined,
+			boundAfterSubmit: boolean,
+			selectionSourceUuid: Uuid | undefined,
+			listFilter: "left-out" | "as-chosen",
 		) {
 			if (ids.length === 0) return true;
 			const listedWithFilter = workerListDocument(
@@ -976,7 +980,8 @@ async function readOpening(
 				selectionSourceUuid,
 			);
 			const listed =
-				listFilter === "live"
+				listFilter === "as-chosen" &&
+				chosenCaseFilter(listedWithFilter, module) === "live"
 					? listedWithFilter
 					: withoutListFilter(listedWithFilter, module);
 			const list = listed.modules[module];
@@ -1046,15 +1051,63 @@ async function readOpening(
 			});
 			return result.kind === "rows" && result.rows.length === toChoose.length;
 		}
-		/** How the own selection's check reads its list's filter: Web Apps
-		 *  tests the chosen case again, drawing anew; Android keeps the case
-		 *  its list showed, which a filter drawing `random()` or `uuid()` may
-		 *  not keep on a second draw (`platform.ts::PreviewPlatformRules.chosenCaseFilter`). */
-		function chosenCaseFilter(menu: Uuid): "live" | "left-out" {
+		/** How a check of a case the worker chose on a list reads the list's
+		 *  filter: Web Apps tests the chosen case again, drawing anew; Android
+		 *  keeps the case its list showed, which a filter drawing `random()`
+		 *  or `uuid()` may not keep on a second draw
+		 *  (`platform.ts::PreviewPlatformRules.chosenCaseFilter`). */
+		function chosenCaseFilter(
+			listed: BlueprintDoc,
+			menu: Uuid,
+		): "live" | "left-out" {
 			return platformRules.chosenCaseFilter === "kept-as-listed" &&
-				filterDraws(menuWithInheritedCaseSettings(doc, menu)?.caseListConfig)
+				filterDraws(listed.modules[menu]?.caseListConfig)
 				? "left-out"
 				: "live";
+		}
+		/** A case the worker chose on `module`'s list, checked as the platform
+		 *  checks it: `true` where it is kept; Web Apps' "Could not select
+		 *  case" where only the list's filter refuses it now, saying whether
+		 *  the filter draws; `false` where the case is gone from the list
+		 *  whatever the filter says. Every choice of the entry is checked so:
+		 *  a parent chosen before it, the menu's own selection and the
+		 *  form's own choices alike. */
+		async function chosenAvailable(
+			module: Uuid,
+			ids: readonly string[],
+			parentCase?: ParentCaseSelection,
+			explicit = false,
+			chosenCaseIds?: Readonly<Record<string, string>>,
+			boundAfterSubmit = false,
+			selectionSourceUuid?: Uuid,
+		): Promise<true | false | { readonly filterDraws: boolean }> {
+			const check = (listFilter: "left-out" | "as-chosen") =>
+				available(
+					module,
+					ids,
+					parentCase,
+					explicit,
+					chosenCaseIds,
+					boundAfterSubmit,
+					selectionSourceUuid,
+					listFilter,
+				);
+			if (await check("as-chosen")) return true;
+			if (
+				platformRules.chosenCaseFilter !== "tests-again" ||
+				!(await check("left-out"))
+			)
+				return false;
+			const listed = workerListDocument(
+				doc,
+				module,
+				explicit ? "form-selection" : undefined,
+				true,
+				selectionSourceUuid,
+			);
+			return {
+				filterDraws: filterDraws(listed.modules[module]?.caseListConfig),
+			};
 		}
 		const owner = doc.forms[args.form];
 		const bound =
@@ -1079,21 +1132,21 @@ async function readOpening(
 			const under = ancestor
 				? parentCaseConstraint(doc, source, menuSelections[ancestor])
 				: undefined;
-			if (
-				!type ||
-				(ancestor !== undefined && under === undefined) ||
-				(!args.previous &&
-					!(await available(
-						menu,
-						ids,
-						under,
-						advancedEntry,
-						undefined,
-						false,
-						source,
-					)))
-			)
+			if (!type || (ancestor !== undefined && under === undefined))
 				return reopen;
+			const kept =
+				args.previous !== undefined ||
+				(await chosenAvailable(
+					menu,
+					ids,
+					under,
+					advancedEntry,
+					undefined,
+					false,
+					source,
+				));
+			if (kept === false) return reopen;
+			if (kept !== true) return notSelectable(kept, "parent", menu);
 			menuSelections[menu] = {
 				caseType: type,
 				cases: ids.map((caseId) => ({
@@ -1142,51 +1195,33 @@ async function readOpening(
 			)
 				return reopen;
 			if (
-				sealedRecords
-					? sealedRecords.some(({ caseId, caseType }) => {
-							const actual = restoredTypeOf(caseId);
-							const expected = linkedCaseTypes.get(caseId) ?? caseType;
-							const menu = args.recordSelection?.linkedFrom
-								? destination
-								: menuWithInheritedCaseSettings(doc, selectingMenu);
-							return (
-								menu === undefined ||
-								actual !== expected ||
-								!menuOffersRecordType(menu, expected)
-							);
-						})
-					: !(await available(
-							selectingMenu,
-							bound,
-							under,
-							advancedEntry,
-							undefined,
-							true,
-							undefined,
-							chosenCaseFilter(selectingMenu),
-						))
-			) {
-				// Web Apps tests the chosen case against the list's filter again
-				// and refuses it there ("Could not select case"); a case the list's
-				// filter alone refuses says so, and any other is unavailable.
-				return platformRules.chosenCaseFilter === "tests-again" &&
-					(await available(
-						selectingMenu,
-						bound,
-						under,
-						advancedEntry,
-						undefined,
-						true,
-						undefined,
-						"left-out",
-					))
-					? notSelectable(
-							filterDraws(
-								menuWithInheritedCaseSettings(doc, selectingMenu)
-									?.caseListConfig,
-							),
-						)
-					: unavailable;
+				sealedRecords?.some(({ caseId, caseType }) => {
+					const actual = restoredTypeOf(caseId);
+					const expected = linkedCaseTypes.get(caseId) ?? caseType;
+					const menu = args.recordSelection?.linkedFrom
+						? destination
+						: menuWithInheritedCaseSettings(doc, selectingMenu);
+					return (
+						menu === undefined ||
+						actual !== expected ||
+						!menuOffersRecordType(menu, expected)
+					);
+				})
+			)
+				return unavailable;
+			if (!sealedRecords) {
+				// A case the list's filter alone refuses on Web Apps says so; any
+				// other the list no longer holds is unavailable.
+				const kept = await chosenAvailable(
+					selectingMenu,
+					bound,
+					under,
+					advancedEntry,
+					undefined,
+					true,
+				);
+				if (kept === false) return unavailable;
+				if (kept !== true) return notSelectable(kept, "own", selectingMenu);
 			}
 		} else if (args.bound) return reopen;
 		const lookupCounts = [...(prior.caseListLookupCounts ?? [])];
@@ -1338,18 +1373,19 @@ async function readOpening(
 			const opensBlank =
 				manual === undefined &&
 				androidEndpointBlankCases?.includes(choice.caseId);
-			if (
-				!opensBlank &&
-				!(await available(
+			const kept =
+				opensBlank ||
+				(await chosenAvailable(
 					next.moduleUuid,
 					[choice.caseId],
 					under,
 					true,
 					next.chosenCaseIds,
 					manual === undefined,
-				))
-			)
-				return reopen;
+				));
+			if (kept === false) return reopen;
+			if (kept !== true)
+				return notSelectable(kept, "form-step", next.moduleUuid);
 			if (choice.androidLookup) {
 				const command = choice.androidLookup.command;
 				const ownsChoice =

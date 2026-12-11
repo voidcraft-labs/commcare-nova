@@ -263,6 +263,8 @@ async function appTestCompletedSearch(
 						new Map(
 							started.search.submitted.map(({ name, value }) => [name, value]),
 						),
+						/* The snapshot names a range's parts as a caller does. */
+						"tool",
 					),
 				],
 				...(needsResults && { results }),

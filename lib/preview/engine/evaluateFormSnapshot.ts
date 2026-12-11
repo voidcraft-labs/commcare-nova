@@ -50,7 +50,11 @@ import {
 import { buildEngineInput } from "./engineInput";
 import { entrySessionData } from "./entrySessionData";
 import { evaluationAnswerValue } from "./formAnswerValue";
-import { FormEngine, type FormEngineAsyncEvaluator } from "./formEngine";
+import {
+	FormEngine,
+	type FormEngineAsyncEvaluator,
+	type FormEngineEntryCheckpoint,
+} from "./formEngine";
 import type {
 	FormEvaluationContext,
 	FormEvaluationFault,
@@ -512,7 +516,7 @@ async function runFormSnapshot(
 					caseCreateIds,
 					...(caseCreateIds !== undefined &&
 						Object.keys(caseCreateIds).length > 0 && {
-							openingCheckpoint: engine.entryCheckpoint(),
+							openingCheckpoint: openingCheckpointOf(engine),
 						}),
 					activity:
 						key === null
@@ -923,4 +927,13 @@ async function runFormSnapshot(
 	} finally {
 		runtime.dispose();
 	}
+}
+
+/** The server is not the phone: it holds no sensor reading, so the checkpoint
+ * of a server-evaluated opening says nothing of one, and the entry mounted
+ * from it keeps the fix its own device supplies, as a fresh entry does. */
+function openingCheckpointOf(engine: FormEngine): FormEngineEntryCheckpoint {
+	const { locationFix: _serverHasNoSensor, ...checkpoint } =
+		engine.entryCheckpoint();
+	return checkpoint;
 }

@@ -10,8 +10,10 @@ import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import {
 	recordFromEntries,
 	type SearchInputDef,
+	type Uuid,
 	userPropertySlugsByUuid,
 } from "@/lib/domain";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { previewPlatformRules } from "../platform";
 import { loadExpressionLookupData } from "./caseDataBindingHelpers";
@@ -171,10 +173,14 @@ export function matchesSavedSearchRanges(
 		return draft?.part === "starting" ? [draft.name] : [];
 	});
 	if (names.length === 0) return true;
+	/* A menu listing another menu's forms lists that menu's case type. */
 	const mod =
-		args.moduleUuid === undefined
+		args.moduleUuid === undefined || context.blueprint === undefined
 			? undefined
-			: context.blueprint?.modules[args.moduleUuid];
+			: menuWithInheritedCaseSettings(
+					context.blueprint,
+					args.moduleUuid as Uuid,
+				);
 	if (!mod || mod.caseType !== args.caseType) return false;
 	let heldOpening: string | undefined;
 	const byName = new Map(

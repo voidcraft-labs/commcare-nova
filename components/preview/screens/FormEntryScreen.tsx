@@ -45,6 +45,7 @@ import { useRegistrationReturnSearch } from "@/lib/preview/hooks/useRegistration
 import { useReloadableResource } from "@/lib/preview/hooks/useReloadableResource";
 import { useRestoreScopeKey } from "@/lib/preview/hooks/useRestoreScopeKey";
 import {
+	dependentMenuSelectionUuids,
 	previewCaseListReturn,
 	previewMenuCaseContext,
 	previewSearchAgainReturn,
@@ -78,6 +79,7 @@ import {
 	usePreviewResumedDraft,
 	usePreviewSessionId,
 	useSetPreviewCaseTarget,
+	useSetPreviewMenuCaseSelection,
 	useSetPreviewSelectedCase,
 } from "@/lib/session/hooks";
 import { manualSearch } from "@/lib/session/previewSearchState";
@@ -256,6 +258,7 @@ function ConfiguredFormEntry({
 	const entryPoint = usePreviewEntryPointLaunch();
 	const setTarget = useSetPreviewCaseTarget();
 	const setSelectedCase = useSetPreviewSelectedCase();
+	const setMenuSelection = useSetPreviewMenuCaseSelection();
 	const setSearchState = useSetPreviewStandingSearchState();
 	/* The submissions this run's device holds, read when the opening is
 	 * asked for: a later submission changes no opening already loaded. */
@@ -761,17 +764,62 @@ function ConfiguredFormEntry({
 	if (
 		failure?.kind === "record-unavailable" ||
 		failure?.kind === "record-not-selectable"
-	)
+	) {
+		const refused =
+			failure.kind === "record-not-selectable" ? failure : undefined;
+		const earlier = refused?.refused === "parent";
+		/* Back to the list the refused record was chosen on: a form step's
+		 * list where the worker chose it inside the form, the earlier list
+		 * with that choice and every choice made under it dropped where a
+		 * parent was refused, and the form's own list otherwise. */
+		const chooseAnother = () => {
+			if (refused?.refused === "form-step") {
+				if (choiceFailure) setChoiceFailure(undefined);
+				else restart();
+				return;
+			}
+			setSelectedCase(undefined);
+			const formLocation = {
+				moduleUuid: screen.moduleUuid,
+				formUuid: screen.formUuid,
+			};
+			const caseTarget = session.getState().previewCaseTarget;
+			if (refused && earlier) {
+				setMenuSelection(refused.menu, undefined);
+				for (const below of dependentMenuSelectionUuids(
+					menuSource,
+					refused.menu,
+				))
+					setMenuSelection(below, undefined);
+			}
+			const back =
+				refused && earlier
+					? previewSearchAgainReturn(caseTarget, formLocation, refused.menu)
+					: previewCaseListReturn(caseTarget, formLocation);
+			setTarget(back.target);
+			navigate.replace({ kind: "cases", moduleUuid: back.moduleUuid });
+		};
 		return (
 			<div className="flex h-full flex-col items-center justify-center gap-4 px-6">
 				<div role="status" className="max-w-xs space-y-2 text-center">
-					{failure.kind === "record-not-selectable" ? (
+					{refused && earlier ? (
+						<>
+							<h3 className="text-sm font-medium text-nova-text">
+								Web Apps couldn't select an earlier record
+							</h3>
+							<p className="text-sm text-nova-text-muted">
+								{refused.filterDraws
+									? "Web Apps checks each record chosen on the way to this form against its list's filter again, and the record chosen on an earlier list didn't pass this time. That list's filter uses random() or uuid(), which draw a new value on every check. You can choose another record on that list."
+									: "Web Apps checks each record chosen on the way to this form against its list's filter again, and the record chosen on an earlier list no longer passes it. The record may have changed since that list loaded. You can choose another record on that list."}
+							</p>
+						</>
+					) : refused ? (
 						<>
 							<h3 className="text-sm font-medium text-nova-text">
 								Web Apps couldn't select this record
 							</h3>
 							<p className="text-sm text-nova-text-muted">
-								{failure.filterDraws
+								{refused.filterDraws
 									? "Web Apps checks a chosen record against the list's filter again, and this record didn't pass this time. This filter uses random() or uuid(), which draw a new value on every check. Another record can be selected to continue."
 									: "Web Apps checks a chosen record against the list's filter again, and this record no longer passes it. The record may have changed since the list loaded. Another record can be selected to continue."}
 							</p>
@@ -791,20 +839,13 @@ function ConfiguredFormEntry({
 				<button
 					type="button"
 					className={FORM_PRIMARY_ACTION_CLS}
-					onClick={() => {
-						setSelectedCase(undefined);
-						const back = previewCaseListReturn(
-							session.getState().previewCaseTarget,
-							{ moduleUuid: screen.moduleUuid, formUuid: screen.formUuid },
-						);
-						setTarget(back.target);
-						navigate.replace({ kind: "cases", moduleUuid: back.moduleUuid });
-					}}
+					onClick={chooseAnother}
 				>
 					Choose another record
 				</button>
 			</div>
 		);
+	}
 	/* The Search the form stood on cannot supply it. Where it is gone, ran on
 	 * an app it could not run again for, or is not the Search the form names,
 	 * reopening would name it again, so the worker runs that menu's Search

@@ -2,7 +2,7 @@
 //
 // Rehydrating a retained app-test checkpoint from its stored JSON.
 
-import { restoreRetainedCaseClocks } from "@/lib/case-store/restoredCaseValue";
+import { holdsUnprovenancedClocks } from "@/lib/case-store/restoredCaseValue";
 import type { CaseType } from "@/lib/domain";
 import { EMPTY_AFTER_SUBMIT_STACK } from "../afterSubmitStack";
 import type { CaseDatabaseSnapshot } from "../engine/xpathInstances";
@@ -33,20 +33,27 @@ function restoreSession(
 	}: StoredAppTestSession,
 	caseTypes: readonly CaseType[] | null,
 ): AppTestSessionState {
-	const restore = (snapshot: CaseDatabaseSnapshot): CaseDatabaseSnapshot =>
-		restoreRetainedCaseClocks(
-			{
-				...snapshot,
-				rows: snapshot.rows.map((row) => ({
-					...row,
-					opened_on: row.opened_on === null ? null : new Date(row.opened_on),
-					modified_on:
-						row.modified_on === null ? null : new Date(row.modified_on),
-					closed_on: row.closed_on === null ? null : new Date(row.closed_on),
-				})),
-			},
-			caseTypes,
-		);
+	const restore = (snapshot: CaseDatabaseSnapshot): CaseDatabaseSnapshot => {
+		/* A session saved before Time readings carried their provenance cannot
+		 * tell an old clock from an explicit UTC one. */
+		if (holdsUnprovenancedClocks(snapshot, caseTypes))
+			throw new AppTestActionError(
+				"This test's worker session was saved before Nova changed how it reads Time values. You can finish this test without a session ID and start a new test.",
+			);
+		/* One that holds no such value needs no provenance: it is marked so
+		 * a clock a later submission saves joins it as a current snapshot. */
+		return {
+			...snapshot,
+			...(snapshot.rows.length > 0 && { legacyTimeTagsKnown: true as const }),
+			rows: snapshot.rows.map((row) => ({
+				...row,
+				opened_on: row.opened_on === null ? null : new Date(row.opened_on),
+				modified_on:
+					row.modified_on === null ? null : new Date(row.modified_on),
+				closed_on: row.closed_on === null ? null : new Date(row.closed_on),
+			})),
+		};
+	};
 	const restoreTask = <
 		T extends Extract<
 			AppTestSessionState["screen"],

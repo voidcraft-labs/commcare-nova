@@ -220,9 +220,11 @@ explicit offset. Device SQL and the form runtime compare the untyped leaves
 as text. The migration records older ambiguous `Z` spellings separately on
 live and archived values. Restored device reads interpret those tags as
 wall clocks while a fresh restore preserves explicit offsets on new values.
-A fresh write clears its old marker even when it has the same text. Signed
-openings and receipts created before the cutover recover the old reading
-from their retained property declarations.
+A fresh write clears its old marker even when it has the same text. A
+signed opening or receipt created before the cutover carries no tags: Preview
+no longer admits such an opening, a replay of such a receipt reads its `Z`
+values as UTC clocks, and an App Test session holding such a value asks to
+start a new test (`lib/preview/app-tests/retainedState.ts`).
 The result stores the exact committed-blueprint digest used to derive its
 program and routing topology; callers may replay effects across later app
 edits, but must not choose a next screen from a different digest. Callers must not reconstruct accepted

@@ -20,45 +20,60 @@ type RestoredRow = Pick<
 	| "legacy_time_tags"
 >;
 
-/** Old signed openings and receipts keep their own snapshot and schema. Use
- * those bytes to identify old clock tags instead of looking at a live row
- * that an entirely different transaction may have edited. */
-export function restoreRetainedCaseClocks<
+type ClockSnapshot<
 	Row extends Pick<CaseRow, "case_type" | "properties" | "legacy_time_tags">,
-	Snapshot extends Pick<
-		DeviceCaseDatabase,
-		"legacyTimeTagsKnown" | "propertyTypes"
-	> & { readonly rows: readonly Row[] },
->(snapshot: Snapshot, caseTypes: readonly CaseType[] | null = null): Snapshot {
-	if (snapshot.legacyTimeTagsKnown || snapshot.rows.length === 0)
-		return snapshot;
+> = Pick<DeviceCaseDatabase, "legacyTimeTagsKnown" | "propertyTypes"> & {
+	readonly rows: readonly Row[];
+};
+
+/** The `HH:MM:SSZ` Time values of each row of a snapshot written before
+ * legacy clock provenance (`DeviceCaseDatabase.legacyTimeTagsKnown`), read
+ * from the snapshot's own schema, or `undefined` for a snapshot that carries
+ * its provenance. */
+function unprovenancedClockTags<
+	Row extends Pick<CaseRow, "case_type" | "properties" | "legacy_time_tags">,
+>(
+	snapshot: ClockSnapshot<Row>,
+	caseTypes: readonly CaseType[] | null,
+): (readonly [string, string][])[] | undefined {
+	if (snapshot.legacyTimeTagsKnown || snapshot.rows.length === 0) return;
 	const declared = new Map(
 		caseTypes?.map((type) => [
 			type.name,
 			new Map(type.properties.map((field) => [field.name, field.data_type])),
 		]),
 	);
-	return {
-		...snapshot,
-		legacyTimeTagsKnown: true,
-		rows: snapshot.rows.map((row) => {
-			const restoredType = normalizeCaseScalarTextValue(row.case_type);
-			const stored =
-				snapshot.propertyTypes?.[row.case_type] ??
-				snapshot.propertyTypes?.[restoredType];
-			const authored = declared.get(restoredType);
-			if (!stored && !authored) return row;
-			const tags = Object.entries(row.properties).filter(
-				([key, value]) =>
-					(stored?.[key] ?? authored?.get(key)) === "time" &&
-					typeof value === "string" &&
-					/^[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z$/i.test(value),
-			);
-			return tags.length === 0
-				? row
-				: { ...row, legacy_time_tags: Object.fromEntries(tags) };
-		}),
-	};
+	return snapshot.rows.map((row) => {
+		const restoredType = normalizeCaseScalarTextValue(row.case_type);
+		const stored =
+			snapshot.propertyTypes?.[row.case_type] ??
+			snapshot.propertyTypes?.[restoredType];
+		const authored = declared.get(restoredType);
+		if (!stored && !authored) return [];
+		return Object.entries(row.properties).flatMap(([key, value]) =>
+			(stored?.[key] ?? authored?.get(key)) === "time" &&
+			typeof value === "string" &&
+			/^[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z$/i.test(value)
+				? [[key, value] as [string, string]]
+				: [],
+		);
+	});
+}
+
+/** Whether a snapshot was written before legacy clock provenance and holds a
+ * Time value whose reading that provenance decides. Nothing Nova writes now
+ * has that shape; a reader meeting one asks the person to load it again. */
+export function holdsUnprovenancedClocks<
+	Row extends Pick<CaseRow, "case_type" | "properties" | "legacy_time_tags">,
+>(
+	snapshot: ClockSnapshot<Row>,
+	caseTypes: readonly CaseType[] | null = null,
+): boolean {
+	return (
+		unprovenancedClockTags(snapshot, caseTypes)?.some(
+			(tags) => tags.length > 0,
+		) === true
+	);
 }
 
 /** Carry the stored types needed to spell numeric JSON values when the row

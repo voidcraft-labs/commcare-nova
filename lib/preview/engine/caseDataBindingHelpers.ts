@@ -3362,7 +3362,7 @@ function* deriveCaseOperationProgram(
 				aliasLinks: args.opening.aliasLinks,
 				submittedCaseIds: args.opening.submittedCaseIds,
 				androidEndpointBlankCases: args.opening.androidEndpointBlankCases,
-				cases: restoreOpeningCases(args.opening.cases, doc.caseTypes),
+				cases: restoreOpeningCases(args.opening.cases),
 				locations: args.opening.cases.locations,
 			}
 		: args.testOpening?.reads;
@@ -3927,6 +3927,9 @@ function* deriveCaseOperationProgram(
 					opening: args.opening,
 					searchFrames: args.searchFrames,
 					device: args.device,
+					...(mutation.locationFix !== undefined && {
+						locationFix: mutation.locationFix,
+					}),
 					identity: args.identity,
 					viewerTimeZone: args.viewerTimeZone,
 				}

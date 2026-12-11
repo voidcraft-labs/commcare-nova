@@ -1496,7 +1496,7 @@ it("brings in the HQ message that updates a member and names a new linked case, 
 		expect(projection.choices.map(({ caseId }) => caseId)).toEqual(
 			fromMenu ? [] : [household, member],
 		);
-		const cases = restoreOpeningCases(projection.cases, doc.caseTypes);
+		const cases = restoreOpeningCases(projection.cases);
 		const byId = new Map(
 			cases.rows.map((row) => [row.case_id, previewCaseChoiceOf(row)]),
 		);
@@ -3299,7 +3299,7 @@ it("restores assigned clinic choices for each worker in the multilingual HQ grid
 				throw new Error(
 					`Could not open Preview for ${worker}: ${JSON.stringify(opened)}`,
 				);
-			const cases = restoreOpeningCases(opened.projection.cases, doc.caseTypes);
+			const cases = restoreOpeningCases(opened.projection.cases);
 			const selected = cases.rows.find(
 				({ case_id }) => case_id === selectedCaseId,
 			);
