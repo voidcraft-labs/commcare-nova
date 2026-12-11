@@ -1,5 +1,8 @@
 # One line of `vitest run` arguments per selection, each its own job. Removed before the PR heads.
-lib/deployment/__tests__/answerDependentChoices.test.ts lib/deployment/__tests__/workerChoiceProof.test.ts lib/commcare/lookup lib/doc/__tests__/userFacingErrors.test.ts lib/doc/__tests__/userFacingErrorsPlatforms.test.ts lib/publish/__tests__/managedData.test.ts
+lib/deployment/__tests__/answerDependentChoices.test.ts lib/deployment/__tests__/workerChoiceProof.test.ts lib/commcare/lookup lib/doc/__tests__/userFacingErrors.test.ts lib/doc/__tests__/userFacingErrorsPlatforms.test.ts lib/publish/__tests__/managedData.test.ts lib/preview/engine
 lib/commcare/validator
 lib/deployment/reading
 lib/deployment/hqChanges lib/export lib/deployment/__tests__/sharedLookupJourney.postgres.test.ts lib/commcare/reader/search/__tests__/hqSaves.test.ts
+lib/commcare/reader lib/commcare/suite lib/commcare/hqJson
+lib/commcare/__tests__
+lib/deployment/__tests__
