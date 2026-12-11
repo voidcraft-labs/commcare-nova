@@ -208,6 +208,29 @@ function mergedRanges(
 	return merged;
 }
 
+/** The app's recorded legacy case keys. A read-only scan can run before the
+ * case-key history schema is installed, as the cutover's identity reader
+ * can: a table that does not exist yet holds no recorded keys. */
+async function recoveredCaseKeys(tx: Transaction<AppDatabase>, appId: string) {
+	const {
+		rows: [installed],
+	} = await sql<{ exists: boolean }>`
+		SELECT to_regclass('public.app_recovered_case_keys') IS NOT NULL AS "exists"
+	`.execute(tx);
+	if (!installed?.exists) return [];
+	return tx
+		.selectFrom("app_recovered_case_keys")
+		.select([
+			"prefix",
+			"form_uuid as formUuid",
+			"operation_uuid as operationUuid",
+			"case_type as caseType",
+			"anchor",
+		])
+		.where("app_id", "=", appId)
+		.execute();
+}
+
 export function keyedCaseOriginRepair(
 	archivedIdentities: Readonly<Record<string, unknown>> = {},
 	checkpoint?: Kysely<AppDatabase>,
@@ -878,11 +901,10 @@ export function keyedCaseOriginRepair(
 								detail: `App ${coordinate.appId} has cases written by a removed case change. Supply a verified checkpoint with its original HQ source.`,
 							});
 						if (unreadable.length) {
-							const recoveredPrefixes = await tx
-								.selectFrom("app_recovered_case_keys")
-								.select("prefix")
-								.where("app_id", "=", coordinate.appId)
-								.execute();
+							const recoveredPrefixes = await recoveredCaseKeys(
+								tx,
+								coordinate.appId,
+							);
 							const attributed = new Set([
 								...currentPrefixes,
 								...walkedPrefixes,
@@ -932,17 +954,7 @@ export function keyedCaseOriginRepair(
 					},
 				);
 				const stored = recovered.length
-					? await tx
-							.selectFrom("app_recovered_case_keys")
-							.select([
-								"prefix",
-								"form_uuid as formUuid",
-								"operation_uuid as operationUuid",
-								"case_type as caseType",
-								"anchor",
-							])
-							.where("app_id", "=", coordinate.appId)
-							.execute()
+					? await recoveredCaseKeys(tx, coordinate.appId)
 					: [];
 				const storedKeys = new Set(
 					stored.map((row) =>
