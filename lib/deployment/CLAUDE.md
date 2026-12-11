@@ -2540,7 +2540,10 @@ CommCare HQ's copy changed (`service.ts::peekReadDeploymentChanged`, Refresh's
 comparison with no write over the deployment and baseline the check already
 read, so each baseline is unzipped once, the moved recorded file ids counted). It writes
 nothing and answers 200 with only the project spaces that changed; a failure
-is logged at warn with the app's id and listed nowhere. It is a Route
+is listed nowhere: a failed read of CommCare HQ is logged at warn with the
+app's id, and anything thrown goes through `hqChanges/checkFailure.ts::logCheckFailure`
+(a `DeploymentError` at warn with its code and message, any other error at
+error with the error itself, so a defect reaches Sentry). It is a Route
 Handler's `fetch`, never a Server Action, since a tab's Server Actions run one
 at a time and the builder's deployment reads are Server Actions, and no
 module that carries `"use server"` reaches it.

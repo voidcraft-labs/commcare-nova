@@ -7,15 +7,18 @@
  * Contract: `checkHqChangesForApp` lists a deployment exactly where its copy
  * of the app changed in something Nova publishes, a file whose recorded id
  * moved included, among the deployments with a usable pair the member's own
- * key reaches; it reads each with no write of any kind, and a failed read
- * lists nothing and is logged at warn with the app's id alone. It asks about
+ * key reaches; it reads each with no write of any kind, a failed read
+ * lists nothing and is logged at warn with the app's id alone, and a defect
+ * thrown on the way lists nothing and is logged at error with the error
+ * itself, so it reaches Sentry. It asks about
  * one deployment at a time, reads each baseline once, and asks nothing more
  * once the request is cancelled.
  *
  * Plausible failures: a deployment listed that did not change, or one that
  * did left out; a deployment with no usable pair asked about, so the button
  * offers a review that can only answer `unavailable`; a key on another
- * server sent to this one; a failure thrown into the builder; a path with no
+ * server sent to this one; a failure thrown into the builder, or thrown away
+ * with no trace of its cause; a path with no
  * record read as a change; a baseline, a fold or a notification written by a
  * check that promises to write nothing; every deployment read at once on a
  * pool of three, each baseline unzipped twice, and reads that go on after the
@@ -329,6 +332,25 @@ describe("checkHqChangesForApp", () => {
 		expect(warn).toHaveBeenCalledWith("[hq-changes] check read failed", {
 			appId: APP,
 		});
+	});
+
+	it("lists nothing where a defect throws, and logs the error itself at error", async () => {
+		const scope = await seed({ quiet: null });
+		await connect();
+		const thrown = new Error("Cloud KMS could not decrypt the stored key.");
+		vi.mocked(decrypt).mockRejectedValue(thrown);
+		const error = vi.spyOn(log, "error").mockImplementation(() => {});
+		const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
+		await withHttpPeer(async (peer) => {
+			expect(await checkHqChangesForApp(scope, {})).toEqual([]);
+			expect(requested(peer)).toEqual([]);
+		});
+		expect(error).toHaveBeenCalledExactlyOnceWith(
+			"[hq-changes] check failed",
+			thrown,
+			{ appId: APP, domain: CHANGED.domain },
+		);
+		expect(warn).not.toHaveBeenCalled();
 	});
 
 	it("lists a file whose recorded id moved, and not a file Nova's own upload recorded at its path", async () => {
