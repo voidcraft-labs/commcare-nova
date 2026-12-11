@@ -1,1 +1,7 @@
 # One line of `vitest run` arguments per selection, each its own job. Removed before the PR heads.
+components/builder/shared components/builder/case-list-config components/builder/project-data
+lib/agent/authoring
+lib/agent/tools lib/mcp lib/doc
+app/api/projects lib/deployment/__tests__/managedLookupObservation.postgres.test.ts
+lib/commcare/reader
+lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts
