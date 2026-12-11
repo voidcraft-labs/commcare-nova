@@ -1,4 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+// Loaded when the file loads (the mocks below are hoisted above it), so the
+// module graph's import cost, over 5 s on a slow CI runner, never counts
+// against a test's own deadline.
+import { listAppsAcrossProjects, reapStaleGenerating } from "../apps";
 
 const { refundStaleGenerationMock, getAppDb } = vi.hoisted(() => ({
 	refundStaleGenerationMock: vi.fn(),
@@ -22,7 +26,6 @@ describe("reapStaleGenerating", () => {
 
 	it("delegates the reap (refund + flip, one atomic txn) to refundStaleGeneration", async () => {
 		refundStaleGenerationMock.mockResolvedValue(undefined);
-		const { reapStaleGenerating } = await import("../apps");
 
 		await reapStaleGenerating("app-1", {
 			mode: "build",
@@ -39,7 +42,6 @@ describe("reapStaleGenerating", () => {
 
 	it("SWALLOWS a transient throw — the row is untouched, so the next scan retries", async () => {
 		refundStaleGenerationMock.mockRejectedValue(new Error("db down"));
-		const { reapStaleGenerating } = await import("../apps");
 
 		// A throw must not escape (fire-and-forget at the call sites).
 		await expect(
@@ -53,7 +55,6 @@ describe("reapStaleGenerating", () => {
 });
 
 it("returns no apps without opening the database for an empty membership set", async () => {
-	const { listAppsAcrossProjects } = await import("../apps");
 	expect(
 		await listAppsAcrossProjects([], { limit: 50, sort: "updated_desc" }),
 	).toEqual({ apps: [] });
