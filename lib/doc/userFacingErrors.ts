@@ -2548,8 +2548,12 @@ const USER_MESSAGE_BY_CODE: Record<
 		`The choices in “${det(e, "tableName", "this table")}” read a path the device cannot use. You can review the filter and the values supplied by its rows.`,
 	LOOKUP_CHOICE_INDEX_UNOBSERVED: (e) =>
 		`The choices from “${det(e, "tableName", "this table")}” depend on how CommCare HQ indexes it. You can reconnect to its project space to read the worker’s current data.`,
-	LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED: (e) =>
-		`Nova could not verify which rows in “${det(e, "tableName", "this table")}” a worker can see together. You can review the question’s filter and source rows.`,
+	LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED: (e) => {
+		const table = det(e, "tableName", "this table");
+		return det(e, "reason", "") === "answer-combinations"
+			? `The filter on “${table}” reads more combinations of earlier answers than Nova checks, so Nova could not verify which rows a worker can see together. You can review the question’s filter and source rows.`
+			: `Nova could not verify which rows in “${table}” a worker can see together. You can review the question’s filter and source rows.`;
+	},
 	LOOKUP_WORKER_SOURCE_UNAVAILABLE: (e) =>
 		det(e, "separable", "") === "yes"
 			? `“${det(e, "tableName", "This table")}” needs a verified data source for this destination. You can prepare its table in the project space, or create a separate table on its page in Project data.`

@@ -5,6 +5,7 @@ import {
 	concat,
 	dateCoerce,
 	type Expression,
+	literal,
 	matchAll,
 	now,
 	prop,
@@ -112,5 +113,36 @@ describe("search starting-value admission", () => {
 				id: input.uuid,
 			})),
 		);
+	});
+});
+
+describe("starting values that need the project space's Search setting", () => {
+	// An active starting value needs the setting on and an inactive one needs
+	// it off, for the whole project space.
+	it("names the menu itself when its own fields need the setting both on and off", () => {
+		const [active, held] = ["active", "inactive"].map((name) =>
+			simpleSearchInputDef(
+				testUuid(`start-${name}`),
+				name,
+				name,
+				"text",
+				"case_name",
+				{ default: term(literal("Ada")) },
+			),
+		);
+		const inactive = { ...held, startingValueInactive: true as const };
+		const doc = withSearchInputs(admittedCaseListDoc(), [active, inactive]);
+		const menu = doc.modules[doc.moduleOrder[0]];
+		const conflicts = findings(doc).filter(
+			(error) => error.details?.reason === "incompatible-search-record-types",
+		);
+		expect(
+			conflicts.map((error) => [error.message, error.details?.menuUuid]),
+		).toEqual([
+			[
+				`Search in “${menu.name}” needs one project space setting both on and off. Review its record types, starting values, and behavior after Clear.`,
+				menu.uuid,
+			],
+		]);
 	});
 });

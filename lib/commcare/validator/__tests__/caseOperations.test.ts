@@ -1858,6 +1858,62 @@ describe("case-operation target and dependency safety", () => {
 		]);
 	});
 
+	it("refuses a filter step that reads every row of the change's own repeat", () => {
+		// A change in each row of repeat A copies the name a root create gives,
+		// read through a filter on the create's own name node. The filter's test
+		// runs from that root node (Core's `XPathPathExpr::eval` places an
+		// absolute or relative read against it), so a read of A's answer there
+		// reads every row of A.
+		const named = (spelling: "absolute" | "relative" | "current") =>
+			update({
+				forEach: { repeat: REPEAT_A },
+				writes: [
+					{
+						property: "nickname",
+						value: term({
+							kind: "form-node",
+							node: {
+								kind: "form-case-effect",
+								operation: CREATE,
+								facet: { role: "case-name" },
+							},
+							spelling: "absolute",
+							filters: [
+								{
+									step: {
+										kind: "form-case-effect",
+										operation: CREATE,
+										facet: { role: "case-name" },
+									},
+									where: [
+										eq(
+											term({ kind: "field", uuid: REPEAT_A_TEXT, spelling }),
+											literal("x"),
+										),
+									],
+								},
+							],
+						}),
+					},
+				],
+			});
+		// The expression checker refuses the read once, with its own sentence,
+		// on every editor; current() reads the change's own row.
+		const findings = (spelling: "absolute" | "relative" | "current") =>
+			errorsFor([create(), named(spelling)]).map((error) => [
+				error.code,
+				error.message,
+			]);
+		for (const spelling of ["absolute", "relative"] as const)
+			expect(findings(spelling), spelling).toEqual([
+				[
+					"CASE_OPERATION_EXPRESSION_TYPE",
+					'An expression in case operation "update_patient" is not valid here: This reads an answer from every entry of the repeat "rows_a" where it needs one value. You can count or join the entries, or read just one of them.',
+				],
+			]);
+		expect(findings("current")).toEqual([]);
+	});
+
 	it("correlates authored create ids and repeated field reads exactly", () => {
 		expect(
 			codesFor([create({ target: { kind: "new", idFrom: HIDDEN_ID } })]),

@@ -169,6 +169,9 @@ export function fixtureChoiceFilter(
 	predicatesToCheck = carrier.predicates,
 	form?: FormNodeProjection,
 	fixtures?: ChoiceProjectionFixtures,
+	/** Whether a leading comparison of an indexed column runs as the device's
+	 * storage query. Off for part of a filter checked on its own. */
+	storageQuery = true,
 ) {
 	const { source, owner } = carrier;
 	const queried =
@@ -262,7 +265,7 @@ export function fixtureChoiceFilter(
 			resolveXPathInstance: (id: string) =>
 				resolveFixture(id) ?? entry.resolveXPathInstance?.(id),
 		};
-		let eligible = true;
+		let eligible = storageQuery;
 		return steps.every(({ source, predicate }, i) => {
 			const index = counts[i] ?? 0;
 			counts[i] = index + 1;

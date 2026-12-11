@@ -42,8 +42,11 @@ import { type ValidationError, validationError } from "../validator/errors";
 import { fixtureFilterRefused } from "./choiceFixtureSelection";
 import { type ChoiceRole, compileChoiceProjection } from "./choiceProjection";
 import {
+	ANSWER_COMBINATIONS_EXCEEDED,
+	ChoiceAnswerLimitReached,
 	type ChoiceFormEntry,
 	type ChoiceMembership,
+	type ChoicePopulation,
 	choiceMemberships,
 	choicePartition,
 	choicePopulation,
@@ -52,7 +55,10 @@ import {
 	fixtureMembershipTest,
 	ordinalMembership,
 	possibleChoiceFixtures,
+	projectedAnswersWithinLimit,
+	projectedChoiceAnswers,
 	projectedChoiceEntries,
+	projectionReadsAnswer,
 } from "./choiceReachability";
 import { orderedFixtureRows } from "./fixtureIteration";
 import { hqWorkerRow } from "./hqFixtureText";
@@ -147,6 +153,9 @@ export function lookupChoiceBaseFindings(args: {
 	readonly projections?: Partial<
 		Record<ChoiceRole, (row: LookupFixtureRow) => string | undefined>
 	>;
+	/** Parts that read an earlier answer whose values Nova does not list.
+	 * Their text is unknown without the answer, so nothing is said of it. */
+	readonly unread?: ReadonlySet<ChoiceRole>;
 	readonly valueColumn: ResolvedLookupRead;
 	readonly labelColumn: ResolvedLookupRead;
 }): ValidationError[] {
@@ -181,12 +190,13 @@ export function lookupChoiceBaseFindings(args: {
 			read: typeof source.valueColumnId,
 			resolved: ResolvedLookupRead,
 		) => {
+			if (args.unread?.has(role)) return null;
 			const selected = args.projections?.[role];
 			return selected ? selected(row) : scalar(read, resolved);
 		};
-		let value: string | undefined,
-			label: string | undefined,
-			sortText: string | undefined;
+		let value: string | undefined | null,
+			label: string | undefined | null,
+			sortText: string | undefined | null;
 		try {
 			value = project("value", source.valueColumnId, valueColumn);
 			label = project("label", source.labelColumnId, labelColumn);
@@ -207,7 +217,9 @@ export function lookupChoiceBaseFindings(args: {
 			invalidPaths.push(offence);
 			return;
 		}
-		if (value === "") {
+		if (value === null) {
+			// Unknown without the answer.
+		} else if (value === "") {
 			blankValues.push(offence);
 		} else if (XML_WHITESPACE.test(value)) {
 			whitespaceValues.push(offence);
@@ -217,7 +229,7 @@ export function lookupChoiceBaseFindings(args: {
 			else seen.push(offence);
 		}
 
-		if (label.trim().length === 0) blankLabels.push(offence);
+		if (label !== null && label.trim().length === 0) blankLabels.push(offence);
 	};
 	if (args.positions) {
 		for (const index of args.positions) checkRow(index);
@@ -526,24 +538,44 @@ function choiceFindingsForTable(
 	fixtures: LookupFixtureDataSnapshot,
 ): ValidationError[] {
 	const findings = new Map<string, ValidationError>();
-	for (const entry of projectedChoiceEntries(doc, carrier)) {
+	const answers = projectedChoiceAnswers(doc, carrier);
+	// Each combination of listed answers is its own pass. A part that reads
+	// answers Nova does not list, or more combinations than one check makes,
+	// is left unread in the one pass without an answer.
+	const entries =
+		answers.kind === "listed" &&
+		projectedAnswersWithinLimit(answers, rows.length)
+			? projectedChoiceEntries(doc, carrier, answers)
+			: [undefined];
+	for (const entry of entries) {
 		// The two workers can traverse an indexed table in different orders.
 		const readers =
 			carrier.androidSpinner && !doc.appSettings.runsOnlyOn
 				? (["android", "web-apps"] as const)
 				: [undefined];
-		for (const reader of readers)
-			for (const finding of choiceFindingsForEntry(
-				doc,
-				carrier,
-				table,
-				rows,
-				possibleCoveringField,
-				fixtures,
-				entry,
-				reader,
-			))
+		for (const reader of readers) {
+			const check = (exceeded: boolean) =>
+				choiceFindingsForEntry(
+					doc,
+					carrier,
+					table,
+					rows,
+					possibleCoveringField,
+					fixtures,
+					entry,
+					reader,
+					exceeded,
+				);
+			let found: ValidationError[];
+			try {
+				found = check(false);
+			} catch (error) {
+				if (!(error instanceof ChoiceAnswerLimitReached)) throw error;
+				found = check(true);
+			}
+			for (const finding of found)
 				findings.set(JSON.stringify(finding), finding);
+		}
 	}
 	return [...findings.values()];
 }
@@ -555,15 +587,18 @@ function choiceFindingsForEntry(
 	rows: readonly LookupFixtureRow[],
 	possibleCoveringField: string | undefined,
 	fixtures: LookupFixtureDataSnapshot,
-	entry?: ChoiceFormEntry,
-	reader?: "android" | "web-apps",
+	entry: ChoiceFormEntry | undefined,
+	reader: "android" | "web-apps" | undefined,
+	answerCombinationsExceeded: boolean,
 ): ValidationError[] {
 	const valueColumn = resolveLookupRead(table, carrier.source.valueColumnId);
 	const labelColumn = resolveLookupRead(table, carrier.source.labelColumnId);
 	if (valueColumn === undefined || labelColumn === undefined) return [];
-	const population = entry
-		? { kind: "fixture-filter" as const, predicates: carrier.predicates }
-		: choicePopulation(doc, carrier, table);
+	const population: ChoicePopulation = entry
+		? { kind: "fixture-filter", predicates: carrier.predicates }
+		: answerCombinationsExceeded
+			? ANSWER_COMBINATIONS_EXCEEDED
+			: choicePopulation(doc, carrier, table);
 	const indexed = table.columns
 		.filter((c) => c.index === "indexed")
 		.map((c) => c.wireName);
@@ -672,10 +707,15 @@ function choiceFindingsForEntry(
 	const projections: Partial<
 		Record<ChoiceRole, (row: LookupFixtureRow) => string | undefined>
 	> = {};
+	const unread = new Set<ChoiceRole>();
 	if (carrier.projections) {
 		for (const role of ["label", "value", "sort"] as const) {
 			const expression = carrier.projections[role];
 			if (!expression) continue;
+			if (!entry && projectionReadsAnswer(expression)) {
+				unread.add(role);
+				continue;
+			}
 			const projected = compileChoiceProjection(
 				doc,
 				carrier,
@@ -712,6 +752,7 @@ function choiceFindingsForEntry(
 		searchPrompt: carrier.owner.kind === "search-input",
 		androidSpinner: reader !== "web-apps" && carrier.androidSpinner,
 		projections,
+		unread,
 		owner: describeLookupOptionsSourceOwner(carrier.owner),
 		table,
 		rows,
@@ -721,13 +762,21 @@ function choiceFindingsForEntry(
 		labelColumn,
 	});
 	if (unverified && findings.length) {
+		const combinations =
+			population.kind === "during-entry" && population.answerCombinations;
 		return [
 			validationError(
 				"LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED",
 				carrier.location.scope,
-				`“${table.name}” contains rows that need the question’s filter to supply usable choices. Nova could not verify which rows the worker can reach together.`,
+				combinations
+					? `“${table.name}” contains rows that need the question’s filter to supply usable choices. The filter reads more combinations of earlier answers than Nova checks, so Nova could not verify which rows the worker can reach together. You can review the filter and the source rows.`
+					: `“${table.name}” contains rows that need the question’s filter to supply usable choices. Nova could not verify which rows the worker can reach together.`,
 				carrier.location,
-				{ ...findings[0].details, tableId: table.id },
+				{
+					...findings[0].details,
+					tableId: table.id,
+					...(combinations && { reason: "answer-combinations" }),
+				},
 			),
 		];
 	}
