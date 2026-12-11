@@ -727,12 +727,18 @@ function rebaseCaseOperationEdit(
  * owner, which the commit gate admits where the kept text no longer can.
  */
 function withLaterOwnerText(
-	current: Extract<CaseOperation, { action: "create" }>,
-	desired: Extract<CaseOperation, { action: "create" }>,
-): OwnerAfterCreate | undefined {
+	current: {
+		readonly name?: unknown;
+		readonly ownerAfterCreate: OwnerAfterCreate;
+	},
+	desired: {
+		readonly name?: unknown;
+		readonly writes?: readonly unknown[];
+		readonly ownerAfterCreate: OwnerAfterCreate;
+	},
+): OwnerAfterCreate {
 	const kept = current.ownerAfterCreate;
 	const asked = desired.ownerAfterCreate;
-	if (kept === undefined || asked === undefined) return asked;
 	const keepsText =
 		kept.keepOwnerTextAfterWrites === true &&
 		deepEqual(current.name, desired.name) &&
@@ -778,7 +784,14 @@ export function planCaseOperationUpdate(
 		desired.ownerAfterCreate !== undefined
 			? {
 					...desired,
-					ownerAfterCreate: withLaterOwnerText(current, desired),
+					ownerAfterCreate: withLaterOwnerText(
+						{ name: current.name, ownerAfterCreate: current.ownerAfterCreate },
+						{
+							name: desired.name,
+							writes: desired.writes,
+							ownerAfterCreate: desired.ownerAfterCreate,
+						},
+					),
 				}
 			: desired;
 	if (deepEqual(intentBase, normalizedDesired)) {

@@ -16,6 +16,7 @@ import {
 	own,
 	placementFixture,
 	read,
+	U,
 } from "@/lib/commcare/__tests__/placementFixture";
 import { planCaseOperationUpdate } from "@/lib/doc/caseOperationMutations";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
@@ -473,7 +474,7 @@ describe("a later owner on a new case", () => {
 	it.each([
 		[
 			"an ID from a question",
-			{ target: { kind: "new", idFrom: read("name") } },
+			{ target: { kind: "new", idFrom: U("name") } },
 			"case-id",
 			"Changing the owner after creation works only on a case whose ID CommCare makes. You can remove the owner change, or the question or calculation that gives the case ID.",
 		],
@@ -489,8 +490,8 @@ describe("a later owner on a new case", () => {
 				create({
 					links: [],
 					ownerAfterCreate: { value: read("tags") },
-					...(extra as Partial<CaseOperation>),
-				}),
+					...extra,
+				} as Parameters<typeof childCreate>[2]),
 			],
 		});
 		const refusals = findings(

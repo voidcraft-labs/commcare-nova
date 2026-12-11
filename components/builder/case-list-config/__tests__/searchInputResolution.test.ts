@@ -5,6 +5,7 @@ import { assertAdmittedDoc } from "@/lib/doc/__tests__/admittedDoc";
 import {
 	advancedSearchInputDef,
 	type CaseType,
+	type SearchAddressReceiver,
 	type SimpleSearchInputDef,
 	searchForBlankRefusal,
 	simpleSearchInputDef,
@@ -478,11 +479,11 @@ describe("filling a hidden field from an address picker", () => {
 		name: "home",
 		label: "Home",
 	} as const;
-	const receiver = {
+	const receiver: SearchAddressReceiver = {
 		kind: "address",
 		source: picker.uuid,
 		parts: ["city"],
-	} as const;
+	};
 	const hiddenRow = (name: string, matching?: "project-space") =>
 		simpleSearchInputDef(testUuid(`fill-${name}`), name, name, "text", name, {
 			allowBlank: true,
