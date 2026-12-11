@@ -58,6 +58,7 @@ const OTHERS = 3000;
 interface PlanNode {
 	"Node Type": string;
 	"Total Cost"?: number;
+	"Plan Rows"?: number;
 	"Actual Rows"?: number;
 	"Actual Loops"?: number;
 	"Rows Removed by Filter"?: number;
@@ -84,7 +85,7 @@ function planLines(node: PlanNode, out: string[] = [], depth = 0): string[] {
 		`${"  ".repeat(depth)}${node["Node Type"]} ${node["CTE Name"] ?? ""} ${node.Alias ?? ""} loops=${node["Actual Loops"]} read=${
 			((node["Actual Rows"] ?? 0) + (node["Rows Removed by Filter"] ?? 0)) *
 			(node["Actual Loops"] ?? 1)
-		}`,
+		} estimated rows=${node["Plan Rows"]} cost=${node["Total Cost"]}`,
 	);
 	for (const child of node.Plans ?? []) planLines(child, out, depth + 1);
 	return out;

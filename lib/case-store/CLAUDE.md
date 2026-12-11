@@ -701,7 +701,7 @@ same walk. Written as one lookup with an OR across the two columns, Postgres
 estimated the `ancestor_id` side from the table's spread of ancestors: where
 one household held every edge, every probe looked like the whole table, and
 the walk read the edge table once per live case (9 million rows and 1.3 s for
-a 3,000-case household, half of it JIT compiling a plan estimated at a
+a 3,000-case household, a third of it JIT compiling a plan estimated at a
 billion). `postgres/__tests__/deviceRestorePlan.postgres.test.ts` holds
 restores linear in the tenant and the patch: over the device overlay, a list
 over a device holding 300 unsynced rows and a parent column over it; over the

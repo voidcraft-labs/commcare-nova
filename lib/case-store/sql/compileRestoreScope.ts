@@ -444,7 +444,11 @@ function buildLiveCaseScope(
 													down.ref("down.case_id").as("next_id"),
 													down.lit(false).$castTo<boolean>().as("upward"),
 												])
-												.whereRef("down.ancestor_id", "=", "live.case_id")
+												.where(
+													"down.ancestor_id",
+													"=",
+													sql.ref<string>("live.case_id"),
+												)
 												.where("down.depth", "=", 1)
 												.where("down.relationship", "=", "extension"),
 										),
