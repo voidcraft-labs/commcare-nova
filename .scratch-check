@@ -1,2 +1,12 @@
 # One line of `vitest run` arguments per selection, each its own job. Removed before the PR heads.
-lib/deployment/__tests__/appFirstGrant.postgres.test.ts
+lib/auth lib/db/__tests__/projectMembership.postgres.test.ts lib/deployment/__tests__/assignedReviewLockOrder.postgres.test.ts lib/preview/engine/__tests__/searchResultReceipt.postgres.test.ts
+lib/deployment/__tests__/managedLookupObservation.postgres.test.ts
+lib/deployment/__tests__/publishSequence.postgres.test.ts lib/mcp/__tests__/uploadAppToHq.postgres.test.ts lib/deployment/__tests__/managedDataActionFailures.test.ts lib/deployment/__tests__/tableSources.postgres.test.ts
+lib/lookup
+lib/deployment/reading/__tests__/read.postgres.test.ts lib/deployment/reading/__tests__/create.postgres.test.ts lib/deployment/reading/__tests__/birth.postgres.test.ts lib/deployment/reading/__tests__/digest.test.ts lib/deployment/reading/__tests__/gather.test.ts lib/deployment/reading/projectData
+app/api/commcare/bring-in components/bring-in lib/mcp/__tests__/readingProjection.test.ts lib/publish/__tests__/bringInCopy.test.ts
+lib/deployment/__tests__/sharedLookupJourney.postgres.test.ts
+lib/deployment/__tests__/appFirstGrant.postgres.test.ts lib/deployment/__tests__/managedPlaces.postgres.test.ts lib/deployment/__tests__/managedReRead.postgres.test.ts lib/deployment/__tests__/managedTables.postgres.test.ts
+lib/deployment/__tests__/hqChanges.postgres.test.ts lib/deployment/hqChanges
+lib/deployment/__tests__/store.postgres.test.ts lib/deployment/__tests__/remoteWrites.postgres.test.ts lib/deployment/__tests__/publishGates.postgres.test.ts
+lib/export lib/organization lib/mcp/__tests__/provisionWorkers.postgres.test.ts
