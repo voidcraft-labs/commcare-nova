@@ -569,7 +569,7 @@ export function compileExpression(
 				return compileCaseRowDraw(ctx);
 			if (expr.kind === "call" && expr.fn === "uuid") {
 				const [length] = expr.args;
-				if (length === undefined) return sql<string>`gen_random_uuid()::text`;
+				if (length === undefined) return compileCaseRowUuid(ctx);
 				return randomBase36(
 					sql`greatest(0, ${javaIntOperand(length, ctx)})`,
 					ctx,
@@ -1157,16 +1157,30 @@ function compileCaseCompressedId(
 }
 
 /**
- * `random()` where a device case list's filter reads it, the one place the
- * admission table holds it in a record rule (`cells.ts`, `caseRowDraw`): Core
- * draws a fresh value in [0, 1) each time it tests a case
- * (`XPathRandomFunc.evalBody`), as Postgres's `random()` does. A subquery that
- * reads nothing of the row is an InitPlan Postgres runs once for the whole
- * read, which would draw once for every case, so the draw reads the listed
- * row's ID and runs again for each row.
+ * `random()` where a case list reads it, in the two slots the admission table
+ * holds it in a record rule (`cells.ts`): a device list's filter, which tests
+ * each case with it (`caseRowDraw`), and the calculated sort of a menu without
+ * Search, which orders by each case's value of it (`caseRowValueDraw`, a key
+ * `postgres/sortKeys.ts::sortedBy` computes once per row). Core draws a fresh
+ * value in [0, 1) each time it evaluates the call (`XPathRandomFunc.evalBody`),
+ * as Postgres's `random()` does. A subquery that reads nothing of the row is
+ * an InitPlan Postgres runs once for the whole read, which would draw once for
+ * every case, so the draw reads the listed row's ID and runs again for each
+ * row, bound (`readOnce`) or not.
  */
 function compileCaseRowDraw(ctx: ExpressionCompileContext) {
 	return sql<number>`(random() + 0 * length(${sql.ref(`${ctx.anchorAlias}.case_id`)}))`;
+}
+
+/**
+ * `uuid()` in the same two slots: Core draws a new version 4 identifier in
+ * lower-case hexadecimal each time it evaluates the call
+ * (`PropertyUtils.genUUID`), as `gen_random_uuid()` does. The draw reads the
+ * listed row's ID for the reason `compileCaseRowDraw` gives: a slice of it
+ * reads it once, and that binding would otherwise draw once for the read.
+ */
+function compileCaseRowUuid(ctx: ExpressionCompileContext) {
+	return sql<string>`(gen_random_uuid()::text || substr(${sql.ref(`${ctx.anchorAlias}.case_id`)}, 1, 0))`;
 }
 
 /**
