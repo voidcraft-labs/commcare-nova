@@ -271,6 +271,20 @@ function buildLiveCaseScope(
 			LIMIT 1
 		) AS ${sql.id(alias)}`;
 	const seedValues = sql`${seed.values}::text[]`;
+	/**
+	 * The previous round of a walk, `walk` (the recursive query's own rows,
+	 * which Postgres hands each round as the rows the round before it added),
+	 * as ONE row holding those cases in an array, `round.frontier`, as the next
+	 * item of a `FROM` list. A recursive term may not aggregate its own rows,
+	 * so the array is a window over them, kept on its first row.
+	 */
+	const previousRound = (walk: string, where: RawBuilder<unknown>) => sql`
+		FROM (
+			SELECT array_agg(walk.case_id) OVER () AS frontier,
+				row_number() OVER () AS position
+			FROM ${sql.id(walk)} AS walk
+			WHERE ${where}
+		) AS round`;
 
 	const scoped = db
 		// `avail`: the seeds, then each host reached by walking UP extension
@@ -280,43 +294,45 @@ function buildLiveCaseScope(
 		// case, which is what makes a closed host end the chain rather than
 		// relay availability past itself.
 		//
-		// The walk runs round by round, as HQ's own `livequery` does: each round
-		// holds the cases it reached in an array (`frontier`) and reads all of
-		// their edges at once, and the cases reached so far are the keys of
-		// `reached`, which no later round reaches again, so the walk ends on any
-		// graph. A walk that read edges once per reached case would be planned
-		// from Postgres's estimate of a recursive query, ten times its first
-		// round at each level: either as a lookup whose estimated cost crosses
-		// the JIT thresholds of a small restore, or, left free, as a scan of
-		// the edge table once per case.
+		// The walk runs round by round, as HQ's own `livequery` does. Its rows
+		// are the cases it reached, one each, and `UNION` keeps a row only the
+		// first time any round reaches it, so each round's rows are the cases
+		// new to it, and the walk ends on any graph, cycles included. The walk
+		// keeps no more than one row per case, so its cost grows with the
+		// cases it reaches, however many rounds they take. Each round reads the
+		// edges of all of the previous round's cases at once, from one array
+		// (`previousRound`), and the walk starts from one array too: Postgres
+		// estimates a recursive query from its first round, and an array's
+		// estimate stays small. A walk that read edges once per reached case
+		// would be planned from Postgres's estimate of a recursive query, ten
+		// times its first round at each level: either as a lookup whose
+		// estimated cost crosses the JIT thresholds of a small restore, or,
+		// left free, as a scan of the edge table once per case.
+		//
+		// A Search seed is open to the walk whatever its status, so it may also
+		// be reached as a closed host; `open` is then true on one of its rows.
 		.withRecursive(
-			"avail_walk(step, frontier, reached)",
-			() => sql<{ step: number; frontier: string[]; reached: unknown }>`(
-				SELECT 0,
-					coalesce(array_agg(seed.case_id), '{}'::text[]),
-					coalesce(jsonb_object_agg(seed.case_id, true), '{}'::jsonb)
-				FROM cases AS seed
-				WHERE ${heldCase("seed")}
-					${seed.column === "seed.owner_id" ? sql`AND ${isOpen("seed")}` : sql``}
-					AND ${ref(seed.column)} = any(${seedValues})
-				UNION ALL
-				SELECT walk.step + 1,
-					coalesce(found.frontier, '{}'::text[]),
-					walk.reached || coalesce(found.added, '{}'::jsonb)
-				FROM avail_walk AS walk
+			"avail_walk(case_id, open)",
+			() => sql<{ case_id: string; open: boolean }>`(
+				SELECT start.id, true
+				FROM unnest((
+					SELECT array_agg(seed.case_id)
+					FROM cases AS seed
+					WHERE ${heldCase("seed")}
+						${seed.column === "seed.owner_id" ? sql`AND ${isOpen("seed")}` : sql``}
+						AND ${ref(seed.column)} = any(${seedValues})
+				)) AS start(id)
+				UNION
+				SELECT host.case_id, ${isOpen("host")}
+				${previousRound("avail_walk", sql`walk.open`)}
 				CROSS JOIN LATERAL (
-					SELECT array_agg(host.case_id) FILTER (WHERE ${isOpen("host")}) AS frontier,
-						jsonb_object_agg(host.case_id, ${isOpen("host")}) AS added
-					FROM (
-						SELECT DISTINCT ci.ancestor_id
-						FROM unnest(walk.frontier) AS k(id)
-						${frontierEdges(keys, "ci", "from")}
-						WHERE ci.depth = 1 AND ci.relationship = 'extension'
-					) AS edge
-					${caseNamed("host", sql.ref("edge.ancestor_id"))}
-					WHERE NOT (walk.reached ? host.case_id)
-				) AS found
-				WHERE cardinality(walk.frontier) > 0
+					SELECT DISTINCT ci.ancestor_id
+					FROM unnest(round.frontier) AS k(id)
+					${frontierEdges(keys, "ci", "from")}
+					WHERE ci.depth = 1 AND ci.relationship = 'extension'
+				) AS edge
+				${caseNamed("host", sql.ref("edge.ancestor_id"))}
+				WHERE round.position = 1
 			)`,
 		)
 		// `live`: the available open cases that are NOT extension cases (HQ's
@@ -347,67 +363,61 @@ function buildLiveCaseScope(
 		// `get_related_indices` reads the same two directions. One read with an
 		// OR across `case_id` and `ancestor_id` is no key for either index.
 		.withRecursive(
-			"live_walk(step, frontier, reached)",
-			() => sql<{ step: number; frontier: string[]; reached: unknown }>`(
-				SELECT 0,
-					coalesce(array_agg(avail.key), '{}'::text[]),
-					coalesce(jsonb_object_agg(avail.key, true), '{}'::jsonb)
-				FROM (SELECT reached FROM avail_walk ORDER BY step DESC LIMIT 1) AS last
-				CROSS JOIN LATERAL jsonb_each(last.reached) AS avail(key, value)
-				WHERE avail.value = 'true'::jsonb
-					AND NOT EXISTS (
-						SELECT 1
-						FROM ${keys === undefined ? sql`case_indices` : keys.edgesFrom(sql.ref("avail.key"))} AS probe
-						CROSS JOIN LATERAL (
-							SELECT far.app_id, far.project_id
-							FROM ${keys === undefined ? sql`cases` : keys.caseWithId(sql.ref("probe.ancestor_id"))} AS far
-							WHERE far.case_id = probe.ancestor_id
-							LIMIT 1
-						) AS probe_far
-						WHERE probe.case_id = avail.key AND probe.depth = 1
-							AND probe_far.app_id = ${appId} AND probe_far.project_id = ${projectId}
-						HAVING bool_and(probe.relationship = 'extension')
-					)
-				UNION ALL
-				SELECT walk.step + 1,
-					coalesce(found.frontier, '{}'::text[]),
-					walk.reached || coalesce(found.added, '{}'::jsonb)
-				FROM live_walk AS walk
+			"live_walk(case_id)",
+			() => sql<{ case_id: string }>`(
+				SELECT avail.key
+				FROM unnest((
+					SELECT array_agg(DISTINCT reached.case_id)
+					FROM avail_walk AS reached
+					WHERE reached.open
+				)) AS avail(key)
+				WHERE NOT EXISTS (
+					SELECT 1
+					FROM ${keys === undefined ? sql`case_indices` : keys.edgesFrom(sql.ref("avail.key"))} AS probe
+					CROSS JOIN LATERAL (
+						SELECT far.app_id, far.project_id
+						FROM ${keys === undefined ? sql`cases` : keys.caseWithId(sql.ref("probe.ancestor_id"))} AS far
+						WHERE far.case_id = probe.ancestor_id
+						LIMIT 1
+					) AS probe_far
+					WHERE probe.case_id = avail.key AND probe.depth = 1
+						AND probe_far.app_id = ${appId} AND probe_far.project_id = ${projectId}
+					HAVING bool_and(probe.relationship = 'extension')
+				)
+				UNION
+				SELECT nxt.case_id
+				${previousRound("live_walk", sql`true`)}
 				CROSS JOIN LATERAL (
-					SELECT array_agg(nxt.case_id) AS frontier,
-						jsonb_object_agg(nxt.case_id, true) AS added
+					SELECT step.next_id, bool_or(step.upward) AS upward
 					FROM (
-						SELECT step.next_id, bool_or(step.upward) AS upward
-						FROM (
-							SELECT up.ancestor_id AS next_id, true AS upward
-							FROM unnest(walk.frontier) AS k(id)
-							${frontierEdges(keys, "up", "from")}
-							WHERE up.depth = 1
-							UNION ALL
-							SELECT down.case_id AS next_id, false AS upward
-							FROM unnest(walk.frontier) AS k(id)
-							${frontierEdges(keys, "down", "to")}
-							WHERE down.depth = 1 AND down.relationship = 'extension'
-						) AS step
-						GROUP BY step.next_id
-					) AS hop
-					${caseNamed("nxt", sql.ref("hop.next_id"))}
-					WHERE (hop.upward OR ${isOpen("nxt")}${
+						SELECT up.ancestor_id AS next_id, true AS upward
+						FROM unnest(round.frontier) AS k(id)
+						${frontierEdges(keys, "up", "from")}
+						WHERE up.depth = 1
+						UNION ALL
+						SELECT down.case_id AS next_id, false AS upward
+						FROM unnest(round.frontier) AS k(id)
+						${frontierEdges(keys, "down", "to")}
+						WHERE down.depth = 1 AND down.relationship = 'extension'
+					) AS step
+					GROUP BY step.next_id
+				) AS hop
+				${caseNamed("nxt", sql.ref("hop.next_id"))}
+				WHERE round.position = 1
+					AND (hop.upward OR ${isOpen("nxt")}${
 						seed.column === "seed.case_id"
 							? sql` OR nxt.case_id = any(${seedValues})`
 							: sql``
 					})
-						AND NOT (walk.reached ? nxt.case_id)
-				) AS found
-				WHERE cardinality(walk.frontier) > 0
 			)`,
 		)
-		// The closure: the cases the last round had reached, as the keys of one
-		// object and as rows.
+		// The closure: every case the walk reached, as the keys of one object
+		// and as rows.
 		.with(
 			"live_reached(keys)",
 			() => sql<{ keys: unknown }>`(
-				SELECT reached FROM live_walk ORDER BY step DESC LIMIT 1
+				SELECT coalesce(jsonb_object_agg(walk.case_id, true), '{}'::jsonb)
+				FROM live_walk AS walk
 			)`,
 		)
 		.with(
