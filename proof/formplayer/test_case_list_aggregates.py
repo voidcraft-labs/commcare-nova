@@ -210,6 +210,7 @@ def test_web_apps_orders_a_list_by_a_fresh_random_draw_on_each_request(
     ``XPathRandomFunc`` draws a fresh value each time it is evaluated. Every request lists all 12 cases. One draw for
     the whole list would leave every request in the same tie order; a draw per case gives one order of 12! for each
     request, so eight requests share one order with chance below 12!^-7."""
+    from proof.formplayer.test_case_list_moments import _sorting
     from proof.matrix.bases.case_lists import save_list
 
     document = formplayer_documents["hq-case-lists"]
@@ -223,7 +224,8 @@ def test_web_apps_orders_a_list_by_a_fresh_random_draw_on_each_request(
         "field": "", "type": "plain", "direction": "ascending", "blanks": "first",
         "display": "Drawn order", "sort_calculation": "random()",
     }
-    with webapps_hq.authored_project(document, "A") as project:
+    # HQ's Case List tab offers a calculated sort only under its flag.
+    with webapps_hq.authored_project(document, "A", configure=_sorting) as project:
         app = operations.held_app(project.unit, project.app_id)
         list_view = app.get_module(0).case_details.short
         author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
