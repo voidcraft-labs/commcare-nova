@@ -40,8 +40,11 @@ function restoreSession(
 			throw new AppTestActionError(
 				"This test's worker session was saved before Nova changed how it reads Time values. You can finish this test without a session ID and start a new test.",
 			);
+		/* One that holds no such value needs no provenance: it is marked so
+		 * a clock a later submission saves joins it as a current snapshot. */
 		return {
 			...snapshot,
+			...(snapshot.rows.length > 0 && { legacyTimeTagsKnown: true as const }),
 			rows: snapshot.rows.map((row) => ({
 				...row,
 				opened_on: row.opened_on === null ? null : new Date(row.opened_on),

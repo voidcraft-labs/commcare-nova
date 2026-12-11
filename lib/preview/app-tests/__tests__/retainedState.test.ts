@@ -135,6 +135,65 @@ it("asks a session saved before Time readings carried their provenance to start 
 	).toBeUndefined();
 });
 
+it("continues a session saved before Time provenance that a later UTC clock joins", () => {
+	const visitTypes = [
+		{
+			name: "visit",
+			properties: [
+				{
+					name: "arrival",
+					label: proseText("Arrival"),
+					data_type: "time" as const,
+				},
+			],
+		},
+	];
+	const visit = {
+		case_id: "clock-case",
+		app_id: "app",
+		case_type: "visit",
+		owner_id: "worker",
+		status: "open" as const,
+		opened_on: null,
+		modified_on: null,
+		closed_on: null,
+		case_name: "A visit not yet arrived",
+		external_id: null,
+		parent_case_id: null,
+		properties: {},
+	};
+	const restore = (cases: CaseDatabaseSnapshot) =>
+		restoreAppTestState(
+			{
+				primarySessionId: "primary",
+				sessionOrder: ["primary"],
+				sessions: { primary: storedSession({ deviceCases: cases }) },
+			},
+			visitTypes,
+		).sessions.primary.deviceCases;
+	/* Saved before the marker existed, holding no clock: nothing in it needs
+	 * provenance, so it is restored as a current snapshot. */
+	const restored = restore({ rows: [visit], indices: [] });
+	expect(restored.legacyTimeTagsKnown).toBe(true);
+	/* A later submission saves an arrival that keeps an explicit UTC offset,
+	 * as a case-to-case copy of such a value does. */
+	const arrived = {
+		...visit,
+		properties: { arrival: "07:00:00.000Z" },
+		deviceDiffersFromRestore: true as const,
+	};
+	const patch = localDeviceCasePatch({
+		rows: [arrived],
+		indices: [],
+		legacyTimeTagsKnown: true,
+		propertyTypes: { visit: { arrival: "time" } },
+	});
+	if (!patch) throw new Error("Expected the saved arrival on the device.");
+	const continued = restore(overlayCaseDatabasePatch(restored, patch));
+	expect(continued.legacyTimeTagsKnown).toBe(true);
+	expect(continued.rows[0]?.properties).toEqual({ arrival: "07:00:00.000Z" });
+});
+
 function storedSession(extra: Record<string, unknown> = {}) {
 	return {
 		language: "en",
