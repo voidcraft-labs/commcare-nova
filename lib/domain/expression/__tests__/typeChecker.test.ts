@@ -21,6 +21,7 @@ import {
 	f,
 	parseFixtureExpression,
 } from "@/lib/__tests__/docHelpers";
+import { parseFormExpression } from "@/lib/commcare/xpath/expressionAst";
 import {
 	type BlueprintDoc,
 	type CaseType,
@@ -3244,6 +3245,59 @@ describe("form comparisons", () => {
 					.errors,
 			),
 		).toContain("arm-unavailable:held-core-ordering");
+	});
+	it.each([
+		["the same text", "#form/dt < 5", ["lt"]],
+		["a new clause beside it", "#form/dt < 5 or #form/n > 2", ["or", 0]],
+		["a wrapper around it", "not(#form/dt < 5)", ["not", "clause"]],
+	] as const)(
+		"keeps a reading's Core ordering when the slot's text is edited around it (%s)",
+		(_, text, at) => {
+			// The ordering an author's text cannot restate stays with the
+			// comparison it was read on, as a choice stays with its answer:
+			// an edit elsewhere in the slot is no reason to refuse it.
+			const doc = rulesDoc();
+			const slot = fieldSlot(RULES.probe);
+			const read = parseFixtureExpression(doc, slot, "#form/dt < 5");
+			if (read.kind !== "lt") throw new Error("The ordering did not parse.");
+			const current: Expression = { ...read, heldCoreOrdering: true };
+			const parsed = parseFormExpression(text, {
+				doc: { ...doc },
+				slot,
+				lookup: "unavailable",
+				current,
+			});
+			if (!parsed.ok || parsed.expression === undefined)
+				throw new Error(JSON.stringify(parsed));
+			let node: unknown = parsed.expression;
+			for (const step of at.slice(1)) {
+				const holder = node as Record<string | number, unknown>;
+				node =
+					typeof step === "number"
+						? (holder.clauses as unknown[])[step]
+						: holder[step];
+			}
+			expect(node).toMatchObject({ kind: "lt", heldCoreOrdering: true });
+			expect(slotOutcome(doc, slot, parsed.expression).errors).toEqual([]);
+		},
+	);
+	it("binds an author's new ordering beside a held one as the author's own", () => {
+		const doc = rulesDoc();
+		const slot = fieldSlot(RULES.probe);
+		const read = parseFixtureExpression(doc, slot, "#form/dt < 5");
+		if (read.kind !== "lt") throw new Error("The ordering did not parse.");
+		const parsed = parseFormExpression("#form/dt < 5 or #form/dt < 6", {
+			doc: { ...doc },
+			slot,
+			lookup: "unavailable",
+			current: { ...read, heldCoreOrdering: true },
+		});
+		if (!parsed.ok || parsed.expression?.kind !== "or")
+			throw new Error(JSON.stringify(parsed));
+		expect(parsed.expression.clauses[1]).not.toHaveProperty("heldCoreOrdering");
+		expect(codes(slotOutcome(doc, slot, parsed.expression).errors)).toEqual([
+			"incompatible-values:datetime-ordering",
+		]);
 	});
 	it.each([
 		"#form/t = #form/t",
