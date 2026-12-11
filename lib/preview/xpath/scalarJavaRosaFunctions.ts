@@ -1,4 +1,5 @@
 import { v4 as uuidv4 } from "uuid";
+import { PREVIEW_UUID_LENGTH_LIMIT } from "@/lib/domain/expression/vocabulary/caseRowDraws";
 import { toBoolean, toNumber, xpathToString } from "./coerce";
 import type { DayNumberEpoch } from "./coreDays";
 import { javaBmpDecimalDigit } from "./javaInteger";
@@ -41,6 +42,10 @@ function cryptoRandomDouble(): number {
 }
 
 function cryptoBase36(length: number): string {
+	if (length > PREVIEW_UUID_LENGTH_LIMIT)
+		throw new Error(
+			`uuid() asked for ${length} characters. Preview makes identifiers of at most ${PREVIEW_UUID_LENGTH_LIMIT} characters, since a phone builds a longer one for minutes or more. You can choose a shorter length.`,
+		);
 	let result = "";
 	const bytes = new Uint8Array(Math.max(1, Math.min(length * 2, 4096)));
 	while (result.length < length) {

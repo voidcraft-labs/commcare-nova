@@ -864,6 +864,11 @@ const DEVICE_CASE_FUNCTION_ROUTINES = [
 	},
 	{ name: "nova_device_json_number", identityArguments: "input text" },
 	{
+		name: "nova_device_json_scalar",
+		identityArguments:
+			"input bytea, start_at integer, OUT next_at integer, OUT token_kind text, OUT value bytea",
+	},
+	{
 		name: "nova_device_json_read",
 		identityArguments:
 			"input bytea, start_at integer, target bytea, OUT next_at integer, OUT token_kind text, OUT value bytea",

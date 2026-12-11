@@ -63,7 +63,6 @@ import {
 	countsOwnRestoredType,
 	isRestoredCaseCountSource,
 	isWorkerRestoredCaseQuery,
-	readsRestoredCaseCount,
 	restoredColumnCountMatch,
 	searchResultCollectionArgument,
 	searchResultPropertyRows,
@@ -106,6 +105,7 @@ import {
 	submissionCaseLeafOperand,
 	submittedAnswerOperand,
 } from "@/lib/domain/expression/types";
+import { PREVIEW_UUID_LENGTH_LIMIT } from "@/lib/domain/expression/vocabulary/caseRowDraws";
 import {
 	CASE_BOOLEAN_CALLS,
 	CASE_DATUM_NUMERIC_CALLS,
@@ -152,6 +152,7 @@ import {
 	javaOffsetMinutes,
 	javaWallInstant,
 } from "./javaZone";
+import { UUID_TOO_LONG } from "./uuidLength";
 import { sqlViewerTimeZone } from "./viewerTimeZone";
 
 // ---------------------------------------------------------------
@@ -177,7 +178,8 @@ export type CompilePredicateThunk = (
  */
 export interface ExpressionCompileContext extends TermCompileContext {
 	compilePredicate?: CompilePredicateThunk;
-	/** Numeric values in a device-owned calculation use Core's binary64 operations. */
+	/** A calculated column: a device number keeps Core's NaN as a value
+	 * (`deviceNumber`). Every device reading computes on binary64. */
 	deviceCaseCalculation?: true;
 	/** The current row in the case datum, before its display sort. */
 	caseDatumPosition?: Expression<number>;
@@ -332,14 +334,15 @@ export function compileExpression(
 			return compileDatetimeCoerce(value, ctx);
 		}
 		case "double":
-			if (ctx.caseDatumPosition !== undefined || ctx.deviceCaseCalculation)
-				return caseNodeTestNumber(expr.value, ctx);
-			return ctx.reading === "search"
-				? compileSearchDouble(decodedSearchOperand(expr.value, ctx), ctx)
-				: compileCast(expr.value, "numeric", ctx);
+			if (ctx.reading !== "search")
+				return deviceNumber(caseNodeTestNumber(expr.value, ctx), ctx);
+			return compileSearchDouble(decodedSearchOperand(expr.value, ctx), ctx);
 		case "negate":
-			if (ctx.caseDatumPosition !== undefined || ctx.deviceCaseCalculation)
-				return sql`(-${caseNodeTestNumber(expr.value, ctx)})`;
+			if (ctx.reading !== "search")
+				return deviceNumber(
+					sql`(-${caseNodeTestNumber(expr.value, ctx)})`,
+					ctx,
+				);
 			return eb(
 				eb.cast(eb.lit(0), "numeric"),
 				"-",
@@ -569,7 +572,7 @@ export function compileExpression(
 				return compileCaseRowDraw(ctx);
 			if (expr.kind === "call" && expr.fn === "uuid") {
 				const [length] = expr.args;
-				if (length === undefined) return sql<string>`gen_random_uuid()::text`;
+				if (length === undefined) return compileCaseRowUuid(ctx);
 				return randomBase36(
 					sql`greatest(0, ${javaIntOperand(length, ctx)})`,
 					ctx,
@@ -1103,11 +1106,27 @@ export function caseScalarEquality(
 	const lhs = sql.ref("compared_case_values.lhs");
 	const rhs = sql.ref("compared_case_values.rhs");
 	return sql<SqlBool>`(select case when jsonb_typeof(lhs) = 'array' or jsonb_typeof(rhs) = 'array'
-		then (select case when sign(x) <> sign(y) and greatest(abs(x), abs(y)) >= 1 then false
-			else abs(x - y) < 1e-12 end
-			from (select ${caseScalarNumber(lhs, ctx)} as x, ${caseScalarNumber(rhs, ctx)} as y offset 0) as numbers)
+		then ${deviceNumbersEqual(caseScalarNumber(lhs, ctx), caseScalarNumber(rhs, ctx))}
 		else coalesce(lhs #>> '{}', '') = coalesce(rhs #>> '{}', '') end
 		from (select (${left}) as lhs, (${right}) as rhs offset 0) as compared_case_values)`;
+}
+
+/**
+ * Core's equality of two numbers, `Math.abs(fa - fb) < 1.0e-12`
+ * (`XPathEqExpr.java::testEquality`), on binary64: `3 * 0.07 = 0.21` holds
+ * though the two doubles differ. Two numbers of opposite signs, one of them
+ * at least 1 from zero, differ by at least 1, which the sign test answers
+ * before Postgres could overflow the subtraction (Java's gives an infinity).
+ * NaN or an infinity minus itself is never below the tolerance, as in Java;
+ * a missing number (SQL `NULL`) answers `NULL`, false as Core's NaN is.
+ */
+export function deviceNumbersEqual(
+	left: Expression<unknown>,
+	right: Expression<unknown>,
+): RawBuilder<SqlBool> {
+	return sql<SqlBool>`(select case when sign(x) <> sign(y) and greatest(abs(x), abs(y)) >= 1 then false
+			else abs(x - y) < 1e-12 end
+		from (select (${left})::float8 as x, (${right})::float8 as y offset 0) as compared_numbers)`;
 }
 
 export function orderedCaseNumber(
@@ -1170,19 +1189,37 @@ function compileCaseRowDraw(ctx: ExpressionCompileContext) {
 }
 
 /**
+ * `uuid()`: Core draws a fresh identifier each time it evaluates the call
+ * (`XPathUuidFunc.java::evalBody`), so a filter tests each case with one of
+ * its own. Every consumer reads the value through a private one-row
+ * projection; one that reads nothing of the row is an InitPlan Postgres
+ * runs once for the whole read, so the draw reads the listed row's ID, as
+ * `compileCaseRowDraw` does.
+ */
+function compileCaseRowUuid(ctx: ExpressionCompileContext) {
+	return sql<string>`(gen_random_uuid()::text || left(${sql.ref(`${ctx.anchorAlias}.case_id`)}, 0))`;
+}
+
+/**
  * `uuid(n)`: Core draws `n` base-36 characters each time it evaluates the
  * call (`PropertyUtils.genGUID`), so a filter tests each case with an
  * identifier of its own. The series reads the anchor row's ID so Postgres
  * runs the subquery again for each row rather than once for the whole read,
- * as it would an InitPlan that reads nothing of the row.
+ * as it would an InitPlan that reads nothing of the row. A length over
+ * `PREVIEW_UUID_LENGTH_LIMIT` stops the read before the series starts
+ * (`isUuidLengthOverLimitError`): the work grows with `n` for every case,
+ * in the database every Project shares.
  */
 function randomBase36(
 	length: Expression<unknown>,
 	ctx: ExpressionCompileContext,
 ) {
+	const row = sql.ref(`${ctx.anchorAlias}.case_id`);
 	return sql<string>`(select coalesce(string_agg(
 		substr('0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ', 1 + floor(random() * 36)::int, 1), ''), '')
-		from generate_series(1::bigint, ${length} + 0 * length(${sql.ref(`${ctx.anchorAlias}.case_id`)})))`;
+		from (select ${length} + 0 * length(${row}) as n offset 0) as uuid_length
+		cross join lateral generate_series(1::bigint, case when uuid_length.n > ${sql.lit(PREVIEW_UUID_LENGTH_LIMIT)}
+			then (${UUID_TOO_LONG}::text || left(${row}, 0))::bigint else uuid_length.n end))`;
 }
 
 function carriesCaseUtf16(expr: DomainExpression): boolean {
@@ -1609,18 +1646,12 @@ export function compileReadingText(
 	if (canReturnNumericCaseText(expr, ctx)) return caseScalarText(expr, ctx);
 	const dayNumber = deviceDayNumberText(expr, ctx);
 	if (dayNumber !== undefined) return dayNumber;
-	if (ctx.deviceCaseCalculation && isNumericOperand(expr, ctx))
+	if (ctx.reading !== "search" && isNumericOperand(expr, ctx))
 		return caseScalarText(expr, ctx);
 	if (
 		ctx.reading !== "search" &&
 		expr.kind === "call" &&
 		CASE_DATUM_NUMERIC_CALLS.has(expr.fn)
-	)
-		return caseScalarText(expr, ctx);
-	if (
-		ctx.reading === "casedb" &&
-		isNumericOperand(expr, ctx) &&
-		readsRestoredCaseCount(expr)
 	)
 		return caseScalarText(expr, ctx);
 	const compiled = compileExpression(expr, ctx);
@@ -2305,14 +2336,21 @@ function compileArith(
 	right: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
-	if (ctx.caseDatumPosition !== undefined || ctx.deviceCaseCalculation) {
+	// A device computes on binary64 (`XPathArithExpr.java::evalRaw`), so
+	// every device reading does: `3 * 0.07` is 0.21000000000000002 there,
+	// above 0.21, in a list's filter and sort as in its columns.
+	if (ctx.reading !== "search") {
 		const operation = op === "quotient" ? "div" : op;
 		const result = sql`public.nova_device_float_math(${operation}, ${caseNodeTestNumber(left, ctx)}, ${caseNodeTestNumber(right, ctx)})`;
-		return op === "quotient" ? sql`trunc(${result})` : result;
+		return deviceNumber(
+			op === "quotient" ? sql`trunc(${result})` : result,
+			ctx,
+		);
 	}
-	// Explicit numeric casts prevent Postgres selecting text's pg_trgm `%`
-	// operator for bound answers. Numeric operands avoid imposing an int4 or
-	// int8 range on admitted integral literals and intermediate expressions.
+	// A search's arithmetic is HQ's. Explicit numeric casts prevent Postgres
+	// selecting text's pg_trgm `%` operator for bound answers. Numeric
+	// operands avoid imposing an int4 or int8 range on admitted integral
+	// literals and intermediate expressions.
 	const leftExpr = compileCast(left, "numeric", ctx);
 	const rightExpr = compileCast(right, "numeric", ctx);
 	const opToken = ARITH_OP_TO_SQL[op];
@@ -2343,13 +2381,26 @@ function compileArith(
 		);
 		return op === "quotient" ? sql`trunc(${divided})` : divided;
 	}
-	const result = eb.parens(eb(leftExpr, opToken, rightExpr));
-	if (
-		ctx.reading === "casedb" &&
-		(readsRestoredCaseCount(left) || readsRestoredCaseCount(right))
-	)
-		return sql`nullif(${result}, 'NaN'::numeric)`;
-	return result;
+	return eb.parens(eb(leftExpr, opToken, rightExpr));
+}
+
+/**
+ * A device's number as the reading consumes it. A calculated column and a
+ * case datum's node test keep Core's NaN as a value, which they print
+ * (`caseScalarTextValue`) or test (`caseDatumScalarTruth`). Every other
+ * consumer of a device number (a list's filter and order, a case change's
+ * value) reads a missing number as SQL `NULL`: a comparison with it is false
+ * as Core's comparison with NaN is, where Postgres orders NaN above every
+ * number, and `coalesce` passes over it as Core's does
+ * (`XpathCoalesceFunc.java::isNull`).
+ */
+function deviceNumber(
+	value: Expression<unknown>,
+	ctx: ExpressionCompileContext,
+): RawBuilder<number> {
+	return ctx.caseDatumPosition !== undefined || ctx.deviceCaseCalculation
+		? sql<number>`${value}`
+		: sql<number>`nullif(${value}, 'NaN'::float8)`;
 }
 
 /**

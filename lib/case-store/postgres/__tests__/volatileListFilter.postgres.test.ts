@@ -19,11 +19,13 @@ import type { CaseType } from "@/lib/domain";
 import { gt, literal, lt, term } from "@/lib/domain/expression/builders";
 import { CASEDB_READING } from "@/lib/domain/expression/temporalType";
 import type { Expression } from "@/lib/domain/expression/types";
+import { PREVIEW_UUID_LENGTH_LIMIT } from "@/lib/domain/expression/vocabulary/caseRowDraws";
 import { proseText } from "@/lib/domain/prose";
 import { buildSimpleBlueprint } from "../../__tests__/fixtures/simpleBlueprint";
 import { HeuristicCaseGenerator } from "../../sample/heuristic";
 import { setupPerTestDatabase } from "../../sql/__tests__/perTestDatabase";
 import type { Database } from "../../sql/database";
+import { isUuidLengthOverLimitError } from "../../sql/uuidLength";
 import { buildCaseTypeMap } from "../../store";
 import { PostgresCaseStore } from "../store";
 
@@ -162,12 +164,20 @@ describe("a case list filter that reads uuid()", () => {
 		).toEqual([]);
 	});
 
-	// `uuid(n)` and a slice of one are drawn per case too. The plausible
+	// `uuid()`, `uuid(n)` and a slice of each are drawn per case too. The plausible
 	// failure: the draw made once for the whole read (a subquery that reads
 	// nothing of the row is an InitPlan), which keeps every case or none. A
 	// test that passes for 18 of Core's 36 upper-case base-36 characters keeps
 	// about half of 40 cases on each read, and a different half each time.
 	it.each([
+		[
+			"substr(uuid(), 0, 1)",
+			{
+				kind: "call",
+				fn: "substr",
+				args: [UUID, number(0), number(1)],
+			},
+		],
 		["uuid(1)", { kind: "call", fn: "uuid", args: [number(1)] }],
 		[
 			"substr(uuid(8), 0, 1)",
@@ -202,4 +212,55 @@ describe("a case list filter that reads uuid()", () => {
 			expect(new Set(reads.map((kept) => kept.join())).size).toBeGreaterThan(1);
 		},
 	);
+});
+
+// `uuid(n)` costs work that grows with `n` for every case it is read for
+// (Core builds the identifier one character at a time,
+// `PropertyUtils.java::genGUID`). The store makes identifiers of up to
+// `PREVIEW_UUID_LENGTH_LIMIT` characters and stops a longer one with an
+// error Preview turns into its own sentence. Plausible failures: no bound
+// (the read builds two billion rows per case), a bound checked before any
+// row (a list with no cases fails), or a bound off by one.
+describe("a case list filter that reads a long uuid(n)", () => {
+	const longest = (n: number): Expression => ({
+		kind: "eq",
+		left: length({ kind: "call", fn: "uuid", args: [number(n)] }),
+		right: number(n),
+	});
+
+	it("makes the longest identifier and stops past it, only for a case", async () => {
+		const emptyStore = new PostgresCaseStore({
+			projectId: PROJECT,
+			actorUserId: "actor",
+			ownerId: "actor",
+			db: database.db as unknown as Kysely<Database>,
+			sampleGenerator: new HeuristicCaseGenerator(),
+		});
+		await emptyStore.applySchemaChange({
+			appId: APP,
+			caseType: HOUSEHOLD.name,
+			caseTypeSchemas: SCHEMAS,
+		});
+		expect(
+			await listed(emptyStore, longest(PREVIEW_UUID_LENGTH_LIMIT + 1)),
+		).toEqual([]);
+		const store = await seededStore();
+		const all = await listed(store, gt(number(1), number(0)));
+		expect(await listed(store, longest(PREVIEW_UUID_LENGTH_LIMIT))).toEqual(
+			all,
+		);
+		const failure = await listed(
+			store,
+			longest(PREVIEW_UUID_LENGTH_LIMIT + 1),
+		).then(
+			() => undefined,
+			(error: unknown) => error,
+		);
+		expect(isUuidLengthOverLimitError(failure)).toBe(true);
+		const huge = await listed(store, longest(2_000_000_000)).then(
+			() => undefined,
+			(error: unknown) => error,
+		);
+		expect(isUuidLengthOverLimitError(huge)).toBe(true);
+	});
 });

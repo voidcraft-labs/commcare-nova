@@ -5,6 +5,7 @@ import {
 	selectCondArgument,
 } from "../scalarJavaRosaFunctions";
 import type { XPathValue } from "../types";
+import { ORG_JSON_PROPERTY_VECTORS } from "./orgJsonPropertyVectors";
 
 function call(name: string, ...args: XPathValue[]): XPathValue {
 	const fn = scalarJavaRosaFunctions.get(name);
@@ -177,6 +178,15 @@ describe("scalar JavaRosa function ports", () => {
 		);
 	});
 
+	it.each(
+		ORG_JSON_PROPERTY_VECTORS.map((vector) => [vector.name, vector] as const),
+	)(
+		"answers json-property as pinned org.json does: %s",
+		(_name, { json, key, answer }) => {
+			expect(call("json-property", json, key)).toBe(answer);
+		},
+	);
+
 	it("uses Web Crypto for random() and both uuid() signatures", () => {
 		for (let index = 0; index < 20; index += 1) {
 			const random = call("random") as number;
@@ -187,5 +197,12 @@ describe("scalar JavaRosa function ports", () => {
 			/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
 		);
 		expect(call("uuid", 24)).toMatch(/^[0-9A-Z]{24}$/);
+	});
+
+	it("makes a uuid(n) of the longest length Preview makes and stops past it", () => {
+		expect(call("uuid", 10_000)).toMatch(/^[0-9A-Z]{10000}$/);
+		expect(() => call("uuid", 10_001)).toThrow(
+			/uuid\(\) asked for 10001 characters/,
+		);
 	});
 });

@@ -155,6 +155,7 @@ import {
 	compileExpression,
 	compileReadingText,
 	compileTemporalValues,
+	deviceNumbersEqual,
 	type ExpressionCompileContext,
 	orderedCaseNumber,
 } from "./compileExpression";
@@ -829,9 +830,10 @@ function compileEquality(
 		const other = a ? right : b ? left : undefined;
 		if (other !== undefined && !readsAsDeviceText(other, ctx)) {
 			const sqlCtx = expressionContextFor(ctx);
-			const x = compileExpression(left, sqlCtx);
-			const y = compileExpression(right, sqlCtx);
-			return sql<SqlBool>`abs((${x})::float8 - (${y})::float8) < 1e-12`;
+			return deviceNumbersEqual(
+				compileExpression(left, sqlCtx),
+				compileExpression(right, sqlCtx),
+			);
 		}
 	}
 	if (
@@ -1456,10 +1458,14 @@ function compileOrderedComparison(
 		// That bucket is built only from parents present in the matching children.
 		const minimum = operator === ">=" || operator === "<" ? 1 : 0;
 		const compare = (threshold: AliasableExpression<unknown>) =>
-			sql<SqlBool>`${count} ${sql.raw(operator)} case
+			eb(
+				count,
+				operator,
+				sql`case
 			when ${threshold} is null then null
 			else greatest(${threshold}, ${sql.lit(minimum)})
-			end`;
+			end`,
+			) as Expression<SqlBool>;
 		// The comparison always reads the threshold: a computed one is read
 		// once for its null test and its bucket. A term stays inline.
 		const threshold = compileValueExprOperand(right, ctx);
@@ -1752,7 +1758,25 @@ function compileOrderedComparison(
 		[left, right],
 		expressionContextFor(ctx),
 	);
+	// Two numbers a device compares are equal within Core's tolerance
+	// (`deviceNumbersEqual`); its arithmetic is binary64, so an exact test
+	// would part `3 * 0.07` from `0.21`.
+	if (
+		operator === "=" &&
+		ctx.reading !== "search" &&
+		isNumberOperand(left, ctx) &&
+		isNumberOperand(right, ctx)
+	)
+		return deviceNumbersEqual(a, b);
 	return eb(a, operator, b);
+}
+
+function isNumberOperand(
+	expr: DomainExpression,
+	ctx: PredicateCompileContext,
+): boolean {
+	const type = scalarDataType(typeOf(expr, recordQueryContextFor(ctx))?.data);
+	return type === "int" || type === "decimal";
 }
 
 /**
@@ -2161,13 +2185,14 @@ function compileMatch(
 				switch (pred.mode) {
 					case "starts-with":
 						// `starts_with(string, prefix)` returns boolean directly
-						// without LIKE-meta-character escaping concerns.
+						// without LIKE-meta-character escaping concerns. A device
+						// reads an absent property and a blank value as `''`
+						// (`XPathStartsWithFunc.java::evalBody` over
+						// `FunctionUtils.toString`), so a blank prefix matches every
+						// case, one that lacks the property included.
 						return ctx.reading === "search"
 							? sql<boolean>`coalesce(starts_with(${indexedSearchKeyword(propRead)}, ${valueRead}), false)`
-							: (eb.fn<boolean>("starts_with", [
-									propRead,
-									valueRead,
-								]) as unknown as Expression<SqlBool>);
+							: sql<SqlBool>`starts_with(coalesce(${propRead}, ''), coalesce(${valueRead}, ''))`;
 					case "fuzzy": {
 						const exactNeedle =
 							nativeDouble !== undefined

@@ -112,6 +112,7 @@ export async function up(db: Kysely<unknown>): Promise<void> {
 			significand bigint;
 			exact_value numeric;
 			rounded numeric;
+			other numeric;
 			unit numeric;
 			exponent integer;
 			places integer;
@@ -151,6 +152,21 @@ export async function up(db: Kysely<unknown>): Promise<void> {
 				spelling := trim_scale(rounded)::text;
 				IF pg_input_is_valid(spelling, 'double precision') THEN
 					EXIT WHEN spelling::double precision = abs(value);
+				END IF;
+				-- A power of two reads back from a wider interval above it than
+				-- below. The nearest spelling at this length can fall below and
+				-- miss while its neighbour above reads back: CPython's repr takes
+				-- that neighbour (2^-24 is 5.960464477539063e-08), the shortest
+				-- spelling that reads back.
+				IF rounded <> exact_value THEN
+					other := CASE WHEN rounded > exact_value
+						THEN rounded - unit ELSE rounded + unit END;
+					IF other > 0 THEN
+						spelling := trim_scale(other)::text;
+						IF pg_input_is_valid(spelling, 'double precision') THEN
+							EXIT WHEN spelling::double precision = abs(value);
+						END IF;
+					END IF;
 				END IF;
 			END LOOP;
 
