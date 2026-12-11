@@ -221,6 +221,7 @@ import {
 	runDeploymentPreflight,
 	versionBelowFloorFailure,
 } from "./preflight";
+import { previousInstallationDoc } from "./previousInstallation";
 import { projectedTargetMedia } from "./projectedMedia";
 import { projectLookupNaming } from "./projectLookupNaming";
 import { retainedLookupAssignmentWriter } from "./publishRetainedLookupAssignments";
@@ -1382,19 +1383,23 @@ export async function publishAppToHq(
 						return failed(
 							"Nova needs the app’s previous published languages to prepare this change. Keep the old languages in Nova, publish the new ones, and then update the installation profiles.",
 						);
-					const prior = await withDeploymentReadSnapshot(
+					const prior = await previousInstallationDoc(
 						input.scope,
-						"edit",
-						({ db }) =>
-							loadCanonicalBlueprintAtSequence(db, {
-								appId: input.scope.appId,
-								seq: revision,
-								expectedDigest: null,
-							}),
+						ready.appBaseline.foldBinding,
+						revision,
+						{ doc, seq },
 					);
-					if (prior.projectId !== input.scope.projectId)
+					if (prior.kind === "moved")
 						return failed(
 							"The previous installation belonged to another Project. Keep the old languages in the app until you have updated its profiles.",
+						);
+					if (prior.kind === "changed")
+						return failed(
+							"The app’s previous publish changed while Nova was reading its languages. Publish again to prepare this change.",
+						);
+					if (prior.kind === "unavailable")
+						return failed(
+							"Nova needs the app’s previous published languages to prepare this change. Keep the old languages in Nova, publish the new ones, and then update the installation profiles.",
 						);
 					const intermediate = intermediateInstallationDoc(
 						doc,
