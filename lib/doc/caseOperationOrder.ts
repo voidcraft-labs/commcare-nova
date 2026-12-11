@@ -2369,6 +2369,23 @@ function guardBlockType(
 	return operation.caseType;
 }
 
+/** A guard block that writes back the type its change's case already has:
+ * no saved guard type or type expression names another, and the change sets
+ * no type of its own (`guardBlockType`'s own-type arms). Standing before
+ * another change, it leaves that change's type as it was. */
+function guardWritesOwnType({ operation, guard }: SubmittedCaseBlock): boolean {
+	if (guard === undefined) return false;
+	if (guardTypeExpressionOf(operation, guard) !== undefined) return false;
+	if (fixedRetypeGuardType(operation, guard) !== undefined) return false;
+	if (operation.action === "own" || operation.action === "close") return true;
+	return (
+		operation.action === "update" &&
+		operation.retype === undefined &&
+		operation.retypeExpression === undefined &&
+		operation.retypeCondition === undefined
+	);
+}
+
 /** The case a block changes: one an order proof names, or the case a link
  *  path reaches from one (a block of writes through `via`). */
 type BlockTarget =
@@ -2729,18 +2746,22 @@ export function caseEffectOrderDifferences(
 			typeof value === "string" ||
 			(earlier.repeats.length === 0 && later.repeats.length === 0) ||
 			repeatInvariantValue(value, rootFields);
-		const shared = [...blockFacets(earlier, moduleCaseType)].flatMap(
-			([facet, value]) => {
-				if (!secondFacets.has(facet)) return [];
-				const other = secondFacets.get(facet);
-				return value !== undefined &&
-					other !== undefined &&
-					deepEqual(value, other) &&
-					invariant(value)
-					? []
-					: [facet];
-			},
-		);
+		// A guard that writes back its case's own type, ahead of a change the
+		// device and HQ both apply after it, changes nothing that change saves.
+		const earlierFacets =
+			!reordered && guardWritesOwnType(earlier)
+				? new Map<string, Expression | string | undefined>()
+				: blockFacets(earlier, moduleCaseType);
+		const shared = [...earlierFacets].flatMap(([facet, value]) => {
+			if (!secondFacets.has(facet)) return [];
+			const other = secondFacets.get(facet);
+			return value !== undefined &&
+				other !== undefined &&
+				deepEqual(value, other) &&
+				invariant(value)
+				? []
+				: [facet];
+		});
 		const through = [earlier, later].find((block) => block.via !== undefined);
 		if (shared.length > 0)
 			record({

@@ -250,6 +250,46 @@ describe("the device's order and HQ's order of one form's case blocks", () => {
 		]);
 	});
 
+	// A rename with no saved guard type writes its case's own type back in
+	// its guard block. Ahead of a retype, the device and HQ both apply the
+	// retype after it, so nothing differs; after a retype, it puts the own
+	// type back, which the case then keeps.
+	it.each([
+		["ahead of", false],
+		["after", true],
+	])(
+		"finds an own-type guard %s another change's retype only where it puts the type back",
+		(_, afterRetype) => {
+			const RETYPE = testUuid("order-retype");
+			const rename = rootUpdate({
+				rename: term(literal("Root name")),
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "root_change"],
+				},
+			});
+			const retype = {
+				...rootUpdate({ retype: "household" }),
+				uuid: RETYPE,
+				id: "root_retype",
+			} as CaseOperation;
+			const doc = survey(afterRetype ? [retype, rename] : [rename, retype]);
+			expect(kinds(doc)).toEqual(
+				afterRetype
+					? [
+							{
+								kind: "same-order",
+								earlier: RETYPE,
+								later: UPDATE,
+								facets: ["case_type"],
+								acrossRows: false,
+							},
+						]
+					: [],
+			);
+		},
+	);
+
 	// A fresh create at the form's root makes one case for the whole
 	// submission, so two repeated changes of it reach that one case in every
 	// row: the device keeps row 2's link where row 2's link-only change is
