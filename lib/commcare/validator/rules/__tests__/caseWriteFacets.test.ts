@@ -435,3 +435,54 @@ describe("the worker's record as a target", () => {
 		expect(findings(doc, "CASE_OPERATION_RESERVED_CASE_TYPE")).not.toEqual([]);
 	});
 });
+
+// Each refusal of a later owner tells the author its own cause and what to
+// change, never a sentence two causes share.
+describe("a later owner on a new case", () => {
+	const create = (extra: Parameters<typeof childCreate>[2]) =>
+		childCreate("kid", "survey", {
+			owner: term(literal("team-01")),
+			writes: [{ property: "age", value: read("age") }],
+			...extra,
+		});
+
+	it("names the form a later owner needs", () => {
+		const { doc } = fixture("survey", {
+			operations: () => [
+				create({
+					links: [],
+					repeat: "kids",
+					ownerAfterCreate: { value: read("kid_name") },
+				}),
+			],
+		});
+		const refusals = findings(doc, "CASE_OPERATION_OWNER_CONDITION_INVALID");
+		expect(refusals.map((finding) => finding.details?.reason)).toEqual([
+			"standalone-fresh-create",
+		]);
+		expect(userFacingError(refusals[0])).toBe(
+			"A later owner works on a survey form whose only case change makes one new case, outside a repeat, with no condition, link, close or chosen case type. Remove the later owner, or make this the form's only case change and remove those settings.",
+		);
+	});
+
+	it("names the question an unchanged later owner needs", () => {
+		const { doc } = fixture("survey", {
+			operations: () => [
+				create({
+					links: [],
+					ownerAfterCreate: {
+						value: read("tags"),
+						keepOwnerTextAfterWrites: true,
+					},
+				}),
+			],
+		});
+		const refusals = findings(doc, "CASE_OPERATION_OWNER_CONDITION_INVALID");
+		expect(refusals.map((finding) => finding.details?.reason)).toEqual([
+			"keep-owner-text",
+		]);
+		expect(userFacingError(refusals[0])).toBe(
+			"This later owner reads the answer the case name reads, so the case name needs a Text question outside any group and the change needs a saved property. Choose that question for both, or set the later owner again.",
+		);
+	});
+});

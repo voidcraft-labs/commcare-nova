@@ -1106,7 +1106,7 @@ function validateOperation(
 					operation,
 					"CASE_OPERATION_OWNER_CONDITION_INVALID",
 					"An unchanged later owner needs the same root Text answer as the case name and a saved property before it.",
-					{ reason: "standalone-fresh-create" },
+					{ reason: "keep-owner-text" },
 				),
 			);
 		if (

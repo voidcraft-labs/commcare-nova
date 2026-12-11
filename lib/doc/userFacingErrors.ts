@@ -2197,8 +2197,10 @@ const USER_MESSAGE_BY_CODE: Record<
 		switch (det(e, "reason", "")) {
 			case "missing-owner":
 				return "Choose the new owner before setting when to change it.";
-			case "worker-record":
-				return "A change to the worker's record keeps its owner. Remove the owner condition.";
+			case "keep-owner-text":
+				return "This later owner reads the answer the case name reads, so the case name needs a Text question outside any group and the change needs a saved property. Choose that question for both, or set the later owner again.";
+			case "standalone-fresh-create":
+				return "A later owner works on a survey form whose only case change makes one new case, outside a repeat, with no condition, link, close or chosen case type. Remove the later owner, or make this the form's only case change and remove those settings.";
 			default:
 				return "Review the owner and when this case change saves it.";
 		}
