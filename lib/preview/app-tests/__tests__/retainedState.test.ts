@@ -2,7 +2,8 @@
 // current one. A session retained while claims were session state still
 // carries its `claimedCaseIds`; a claim is now a claim row in the journey's
 // namespace, so the stored list is read and dropped. A session retained
-// before after-submit stacks existed has none pending.
+// before after-submit stacks existed has none pending. A session saved before
+// Time readings carried their provenance is asked to start again.
 
 import { expect, it } from "vitest";
 import { proseText } from "@/lib/domain";
@@ -82,6 +83,56 @@ it("keeps known UTC clocks on untouched cases across a bounded submission and re
 	expect(
 		retained.rows.find((row) => row.case_id === "closed-case")?.status,
 	).toBe("closed");
+});
+
+it("asks a session saved before Time readings carried their provenance to start again", () => {
+	const visitTypes = [
+		{
+			name: "visit",
+			properties: [
+				{
+					name: "arrival",
+					label: proseText("Arrival"),
+					data_type: "time" as const,
+				},
+			],
+		},
+	];
+	const deviceCases = {
+		rows: [
+			{
+				case_id: "clock-case",
+				app_id: "app",
+				case_type: "visit",
+				owner_id: "worker",
+				status: "open",
+				opened_on: null,
+				modified_on: null,
+				closed_on: null,
+				case_name: "A visit with an arrival clock",
+				external_id: null,
+				parent_case_id: null,
+				properties: { arrival: "07:00:00.000Z" },
+			},
+		],
+		indices: [],
+	};
+	const restore = (cases: Record<string, unknown>) =>
+		restoreAppTestState(
+			{
+				primarySessionId: "primary",
+				sessionOrder: ["primary"],
+				sessions: { primary: storedSession({ deviceCases: cases }) },
+			},
+			visitTypes,
+		);
+	expect(() => restore(deviceCases)).toThrow(
+		"This test's worker session was saved before Nova changed how it reads Time values. You can finish this test without a session ID and start a new test.",
+	);
+	expect(
+		restore({ ...deviceCases, legacyTimeTagsKnown: true }).sessions.primary
+			.deviceCases.rows[0]?.legacy_time_tags,
+	).toBeUndefined();
 });
 
 function storedSession(extra: Record<string, unknown> = {}) {

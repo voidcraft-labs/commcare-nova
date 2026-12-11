@@ -49,7 +49,7 @@ const projection: FormOpeningProjection = {
 const secret = "synthetic entry signing secret";
 
 describe("the authorized running form's immutable opening", () => {
-	it("distinguishes an old tagged clock from an explicit UTC clock after signing", async () => {
+	it("distinguishes a tagged old clock from an explicit UTC clock after signing", async () => {
 		const clock = "10:00:00.000Z";
 		const row = {
 			case_id: "record-a",
@@ -65,14 +65,19 @@ describe("the authorized running form's immutable opening", () => {
 			parent_case_id: null,
 			properties: { next_dose: clock, literal: clock },
 		};
-		for (const modern of [false, true]) {
+		for (const tagged of [false, true]) {
 			const opening: FormOpeningProjection = {
 				...projection,
 				cases: {
-					rows: [row],
+					rows: [
+						{
+							...row,
+							...(tagged && { legacy_time_tags: { next_dose: clock } }),
+						},
+					],
 					indices: [],
 					propertyTypes: { visit: { next_dose: "time", literal: "text" } },
-					...(modern && { legacyTimeTagsKnown: true }),
+					legacyTimeTagsKnown: true,
 				},
 			};
 			const signed = await signFormOpening(secret, audience, opening);
@@ -80,7 +85,7 @@ describe("the authorized running form's immutable opening", () => {
 			const [restored] = restoreOpeningCases(verified.cases).rows;
 			expect(restored.properties.next_dose).toBe(clock);
 			expect(restoredCaseValue(restored, "next_dose", clock)).toBe(
-				modern ? clock : "10:00:00.000",
+				tagged ? "10:00:00.000" : clock,
 			);
 			expect(restoredCaseValue(restored, "literal", clock)).toBe(clock);
 		}
