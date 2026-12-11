@@ -204,7 +204,8 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 			const language = Object.values(doc.fields).find(
 				(field) => field.id === "language",
 			);
-			if (!language) throw new Error("Missing the language question.");
+			if (language?.kind !== "single_select")
+				throw new Error("Missing the language question.");
 			language.relevant = eq(literal("a"), literal(other));
 			expect((await verdicts(doc, table, rows)).ordinary).toEqual(expected);
 		},
@@ -719,7 +720,8 @@ describe("an answer a display condition hides", () => {
 		const districtField = Object.values(doc.fields).find(
 			(f) => f.id === "district",
 		);
-		if (!scopeField || !districtField) throw new Error("Missing answers.");
+		if (scopeField?.kind !== "single_select" || !districtField)
+			throw new Error("Missing answers.");
 		scopeField.relevant = eq(formField(districtField.uuid), literal("P"));
 		const [carrier] = collectLookupOptionsSourceCarriers(doc);
 		expect(choicePopulation(doc, carrier, table)).toMatchObject({

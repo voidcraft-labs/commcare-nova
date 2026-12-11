@@ -769,7 +769,10 @@ function choiceDisplayGates(
 			at !== undefined && structure.fields.has(at);
 			at = structure.fields.get(at)?.parent
 		) {
-			const condition = doc.fields[at]?.relevant;
+			const field = doc.fields[at];
+			// A section holds no display condition of its own.
+			const condition =
+				field && "relevant" in field ? field.relevant : undefined;
 			if (condition) chain.push({ owner: at, condition });
 		}
 		if (!chain.length) continue;
