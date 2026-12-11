@@ -64,6 +64,7 @@ import {
 	testMediaAssetId,
 } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
+import { writeHorizonOverSavedApp } from "@/lib/agent/change-set/__tests__/foldHorizonFixture";
 import { caseOperationFixture } from "@/lib/commcare/__tests__/caseOperationFixture";
 import { readXmlEvidence } from "@/lib/commcare/__tests__/xmlEvidence";
 import { compileCcz } from "@/lib/commcare/compiler";
@@ -5728,6 +5729,108 @@ describe("named installations on a destination", () => {
 			});
 		},
 	);
+	it("says it needs the previous languages when the publication is behind a fold baseline nothing certified", async () => {
+		const uuid = installationUuid("language-horizon"),
+			key = uuid.replaceAll("-", "");
+		// Published with French, which the installation runs.
+		const doc = clinicVisitsDocument();
+		doc.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "fra"],
+			wireCodes: { eng: "en", fra: "fr" },
+			translations: { fra: {} },
+		};
+		doc.appSettings.installationProfiles = {
+			[uuid]: {
+				uuid,
+				name: "Field office",
+				languages: ["fra"],
+				requiresPracticeWorker: false,
+			},
+		};
+		await seed(doc);
+		const raw = (name: "source-shell" | "source-after-create-then-update") => ({
+			...retainedBodyJson(retainedPublishRead(name)),
+			langs: ["en", "fr"],
+			build_profiles: {
+				[key]: {
+					name: "Field office",
+					langs: ["fr"],
+					practice_mobile_worker_id: "",
+					doc_type: "BuildProfile",
+				},
+			},
+		});
+		await withPeer(async (peer) => {
+			accepted(peer, 201);
+			request(peer, SOURCE).reply(200, raw("source-shell"));
+			request(peer, SOURCE).reply(200, raw("source-shell"));
+			accepted(peer, 200);
+			request(peer, SOURCE).reply(200, raw("source-after-create-then-update"));
+			expect((await publish(doc)).landed).toBe(true);
+			// A cutover's fold baseline lands after the publication, and no
+			// certified comparison carries the publication across it.
+			const horizon = await writeHorizonOverSavedApp(h.db(), APP);
+			const published = await readAppBaseline(SCOPE, TARGET);
+			expect(
+				published && published.origin !== "unread"
+					? {
+							origin: published.origin,
+							behind: (published.novaRevision ?? horizon) < horizon,
+							certified: published.foldBinding !== undefined,
+						}
+					: published,
+			).toEqual({ origin: "push", behind: true, certified: false });
+			// Then the person moves the installation to Spanish and removes
+			// French. Spanish needs content before the profile edit, and the
+			// installation keeps French until that edit: the publish prepares an
+			// app holding both, from the languages the installation still runs.
+			const desired = await commitGuardedBatchProposal({
+				appId: APP,
+				expectedProjectId: PROJECT,
+				actorUserId: ACTOR,
+				batchId: crypto.randomUUID(),
+				kind: "autosave",
+				mutations: [
+					{
+						kind: "addLanguage",
+						language: { language: "spa" },
+						wireCode: "es",
+					},
+					{
+						kind: "setAppSettings",
+						settings: {
+							installationProfile: {
+								operation: "update",
+								uuid,
+								patch: { languages: ["spa"] },
+							},
+						},
+					},
+					{ kind: "removeLanguage", code: "fra" },
+				],
+			});
+			const author = await managedPublisher(
+				hydratePersistedBlueprint(desired.committedDoc),
+			);
+			const before = requests(peer).length;
+			request(peer, SOURCE)
+				.reply(200, raw("source-after-create-then-update"))
+				.persist();
+			const outcome = await author.publish(undefined, desired.seq);
+			// The person gets the sentence and the way forward, not the
+			// invariant error a fold through earlier history would throw, and
+			// HQ is sent nothing.
+			const later = requests(peer).slice(before);
+			expect({ message: refusal(outcome).failure.message, later }).toEqual({
+				message: expect.stringContaining(
+					"Nova needs the app’s previous published languages to prepare this change.",
+				),
+				later: later.filter((line) => !line.startsWith("POST ")),
+			});
+		});
+	});
 	it("creates a profile on the shell, verifies its assigned key, and only records the final app after the complete map is read back", async () => {
 		const uuid = installationUuid("night-team");
 		const key = uuid.replaceAll("-", "");

@@ -110,6 +110,25 @@ const forms = ["start", "continue"].map((id) => ({
 	operationUuid: testUuid(`key operation ${id}`),
 }));
 
+/** The scan names an app it cannot plan beside an empty plan, with the
+ * sentence that says what evidence settles it, and goes on. */
+async function expectEvidenceNeed(
+	scan: ReturnType<ReturnType<typeof keyedCaseOriginRepair>["scan"]>,
+	appId: string,
+	detail: string,
+) {
+	const plan = await scan;
+	expect(plan.entries).toEqual([]);
+	expect(plan.needsEvidence).toEqual([
+		expect.objectContaining({
+			appId,
+			evidence: expect.objectContaining({
+				detail: expect.stringContaining(detail),
+			}),
+		}),
+	]);
+}
+
 function fixture(entries = forms, separateCaseType = false) {
 	const separateOperation = separateCaseType
 		? forms[1].operationUuid
@@ -433,7 +452,11 @@ it.each([
 			);
 			const repair = keyedCaseOriginRepair({}, checkpoint);
 			if (reviewedVersion !== 2 || occupied) {
-				await expect(repair.scan(appId)).rejects.toThrow("original HQ source");
+				await expectEvidenceNeed(
+					repair.scan(appId),
+					appId,
+					"original HQ source",
+				);
 				return;
 			}
 			const [plan] = repair.verify(await repair.scan(appId)).entries;
@@ -948,7 +971,9 @@ it.each([
 					h.db(),
 				);
 			}
-			await expect(keyedCaseOriginRepair().scan(appId)).rejects.toThrow(
+			await expectEvidenceNeed(
+				keyedCaseOriginRepair().scan(appId),
+				appId,
 				"original HQ source",
 			);
 			const repair = keyedCaseOriginRepair({}, checkpoint);
@@ -1535,7 +1560,9 @@ it.each([
 						xmlns: null,
 					})
 					.execute();
-				await expect(keyedCaseOriginRepair().scan(appId)).rejects.toThrow(
+				await expectEvidenceNeed(
+					keyedCaseOriginRepair().scan(appId),
+					appId,
 					removedEveryWriter ? "verified checkpoint" : "identity archive",
 				);
 				const [receipt] = Object.keys(archived);
@@ -1784,7 +1811,9 @@ it.each([
 			verify: verifyKeyedCaseOriginRepair,
 		} = keyedCaseOriginRepair(archived);
 		if (joinedDifferentKey || singleKeyChange) {
-			await expect(keyedCaseOriginRepair().scan(appId)).rejects.toThrow(
+			await expectEvidenceNeed(
+				keyedCaseOriginRepair().scan(appId),
+				appId,
 				"whose HQ key may have changed",
 			);
 			const afterJoin = await h
@@ -1794,9 +1823,11 @@ it.each([
 				.setIsolationLevel("repeatable read")
 				.execute();
 			try {
-				await expect(
+				await expectEvidenceNeed(
 					keyedCaseOriginRepair({}, afterJoin).scan(appId),
-				).rejects.toThrow("whose HQ key may have changed");
+					appId,
+					"whose HQ key may have changed",
+				);
 			} finally {
 				await afterJoin.rollback().execute();
 			}

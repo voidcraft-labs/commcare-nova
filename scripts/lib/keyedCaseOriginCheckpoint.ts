@@ -6,10 +6,8 @@ import {
 	type Transaction,
 } from "kysely";
 import { Pool } from "pg";
-import { readCanonicalFoldInputs } from "@/lib/agent/change-set/baseLoader";
 import type { HqAppSource } from "@/lib/commcare/hq/appSource";
 import { retainedKeyedCaseIds } from "@/lib/commcare/reader/caseManagement/retainedKeyedCaseIds";
-import { foldCanonicalAppChangeSuffixBounded } from "@/lib/db/canonicalMutationFold";
 import type { AppDatabase } from "@/lib/db/pg";
 import { sourceFromBaseline } from "@/lib/deployment/hqChanges/baselineSource";
 import { readFoldOperatorBaseline } from "@/lib/deployment/store";
@@ -21,7 +19,7 @@ import { deploymentFoldSchema } from "./deploymentFoldSchema";
 import {
 	type CaseKeyProjectAt,
 	lastPublishedCaseKeyReference,
-	projectKeyedCaseHistory,
+	readKeyedCaseHistoryAt,
 } from "./keyedCaseOriginHistory";
 
 export function caseKeyCheckpointConnection() {
@@ -277,12 +275,10 @@ export async function keyedCaseOriginsFromCheckpoint(
 			throw new Error(
 				"The checkpoint source differs from the certified HQ publication.",
 			);
-		const folded = foldCanonicalAppChangeSuffixBounded(
-			await readCanonicalFoldInputs(tx, {
-				appId: claim.appId,
-				seq: baseline.novaRevision,
-			}),
-			{ projectBaseline: projectKeyedCaseHistory(claim.appId) },
+		const folded = await readKeyedCaseHistoryAt(
+			tx,
+			claim.appId,
+			baseline.novaRevision,
 		);
 		if (
 			folded.snapshot.appId !== claim.appId ||

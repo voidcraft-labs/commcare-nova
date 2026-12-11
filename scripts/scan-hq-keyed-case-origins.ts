@@ -12,7 +12,9 @@ import { runMain } from "./lib/main";
 import { targetProdDb } from "./lib/prodDb";
 
 const options = new Command()
-	.description("Scan saved HQ case-key evidence without changing any app.")
+	.description(
+		"Scan saved HQ case-key evidence without changing any app. Apps whose evidence the scan does not hold are listed under needsEvidence and never repaired.",
+	)
 	.requiredOption("--out <path>")
 	.option("--app <id>")
 	.option("--identity-archive <path>")
@@ -30,23 +32,45 @@ if (options.prod) targetProdDb();
 runMain(async () => {
 	const checkpoint = caseKeyCheckpointConnection();
 	try {
-		const result = options.exportReceipt
-			? await exportKeyedCaseIdentityArchive(options.exportReceipt)
-			: await keyedCaseOriginRepair(
-					await readKeyedCaseIdentityArchive(options.identityArchive),
-					checkpoint,
-				).scan(options.app);
-		await writeFile(options.out, JSON.stringify(result, null, 2), {
-			mode: 0o600,
-			flag: "wx",
-		});
-		if (
-			"entries" in result &&
-			"digest" in result &&
-			Array.isArray(result.entries)
-		)
+		const write = (result: unknown) =>
+			writeFile(options.out, JSON.stringify(result, null, 2), {
+				mode: 0o600,
+				flag: "wx",
+			});
+		if (options.exportReceipt) {
+			await write(await exportKeyedCaseIdentityArchive(options.exportReceipt));
+			return;
+		}
+		const plan = await keyedCaseOriginRepair(
+			await readKeyedCaseIdentityArchive(options.identityArchive),
+			checkpoint,
+		).scan(options.app);
+		await write(plan);
+		// Identifiers, counts and sequences only: safe to share.
+		const needs = plan.needsEvidence ?? [];
+		console.log(
+			JSON.stringify({
+				apps: plan.entries.length,
+				needsEvidence: needs.length,
+				digest: plan.digest,
+			}),
+		);
+		for (const { appId, headSeq, evidence } of needs)
 			console.log(
-				JSON.stringify({ apps: result.entries.length, digest: result.digest }),
+				JSON.stringify({
+					appId,
+					headSeq,
+					need: evidence.need,
+					...(evidence.receiptId !== undefined && {
+						receiptId: evidence.receiptId,
+					}),
+					...(evidence.unreadable !== undefined && {
+						unreadable: evidence.unreadable,
+					}),
+					...(evidence.unattributedCasePrefixes !== undefined && {
+						unattributedCasePrefixes: evidence.unattributedCasePrefixes,
+					}),
+				}),
 			);
 	} finally {
 		await Promise.all([closeCaseStoreDatabase(), checkpoint?.destroy()]);

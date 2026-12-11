@@ -1,6 +1,10 @@
 import type { Transaction } from "kysely";
 import { readCanonicalFoldInputs } from "@/lib/agent/change-set/baseLoader";
-import { foldCanonicalAppChangeSuffixBounded } from "@/lib/db/canonicalMutationFold";
+import {
+	foldReadableAppChangeHistory,
+	UnreadableBaselineShapeError,
+	type UnreadableHistoryPoint,
+} from "@/lib/db/canonicalMutationFold";
 import type { AppDatabase } from "@/lib/db/pg";
 import { convert as convertReleasedConnect } from "@/lib/db/releasedConnectShape.mjs";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
@@ -20,9 +24,17 @@ export function projectKeyedCaseHistory(appId: string) {
 			throw new Error(
 				"The historical case-key snapshot belongs to a different app.",
 			);
-		return Object.hasOwn(snapshot, "connectType")
-			? convertReleasedConnect(snapshot, null, { appId })
-			: snapshot;
+		if (!Object.hasOwn(snapshot, "connectType")) return snapshot;
+		try {
+			return convertReleasedConnect(snapshot, null, { appId });
+		} catch (error) {
+			// The released Connect conversion knows one shape. A document
+			// saved in any other is unreadable here, not a reason to stop.
+			throw new UnreadableBaselineShapeError(
+				"The historical case-key snapshot is in a shape this release cannot read.",
+				{ cause: error },
+			);
+		}
 	};
 }
 
@@ -80,10 +92,7 @@ export async function lastPublishedCaseKeyReference(
 	if (publishedRevision === null) return;
 	const revision = safePersistedSequence(publishedRevision);
 	if (revision >= before) return;
-	const reference = foldCanonicalAppChangeSuffixBounded(
-		await readCanonicalFoldInputs(tx, { appId, seq: revision }),
-		{ projectBaseline: projectKeyedCaseHistory(appId) },
-	);
+	const reference = await readKeyedCaseHistoryAt(tx, appId, revision);
 	if (
 		reference.snapshot.appId !== appId ||
 		reference.projectId !== projectAt(revision)
@@ -92,4 +101,69 @@ export async function lastPublishedCaseKeyReference(
 			"The HQ publication's case keys belong to a different app or Project.",
 		);
 	return hydratePersistedBlueprint(reference.snapshot);
+}
+
+/** Sequences whose documents this release cannot build: from the first
+ * stored edit or fold baseline document it refuses, through the last
+ * sequence of that segment the reader needed. */
+export interface UnreadableCaseKeyRange {
+	readonly from: number;
+	readonly through: number;
+	readonly firstRefused: UnreadableHistoryPoint;
+}
+
+/** What the scan reports for an app it cannot plan, instead of a plan entry.
+ * Every field is an identifier, a count or a sequence: safe to share. */
+export interface KeyedCaseEvidenceNeed {
+	readonly need:
+		| "unreadable-history"
+		| "identity-archive"
+		| "original-source"
+		| "checkpoint";
+	readonly detail: string;
+	readonly receiptId?: string;
+	readonly unreadable?: readonly UnreadableCaseKeyRange[];
+	readonly unattributedCasePrefixes?: number;
+}
+
+/** An app whose case-key claim needs evidence the scan does not hold. The
+ * repair reports it and leaves the app as it is; the scan goes on. */
+export class KeyedCaseEvidenceNeeded extends Error {
+	constructor(readonly need: KeyedCaseEvidenceNeed) {
+		super(need.detail);
+		this.name = "KeyedCaseEvidenceNeeded";
+	}
+}
+
+export function describeUnreadable(
+	ranges: readonly UnreadableCaseKeyRange[],
+): string {
+	return ranges
+		.map(({ from, through }) =>
+			from === through ? `sequence ${from}` : `sequences ${from} to ${through}`,
+		)
+		.join(", ");
+}
+
+/** The app's document at one sequence, from the greatest fold baseline at or
+ * below it. A stored edit or baseline document this release cannot read
+ * makes the document unknown: the claim that needs it is reported. */
+export async function readKeyedCaseHistoryAt(
+	tx: Transaction<AppDatabase>,
+	appId: string,
+	seq: number,
+) {
+	const outcome = foldReadableAppChangeHistory(
+		await readCanonicalFoldInputs(tx, { appId, seq }),
+		{ projectBaseline: projectKeyedCaseHistory(appId) },
+	);
+	if (outcome.kind === "read") return outcome.result;
+	const unreadable = [
+		{ from: outcome.at.seq, through: seq, firstRefused: outcome.at },
+	];
+	throw new KeyedCaseEvidenceNeeded({
+		need: "unreadable-history",
+		detail: `App ${appId}'s case-key claim needs the app as it was at sequence ${seq}, and this version of Nova cannot read the edits saved in ${describeUnreadable(unreadable)}. The repair leaves this app as it is.`,
+		unreadable,
+	});
 }
