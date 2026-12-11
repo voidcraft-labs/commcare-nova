@@ -3544,6 +3544,13 @@ export function projectSpaceMatchingFits(
  * (`SearchCriteria._validate_multiple_terms`), so a blank sent with an owner
  * stops the search.
  *
+ * A field Web Apps does not draw has no box of its own: it searches for blank
+ * only when an address picker's box ticks it, which Web Apps does for every
+ * field whose receive topic is the picker's name
+ * (`query.js::toggleBlankSearch`), so the rule applies to a hidden field only
+ * where `searchAddressMatchesBlankPicker` finds such a picker in `inputs`,
+ * the menu's whole Search field list.
+ *
  * Returns the reason a shape is refused, or `undefined` when it can. Shared
  * by the commit gate and the builder so the builder never offers a choice the
  * gate refuses.
@@ -3560,17 +3567,15 @@ export function searchForBlankRefusal(
 		| "hidden"
 		| "addressReceiver"
 	>,
-	inputs: readonly SearchInputDef[] = [],
+	inputs: readonly SearchInputDef[],
 ): string | undefined {
 	// A hidden checkbox cannot add a term unless an address picker toggles it.
 	const receiver = input.addressReceiver;
 	if (
 		input.hidden &&
-		receiver?.kind !== "address" &&
-		(receiver?.kind !== "address-events" ||
-			!searchAddressReceiverSources(receiver).some((source) =>
-				searchAddressMatchesBlankPicker(receiver, inputs, source),
-			))
+		!searchAddressReceiverSources(receiver).some((source) =>
+			searchAddressMatchesBlankPicker(receiver, inputs, source),
+		)
 	)
 		return undefined;
 	if (input.matching === "project-space" && parentPathSearchKey(input))

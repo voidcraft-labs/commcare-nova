@@ -399,7 +399,7 @@ describe("search for blank across a Match change", () => {
 
 	it("keeps it on an exact match of the field's own property", () => {
 		const row = village({});
-		expect(withSearchForBlankItCanCarry(row)).toEqual({
+		expect(withSearchForBlankItCanCarry(row, [row])).toEqual({
 			row,
 			removed: false,
 		});
@@ -419,11 +419,48 @@ describe("search for blank across a Match change", () => {
 			),
 		],
 	])("turns it off for %s, and says so", (_label, row) => {
-		const { row: next, removed } = withSearchForBlankItCanCarry(row);
+		const { row: next, removed } = withSearchForBlankItCanCarry(row, [row]);
 		expect(removed).toBe(true);
 		expect(next.allowBlank).toBeUndefined();
 		const { allowBlank: _dropped, ...rest } = row;
 		expect(next).toEqual(rest);
+	});
+
+	// A hidden field searches for blank when an address picker's box ticks
+	// it; the Builder sees the menu's pickers as the gate does.
+	it("turns it off on a hidden field a picker ticks, which the gate refuses", () => {
+		const picker = {
+			kind: "address",
+			type: "address",
+			uuid: testUuid("blank-home"),
+			name: "home",
+			label: "Home",
+		} as const;
+		const row = simpleSearchInputDef(
+			testUuid("blank-owner"),
+			"owner_id",
+			"Owner",
+			"text",
+			"owner_id",
+			{
+				allowBlank: true,
+				hidden: true,
+				matching: "project-space",
+				addressReceiver: {
+					kind: "address-events",
+					subscriptions: [
+						{ before: "", event: { kind: "picker", source: picker.uuid } },
+					],
+					trailingSpace: "",
+					parts: ["city"],
+				},
+			},
+		);
+		const { allowBlank: _dropped, ...rest } = row;
+		expect(withSearchForBlankItCanCarry(row, [picker, row])).toEqual({
+			row: rest,
+			removed: true,
+		});
 	});
 });
 

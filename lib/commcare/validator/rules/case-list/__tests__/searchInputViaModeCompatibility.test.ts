@@ -125,7 +125,7 @@ describe("search for blank admission", () => {
 									error.code ===
 									"CASE_LIST_SEARCH_FOR_BLANK_NEEDS_OWN_PROPERTY",
 							);
-							const reason = searchForBlankRefusal(prompt);
+							const reason = searchForBlankRefusal(prompt, [prompt]);
 							expect(blank.length, JSON.stringify(prompt)).toBe(
 								reason === undefined ? 0 : 1,
 							);
@@ -169,9 +169,89 @@ describe("search for blank admission", () => {
 					error.code === "CASE_LIST_SEARCH_FOR_BLANK_NEEDS_OWN_PROPERTY",
 			);
 			expect(blank).toHaveLength(admitted ? 0 : 1);
-			expect(searchForBlankRefusal(prompt) === undefined).toBe(admitted);
+			expect(searchForBlankRefusal(prompt, [prompt]) === undefined).toBe(
+				admitted,
+			);
 		},
 	);
+
+	// A field Web Apps hides searches for blank only when an address picker's
+	// box ticks it, which Web Apps does for every field whose receive topic is
+	// the picker's name, whatever it receives (`query.js::toggleBlankSearch`).
+	describe("on a hidden field an address picker fills", () => {
+		const picker = {
+			kind: "address",
+			type: "address",
+			uuid: testUuid("home"),
+			name: "home",
+			label: "Home",
+		} as const;
+		const owner = (
+			addressReceiver: SimpleSearchInputDef["addressReceiver"],
+		): SimpleSearchInputDef =>
+			simpleSearchInputDef(
+				testUuid("owner"),
+				"owner_id",
+				"Owner",
+				"text",
+				"owner_id",
+				{
+					allowBlank: true,
+					hidden: true,
+					matching: "project-space",
+					...(addressReceiver !== undefined && { addressReceiver }),
+				},
+			);
+		const blankFindings = (field: SimpleSearchInputDef) =>
+			findings(withSearchInputs(base(), [picker, field])).filter(
+				(error) =>
+					error.code === "CASE_LIST_SEARCH_FOR_BLANK_NEEDS_OWN_PROPERTY",
+			);
+
+		it.each([
+			[
+				"its parts",
+				{ kind: "address", source: picker.uuid, parts: ["city"] } as const,
+			],
+			[
+				"a part it clears",
+				{
+					kind: "address-clear",
+					source: picker.uuid,
+					component: "landmark",
+				} as const,
+			],
+			[
+				"its events",
+				{
+					kind: "address-events",
+					subscriptions: [
+						{ before: "", event: { kind: "picker", source: picker.uuid } },
+					],
+					trailingSpace: "",
+					parts: ["city"],
+				} as const,
+			],
+		])(
+			"refuses what the field cannot carry when it receives %s",
+			(_, receiver) => {
+				const field = owner(receiver);
+				const reason = searchForBlankRefusal(field, [picker, field]);
+				expect(reason).toBeDefined();
+				expect(blankFindings(field)).toEqual([
+					expect.objectContaining({
+						details: expect.objectContaining({ reason }),
+					}),
+				]);
+			},
+		);
+
+		it("admits it on a hidden field nothing ticks", () => {
+			const field = owner(undefined);
+			expect(searchForBlankRefusal(field, [picker, field])).toBeUndefined();
+			expect(blankFindings(field)).toEqual([]);
+		});
+	});
 
 	it("refuses a search for blank on case information stored as an attribute, matched by Nova's own rule", () => {
 		const prompt = simpleSearchInputDef(
@@ -182,6 +262,6 @@ describe("search for blank admission", () => {
 			"status",
 			{ allowBlank: true },
 		);
-		expect(searchForBlankRefusal(prompt)).toBeDefined();
+		expect(searchForBlankRefusal(prompt, [prompt])).toBeDefined();
 	});
 });

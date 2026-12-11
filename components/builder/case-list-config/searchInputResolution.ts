@@ -729,14 +729,21 @@ export function recoverAnchoredProperty(
  * only where the field can carry it (`searchForBlankRefusal`): a match the
  * field now leaves the bare prompt for, or a property under another name,
  * turns it off in the same edit, so the Builder never offers a replacement the
- * gate refuses. `removed` says the search for blank was turned off, which the
+ * gate refuses. `inputs` is the menu's Search field list, which says whether
+ * an address picker ticks a hidden field's box. `removed` says the search for blank was turned off, which the
  * confirmation names.
  */
-export function withSearchForBlankItCanCarry(row: SimpleSearchInputDef): {
+export function withSearchForBlankItCanCarry(
+	row: SimpleSearchInputDef,
+	inputs: readonly SearchInputDef[],
+): {
 	readonly row: SimpleSearchInputDef;
 	readonly removed: boolean;
 } {
-	if (row.allowBlank !== true || searchForBlankRefusal(row) === undefined)
+	if (
+		row.allowBlank !== true ||
+		searchForBlankRefusal(row, inputs) === undefined
+	)
 		return { row, removed: false };
 	const { allowBlank: _removed, ...rest } = row;
 	return { row: rest, removed: true };
