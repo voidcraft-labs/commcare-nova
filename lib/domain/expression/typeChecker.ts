@@ -2412,11 +2412,13 @@ function termAdmission(
 	// list registration form, and the forms of a menu whose forms read the
 	// search, whose inline query holds `search-input:results:inline`. A form
 	// link runs after the form closes, where they are gone.
-	if (
-		term.kind === "input" &&
+	// A record slot's rows a device reads for a server Search take the
+	// device's scope (`runsOnDevice`) and stay that slot's record expression:
+	// its own Search fields decide which answers it reads.
+	const formExpression =
 		ctx.ruleSet === "form" &&
-		ctx.form?.opensFromAnotherList
-	)
+		!(ctx.runsOnDevice === true && profile.ruleSet === "record");
+	if (term.kind === "input" && formExpression && ctx.form?.opensFromAnotherList)
 		return refusal(
 			"search-answer-unavailable",
 			"Another case list opens this form without running the search that supplies this answer. You can ask for the value in the form or stop offering it from that list.",
@@ -2424,7 +2426,7 @@ function termAdmission(
 		);
 	if (
 		term.kind === "input" &&
-		ctx.ruleSet === "form" &&
+		formExpression &&
 		!isSearchChoiceSlot(ctx.slot.slot) &&
 		!ctx.form?.caseListRegistrationForm &&
 		!(

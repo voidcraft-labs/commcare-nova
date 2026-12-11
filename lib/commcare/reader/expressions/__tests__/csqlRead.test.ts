@@ -1040,6 +1040,18 @@ describe("a search filter row's CSQL", () => {
 			"instance('casedb')/casedb/case[@case_type = 'patient'][village != 'North'][2]/village",
 		],
 		["places", "count(instance('locations')/locations/location)"],
+		[
+			"restored cases chosen by a Search answer",
+			`count(instance('casedb')/casedb/case[@case_type = 'patient'][village = ${ANSWER}])`,
+		],
+		[
+			"a restored case found by a Search answer",
+			`instance('casedb')/casedb/case[@case_type = 'patient'][village = ${ANSWER}]/@case_id`,
+		],
+		[
+			"restored cases chosen by a yes",
+			"count(instance('casedb')/casedb/case[@case_type = 'patient'][true()])",
+		],
 	])("holds a device calculation over %s inside a Search value", (_, count) => {
 		const text = `concat("village = '", ${count}, "'")`;
 		const deviceEnv = {
