@@ -271,6 +271,72 @@
 			}
 		},
 		{
+			"clause": "reserved-property-name",
+			"action": "load",
+			"source": "corehq/apps/app_manager/helpers/validators.py::IndexedFormBaseValidator.check_case_properties",
+			"subject": "4d22207f-8b1d-52cb-ad6d-d14d6a62a46f",
+			"refused": {
+				"formType": "followup",
+				"menu": "households",
+				"nested": false,
+				"operations": [
+					{
+						"uuid": "4d22207f-8b1d-52cb-ad6d-d14d6a62a46f",
+						"id": "own_case",
+						"action": "own",
+						"writes": [
+							{
+								"property": "status",
+								"value": {
+									"kind": "term",
+									"term": {
+										"kind": "field",
+										"uuid": "2bc336ef-388f-562b-a363-73759cab869f"
+									}
+								},
+								"reservedName": true
+							}
+						]
+					}
+				],
+				"placement": {
+					"kind": "save-to-case",
+					"path": [
+						"nova_operations",
+						"own_case"
+					]
+				}
+			},
+			"accepted": {
+				"formType": "followup",
+				"menu": "households",
+				"nested": false,
+				"operations": [
+					{
+						"uuid": "4d22207f-8b1d-52cb-ad6d-d14d6a62a46f",
+						"id": "own_case",
+						"action": "own",
+						"writes": [
+							{
+								"property": "remark",
+								"value": {
+									"kind": "term",
+									"term": {
+										"kind": "field",
+										"uuid": "2bc336ef-388f-562b-a363-73759cab869f"
+									}
+								}
+							}
+						]
+					}
+				],
+				"placement": {
+					"kind": "advanced",
+					"tag": "load_household0"
+				}
+			}
+		},
+		{
 			"clause": "condition-not-stateable",
 			"action": "load",
 			"source": "corehq/apps/app_manager/xform.py::XForm.action_relevance",
@@ -1023,6 +1089,140 @@
 										}
 									}
 								}
+							}
+						]
+					}
+				],
+				"placement": {
+					"kind": "save-to-case",
+					"path": [
+						"nova_operations",
+						"kid"
+					]
+				}
+			},
+			"accepted": {
+				"formType": "registration",
+				"menu": "households",
+				"nested": false,
+				"operations": [
+					{
+						"uuid": "4d22207f-8b1d-52cb-ad6d-d14d6a62a46f",
+						"id": "own_case",
+						"action": "own",
+						"name": {
+							"kind": "term",
+							"term": {
+								"kind": "field",
+								"uuid": "2bc336ef-388f-562b-a363-73759cab869f"
+							}
+						}
+					},
+					{
+						"uuid": "277d1b27-eca3-5e83-a2d6-f80d050e7f37",
+						"id": "kid",
+						"action": "create",
+						"caseType": "member",
+						"target": {
+							"kind": "new"
+						},
+						"name": {
+							"kind": "term",
+							"term": {
+								"kind": "field",
+								"uuid": "2bc336ef-388f-562b-a363-73759cab869f"
+							}
+						},
+						"links": [
+							{
+								"identifier": "parent",
+								"targetType": "household",
+								"target": {
+									"kind": "op",
+									"opUuid": "4d22207f-8b1d-52cb-ad6d-d14d6a62a46f"
+								},
+								"relationship": "child"
+							}
+						],
+						"writes": [
+							{
+								"property": "age",
+								"value": {
+									"kind": "term",
+									"term": {
+										"kind": "field",
+										"uuid": "37b3f167-9210-5773-a7db-fc29464c87b7"
+									}
+								}
+							}
+						]
+					}
+				],
+				"placement": {
+					"kind": "advanced",
+					"tag": "open_member_1"
+				}
+			}
+		},
+		{
+			"clause": "reserved-property-name",
+			"action": "open",
+			"source": "corehq/apps/app_manager/helpers/validators.py::IndexedFormBaseValidator.check_case_properties",
+			"subject": "277d1b27-eca3-5e83-a2d6-f80d050e7f37",
+			"refused": {
+				"formType": "registration",
+				"menu": "households",
+				"nested": false,
+				"operations": [
+					{
+						"uuid": "4d22207f-8b1d-52cb-ad6d-d14d6a62a46f",
+						"id": "own_case",
+						"action": "own",
+						"name": {
+							"kind": "term",
+							"term": {
+								"kind": "field",
+								"uuid": "2bc336ef-388f-562b-a363-73759cab869f"
+							}
+						}
+					},
+					{
+						"uuid": "277d1b27-eca3-5e83-a2d6-f80d050e7f37",
+						"id": "kid",
+						"action": "create",
+						"caseType": "member",
+						"target": {
+							"kind": "new"
+						},
+						"name": {
+							"kind": "term",
+							"term": {
+								"kind": "field",
+								"uuid": "2bc336ef-388f-562b-a363-73759cab869f"
+							}
+						},
+						"links": [
+							{
+								"identifier": "parent",
+								"targetType": "household",
+								"target": {
+									"kind": "op",
+									"opUuid": "4d22207f-8b1d-52cb-ad6d-d14d6a62a46f"
+								},
+								"relationship": "child"
+							}
+						],
+						"writes": [
+							{
+								"property": "status",
+								"value": {
+									"kind": "term",
+									"term": {
+										"kind": "field",
+										"uuid": "2bc336ef-388f-562b-a363-73759cab869f"
+									}
+								},
+								"reservedName": true
 							}
 						]
 					}

@@ -359,6 +359,7 @@ export const ADVANCED_INELIGIBILITY_REASONS = [
 	"case-changed-before-create",
 	"value-not-a-question",
 	"write-condition",
+	"reserved-property-name",
 	"condition-not-stateable",
 	"name-repeat",
 	"via-on-indexed-load",

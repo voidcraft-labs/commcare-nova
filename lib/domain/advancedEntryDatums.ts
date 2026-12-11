@@ -83,6 +83,7 @@ import { moduleParent, projectedModulePreorder } from "./moduleHierarchy";
 import type { AdvancedIneligibility } from "./placements";
 import { isDeeplySettled } from "./settled";
 import {
+	isHeldOnlyCaseWriteName,
 	isReservedCaseOperationWrite,
 	isWritableStandardCaseProperty,
 } from "./standardCaseProperties";
@@ -677,6 +678,8 @@ export function loadClause(
 			operation.condition.kind !== "match-all")
 	)
 		return "write-condition";
+	if (writes.some(({ property }) => isHeldOnlyCaseWriteName(property)))
+		return "reserved-property-name";
 	if (operation.action === "close") {
 		if (!stateable(f, operation.condition, undefined))
 			return "condition-not-stateable";
@@ -782,6 +785,8 @@ export function openActionClause(
 		)
 	)
 		return "write-condition";
+	if (writes.some(({ property }) => isHeldOnlyCaseWriteName(property)))
+		return "reserved-property-name";
 	const conditions =
 		operation.action === "own"
 			? [f.form.openCondition, f.form.closeCondition]
