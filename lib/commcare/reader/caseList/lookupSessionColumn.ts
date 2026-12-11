@@ -11,7 +11,12 @@
  * there stays a column of the list, as it read before. A dropped column
  * prints back byte for byte, so the publish changes nothing in HQ.
  */
-import type { BlueprintDoc, Uuid } from "@/lib/domain";
+import {
+	type BlueprintDoc,
+	columnOnList,
+	orderedColumns,
+	type Uuid,
+} from "@/lib/domain";
 import { recordFromEntries } from "@/lib/domain/records";
 import { lookupSessionBuild } from "../../lookupSessionBuild";
 import {
@@ -19,15 +24,17 @@ import {
 	lookupSessionColumnModules,
 } from "../../suite/case-list/lookupSessionColumn";
 
-/** The lists whose last Results column has the generated column's shape. */
+/** The lists whose last column on the list has the generated column's
+ *  shape: the last stored column of the short detail. A column only the
+ *  case's detail holds is no field of it, and a reading puts such a column
+ *  after the list's own (`details.ts::columnsOffAScreenLast`). */
 function candidates(doc: BlueprintDoc): Map<Uuid, Uuid> {
 	const found = new Map<Uuid, Uuid>();
 	for (const [moduleUuid, mod] of Object.entries(doc.modules)) {
 		const config = mod.caseListConfig;
 		if (config?.deviceLookup === undefined || config.tile !== undefined)
 			continue;
-		const last = config.listColumnOrder.at(-1);
-		const column = config.columns.find((one) => one.uuid === last);
+		const column = orderedColumns(config, "list").filter(columnOnList).at(-1);
 		if (column !== undefined && isLookupSessionColumnShape(column))
 			found.set(moduleUuid as Uuid, column.uuid);
 	}

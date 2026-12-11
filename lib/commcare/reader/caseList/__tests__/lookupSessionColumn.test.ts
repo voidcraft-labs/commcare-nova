@@ -155,6 +155,33 @@ describe("the hidden column that loads the session a lookup sends", () => {
 		expect(again.case_details.short.columns).toEqual(sent);
 	});
 
+	it("reads it back where the case's detail holds a column the list does not", async () => {
+		const doc = app([
+			plainColumn(testUuid("lookup-column-name"), "case_name", "Name"),
+			plainColumn(testUuid("lookup-column-notes"), "notes", "Notes", {
+				visibleInList: false,
+				notOnList: true,
+			}),
+		]);
+		const body = exportedBody(doc);
+		const sent = shortOf(body).columns;
+		expect(sent.at(-1)).toMatchObject({ field: GENERATED_FIELD });
+		const outcome = readHqApp(await inputFor(body));
+		if (outcome.kind !== "read")
+			throw new Error(
+				`The list read as a finding: ${outcome.findings.map((one) => one.code).join(", ")}`,
+			);
+		const read = listOf(outcome.draft.doc);
+		expect(read.columns.map((column) => column.kind)).toEqual([
+			"plain",
+			"plain",
+		]);
+		const again = expandDoc(outcome.draft.doc).modules[0] as unknown as {
+			case_details: { short: Short };
+		};
+		expect(again.case_details.short.columns).toEqual(sent);
+	});
+
 	it("keeps a column in its shape on a list that already loads the session", async () => {
 		const doc = app([
 			plainColumn(testUuid("lookup-column-name"), "case_name", "Name"),
