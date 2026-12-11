@@ -1,14 +1,19 @@
 import { once } from "node:events";
 import { createServer, type RequestListener } from "node:http";
+import { GoogleAuth, PassThroughClient } from "google-auth-library";
 import { expect, it, vi } from "vitest";
 
 // Keep the real Storage transport, including its retry predicate, upload
-// buffering, generation selection and error decoration. Only GCS is local.
+// buffering, generation selection and error decoration. Storage 9 still asks GoogleAuth for a
+// client with an emulator host. Keep local credentials out of the test.
 async function withBucket(
 	respond: RequestListener,
 	run: (storage: typeof import("../media")) => Promise<void>,
 ) {
 	const server = createServer(respond);
+	const client = vi
+		.spyOn(GoogleAuth.prototype, "getClient")
+		.mockResolvedValue(new PassThroughClient());
 	try {
 		server.listen(0, "127.0.0.1");
 		await once(server, "listening");
@@ -16,11 +21,16 @@ async function withBucket(
 		if (!address || typeof address === "string")
 			throw new Error("No HTTP port");
 		vi.stubEnv("STORAGE_EMULATOR_HOST", `http://127.0.0.1:${address.port}`);
+		vi.stubEnv(
+			"GOOGLE_APPLICATION_CREDENTIALS",
+			"/nonexistent/nova-storage-test.json",
+		);
 		vi.stubEnv("GOOGLE_CLOUD_PROJECT", "storage-test");
 		vi.stubEnv("NOVA_MEDIA_BUCKET", "storage-test");
 		vi.resetModules();
 		await run(await import("../media"));
 	} finally {
+		client.mockRestore();
 		vi.unstubAllEnvs();
 		if (server.listening) {
 			const closed = once(server, "close");
