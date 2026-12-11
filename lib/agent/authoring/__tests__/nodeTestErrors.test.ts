@@ -103,6 +103,17 @@ describe("parseQueryCaseNodeTest refusals", () => {
 		expect(parseQueryCaseNodeTest("#case/status", bindings())).toMatchObject({
 			kind: "term",
 		});
+		// A condition reader meets a text branch inside if(): the whole
+		// if() is a value.
+		expect(
+			parseQueryCaseNodeTest("if(#case/age > 3, 'a', 'b')", bindings()),
+		).toMatchObject({ kind: "if" });
+	});
+
+	it("names a mistake inside an if() that is a value", () => {
+		expect(refusal("if(#case/statu = 'open', 'a', 'b')")).toBe(
+			"Record patient has no property statu.",
+		);
 	});
 
 	it("still reads a condition", () => {

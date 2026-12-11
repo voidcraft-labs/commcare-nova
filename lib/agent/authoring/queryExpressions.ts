@@ -373,26 +373,19 @@ function guardedRecordType(nodes: readonly Node[]): string | undefined {
 	}
 	return undefined;
 }
-/** `node` is not a condition at all, as opposed to a condition with a
- *  mistake inside it. Only this refusal lets a node test read the node as a
- *  value instead, so a mistake inside a condition (a misspelled property in
- *  a comparison) reaches the author as itself. */
-class NotAConditionError extends AuthoringInputError {
-	constructor(
-		message: string,
-		readonly node: Node,
-	) {
-		super(message);
-	}
-}
+/** A node the condition reader met is not a condition at all (a text
+ *  branch of `if()`, a calculation), as opposed to a mistake inside a
+ *  condition. Only this refusal lets a node test read its text as a value
+ *  instead, so a mistake (a misspelled property in a comparison) reaches the
+ *  author as itself. */
+class NotAConditionError extends AuthoringInputError {}
 
 function compiler(bindings: QueryBindings, caseNodeTest = false) {
 	function nodeTest(node: Node): ObjectValue {
 		try {
 			return predicate(node);
 		} catch (error) {
-			if (!(error instanceof NotAConditionError) || error.node !== node)
-				throw error;
+			if (!(error instanceof NotAConditionError)) throw error;
 			return value(node);
 		}
 	}
@@ -1376,7 +1369,6 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 		if (node.kind !== "call")
 			throw new NotAConditionError(
 				"This slot needs a condition, such as #case/age >= 18.",
-				node,
 			);
 		const { name, args } = node;
 		if (name === "search-count-compare") {
@@ -1617,12 +1609,11 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 			arity(name, args);
 		} catch (error) {
 			if (error instanceof AuthoringInputError)
-				throw new NotAConditionError(error.message, node);
+				throw new NotAConditionError(error.message);
 			throw error;
 		}
 		throw new NotAConditionError(
 			`${name}() does not produce a condition. This slot needs a condition, such as #case/age >= 18.`,
-			node,
 		);
 	}
 	return { predicate, value, term, nodeTest };
