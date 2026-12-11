@@ -1031,15 +1031,17 @@ NOVA_SESSION_COLUMN = "substr(instance('commcaresession')/session/context/userid
 
 
 @pytest.mark.parametrize(
-    "shape", ["argument-only", "list-and-argument", "nova-session-column"],
-    ids=["argument-only", "list-and-argument", "nova-session-column"],
+    "shape", ["argument-only", "tile-argument-only", "list-and-argument", "nova-session-column"],
+    ids=["argument-only", "tile-argument-only", "list-and-argument", "nova-session-column"],
 )
 def test_lookup_worker_argument_uses_the_opening_command_instances(hq, editor_driver, shape):
     """HQ's build declares no session for a lookup argument, so Android cannot open the list (``argument-only``);
     a list column that reads the worker makes HQ declare it (``list-and-argument``); and where Nova's edit of
     that app leaves the lookup the only reader, Nova's emission writes its hidden column, which HQ keeps through
     a Case List page save and builds into a list Android opens, and a later reading drops again
-    (``nova-session-column``)."""
+    (``nova-session-column``). A custom tile changes nothing HQ declares: with every column a placed cell and
+    none reading the worker, Android cannot open the list either (``tile-argument-only``), which is the list
+    Nova's gate refuses for an app that runs on Android."""
     from corehq import privileges
 
     from proof.editors import pages, vellum
@@ -1049,7 +1051,7 @@ def test_lookup_worker_argument_uses_the_opening_command_instances(hq, editor_dr
     from proof.matrix import registry, retain
     from proof.matrix.authoring import Authoring
 
-    list_reads_worker = shape != "argument-only"
+    list_reads_worker = shape not in ("argument-only", "tile-argument-only")
     worker = "instance('commcaresession')/session/context/username"
     database = casedata.CaseDatabase(
         casedata.USER_ID, casedata.USERNAME, (), (_case("lookup-juniper", "Juniper"),),
@@ -1062,8 +1064,18 @@ def test_lookup_worker_argument_uses_the_opening_command_instances(hq, editor_dr
             column.field = worker
             column.useXpathExpression = True
             app.save()
+        if shape == "tile-argument-only":
+            app = operations.held_app(state, app_id)
+            short = app.get_module_by_unique_id(menu_id).case_details.short
+            short.case_tile_template = "custom"
+            for index, column in enumerate(short.columns):
+                column.grid_x, column.grid_y, column.width, column.height = 0, index, 12, 1
+            app.save()
         saved = pages.fresh_section_save(editor_driver, state, pages.CASE_LIST, app_id, menu_id)
         assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
+        if shape == "tile-argument-only":
+            kept = operations.held_app(state, app_id).get_module_by_unique_id(menu_id).case_details.short
+            assert kept.case_tile_template == "custom" and kept.lookup_enabled, kept.to_json()
         original = operations.held_app(state, app_id).modules[0].forms[0]
         author = Authoring(state, {}, "lookup-opening-session", operation=state.operation, driver=editor_driver)
         with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
