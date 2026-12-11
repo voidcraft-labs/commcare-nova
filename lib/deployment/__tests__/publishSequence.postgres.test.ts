@@ -5739,7 +5739,7 @@ describe("named installations on a destination", () => {
 			defaultLanguage: "eng",
 			languageOrder: ["eng", "fra"],
 			wireCodes: { eng: "en", fra: "fr" },
-			translations: {},
+			translations: { fra: {} },
 		};
 		doc.appSettings.installationProfiles = {
 			[uuid]: {
