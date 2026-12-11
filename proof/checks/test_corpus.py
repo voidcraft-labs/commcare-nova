@@ -928,7 +928,7 @@ def test_every_republish_over_a_persons_saves_was_sent_as_its_document_states():
 # document writes the count its sources then give.
 # The HQ service-visit app exercises the edited form, its case and a later HQ change; the base of HQ's generated
 # sort wording (hq-calculated-sort-wording) is the first reading of the app HQ made for that wording.
-FIXED_DOCUMENTS = 562
+FIXED_DOCUMENTS = 563
 
 
 def test_the_corpus_emits_every_document_its_sources_name():
