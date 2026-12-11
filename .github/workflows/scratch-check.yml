@@ -1,7 +1,7 @@
 # Scratch-branch check for the HQ round-trip stack. NOT for main: the final PR heads remove this file,
 # `.scratch-check` and `.scratch-smoke`. A push to `scratch/**` runs the whole-project typecheck and lint,
-# every Vitest selection `.scratch-check` lists (one line of `vitest run` arguments per line; `#` starts a
-# comment), and the Playwright smoke `.scratch-smoke` asks for: a line `full` runs the whole suite in CI's
+# every Vitest selection `.scratch-check` lists (one line of `vitest run` arguments per line, each its own job;
+# `#` starts a comment), and the Playwright smoke `.scratch-smoke` asks for: a line `full` runs the whole suite in CI's
 # lanes and partitions, otherwise each line is one `npm run test:smoke` selection, all on one runner
 # (skipped when the file selects nothing).
 name: Scratch check
@@ -106,23 +106,41 @@ jobs:
           name: shard6-whole
           path: test-results/
           retention-days: 7
+  tests-plan:
+    name: Focused tests plan
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.plan.outputs.run }}
+      lines: ${{ steps.plan.outputs.lines }}
+    steps:
+      - uses: actions/checkout@v7
+      # One job per line of `.scratch-check`, so a long selection cannot starve the ones after it.
+      - name: Read the selections
+        id: plan
+        run: |
+          if [ -f .scratch-check ] && grep -qEv '^\s*(#|$)' .scratch-check; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "lines=$(grep -Ev '^\s*(#|$)' .scratch-check | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
   tests:
-    name: Focused tests
+    name: Focused tests ${{ strategy.job-index }}
+    needs: tests-plan
+    if: needs.tests-plan.outputs.run == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        line: ${{ fromJSON(needs.tests-plan.outputs.lines) }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
-      - name: Read the selections
-        id: plan
-        run: |
-          if [ -f .scratch-check ] && grep -qEv '^\s*(#|$)' .scratch-check; then echo "run=true" >> "$GITHUB_OUTPUT"; else echo "run=false" >> "$GITHUB_OUTPUT"; fi
       - uses: actions/setup-node@v7
-        if: steps.plan.outputs.run == 'true'
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
       - name: Install pinned npm
-        if: steps.plan.outputs.run == 'true'
         run: |
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           cd "$RUNNER_TEMP"
@@ -132,31 +150,19 @@ jobs:
             if [ "$attempt" = 3 ] || ! grep -q ECONNRESET "$RUNNER_TEMP/npm-self-install.log"; then exit 1; fi
           done
       - uses: actions/cache@v6
-        if: steps.plan.outputs.run == 'true'
         with:
           path: ~/.npm
           key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
           restore-keys: npm-${{ runner.os }}-
       - run: npm ci
-        if: steps.plan.outputs.run == 'true'
       - uses: ./.github/actions/pull-test-image
-        if: steps.plan.outputs.run == 'true'
       - run: npm run build:xpath-worker && npm run build:office-parser
-        if: steps.plan.outputs.run == 'true'
-      - name: Run each selection
-        if: steps.plan.outputs.run == 'true'
+      - name: Run the selection
+        env:
+          SELECTION: ${{ matrix.line }}
         run: |
-          failed=0
-          while IFS= read -r line || [ -n "$line" ]; do
-            case "$line" in ''|'#'*) continue ;; esac
-            echo "::group::vitest run $line"
-            if ! eval "node_modules/.bin/vitest run --maxWorkers=2 $line" < /dev/null; then
-              failed=1
-              echo "::error::Failed: vitest run $line"
-            fi
-            echo "::endgroup::"
-          done < .scratch-check
-          exit "$failed"
+          echo "vitest run $SELECTION"
+          eval "node_modules/.bin/vitest run --maxWorkers=2 $SELECTION" < /dev/null
   smoke-plan:
     name: Smoke plan
     runs-on: ubuntu-latest
