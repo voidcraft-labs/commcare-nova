@@ -256,9 +256,15 @@ describe("additional case types", () => {
 				menuUuid,
 				doc,
 			);
+			// Without a second menu that needs the other setting, the menu's
+			// own record types need it both on and off.
 			expect(
 				findings.some((finding) =>
-					finding.message.includes("need different project settings"),
+					finding.message.includes(
+						separateMenus
+							? "need different project settings"
+							: "needs one project space setting both on and off",
+					),
 				),
 			).toBe(true);
 		},
