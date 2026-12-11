@@ -1080,7 +1080,7 @@ type EncodingVerdict =
  * The variant a parsed audio or video file is, or why it is one no CommCare
  * platform plays, for every MIME but WAV and MP4 (whose own readers name
  * theirs), AMR and MIDI (which music-metadata does not parse). The container
- * and codec spellings are music-metadata's, as version 12.2.0 reports them:
+ * and codec spellings are music-metadata's, as version 13.1.0 reports them:
  * `MPEG` with `MPEG 1 Layer 3`, `MPEG 2 Layer 2` and the like; `FLAC`; `M4A/isom/iso2` or `M4B/isom/iso2` with `MPEG-4/AAC` or
  * `ALAC`; `Ogg` with `Vorbis I`, `Opus`, `Speex 1.2.1` or `FLAC`;
  * `ADTS/MPEG-4` or `ADTS/MPEG-2` with `AAC`; `EBML/webm` or `EBML/matroska`

@@ -23,6 +23,7 @@ import { AppAccessError, resolveProjectAccess } from "@/lib/db/appAccess";
 import { authorizePendingFormAttachmentUpload } from "@/lib/db/formAttachments";
 import { STAGED_CAPTURE_PREFIX } from "@/lib/domain/captureFormats";
 import { PENDING_OBJECT_PREFIX } from "@/lib/domain/multimedia";
+import { storageHttpStatus } from "@/lib/storage/httpStatus";
 import { uploadAssetBytes } from "@/lib/storage/media";
 
 export async function PUT(req: NextRequest) {
@@ -136,7 +137,7 @@ export async function PUT(req: NextRequest) {
 				ifAbsent: true,
 			});
 		} catch (err) {
-			if ((err as { code?: number } | null)?.code === 412) {
+			if (storageHttpStatus(err) === 412) {
 				throw new ApiError(
 					"This upload attempt was already used. Attach the file again.",
 					412,

@@ -1,18 +1,29 @@
+import type { Page } from "@playwright/test";
 import { Pool } from "pg";
 import { expect, seedFor, test } from "../../lib/appFixtures";
 import { openBuilder, reloadBuilder } from "../../lib/pageLoads";
+
+// ProjectMediaResource adds the current scope to the URL. Match only the
+// seeded object's path so the library and other assets still use the server.
+async function serveIcon(
+	page: Page,
+	fixture: { assetId: string; bytes: string },
+) {
+	await page.route(
+		(url) => url.pathname === `/api/media/${fixture.assetId}`,
+		(route) =>
+			route.fulfill({
+				contentType: "image/png",
+				body: Buffer.from(fixture.bytes, "base64"),
+			}),
+	);
+}
 
 test("a Results icon updates only the clicked record and returns to the list", {
 	tag: "@seed:list-icon-action",
 }, async ({ page, scenario }) => {
 	const { listIconAction: fixture } = seedFor(scenario, "list-icon-action");
-	// Serve this Project's seeded image in place of its object store.
-	await page.route(`**/api/media/${fixture.assetId}`, (route) =>
-		route.fulfill({
-			contentType: "image/png",
-			body: Buffer.from(fixture.bytes, "base64"),
-		}),
-	);
+	await serveIcon(page, fixture);
 	await openBuilder(page, fixture.route);
 	await page.getByRole("button", { name: "Preview", exact: true }).click();
 	const row = (name: string) =>
@@ -43,12 +54,7 @@ test("an imported grouped Results icon applies the Nova edit only to the group c
 	tag: "@seed:list-icon-action",
 }, async ({ page, scenario }) => {
 	const { listIconAction: fixture } = seedFor(scenario, "list-icon-action");
-	await page.route(`**/api/media/${fixture.assetId}`, (route) =>
-		route.fulfill({
-			contentType: "image/png",
-			body: Buffer.from(fixture.bytes, "base64"),
-		}),
-	);
+	await serveIcon(page, fixture);
 	await openBuilder(page, fixture.groupedRoute);
 	await page.getByRole("button", { name: "Preview", exact: true }).click();
 	const rows = page.locator("main [data-case-tile-group-rows]").filter({
@@ -99,12 +105,7 @@ test("a stopped cross-menu Results icon refreshes the original list without a fo
 	tag: "@seed:list-icon-action",
 }, async ({ page, scenario }) => {
 	const { listIconAction: fixture } = seedFor(scenario, "list-icon-action");
-	await page.route(`**/api/media/${fixture.assetId}`, (route) =>
-		route.fulfill({
-			contentType: "image/png",
-			body: Buffer.from(fixture.bytes, "base64"),
-		}),
-	);
+	await serveIcon(page, fixture);
 	await openBuilder(page, fixture.rejectedRoute);
 	await page.getByRole("button", { name: "Preview", exact: true }).click();
 	await page.getByRole("button", { name: /Running as/ }).click();

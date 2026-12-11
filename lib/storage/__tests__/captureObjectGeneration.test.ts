@@ -141,10 +141,10 @@ describe("capture object generation fencing", () => {
 		);
 	});
 
-	it.each([404, "404", 412, "412"])(
+	it.each([404, 412])(
 		"accepts %s only after verifying the existing destination",
-		async (code) => {
-			copyMock.mockRejectedValue({ code });
+		async (status) => {
+			copyMock.mockRejectedValue({ status });
 			const { copyAssetObjectIfAbsent } = await import("../media");
 			await expect(
 				copyAssetObjectIfAbsent({
@@ -165,8 +165,8 @@ describe("capture object generation fencing", () => {
 
 	it.each([404, 412, "copy succeeded"])(
 		"refuses mismatched destination metadata after %s",
-		async (code) => {
-			if (code !== "copy succeeded") copyMock.mockRejectedValue({ code });
+		async (status) => {
+			if (status !== "copy succeeded") copyMock.mockRejectedValue({ status });
 			const { copyAssetObjectIfAbsent } = await import("../media");
 			const args = {
 				sourceGcsObjectKey: "captures-staged/project/attachment.png",
@@ -212,7 +212,7 @@ describe("capture object generation fencing", () => {
 	);
 
 	it("propagates unrelated copy failures without adopting an existing object", async () => {
-		const failure = Object.assign(new Error("access denied"), { code: 403 });
+		const failure = Object.assign(new Error("access denied"), { status: 403 });
 		copyMock.mockRejectedValue(failure);
 		const { copyAssetObjectIfAbsent } = await import("../media");
 		await expect(

@@ -1,4 +1,5 @@
 /** Read-only capture of available legacy evidence. It never starts extraction. */
+
 import { createHash } from "node:crypto";
 import { type Kysely, sql } from "kysely";
 import { attachmentRefSchema } from "@/lib/chat/attachmentRefs";
@@ -23,6 +24,7 @@ import {
 	isDocumentKind,
 	isModelReadableImageMimeType,
 } from "@/lib/domain/multimedia";
+import { storageHttpStatus } from "@/lib/storage/httpStatus";
 import { downloadAssetBytes, readTextObject } from "@/lib/storage/media";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 
@@ -132,8 +134,7 @@ export async function scanConversationSources(
 						} catch (error) {
 							// Missing legacy bytes are an explicit unavailable source. An
 							// authorization or transport failure cannot establish absence.
-							if ((error as { code?: number } | null)?.code === 404)
-								return null;
+							if (storageHttpStatus(error) === 404) return null;
 							throw error;
 						}
 						const bytesDigest = createHash("sha256")

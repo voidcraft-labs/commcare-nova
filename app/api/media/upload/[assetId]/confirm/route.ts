@@ -45,6 +45,7 @@ import {
 	cleanupUnpublishedAssetObject,
 } from "@/lib/media/assetDeletion";
 import { validateMediaBytes } from "@/lib/media/validate";
+import { storageHttpStatus } from "@/lib/storage/httpStatus";
 import {
 	downloadAssetBytes,
 	getStoredObjectSize,
@@ -146,7 +147,7 @@ export async function POST(
 				ASSET_SIZE_CAPS_BYTES[asset.kind],
 			);
 		} catch (error) {
-			if (isStorageNotFound(error)) {
+			if (storageHttpStatus(error) === 404) {
 				const ready = await loadConcurrentReadyAsset(asset, session.user.id);
 				if (ready) {
 					return NextResponse.json({
@@ -413,10 +414,6 @@ async function authorizeReadyCandidate(
 	return (await userInProject(actorUserId, candidate.project_id, "edit"))
 		? candidate
 		: null;
-}
-
-function isStorageNotFound(error: unknown): boolean {
-	return (error as { code?: number } | null)?.code === 404;
 }
 
 /**

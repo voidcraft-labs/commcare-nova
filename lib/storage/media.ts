@@ -24,16 +24,20 @@ import {
 	type Bucket,
 	type BucketMetadata,
 	type LifecycleRule,
+	RETRYABLE_ERR_FN_DEFAULT,
 	Storage,
 } from "@google-cloud/storage";
 import mediaBucketPolicy from "@/config/media-bucket-policy.json";
 import { STAGED_CAPTURE_PREFIX } from "@/lib/domain/captureFormats";
 import { blockBytes, type RandomAccessBytes } from "@/lib/media/randomAccess";
+import { storageHttpStatus } from "@/lib/storage/httpStatus";
 
 let _storage: Storage | null = null;
 let _bucket: Bucket | null = null;
 const STORAGE_REQUEST_TIMEOUT_MS = 30_000;
+const STORAGE_MAX_RETRIES = 3;
 const STORAGE_RETRY_TOTAL_TIMEOUT_SECONDS = 30;
+const STAGED_UPLOAD_CHUNK_BYTES = 1024 * 1024;
 
 /**
  * Returns the GCS Storage client singleton. First call resolves the
@@ -53,8 +57,26 @@ function getStorage(): Storage {
 			// cleanup indefinitely.
 			timeout: STORAGE_REQUEST_TIMEOUT_MS,
 			retryOptions: {
-				maxRetries: 3,
+				maxRetries: STORAGE_MAX_RETRIES,
 				totalTimeout: STORAGE_RETRY_TOTAL_TIMEOUT_SECONDS,
+				// Storage 9 supplies a custom Gaxios retry predicate, replacing
+				// Gaxios's own attempt check. Its outer upload loop uses seconds,
+				// but the same number reaches Gaxios's backoff in milliseconds.
+				retryableErrorFn(error) {
+					const retry = error.config?.retryConfig;
+					if (retry) {
+						const limit = STORAGE_RETRY_TOTAL_TIMEOUT_SECONDS * 1000;
+						if (
+							(retry.currentRetryAttempt ?? 0) >=
+								(retry.retry ?? STORAGE_MAX_RETRIES) ||
+							(retry.timeOfFirstRequest !== undefined &&
+								Date.now() - retry.timeOfFirstRequest >= limit)
+						)
+							return false;
+						retry.totalTimeout = limit;
+					}
+					return RETRYABLE_ERR_FN_DEFAULT(error);
+				},
 			},
 		});
 	}
@@ -128,8 +150,7 @@ export async function probeCaptureStorageAuthority(): Promise<void> {
 			}
 			return generation;
 		} catch (error) {
-			const code = (error as { code?: number | string } | null)?.code;
-			if (code === 404 || code === "404") {
+			if (storageHttpStatus(error) === 404) {
 				return undefined;
 			}
 			throw error;
@@ -605,22 +626,29 @@ export interface StagedWrite {
 export function openStagedAssetWrite(args: {
 	gcsObjectKey: string;
 	contentType: string;
-	/** How long the one upload request may take, its body included: the client's
-	 *  ordinary request timeout is fitted to small objects. */
+	/** Deadline for the complete upload, including all chunks. */
 	timeoutMs: number;
 }): StagedWrite {
 	const file = getBucket().file(args.gcsObjectKey);
 	const stream = file.createWriteStream({
-		resumable: false,
-		timeout: args.timeoutMs,
+		// Storage 9 collects a multipart body into a single Buffer. Resumable
+		// uploads need an explicit chunk size to bound their retry cache.
+		resumable: true,
+		chunkSize: STAGED_UPLOAD_CHUNK_BYTES,
 		contentType: args.contentType,
 		validation: "crc32c",
 		preconditionOpts: { ifGenerationMatch: 0 },
 	});
 	let failure: Error | null = null;
-	const done = finished(stream).catch((error: unknown) => {
-		failure ??= error instanceof Error ? error : new Error(String(error));
-	});
+	// File.createWriteStream does not forward timeout to resumable requests.
+	const deadline = setTimeout(() => {
+		stream.destroy(new Error("The staged media upload timed out."));
+	}, args.timeoutMs);
+	const done = finished(stream)
+		.catch((error: unknown) => {
+			failure ??= error instanceof Error ? error : new Error(String(error));
+		})
+		.finally(() => clearTimeout(deadline));
 	let written = 0;
 	return {
 		async write(chunk) {
@@ -778,8 +806,8 @@ export async function copyAssetObjectIfAbsent(args: {
 			});
 		return await verifyDestination(false);
 	} catch (err) {
-		const code = (err as { code?: number | string } | null)?.code;
-		if (code === 412 || code === "412" || code === 404 || code === "404") {
+		const status = storageHttpStatus(err);
+		if (status === 412 || status === 404) {
 			return await verifyDestination(true);
 		}
 		throw err;
@@ -842,7 +870,7 @@ export async function getStoredObjectSize(
 		// GCS reports `size` as a string of bytes.
 		return metadata.size === undefined ? null : Number(metadata.size);
 	} catch (err) {
-		if ((err as { code?: number } | null)?.code === 404) return null;
+		if (storageHttpStatus(err) === 404) return null;
 		throw err;
 	}
 }
@@ -872,7 +900,7 @@ export async function getStoredObjectMetadata(gcsObjectKey: string): Promise<{
 			contentType: metadata.contentType,
 		};
 	} catch (err) {
-		if ((err as { code?: number } | null)?.code === 404) return null;
+		if (storageHttpStatus(err) === 404) return null;
 		throw err;
 	}
 }
@@ -988,7 +1016,7 @@ export async function readTextObject(
 		// the HEAD and the stream open). Keep the null-on-miss contract
 		// unconditional rather than letting a GCS 404 escape as an unhandled
 		// throw — the caller maps null to a clean not-found, a stray throw to a 500.
-		if ((err as { code?: number } | null)?.code === 404) return null;
+		if (storageHttpStatus(err) === 404) return null;
 		throw err;
 	}
 }
@@ -1015,7 +1043,7 @@ export async function storeExportPart(
 			},
 		});
 	} catch (error) {
-		if (Number((error as { code?: unknown })?.code) !== 412) throw error;
+		if (storageHttpStatus(error) !== 412) throw error;
 		alreadyStored = true;
 	}
 	const [meta] = await file.getMetadata();
@@ -1081,7 +1109,7 @@ export async function exportPartGeneration(
 			throw new Error("The export object has no deletion generation.");
 		return String(metadata.generation);
 	} catch (error) {
-		if (Number((error as { code?: unknown })?.code) === 404) return null;
+		if (storageHttpStatus(error) === 404) return null;
 		throw error;
 	}
 }

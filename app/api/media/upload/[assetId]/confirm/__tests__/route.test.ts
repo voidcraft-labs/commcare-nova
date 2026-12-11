@@ -258,7 +258,7 @@ describe("POST /api/media/upload/[assetId]/confirm", () => {
 			return loadCount === 1 ? pendingAsset() : ready;
 		});
 		vi.mocked(downloadAssetBytes).mockRejectedValue(
-			Object.assign(new Error("No such object"), { code: 404 }),
+			Object.assign(new Error("No such object"), { status: 404 }),
 		);
 
 		const res = await callConfirm();
@@ -316,7 +316,7 @@ describe("POST /api/media/upload/[assetId]/confirm", () => {
 		});
 		vi.mocked(resolveReadyUploadAliasForActor).mockResolvedValue(sibling);
 		vi.mocked(downloadAssetBytes).mockRejectedValue(
-			Object.assign(new Error("No such object"), { code: 404 }),
+			Object.assign(new Error("No such object"), { status: 404 }),
 		);
 
 		const res = await callConfirm();
