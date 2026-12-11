@@ -30,7 +30,10 @@ export const SECOND_OWN = testUuid("40000000-0000-4000-8000-00000000a004");
  *  reading's mark. With `secondForm`, a second followup form of the menu
  *  holds the same write. */
 export function heldClosed({ secondForm = false } = {}): BlueprintDoc {
-	const second = secondForm
+	const second: {
+		readonly form: BlueprintDoc["forms"];
+		readonly field: BlueprintDoc["fields"];
+	} = secondForm
 		? {
 				form: {
 					[SECOND_FORM]: {
